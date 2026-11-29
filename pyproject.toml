@@ -45,6 +45,7 @@ dev = [
     "ruff>=0.14",
     "types-croniter>=6.2.4.20261006",
     "types-PyYAML>=6.0",
+    "types-regex>=2026.11.25.20261127",
 ]
 
 [tool.setuptools.packages.find]
