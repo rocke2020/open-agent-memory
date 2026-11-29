@@ -36,6 +36,21 @@ class PageRenderingMetadata:
     dpi: int
 
 
+PdfRegion = tuple[float, float, float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class PdfLayoutBlock:
+    kind: str
+    qualifiers: str
+    body: str
+    regions: tuple[PdfRegion, ...]
+
+    @property
+    def text(self) -> str:
+        return f"{self.qualifiers}\n{self.body}" if self.qualifiers else self.body
+
+
 @dataclass(frozen=True, slots=True)
 class ParsedPdfPage:
     locator: str

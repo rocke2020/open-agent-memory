@@ -20,6 +20,7 @@ from oam.resources.types import (
 
 _RENDER_DPI = 72
 PDF_VISION_SCALE = 2
+PDF_SEARCH_LONGEST_EDGE = 1_536
 MAJOR_IMAGE_PAGE_FRACTION = 0.25
 TABLE_LINE_LENGTH_FRACTION = 0.08
 CORRUPT_TEXT_FRACTION = 0.1
@@ -89,8 +90,9 @@ def render_pdf_page(
     limits: ResourceConfig,
     *,
     remaining_pixels: int,
+    for_search: bool = False,
 ) -> tuple[bytes, int]:
-    """Render one bounded physical page for document vision."""
+    """Render one bounded physical page for vision or search embedding."""
     import pypdfium2 as pdfium
 
     if original.media_type is not ResourceMediaType.PDF:
@@ -102,7 +104,11 @@ def render_pdf_page(
             page = document[page_number - 1]
             try:
                 width, height = page.get_size()
-                scale = float(PDF_VISION_SCALE)
+                scale = (
+                    PDF_SEARCH_LONGEST_EDGE / max(width, height, 1)
+                    if for_search
+                    else float(PDF_VISION_SCALE)
+                )
                 render_width, render_height = math.ceil(width * scale), math.ceil(height * scale)
                 if render_width * render_height > limits.max_pixels_per_image:
                     target_width, target_height = downscaled_dimensions(
@@ -117,9 +123,13 @@ def render_pdf_page(
                     pixels = bitmap.width * bitmap.height
                     if pixels > limits.max_pixels_per_image or pixels > remaining_pixels:
                         raise ResourceLimitError("PDF rendered page exceeds Resource pixel limit")
+                    image = bitmap.to_pil()
+                    if for_search:
+                        image = image.convert("RGB")
+                        image.thumbnail((PDF_SEARCH_LONGEST_EDGE, PDF_SEARCH_LONGEST_EDGE))
                     output = BytesIO()
-                    bitmap.to_pil().save(output, format="PNG")
-                    return output.getvalue(), pixels
+                    image.save(output, format="PNG")
+                    return output.getvalue(), image.width * image.height
                 finally:
                     bitmap.close()
             finally:
@@ -130,33 +140,96 @@ def render_pdf_page(
         raise ResourceParseError("PDF page rendering failed") from exc
 
 
-def page_has_visual_structure(original: OriginalDescriptor, page_number: int) -> bool:
+def page_has_visual_structure(page) -> bool:
     """Select text pages with a large image or a vector-drawn table grid."""
     import pypdfium2 as pdfium
 
+    width, height = page.get_size()
+    page_area = width * height
+    for item in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_IMAGE,)):
+        left, bottom, right, top = item.get_bounds()
+        image_area = abs((right - left) * (top - bottom))
+        if page_area and image_area / page_area >= MAJOR_IMAGE_PAGE_FRACTION:
+            return True
+    horizontal_lines = 0
+    vertical_lines = 0
+    for item in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_PATH,)):
+        left, bottom, right, top = item.get_bounds()
+        line_width = abs(right - left)
+        line_height = abs(top - bottom)
+        if line_width >= width * TABLE_LINE_LENGTH_FRACTION and line_height <= 3:
+            horizontal_lines += 1
+        if line_height >= height * TABLE_LINE_LENGTH_FRACTION and line_width <= 3:
+            vertical_lines += 1
+    return horizontal_lines >= 3 and vertical_lines >= 2
+
+
+def render_pdf_rerank_pages(
+    original: OriginalDescriptor,
+    page_numbers: tuple[int, ...],
+    limits: ResourceConfig,
+) -> dict[int, bytes]:
+    """Render selected pages from one open document using the reranker JPEG recipe."""
+    import pypdfium2 as pdfium
+
+    if original.media_type is not ResourceMediaType.PDF:
+        raise ResourceParseError("PDF renderer requires application/pdf original bytes")
+    enforce_byte_limit(original, limits)
     try:
         with pdfium.PdfDocument(original.content) as document:
-            page = document[page_number - 1]
-            try:
-                width, height = page.get_size()
-                page_area = width * height
-                for item in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_IMAGE,)):
-                    left, bottom, right, top = item.get_bounds()
-                    image_area = abs((right - left) * (top - bottom))
-                    if page_area and image_area / page_area >= MAJOR_IMAGE_PAGE_FRACTION:
-                        return True
-                horizontal_lines = 0
-                vertical_lines = 0
-                for item in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_PATH,)):
-                    left, bottom, right, top = item.get_bounds()
-                    line_width = abs(right - left)
-                    line_height = abs(top - bottom)
-                    if line_width >= width * TABLE_LINE_LENGTH_FRACTION and line_height <= 3:
-                        horizontal_lines += 1
-                    if line_height >= height * TABLE_LINE_LENGTH_FRACTION and line_width <= 3:
-                        vertical_lines += 1
-                return horizontal_lines >= 3 and vertical_lines >= 2
-            finally:
-                page.close()
+            if len(document) > limits.max_pdf_pages:
+                raise ResourceLimitError("PDF Resource exceeds page limit")
+            if len(set(page_numbers)) != len(page_numbers) or any(
+                not 1 <= number <= len(document) for number in page_numbers
+            ):
+                raise ResourceParseError("PDF page selection is invalid")
+            result = {}
+            total_pixels = 0
+            for number in page_numbers:
+                page = document[number - 1]
+                try:
+                    width, height = page.get_size()
+                    scale = 640 / max(width, height)
+                    render_width, render_height = (
+                        math.ceil(width * scale),
+                        math.ceil(height * scale),
+                    )
+                    if render_width * render_height > limits.max_input_pixels_per_image:
+                        raise ResourceLimitError(
+                            "PDF rendered page exceeds Resource input pixel limit"
+                        )
+                    if render_width * render_height > limits.max_pixels_per_image:
+                        target_width, target_height = downscaled_dimensions(
+                            render_width, render_height, limits.max_pixels_per_image
+                        )
+                        scale = math.nextafter(
+                            min(target_width / width, target_height / height), 0.0
+                        )
+                    pixels = math.ceil(width * scale) * math.ceil(height * scale)
+                    if total_pixels + pixels > limits.max_total_pixels:
+                        raise ResourceLimitError(
+                            "PDF rendered pages exceed Resource total pixel limit"
+                        )
+                    bitmap = page.render(scale=scale)
+                    try:
+                        image = bitmap.to_pil().convert("RGB")
+                    finally:
+                        bitmap.close()
+                    image.thumbnail((640, 640))
+                    pixels = image.width * image.height
+                    total_pixels += pixels
+                    if (
+                        pixels > limits.max_pixels_per_image
+                        or total_pixels > limits.max_total_pixels
+                    ):
+                        raise ResourceLimitError("PDF rendered pages exceed Resource pixel limit")
+                    output = BytesIO()
+                    image.save(output, format="JPEG", quality=70, optimize=True)
+                    result[number] = output.getvalue()
+                finally:
+                    page.close()
+            return result
+    except (ResourceParseError, ResourceLimitError):
+        raise
     except (RuntimeError, ValueError, OSError) as exc:
-        raise ResourceParseError("PDF page inspection failed") from exc
+        raise ResourceParseError("PDF page rendering failed") from exc

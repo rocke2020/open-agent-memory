@@ -1,0 +1,186 @@
+"""Index page representations alongside the Resource's original citable passages."""
+
+import hashlib
+from collections import defaultdict
+from dataclasses import replace
+from pathlib import PurePath
+
+from oam.contracts.resources import ResourceMediaType
+from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
+from oam.models.embedding_inputs import EmbeddingAdmission
+from oam.resources.pdf_isolated import render_page
+from oam.resources.types import PdfLayoutBlock
+from oam.retrieval.context import context_token_count
+from oam.text_boundaries import punctuation_ends
+
+PDF_IMAGE_TOKENS = 560
+PDF_TEXT_UNIT_TOKENS = 128
+
+
+def _pdf_text_units(text: str) -> list[str]:
+    lines = []
+    for line in text.replace("\r", "").split("\n"):
+        line = line.strip()
+        if not line:
+            continue
+        if context_token_count(line) <= PDF_TEXT_UNIT_TOKENS:
+            lines.append(line)
+            continue
+        words: list[str] = []
+        for word in line.split():
+            if words and context_token_count(" ".join([*words, word])) > PDF_TEXT_UNIT_TOKENS:
+                lines.append(" ".join(words))
+                words = []
+            words.append(word)
+        lines.append(" ".join(words))
+
+    units = []
+    current: list[str] = []
+    for line in lines:
+        if current and context_token_count("\n".join([*current, line])) > PDF_TEXT_UNIT_TOKENS:
+            units.append("\n".join(current))
+            current = []
+        current.append(line)
+    if current:
+        units.append("\n".join(current))
+    return units
+
+
+def _pdf_embedding_batches(texts: tuple[str, ...], admission: EmbeddingAdmission):
+    start = 0
+    tokens = 0
+    for ordinal, text in enumerate(texts):
+        size = admission.counter.count(text) if admission.max_request_tokens is not None else 0
+        if ordinal > start and (
+            (
+                admission.max_request_items is not None
+                and ordinal - start >= admission.max_request_items
+            )
+            or (
+                admission.max_request_tokens is not None
+                and tokens + size > admission.max_request_tokens
+            )
+        ):
+            yield start, texts[start:ordinal]
+            start, tokens = ordinal, 0
+        tokens += size
+    if start < len(texts):
+        yield start, texts[start:]
+
+
+def _layout_embedding_blocks(
+    block: PdfLayoutBlock, title: str, admission: EmbeddingAdmission
+) -> list[PdfLayoutBlock]:
+    def prompt(body: str) -> str:
+        text = replace(block, body=body).text
+        return f"title: {title} | text: {text}"
+
+    if block.kind == "table_row":
+        return [block] if admission.fits(prompt(block.body)) else []
+    sentences, _ = punctuation_ends(block.body)
+    ends = sorted({*sentences, len(block.body)})
+    parts = []
+    start = previous = 0
+    for end in ends:
+        body = block.body[start:end].strip()
+        prepared = prompt(body)
+        if previous > start and (
+            admission.counter.count(prepared) > PDF_TEXT_UNIT_TOKENS or not admission.fits(prepared)
+        ):
+            parts.append(replace(block, body=block.body[start:previous].strip()))
+            start = previous
+            prepared = prompt(block.body[start:end].strip())
+        if not admission.fits(prepared):
+            return []
+        previous = end
+    if start < previous:
+        parts.append(replace(block, body=block.body[start:previous].strip()))
+    return parts
+
+
+def index_resource_page_embeddings(
+    store,
+    models,
+    original,
+    evidence_id,
+    *,
+    filename,
+    pages,
+    blocks,
+    spans,
+    pixels_remaining,
+    admission: EmbeddingAdmission,
+):
+    timeout = store.config.model.attempt_timeout_seconds
+
+    def text_vectors(stage, prompt):
+        return store.checkpoint(
+            f"passage:page_embedding:{stage}",
+            prompt,
+            lambda: models.embed(prompt, timeout_seconds=timeout, preserve_input=True),
+        )["vectors"]
+
+    if original.media_type is ResourceMediaType.TEXT:
+        prompt = "title: none | text: " + original.content.decode("utf-8")
+        if admission.fits(prompt):
+            [vector] = text_vectors("text", (prompt,))
+            store.publish_resource_page_embeddings(evidence_id, 0, (("text", 0, vector),))
+        return
+
+    title = PurePath(filename).stem.replace("_", " ")
+    layout_enabled = store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+    fallback_text = defaultdict(list)
+    for block in blocks:
+        fallback_text[spans[block.locator]["page"]].append(block.text)
+
+    for page in pages:
+        number = page.page_number
+        png, pixels = render_page(
+            original,
+            number,
+            store.config.resource,
+            remaining_pixels=pixels_remaining,
+            for_search=True,
+        )
+        pixels_remaining -= pixels
+        [image] = store.checkpoint(
+            f"passage:page_embedding:{number}:image",
+            {
+                "png_sha256": hashlib.sha256(png).hexdigest(),
+                "title": title,
+                "image_tokens": PDF_IMAGE_TOKENS,
+            },
+            lambda png=png: models.embed_image(
+                png, title=title, image_tokens=PDF_IMAGE_TOKENS, timeout_seconds=timeout
+            ),
+        )["vectors"]
+        metadata = {}
+        units: list[str] = []
+        needs_fallback = not layout_enabled or not page.layout_blocks
+        if layout_enabled:
+            for block in page.layout_blocks:
+                parts = _layout_embedding_blocks(block, title, admission)
+                needs_fallback = needs_fallback or not parts
+                for part in parts:
+                    metadata[len(units)] = part
+                    units.append(part.text)
+        if needs_fallback:
+            fallback = _pdf_text_units(page.text or "\n".join(fallback_text[number]))
+            units.extend(
+                unit for unit in fallback if admission.fits(f"title: {title} | text: {unit}")
+            )
+        vectors = [("image", 0, image)]
+        if units:
+            prompt = tuple(f"title: {title} | text: {unit}" for unit in units)
+            for first, batch in _pdf_embedding_batches(prompt, admission):
+                embedded = text_vectors(f"{number}:units:{first}", batch)
+                vectors.extend(
+                    ("unit", ordinal, vector)
+                    for ordinal, vector in enumerate(embedded, start=first)
+                )
+        if metadata:
+            store.publish_resource_page_embeddings(
+                evidence_id, number, vectors, layout_blocks=metadata
+            )
+        else:
+            store.publish_resource_page_embeddings(evidence_id, number, vectors)

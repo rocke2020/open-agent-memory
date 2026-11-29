@@ -38,8 +38,11 @@ from oam.indexing.grouping import (
 )
 from oam.indexing.identity import (
     INDEX_RECIPE,
+    PDF_LAYOUT_GENERATION_SUFFIX,
     PLAIN_TEXT_OPENING_GENERATION_PREFIX,
     PLAIN_TEXT_OPENING_WORDS,
+    RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX,
+    TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX,
     index_generation,
 )
 from oam.indexing.references import eligible_reference_ids, freeze_extraction_references
@@ -799,6 +802,12 @@ def _resource(store, models):
     saved_passages = store.resource_passages()
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
     spans = {}
+    pages = ()
+    rendered_pixels = 0
+    pdf_page_embeddings = (
+        store.config.pdf_page_embeddings_enabled
+        and not store.generation_id.endswith(TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+    )
     processing_error = None
     processing_error_stage = None
     if original.media_type is ResourceMediaType.TEXT:
@@ -825,7 +834,12 @@ def _resource(store, models):
             for index, chunk in enumerate(chunks)
         )
     elif original.media_type is ResourceMediaType.PDF:
-        pages = inspect_pdf(original, store.config.resource)
+        pages = inspect_pdf(
+            original,
+            store.config.resource,
+            include_layout=pdf_page_embeddings
+            and store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX),
+        )
         native_blocks_by_page: dict[int, list[ParsedBlock]] = {}
         for page in pages:
             native_blocks: list[ParsedBlock] = []
@@ -880,7 +894,6 @@ def _resource(store, models):
                             "end": chunk.end,
                         }
         blocks = []
-        rendered_pixels = 0
         for page in pages:
             blocks.extend(native_blocks_by_page[page.page_number])
             if not page.needs_vision or processing_error is not None:
@@ -1081,6 +1094,24 @@ def _resource(store, models):
         if processing_error_stage is not None:
             store.mark_deferred_failure_stage(processing_error_stage)
         raise processing_error
+    if store.generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX) and (
+        original.media_type is ResourceMediaType.TEXT
+        or (original.media_type is ResourceMediaType.PDF and pdf_page_embeddings)
+    ):
+        from oam.resources.page_embeddings import index_resource_page_embeddings
+
+        index_resource_page_embeddings(
+            store,
+            models,
+            original,
+            evidence_id,
+            filename=metadata.filename,
+            pages=pages,
+            blocks=blocks,
+            spans=spans,
+            pixels_remaining=store.config.resource.max_total_pixels - rendered_pixels,
+            admission=_embedding_admission(store.config, models),
+        )
     with store.transaction() as connection:
         store.guard(connection)
         store.readiness(connection, parse_coverage="complete")

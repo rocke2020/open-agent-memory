@@ -7,6 +7,29 @@ from typing import Any
 from oam.models.bindings import ResolvedModelBinding
 
 
+def rerank_request(
+    binding: ResolvedModelBinding,
+    query: str,
+    documents: tuple[str, ...],
+    images: tuple[str | None, ...] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    if binding.protocol != "dashscope_rerank":
+        return "/rerank", {"model": binding.model, "query": query, "documents": list(documents)}
+    native_path = "/services/rerank/text-rerank/text-rerank"
+    path = "" if binding.endpoint.endswith(native_path) else native_path
+    return path, {
+        "model": binding.model,
+        "input": {
+            "query": {"text": query},
+            "documents": [
+                {"text": text, **({"image": images[i]} if images and images[i] else {})}
+                for i, text in enumerate(documents)
+            ],
+        },
+        "parameters": {"top_n": len(documents), "return_documents": False},
+    }
+
+
 def generation_request(
     binding: ResolvedModelBinding,
     system: str,

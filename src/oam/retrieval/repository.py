@@ -15,6 +15,7 @@ from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
+from oam.contracts.resources import ResourceMediaType
 from oam.contracts.search import SearchRequest
 from oam.db.ann import ANN_SETTINGS_SQL, ann_parameters, owner_scope
 from oam.db.context import SET_USER_CONTEXT_SQL
@@ -33,7 +34,10 @@ from oam.db.entity_eligibility import (
 )
 from oam.db.entity_eligibility import fact_only_eligible as _fact_only_eligible
 from oam.db.entity_eligibility import scoped_graph_facts as _graph_fact_eligibility
+from oam.db.sources import READ_ORIGINAL_SQL
 from oam.indexing.entity_names import normalize_entity_text
+from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
+from oam.resources.originals import OriginalDescriptor
 from oam.retrieval import resource_sql
 from oam.retrieval.algorithms import (
     GraphEdge,
@@ -351,6 +355,14 @@ class RecallRepository:
         return settings.causal_graph
 
     def record_trace(self, trace_id: str, policy_epoch: int, decisions: dict, result: dict) -> bool:
+        reference_ids = decisions.get("ranked_page_unit_ids", ())
+        reference_check = (
+            f"AND (SELECT count(*) FROM ({ELIGIBLE_PASSAGE_UNITS}) p "
+            "WHERE p.unit_id=ANY(%s) AND p.kind='resource_passage' "
+            "AND p.origin='evidence' AND p.generation_id=users.index_generation_id)=%s "
+            if reference_ids
+            else ""
+        )
         rows = self._execute(
             "INSERT INTO traces(tenant_id,user_id,trace_id,read_seq,generation_id,"
             "policy_epoch,decisions,content,expires_at) "
@@ -358,7 +370,8 @@ class RecallRepository:
             "COALESCE(index_generation_id,%s),policy_epoch,"
             "%s,%s,clock_timestamp()+(%s*interval '1 day') FROM users "
             "WHERE tenant_id=%s AND user_id=%s AND state='active' AND policy_epoch=%s "
-            "FOR SHARE RETURNING trace_id",
+            + reference_check
+            + "FOR SHARE RETURNING trace_id",
             (
                 trace_id,
                 decisions.get("generation_id"),
@@ -368,6 +381,7 @@ class RecallRepository:
                 self.authority.tenant_id,
                 self.authority.user_id,
                 policy_epoch,
+                *((reference_ids, len(reference_ids)) if reference_ids else ()),
             ),
         )
         return bool(rows)
@@ -957,10 +971,112 @@ class RecallRepository:
             {"source_ids": list(source_ids)},
         )
 
+    def resource_page_dense(
+        self,
+        vector: Sequence[float],
+        generation_id: str,
+        limit: int,
+        *,
+        lexical_ids: Sequence[str] = (),
+    ) -> list[str]:
+        """Rank eligible pages by their best admitted vector and choose a citable passage."""
+        query = (
+            resource_sql.PAGE_LAYOUT_DENSE
+            if generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+            else resource_sql.PAGE_DENSE
+        )
+        rows = self._execute(
+            query,
+            {
+                "vector": json.dumps(tuple(vector)),
+                "generation": generation_id,
+                "limit": limit,
+                "lexical_ids": list(lexical_ids),
+            },
+        )
+        return [row["unit_id"] for row in rows]
+
+    def resource_page_dense_groups(
+        self, vector: Sequence[float], generation_id: str, limit: int
+    ) -> tuple[list | None, list[list[str]]]:
+        """Rank pages and return their eligible passages with the same-snapshot revision."""
+        query = (
+            resource_sql.PAGE_LAYOUT_DENSE_GROUPS
+            if generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+            else resource_sql.PAGE_DENSE_GROUPS
+        )
+        rows = self._execute(
+            query,
+            {"vector": json.dumps(tuple(vector)), "generation": generation_id, "limit": limit},
+        )
+        return (rows[0]["revision"] if rows else None), [row["unit_ids"] for row in rows]
+
+    def resource_page_revision(self) -> list | None:
+        rows = self._execute(resource_sql.PAGE_RETRIEVAL_REVISION, {})
+        return rows[0]["revision"] if rows else None
+
+    def resource_page_lexical(self, query: str, generation_id: str, limit: int) -> list[str]:
+        """Rank eligible pages by body BM25 and return their strongest lexical passages."""
+        terms = _resource_query_parameters(query)
+        if not any(terms.values()):
+            return []
+        (previous,) = self.connection.execute("SHOW enable_nestloop").fetchone()
+        # The matches-to-lengths join otherwise plans as a repeated corpus scan.
+        self.connection.execute("SET LOCAL enable_nestloop = off")
+        rows = self._execute(
+            resource_sql.PAGE_LEXICAL, {**terms, "generation": generation_id, "limit": limit}
+        )
+        self.connection.execute("SELECT set_config('enable_nestloop',%s,true)", (previous,))
+        return [row["unit_id"] for row in rows]
+
+    def resource_page_evidence(
+        self, unit_ids: Sequence[str], generation_id: str, *, vector: Sequence[float] | None = None
+    ) -> list[dict]:
+        """Read complete current page text for ranked native passage leaders."""
+        return self._execute(
+            resource_sql.PAGE_EVIDENCE,
+            {
+                "ids": list(unit_ids),
+                "generation": generation_id,
+                "vector": json.dumps(tuple(vector)) if vector is not None else None,
+            },
+        )
+
+    def resource_pdf_original(
+        self, source_id: str, source_version: int
+    ) -> OriginalDescriptor | None:
+        """Read the current authorized PDF version associated with a ranked page."""
+        rows = self._execute(
+            READ_ORIGINAL_SQL,
+            (self.authority.tenant_id, self.authority.user_id, source_id, source_version),
+        )
+        if not rows or rows[0]["media_type"] != ResourceMediaType.PDF:
+            return None
+        row = rows[0]
+        return OriginalDescriptor(
+            ResourceMediaType.PDF, bytes(row["original_bytes"]), bytes(row["content_sha256"]).hex()
+        )
+
     def resource_only_plain_text(self, generation_id: str) -> bool:
         """Check the current searchable source roles before an optional concurrent read."""
         rows = self._execute(resource_sql.ONLY_PLAIN_TEXT, {"generation": generation_id})
         return bool(rows[0]["only_plain_text"])
+
+    def resource_markdown_term_stats(
+        self, terms: tuple[str, ...], generation_id: str
+    ) -> tuple[int, dict[str, int]]:
+        """Count current indexed Markdown sources and body-posting word coverage.
+
+        Raw requested words match exact lexemes or their English stems.
+        Multiple passages containing a term count once for their original source.
+        """
+        rows = self._execute(
+            resource_sql.MARKDOWN_TERM_STATS,
+            {"terms": list(terms), "generation": generation_id},
+        )
+        return int(rows[0]["corpus_size"]), {
+            row["lexeme"]: int(row["df"]) for row in rows if row["lexeme"] is not None
+        }
 
     def resource_first_passage_anchor(self, query: str, generation_id: str) -> bool:
         """Confirm a literal match in an eligible first passage before speculative ranking."""

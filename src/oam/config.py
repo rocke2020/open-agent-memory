@@ -53,6 +53,9 @@ class TokenizerConfig(FrozenModel):
 class ResourceConfig(FrozenModel):
     generate_abstract: StrictBool = True
     plain_text_embedding_opening: StrictBool = False
+    index_page_embeddings: StrictBool = False
+    pdf_layout_embeddings: StrictBool = False
+    pdf_visual_rerank_gate: StrictBool = False
     max_output_tokens: PositiveInt
     max_bytes: PositiveInt
     url_fetch_timeout_seconds: PositiveInt
@@ -347,12 +350,19 @@ class ModelCapability(StrEnum):
     TEXT = "text"
     VISION = "vision"
     EMBEDDINGS = "embeddings"
+    IMAGE_EMBEDDINGS = "image_embeddings"
     RERANK = "rerank"
     DECISION = "decision"
 
 
 class ModelBinding(FrozenModel):
-    protocol: Literal["openai_chat", "openai_responses", "anthropic_messages", "openai_compatible"]
+    protocol: Literal[
+        "openai_chat",
+        "openai_responses",
+        "anthropic_messages",
+        "openai_compatible",
+        "dashscope_rerank",
+    ]
     reasoning_split: StrictBool | None = None
     reasoning_mode: Literal["legacy_chat", "effort", "provider_default"] = "legacy_chat"
     model: str | None = Field(default=None, min_length=1)
@@ -442,8 +452,13 @@ class ModelsConfig(FrozenModel):
             raise ValueError("anthropic_messages does not support effort none")
         for role in ("embedding", "reranker"):
             binding = getattr(self, role)
-            if binding is not None and binding.protocol != "openai_compatible":
-                raise ValueError(f"models.{role}.protocol must be openai_compatible")
+            protocols = (
+                {"openai_compatible", "dashscope_rerank"}
+                if role == "reranker"
+                else {"openai_compatible"}
+            )
+            if binding is not None and binding.protocol not in protocols:
+                raise ValueError(f"models.{role}.protocol must be one of {sorted(protocols)}")
             if binding is not None and (
                 binding.reasoning_split is not None or binding.reasoning_mode != "legacy_chat"
             ):
@@ -504,6 +519,15 @@ class OAMConfig(FrozenModel):
     export: ExportConfig
     backup: BackupConfig
     models: ModelsConfig = Field(default_factory=ModelsConfig)
+
+    @property
+    def pdf_page_embeddings_enabled(self) -> bool:
+        embedding = self.models.embedding
+        return (
+            self.resource.index_page_embeddings
+            and embedding is not None
+            and ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities
+        )
 
     def for_insight_source_batch(self) -> OAMConfig:
         """Apply source-batch packing limits without changing L1 or target lookup limits."""

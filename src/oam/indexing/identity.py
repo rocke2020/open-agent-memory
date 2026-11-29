@@ -14,6 +14,11 @@ INDEX_RECIPE = "oam-source-fact-insight-v39"
 RESOURCE_VISION_RECIPE = "oam-vision-downscale-v1"
 PLAIN_TEXT_OPENING_WORDS = 40
 PLAIN_TEXT_OPENING_GENERATION_PREFIX = "gen_opening_v1_"
+RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX = "_resource_pages_v1"
+TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX = (
+    "_text_only" + RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
+)
+PDF_LAYOUT_GENERATION_SUFFIX = "_pdf_layout_v3" + RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
 INSIGHT_RETRIEVAL_RECIPE = "oam-incremental-insight-v3"
 INSIGHT_MODEL_RECIPE = "oam-insight-model-v1"
 
@@ -88,6 +93,15 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
     if config.resource.plain_text_embedding_opening:
         identity["plain_text_embedding"] = f"source-opening-{PLAIN_TEXT_OPENING_WORDS}-words-v1"
         generation_prefix = PLAIN_TEXT_OPENING_GENERATION_PREFIX
+    generation_suffix = ""
+    if config.resource.index_page_embeddings:
+        if not config.pdf_page_embeddings_enabled:
+            generation_suffix = TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
+        elif config.resource.pdf_layout_embeddings:
+            generation_suffix = PDF_LAYOUT_GENERATION_SUFFIX
+        else:
+            generation_suffix = RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
+        identity["resource_page_embeddings"] = generation_suffix
     admission = configured_embedding_admission(config, environment)
     ingestion_counter = admission.counter.identity
     limits = [
@@ -114,4 +128,5 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
         + hashlib.sha256(
             json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
         ).hexdigest()
+        + generation_suffix
     )

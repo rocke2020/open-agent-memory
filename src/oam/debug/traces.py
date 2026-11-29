@@ -75,6 +75,7 @@ class TraceRepository:
             }
             candidate_ids.update(item["unit_id"] for item in result.get("items", []))
             candidate_ids.update(decisions.get("resource_rerank_ids", ()))
+            candidate_ids.update(decisions.get("ranked_page_unit_ids", ()))
             candidate_ids.update(recorded_path_nodes(result))
             if candidate_ids:
                 rows = connection.execute(

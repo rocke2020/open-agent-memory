@@ -137,6 +137,8 @@ Canonical Fast, Normal and Deep totals are 8,000, 16,000 and 24,000 tokens. `con
 
 Oversized groups are omitted as groups. The cap applies to every complete group, including a sole L1 fact and its support. After skipping an oversized group, the selector can admit smaller later groups. Every returned item retains typed origin, canonical identity, citations and applicable time/graph provenance. The caller reasons over this evidence and writes the answer.
 
+When Normal direct recall requests `include.ranked_pages`, apply the Resource ranking stages to eligible hydrated candidates before assembling evidence. Return distinct original source versions and physical PDF page references in relevance order. The 8,000-token default limits evidence text, and a caller can request up to 16,000 tokens in the same recall. Expansion appends original ranked Resource passages while preserving the base evidence items. Resource references participate in publication and recorded-trace eligibility checks.
+
 Source: [context assembly](../src/oam/retrieval/context.py), [public recall contract](api.md).
 
 ## 8. Lifecycle, removal and recovery

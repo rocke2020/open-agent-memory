@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import time
 from datetime import datetime
 from io import BytesIO
 from pathlib import Path
@@ -21,7 +22,7 @@ from psycopg.conninfo import make_conninfo
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
-from oam.auth.credentials import digest_secret
+from oam.auth.credentials import AuthorizedUser, digest_secret
 from oam.db.migrations import apply_migrations
 
 ROOT = Path(__file__).parents[2]
@@ -456,6 +457,29 @@ class SyntheticIndexModels:
         )
 
 
+class SyntheticPageDecisionModels(SyntheticIndexModels):
+    decision_configured = True
+
+    def __init__(self):
+        super().__init__()
+        self.decision_inputs: list[tuple[str, dict[str, str]]] = []
+
+    def decide(self, state, questions, *, timeout_seconds):
+        from oam.models.decision import DecisionAnswer, DecisionResult
+        from oam.models.runtime import Usage
+
+        assert all(question.type == "noul" for question in questions.values())
+        inputs = {key: question.instructions for key, question in questions.items()}
+        self.decision_inputs.append((state, inputs))
+        return DecisionResult(
+            answers={
+                key: DecisionAnswer(type="noul", noul=0.9 if "Manual overview" in body else 0.1)
+                for key, body in inputs.items()
+            },
+            usage=Usage(input_tokens=20, total_tokens=20),
+        )
+
+
 async def test_html_upload_is_searchable_evidence_without_learned_facts(core_database):
 
     from oam.config import load_config
@@ -627,21 +651,33 @@ async def test_public_pdf_and_image_retain_to_cited_recall(
     assert ("extraction" in models.generation_calls) is uses_vision
 
 
+@pytest.mark.parametrize("page_recipe", ["off", "pages", "layout"])
 async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context(
-    core_database, tmp_path
+    core_database, tmp_path, page_recipe
 ):
     import yaml
 
     from oam.config import load_config
     from oam.contracts.resources import ResourceMediaType
+    from oam.models.embedding_inputs import configured_embedding_admission
     from oam.resources.originals import OriginalDescriptor
     from oam.resources.pdf import parse_pdf
+    from oam.retrieval import resource_sql
+    from oam.retrieval.repository import RecallRepository
+    from oam.retrieval.resource_sql import PAGE_DENSE, PAGE_EVIDENCE
     from oam.workers.index_source import process_one
 
     dsn, tenant, headers = core_database
+    index_pages = page_recipe != "off"
+    use_layout = page_recipe == "layout"
     values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
     values["chunk"]["ingestion"]["target_estimated_tokens"] = 512
     values["chunk"]["ingestion"]["max_estimated_tokens"] = 1024
+    values["resource"]["index_page_embeddings"] = index_pages
+    values["resource"]["pdf_layout_embeddings"] = use_layout
+    if index_pages:
+        values["models"]["embedding"]["capabilities"].append("image_embeddings")
+    values["models"]["decision"]["enabled"] = index_pages
     config_path = tmp_path / "pdf-chunks.yaml"
     config_path.write_text(yaml.safe_dump(values))
     config = load_config(config_path).config
@@ -659,9 +695,8 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                 NameObject("/BaseFont"): NameObject("/Courier"),
             }
         )
-        page[NameObject("/Resources")] = DictionaryObject(
-            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): writer._add_object(font)})}
-        )
+        fonts = DictionaryObject({NameObject("/F1"): writer._add_object(font)})
+        page[NameObject("/Resources")] = DictionaryObject({NameObject("/Font"): fonts})
         stream = DecodedStreamObject()
         commands = ["BT /F1 4 Tf 5 TL 40 750 Td"]
         for index, line in enumerate(page_lines):
@@ -670,13 +705,67 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
             escaped = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
             commands.append(f"({escaped}) Tj")
         commands.append("ET")
+        if use_layout and len(page_lines) == 1:
+            bold = DictionaryObject(font)
+            bold[NameObject("/BaseFont")] = NameObject("/Helvetica-Bold")
+            fonts[NameObject("/F2")] = writer._add_object(bold)
+            commands.extend(
+                [
+                    "BT /F2 12 Tf 40 725 Td (Contacts) Tj ET",
+                    "BT /F1 12 Tf 103 725 Td (Call the duty officer.) Tj ET",
+                ]
+            )
         stream.set_data("\n".join(commands).encode("ascii"))
         page[NameObject("/Contents")] = writer._add_object(stream)
     output = BytesIO()
     writer.write(output)
     original = output.getvalue()
     (tmp_path / "structured-native.pdf").write_bytes(original)
-    models = SyntheticIndexModels()
+
+    class PDFPageModels(SyntheticPageDecisionModels):
+        embedding_admission = configured_embedding_admission(config, {})
+        image_count = 0
+
+        def __init__(self):
+            super().__init__()
+            self.scope_inputs: list[dict[str, str]] = []
+
+        def embed_image(self, image, **kwargs):
+            result = self.embed(("rendered page",), **kwargs)
+            self.image_count += 1
+            direction = (-1.0, 0.0) if self.image_count == 1 else (0.8, 0.6)
+            return result.model_copy(update={"vectors": (direction + (0.0,) * 1022,)})
+
+        def embed(self, texts, **kwargs):
+            result = super().embed(texts, **kwargs)
+            if use_layout and kwargs.get("preserve_input") and any("Contacts" in t for t in texts):
+                return result.model_copy(
+                    update={"vectors": ((-1.0,) + (0.0,) * 1023,) * len(texts)}
+                )
+            return result
+
+        def decide(self, state, questions, *, timeout_seconds):
+            from oam.models.decision import DecisionAnswer, DecisionResult
+            from oam.models.runtime import Usage
+
+            if all(question.type == "noul" for question in questions.values()):
+                return super().decide(state, questions, timeout_seconds=timeout_seconds)
+            self.scope_inputs.append(
+                {key: question.instructions for key, question in questions.items()}
+            )
+            return DecisionResult(
+                answers={
+                    key: DecisionAnswer(type="score", score=1.0)
+                    if question.type == "score"
+                    else DecisionAnswer(
+                        type="choice", choice="compatible", probabilities={"conflict": 0.0}
+                    )
+                    for key, question in questions.items()
+                },
+                usage=Usage(input_tokens=10),
+            )
+
+    models = PDFPageModels()
     app = create_app(config_path)
     async with (
         app.router.lifespan_context(app),
@@ -741,9 +830,29 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
             assert selected["origin"] == "evidence"
             assert citation["document_id"] == "structured-native"
             assert citation["page"] == 2 and citation["parse_revision"] == 2
+            assert ("resource_page_dense" in payload["diagnostics"]["executed_arms"]) is index_pages
+            assert (
+                "resource_page_lexical" in payload["diagnostics"]["executed_arms"]
+            ) is index_pages
+            if index_pages and mode == "normal":
+                state, decision_inputs = models.decision_inputs[-1]
+                assert state == query
+                complete_page = next(body for body in decision_inputs.values() if target in body)
+                assert complete_page.count("General safety procedure") == 120
+                assert "Manual overview" not in complete_page
+                assert selected["text"].count("General safety procedure") < 120
+                scope = models.scope_inputs[-1]
+                assert len(scope) == 2
+                assert any("Document: manual.pdf" in body for body in scope.values())
+                assert "resource_pdf_scope" in payload["diagnostics"]["executed_stages"]
+                assert {item["citations"][0]["page"] for item in payload["items"]} == {1, 2}
+            if mode == "fast":
+                assert models.decision_inputs == []
+                assert models.scope_inputs == []
             measurements.append(
                 {
                     "mode": mode,
+                    "trace_id": payload["trace_id"],
                     "query": query,
                     "context_tokens": payload["context_tokens"],
                     "latency_seconds": recalled.elapsed.total_seconds(),
@@ -762,6 +871,131 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
         OriginalDescriptor.from_bytes(ResourceMediaType.PDF, original), config.resource
     )
     with psycopg.connect(dsn) as connection:
+        if index_pages:
+            match = connection.execute(
+                "SELECT unit_id,generation_id FROM search_units WHERE tenant_id=%s "
+                "AND kind='resource_passage' AND content_text LIKE %s",
+                (tenant, f"%{target}%"),
+            ).fetchone()
+            assert match is not None
+            native_id, generation = match
+            saved_layout = connection.execute(
+                "SELECT page,layout FROM resource_page_embeddings "
+                "WHERE tenant_id=%s AND layout IS NOT NULL ORDER BY page,ordinal",
+                (tenant,),
+            ).fetchall()
+            if use_layout:
+                [(physical, block)] = [
+                    (number, block)
+                    for number, block in saved_layout
+                    if "Call the duty officer." in block["body"]
+                ]
+                assert physical == 1
+                assert block["regions"]
+                assert generation.endswith("_pdf_layout_v3_resource_pages_v1")
+            else:
+                assert not saved_layout
+            (decisions,) = connection.execute(
+                "SELECT decisions FROM traces WHERE tenant_id=%s AND trace_id=%s",
+                (tenant, measurements[0]["trace_id"]),
+            ).fetchone()
+            assert native_id in decisions["arms"]["lexical"]
+            assert decisions["arms"]["resource_page_dense"][0] == native_id
+            query_vector = (1.0,) + (0.0,) * 1023
+            # These closer rows have no current citable passage on their page and generation.
+            connection.execute(
+                "INSERT INTO resource_page_embeddings "
+                "SELECT tenant_id,user_id,evidence_id,"
+                "CASE WHEN page=1 THEN 'old' ELSE generation_id END,"
+                "CASE WHEN page=1 THEN page ELSE 99 END,kind,ordinal,%s::vector "
+                "FROM resource_page_embeddings WHERE tenant_id=%s AND kind='image'",
+                (json.dumps(query_vector), tenant),
+            )
+            connection.execute("SET LOCAL ROLE oam_api")
+            authority = AuthorizedUser("key", tenant, "reader", "scope", frozenset({"memory:read"}))
+            repository = RecallRepository(
+                connection, authority, config, deadline=time.monotonic() + 5
+            )
+            assert repository.resource_page_dense(
+                query_vector, generation, 1, lexical_ids=(native_id,)
+            ) == [native_id]
+            (winning_passages,) = connection.execute(
+                "SELECT count(*) FROM search_units WHERE tenant_id=%s "
+                "AND kind='resource_passage' AND locator->>'page'='2'",
+                (tenant,),
+            ).fetchone()
+            plan = repository._execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + PAGE_DENSE,
+                {
+                    "vector": json.dumps(query_vector),
+                    "generation": generation,
+                    "limit": 1,
+                    "lexical_ids": [native_id],
+                },
+            )
+            nodes = [plan[0]["QUERY PLAN"][0]["Plan"]]
+            passage_rows = 0
+            while nodes:
+                node = nodes.pop()
+                nodes.extend(node.get("Plans", ()))
+                if node.get("Relation Name") == "search_units":
+                    passage_rows += node["Actual Rows"] * node["Actual Loops"]
+            assert 0 < passage_rows <= winning_passages, "top one needs only its passage leaders"
+            lexical = repository.resource_page_lexical("backup overview", generation, 2)
+            assert lexical[1] == native_id
+            plan = repository._execute(
+                "EXPLAIN (ANALYZE, FORMAT JSON) " + PAGE_EVIDENCE,
+                {"ids": lexical, "generation": generation, "vector": json.dumps(query_vector)},
+            )
+            nodes = [plan[0]["QUERY PLAN"][0]["Plan"]]
+            upload_scans = 0
+            while nodes:
+                node = nodes.pop()
+                nodes.extend(node.get("Plans", ()))
+                if node.get("Relation Name") == "evidence" and node.get("Alias") == "upload":
+                    upload_scans += node["Actual Loops"]
+            assert upload_scans <= 1, "two pages from one PDF share a filename lookup"
+            assert [
+                (page["page"], page["filename"])
+                for page in repository.resource_page_evidence(
+                    lexical, generation, vector=query_vector
+                )
+            ] == [(1, "manual.pdf"), (2, "manual.pdf")]
+            [page] = repository.resource_page_evidence(
+                (native_id,), generation, vector=query_vector
+            )
+            assert page["image_score"] == pytest.approx(0.8)
+            assert page["unit_score"] == pytest.approx(1.0)
+            assert page["page"] == 2 and page["source_version"] == 1
+            assert page["filename"] == "manual.pdf"
+            stored_pdf = repository.resource_pdf_original(page["source_id"], page["source_version"])
+            assert stored_pdf is not None and stored_pdf.content == original
+            assert repository.resource_pdf_original(page["source_id"], 2) is None
+            results = repository.hydrate(lexical)
+            assert {row["citations"][0]["page"] for row in results} == {1, 2}
+            connection.execute("RESET ROLE")
+            connection.execute(
+                "INSERT INTO resource_page_embeddings "
+                "(tenant_id,user_id,evidence_id,generation_id,page,kind,ordinal,embedding,layout) "
+                "SELECT tenant_id,user_id,evidence_id,generation_id,page,'unit',"
+                "candidate,%s::vector,"
+                '\'{"kind":"table_row","regions":[[1,2,3,4]]}\'::jsonb '
+                "FROM resource_page_embeddings CROSS JOIN (VALUES (4000),(4001)) AS n(candidate) "
+                "WHERE tenant_id=%s AND generation_id=%s AND page=1 AND kind='image'",
+                (json.dumps(query_vector), tenant, generation),
+            )
+            connection.execute("SET LOCAL ROLE oam_api")
+            layout_hits = repository._execute(
+                resource_sql.PAGE_LAYOUT_DENSE,
+                {
+                    "vector": json.dumps(query_vector),
+                    "generation": generation,
+                    "limit": 2,
+                    "lexical_ids": list(lexical),
+                },
+            )
+            assert [row["unit_id"] for row in layout_hits] == lexical
+            connection.execute("RESET ROLE")
         stored = connection.execute(
             "SELECT original_bytes FROM source_versions WHERE tenant_id=%s", (tenant,)
         ).fetchone()[0]
@@ -1180,20 +1414,27 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
         assert work == ("failed_terminal" if failure_kind == "invalid" else "queued", 2)
 
 
-async def test_resource_without_abstract_binding_completes_and_is_recalled(core_database, tmp_path):
+@pytest.mark.parametrize("index_pages", [False, True])
+async def test_resource_without_abstract_binding_completes_and_is_recalled(
+    core_database, tmp_path, index_pages
+):
     from oam.config import load_config
     from oam.workers.index_source import process_one
 
     dsn, _, headers = core_database
     path = tmp_path / "resources.yaml"
     path.write_text(
-        "resource:\n  generate_abstract: false\nmodels:\n  reasoning_effort:\n    abstract: null\n"
+        "resource:\n  generate_abstract: false\n"
+        f"  index_page_embeddings: {str(index_pages).lower()}\n"
+        "models:\n  reasoning_effort:\n    abstract: null\n"
+        f"  decision:\n    enabled: {str(index_pages).lower()}\n"
     )
     config = load_config(path).config
     assert config.models.binding_for("abstract") is None
     app = create_app(path)
-    models = SyntheticIndexModels()
+    models = SyntheticPageDecisionModels()
     evidence = "The sealed backup must be retained for seven years."
+    original = evidence + "\n\n"
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -1208,7 +1449,7 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(core_
                 "input_type": "document",
                 "document_id": "abstract-disabled",
                 "update_mode": "replace",
-                "text": evidence,
+                "text": original,
             },
         )
         assert uploaded.status_code == 202, uploaded.text
@@ -1227,11 +1468,39 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(core_
         assert operation["stage_state"]["parse_coverage"] == "complete"
         assert operation["stage_state"]["abstract_state"] == "skipped"
         assert operation["stage_state"]["abstract_coverage"] == "none"
+        with psycopg.connect(dsn) as connection:
+            projected = connection.execute(
+                "SELECT r.page,r.kind,r.ordinal,vector_dims(r.embedding),r.generation_id,"
+                "u.index_generation_id,e.source_id,e.source_version "
+                "FROM resource_page_embeddings r "
+                "JOIN evidence e USING (tenant_id,user_id,evidence_id) "
+                "JOIN users u USING (tenant_id,user_id)"
+            ).fetchall()
+        if index_pages:
+            [(page, kind, ordinal, dimensions, generation, current, source, revision)] = projected
+            assert (page, kind, ordinal) == (0, "text", 0)
+            assert dimensions == config.index.embedding_dimensions and generation == current
+            assert (source, revision) == ("abstract-disabled", 1)
+            assert ("title: none | text: " + original,) in models.embedding_batches
+        else:
+            assert projected == []
         app.state.runtime.models = models
-        recalled = await client.post("/v1/recall", json={"user_id": "scope", "query": evidence})
+        recalled = await client.post(
+            "/v1/recall", json={"user_id": "scope", "query": evidence, "recall_level": "normal"}
+        )
         assert recalled.status_code == 200, recalled.text
         assert evidence in recalled.json()["context"]
         assert recalled.json()["items"][0]["citations"][0]["document_id"] == "abstract-disabled"
+        diagnostics = recalled.json()["diagnostics"]
+        assert ("resource_page_dense" in diagnostics["executed_arms"]) is index_pages
+        assert ("resource_page_lexical" in diagnostics["executed_arms"]) is index_pages
+        if index_pages:
+            [(state, inputs)] = models.decision_inputs
+            [prompt] = inputs.values()
+            assert state == evidence
+            assert prompt.split("\n\n", 1)[1] == original
+        else:
+            assert models.decision_inputs == []
         assert models.generation_calls == []
 
 
@@ -3256,3 +3525,97 @@ async def test_profile_refresh_uses_existing_user_namespace_after_recipe_change(
                 (tenant, "profile-namespace", response.json()["operation_id"]),
             ).fetchone()[0]
         assert generation == "old-namespace"
+
+
+async def test_markdown_term_stats_count_current_sources_and_exact_body_lexemes(
+    core_database, tmp_path
+):
+    from oam.config import load_config
+    from oam.retrieval.repository import RecallRepository
+    from oam.workers.index_source import process_one
+
+    dsn, tenant, headers = core_database
+    import yaml
+
+    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values["resource"]["index_page_embeddings"] = True
+    config_path = tmp_path / "markdown-stats.yaml"
+    config_path.write_text(yaml.safe_dump(values))
+    config = load_config(config_path).config
+    app = create_app(config_path)
+    models = SyntheticIndexModels()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        for index, text in enumerate(
+            (
+                "# Revenue\n" + "Profits revenue rose. " * 300,
+                "# Costs\nRevenue costs fell.",
+                "# Quiet\nNo financial changes.",
+            )
+        ):
+            uploaded = await client.post(
+                "/v1/users/scope/resources",
+                headers={"Idempotency-Key": f"markdown-stats-{index}"},
+                json={
+                    "input_type": "document",
+                    "document_id": f"page-{index}",
+                    "update_mode": "replace",
+                    "text": text,
+                },
+            )
+            assert uploaded.status_code == 202, uploaded.text
+            assert process_one(
+                config,
+                make_conninfo(dsn, options="-c role=oam_queue"),
+                make_conninfo(dsn, options="-c role=oam_content"),
+                models=models,
+                worker_id=f"markdown-stats-{index}",
+            )
+    with psycopg.connect(dsn) as connection:
+        generation = connection.execute(
+            "SELECT index_generation_id FROM users WHERE tenant_id=%s AND user_id='scope'",
+            (tenant,),
+        ).fetchone()[0]
+        connection.execute("SET LOCAL ROLE oam_api")
+        repository = RecallRepository(
+            connection,
+            AuthorizedUser("key", tenant, "reader", "scope", frozenset({"memory:read"})),
+            config,
+            deadline=time.monotonic() + 20,
+        )
+        terms = ("revenu", "profit", "profits", "missing")
+        assert repository.resource_markdown_term_stats(terms, generation) == (
+            3,
+            {"revenu": 2, "profit": 1, "profits": 1, "missing": 0},
+        )
+        assert repository.resource_markdown_term_stats((), generation) == (3, {})
+        assert repository.resource_markdown_term_stats(terms, "old-generation") == (
+            0,
+            dict.fromkeys(terms, 0),
+        )
+        connection.execute("RESET ROLE")
+        connection.execute(
+            "UPDATE passages SET visible_to=1 WHERE tenant_id=%s "
+            "AND normalized_text LIKE '%%Profits%%'",
+            (tenant,),
+        )
+        connection.execute("SET LOCAL ROLE oam_api")
+        assert repository.resource_markdown_term_stats(terms, generation) == (
+            2,
+            {"revenu": 1, "profit": 0, "profits": 0, "missing": 0},
+        )
+        connection.execute("RESET ROLE")
+        connection.execute(
+            "UPDATE resource_page_embeddings SET generation_id='old-generation' "
+            "WHERE tenant_id=%s AND evidence_id IN "
+            "(SELECT evidence_id FROM evidence WHERE tenant_id=%s "
+            "AND content_text LIKE '%%Quiet%%')",
+            (tenant, tenant),
+        )
+        connection.execute("SET LOCAL ROLE oam_api")
+        assert repository.resource_markdown_term_stats((), generation) == (1, {})

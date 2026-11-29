@@ -66,6 +66,7 @@ from oam.operations.repository import OperationNotFound, OperationRecord, Operat
 from oam.paths import default_migration_directory
 from oam.profiles.resources import map_profile_data
 from oam.resources.url_fetch import fetch_resource_url, safe_source_url
+from oam.retrieval.pdf_companion import PdfCompanionWork
 
 
 class AuthenticationFailed(PermissionError):
@@ -272,16 +273,29 @@ class DatabaseRuntime:
     _credential_cache: PositiveCredentialCache = field(init=False, repr=False)
     _administration: CredentialAdministration = field(init=False, repr=False)
     _required_migrations: frozenset[int] = field(init=False, repr=False)
+    _pdf_companions: PdfCompanionWork | None = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
         self._required_migrations = frozenset(
             item.version for item in load_migrations(default_migration_directory())
         )
-        self._http = httpx.Client(trust_env=False)
+        self._http = httpx.Client(
+            trust_env=False,
+            limits=httpx.Limits(
+                max_connections=100, max_keepalive_connections=20, keepalive_expiry=30
+            ),
+        )
         if self.models is None:
             self.models = RuntimeModels(
                 self.config, os.environ, self._http, admission=self.capacity
             )
+        reranker = self.config.models.reranker
+        if (
+            self.config.resource.index_page_embeddings
+            and reranker is not None
+            and reranker.protocol == "dashscope_rerank"
+        ):
+            self._pdf_companions = PdfCompanionWork(self.config.provider.rerank_concurrency)
         self._auth = AuthRepository()
         self._operations = OperationRepository()
         self._administration = CredentialAdministration()
@@ -308,6 +322,8 @@ class DatabaseRuntime:
             self.capacity.configure()
 
     def close(self) -> None:
+        if self._pdf_companions is not None:
+            self._pdf_companions.close()
         self.pool.close()
         self._http.close()
         if self.capacity is not None:
@@ -706,6 +722,7 @@ class DatabaseRuntime:
             self.pool,
             self.models,
             generation_id=index_generation(self.config, os.environ),
+            pdf_companions=self._pdf_companions,
         )
 
     def create_user(self, actor: str, user_id: str) -> dict:

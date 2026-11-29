@@ -181,7 +181,13 @@ The additional experimental value `ranked_deduplicated` uses the same ranked adm
 
 Normal and Deep can use an optional `models.reranker` with the `rerank` capability to score fused candidate texts before context assembly. Their per-preset `rerank_candidates` values both default to 48. A null cap sends the full bounded fused list. Keep the model binding null to use fused relevance order. Fast skips model reranking. Reranker candidate limits belong to Normal and Deep.
 
+Enable `resource.index_page_embeddings` for Resource page projections on a fresh index generation. Whole-text projections use the configured embedding input limit. Longer text remains searchable through its original indexed passages. PDF page projections and their optional layout units require the `image_embeddings` capability on the same embedding binding. A text-only embedding binding keeps the ordinary PDF passage search.
+
+Page search embeds the complete query, including the configured embedding prefix. Size the embedding input allowance for these requests. When an oversized query cannot be embedded, `allow_partial: true` can preserve lexical recall with an embedding degradation diagnostic.
+
 In development after v0.2.1, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
+
+The development option `resource.pdf_visual_rerank_gate` defaults to `false`. Enable it to defer the optional DashScope PDF reranker until OAM has a two-model ranking. OAM skips the call when at least three of the five strongest distinct PDF image matches are already among the first ten pages. Otherwise it can send the existing compact PDF request. This retrieval option uses existing page embeddings and changes when the optional request starts.
 
 The independent `resource.plain_text_embedding_opening` setting defaults to `false`. It selects whether a newly initialized index embeds each plain-text passage with the first 40 words of its document. Existing indexes retain their admitted recipe when the runtime setting changes. Enable the setting on a fresh index after upgrading the API and every worker that processes its sources. Returned passage text and citations continue to use original evidence.
 

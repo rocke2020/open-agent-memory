@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from base64 import b64encode
+from collections import defaultdict
 from concurrent.futures import CancelledError, ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
@@ -14,11 +16,17 @@ from uuid import uuid4
 
 import httpx
 import psycopg
+from psycopg_pool import PoolTimeout
 
 from oam.auth.credentials import AuthorizedUser
 from oam.config import NormalSearchTier, OAMConfig
+from oam.contracts.retain import RANKED_EVIDENCE_DEFAULT_TOKENS, RecallRequest
 from oam.contracts.search import SearchRequest, TimeBasis
+from oam.indexing.identity import RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
+from oam.models.decision import DecisionQuestion
+from oam.models.runtime import ModelOutputError
 from oam.quotes import unique_quote
+from oam.resources.pdf_isolated import render_rerank_pages
 from oam.retrieval.algorithms import (
     GraphEdge,
     TimeRange,
@@ -33,20 +41,57 @@ from oam.retrieval.context import (
     assemble_context,
     bundle_items,
     context_token_count,
+    extend_resource_evidence,
     render_context,
     source_diverse_seed_order,
     source_window_excerpts,
     source_window_ids,
 )
 from oam.retrieval.local_context import local_evidence_ids
+from oam.retrieval.pdf_companion import PdfCompanionWork
 from oam.retrieval.query_time import infer_query_time
 from oam.retrieval.repository import RecallRepository, has_literal_anchor
+from oam.retrieval.resource_ranking import (
+    MARKDOWN_COMPANION_CANDIDATES,
+    PAGE_COMPANION_SECONDS,
+    PROTECTED_PDF_PAGES,
+    apply_pdf_scope_order,
+    cited_page_head,
+    cited_pdf_head,
+    cited_pdf_page,
+    contents_repack_order,
+    coverage_terms,
+    grade_cited_pdf_context,
+    is_navigation_page,
+    markdown_companion_documents,
+    markdown_coverage_order,
+    markdown_lexical_head,
+    markdown_page_selector,
+    pdf_companion_image_ids,
+    pdf_companion_page_order,
+    pdf_companion_preserves_other_evidence,
+    pdf_visual_agreement,
+    rank_cited_markdown_companion,
+    rank_cited_markdown_context,
+    rank_cited_markdown_passage_tail,
+    rank_cited_pdf_unit_tail,
+    rank_pdf_tail,
+    ranked_resource_references,
+    reorder_page_candidates,
+    resource_reference_keys,
+)
 from oam.tokens import estimate_units, estimated_tokens
 
 SUPPORT_COMPANION_LIMIT = 16
+PDF_COMPANION_SECONDS = 4.75
+PDF_COMPANION_RETURN_RESERVE_SECONDS = 0.1
 RELATED_SOURCE_WINDOW_OFFSETS = (0, 1, -1, 2, -2, 3)
 # Speculation may borrow an idle SQL connection without queuing behind required recall work.
 RESOURCE_PREFETCH_CHECKOUT_SECONDS = 0.01
+RESOURCE_TERM_PREFETCH_SECONDS = 0.4
+RESOURCE_PAGE_QUESTION = "Can the retrieval question in state be answered from the following page?"
+RESOURCE_PAGE_DECISION_WORKERS = 4
+PDF_SINGLE_BATCH_PAGES = 32
 
 
 class RecallUnavailable(RuntimeError):
@@ -114,11 +159,20 @@ def _resource_rerank_slate(read, query, generation, arms, global_ids, limit):
 
 
 class RecallService:
-    def __init__(self, config: OAMConfig, pool, models, *, generation_id: str):
+    def __init__(
+        self,
+        config: OAMConfig,
+        pool,
+        models,
+        *,
+        generation_id: str,
+        pdf_companions: PdfCompanionWork | None = None,
+    ):
         self.config = config
         self.pool = pool
         self.models = models
         self.generation_id = generation_id
+        self.pdf_companions = pdf_companions
 
     @contextmanager
     def _repository(self, authority, request, deadline, *, checkout_timeout=None):
@@ -141,6 +195,183 @@ class RecallService:
                     and request.time_window is None
                 ),
             )
+
+    def _rank_resource_pages(self, query, pages, deadline, meters, *, while_pending=None):
+        questions = {
+            item["unit_id"]: DecisionQuestion(
+                type="noul", instructions=f"{RESOURCE_PAGE_QUESTION}\n\n{item['text']}"
+            )
+            for item in pages
+        }
+
+        def decide(batch):
+            try:
+                result = self.models.decide(query, batch, timeout_seconds=_remaining(deadline))
+                completed = time.monotonic()
+            except (RuntimeError, ValueError, TimeoutError, httpx.HTTPError) as error:
+                usage = error.usage if isinstance(error, ModelOutputError) else None
+                meter = {"outcome": "failed", "error": type(error).__name__}
+                if usage is not None:
+                    meter.update(usage.model_dump(mode="json"))
+                return None, error, meter, time.monotonic()
+            return (
+                result,
+                None,
+                {
+                    "outcome": "success",
+                    "model": result.model,
+                    **result.usage.model_dump(mode="json"),
+                },
+                completed,
+            )
+
+        batches = []
+        for kind in ("text", "image"):
+            group = {item["unit_id"]: item["text"] for item in pages if item["kind"] == kind}
+            if not group:
+                continue
+            count = min(RESOURCE_PAGE_DECISION_WORKERS, len(group))
+            if kind == "image":
+                count = 2 if len(group) > PDF_SINGLE_BATCH_PAGES else 1
+            if count == 1:
+                batches.append({key: questions[key] for key in group})
+                continue
+            lengths = {key: context_token_count(body) for key, body in group.items()}
+            loads = [0] * count
+            membership = {}
+            for key in sorted(group, key=lambda key: -lengths[key]):
+                batch = min(range(count), key=loads.__getitem__)
+                membership[key] = batch
+                loads[batch] += lengths[key]
+            balanced = [{} for _ in range(count)]
+            for key in group:
+                balanced[membership[key]][key] = questions[key]
+            batches.extend(balanced)
+        if len(batches) == 1:
+            replies = (decide(batches[0]),)
+        else:
+            with ThreadPoolExecutor(
+                max_workers=min(len(batches), RESOURCE_PAGE_DECISION_WORKERS),
+                thread_name_prefix="oam-page-rank",
+            ) as executor:
+                pending = executor.map(decide, batches)
+                if while_pending is not None:
+                    while_pending()
+                replies = tuple(pending)
+
+        meters.extend(meter for _, _, meter, _ in replies)
+        for _, error, _, _ in replies:
+            if error is not None:
+                raise error
+        scores = {
+            key: answer.noul
+            for reply, _, _, _ in replies
+            if reply is not None
+            for key, answer in reply.answers.items()
+            if answer.noul is not None
+        }
+        if scores.keys() != questions.keys():
+            raise ValueError("resource page decisions did not score every candidate")
+        return {key: scores[key] for key in questions}, max(reply[3] for reply in replies)
+
+    def _score_page_companion(self, query, documents, deadline, *, images=None):
+        if not documents:
+            return time.monotonic(), (), {"outcome": "ineligible"}
+        started = time.monotonic()
+        kwargs = {"images": images} if images is not None else {}
+        try:
+            result = self.models.rerank(
+                query, documents, timeout_seconds=_remaining(deadline), **kwargs
+            )
+            usage = result.usage.model_dump(mode="json")
+            if (
+                not result.usage.input_tokens
+                or (
+                    not result.usage.image_tokens
+                    if images is not None
+                    else result.usage.image_tokens != 0
+                )
+                or len(result.scores) != len(documents)
+            ):
+                raise ModelOutputError(
+                    "incomplete page-companion scores or usage", usage=result.usage
+                )
+        except (TimeoutError, RuntimeError, ValueError, httpx.HTTPError) as error:
+            usage = error.usage if isinstance(error, ModelOutputError) else None
+            meter = usage.model_dump(mode="json") if usage is not None else {}
+            completed = time.monotonic()
+            return (
+                completed,
+                (),
+                {
+                    **meter,
+                    "outcome": "unavailable",
+                    "error": type(error).__name__,
+                    "model_ms": (completed - started) * 1000,
+                },
+            )
+        completed = time.monotonic()
+        return (
+            completed,
+            result.scores,
+            {
+                **usage,
+                "outcome": "available",
+                "model_ms": (completed - started) * 1000,
+            },
+        )
+
+    def _score_markdown_companion(self, query, pages, deadline, trace_id):
+        docs = markdown_companion_documents(query, pages)
+        result = self._score_page_companion(query, docs, deadline)
+        _, _, meter = result
+        logging.getLogger(__name__).info(
+            "oam.page_companion trace_id=%s format=markdown outcome=%s "
+            "model_ms=%s input_tokens=%s total_tokens=%s",
+            trace_id,
+            meter["outcome"],
+            meter.get("model_ms"),
+            meter.get("input_tokens"),
+            meter.get("total_tokens"),
+        )
+        return result
+
+    def _score_pdf_companion(self, query, pages, dense, load_original, deadline):
+        selected = pdf_companion_image_ids(query, pages, dense)
+        if not selected:
+            return (), {"outcome": "ineligible"}
+        by_id = {page["unit_id"]: page for page in pages}
+        grouped = defaultdict(dict)
+        for node in selected:
+            info = by_id[node]
+            grouped[info["source_id"], info["source_version"]][info["page"]] = node
+        images = {}
+        try:
+            for identity, nodes in grouped.items():
+                original = load_original(*identity)
+                if original is None:
+                    return (), {"outcome": "source_unavailable"}
+                rendered = render_rerank_pages(
+                    original,
+                    tuple(nodes),
+                    self.config.resource,
+                    timeout_seconds=_remaining(deadline),
+                )
+                for physical_page, node in nodes.items():
+                    images[node] = "data:image/jpeg;base64," + b64encode(
+                        rendered[physical_page]
+                    ).decode("ascii")
+            documents = tuple(page["text"] for page in pages)
+            aligned_images = tuple(images.get(page["unit_id"]) for page in pages)
+            completed, scores, meter = self._score_page_companion(
+                query, documents, deadline, images=aligned_images
+            )
+        except (PermissionError, TimeoutError, RuntimeError, ValueError, psycopg.Error) as error:
+            return (), {"outcome": "unavailable", "error": type(error).__name__}
+        meter = {**meter, "images": len(images)}
+        if completed > deadline:
+            return (), {**meter, "outcome": "late"}
+        return scores, meter
 
     def _prefetch_document_rank(
         self, authority, request, deadline, generation, text_future, timing
@@ -262,6 +493,7 @@ class RecallService:
         started = time.monotonic()
         trace_id = f"trace_{uuid4().hex}"
         mode = request.recall_level.value
+        rank_pages = isinstance(request, RecallRequest) and request.include.ranked_pages
         tier = request.search_tier(self.config)
         settings = request.search_settings(self.config)
         graph = tier.entity_semantic_graph
@@ -357,31 +589,91 @@ class RecallService:
         if initial_index_state["parse_partial"] and not request.allow_partial:
             raise RecallUnavailable("PDF parse is incomplete; set allow_partial to read it")
 
+        resource_page_search = (
+            self.config.resource.index_page_embeddings
+            and (request.include.chunks or rank_pages)
+            and generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+        )
         resource_guidance = (
             mode == "normal"
             and self.config.models.reranker is not None
             and settings.resource_document_guidance
-            and request.include.chunks
+            and (request.include.chunks or rank_pages)
             and request.time_window is None
         )
         prefetched_rank = None
+        parallel_page_lexical = (
+            resource_page_search and not resource_guidance and self.pool is not None
+        )
+        page_lexical_ms = None
+        page_dense_future = None
+
+        def read_page_lexical():
+            nonlocal page_lexical_ms
+            began = time.monotonic()
+            try:
+                return read(
+                    "resource_page_lexical", request.query, generation_id, tier.channel_candidates
+                )
+            finally:
+                page_lexical_ms = (time.monotonic() - began) * 1000
 
         def text_arms():
             return (
                 stage("fts", lambda: read("lexical", request.query, tier.channel_candidates)) or [],
                 stage("anchors", lambda: read("anchors", request.query, tier.channel_candidates))
                 or [],
+                stage("resource_page_lexical", read_page_lexical)
+                if resource_page_search and not parallel_page_lexical
+                else None,
             )
 
-        # One SQL task overlaps one embedding request; each owns separate results.
+        def prefetch_page_groups(vector):
+            began = time.monotonic()
+            try:
+                with self._repository(
+                    authority,
+                    request,
+                    deadline,
+                    checkout_timeout=RESOURCE_PREFETCH_CHECKOUT_SECONDS,
+                ) as repository:
+                    result = repository.resource_page_dense_groups(
+                        vector, generation_id, tier.channel_candidates
+                    )
+            except PoolTimeout:
+                result = None
+            return result, (time.monotonic() - began) * 1000
+
+        # The page read uses its own checkout and is joined before shared SQL reads begin.
         binding = self.config.models.embedding
         embedding_query = (binding.query_prefix if binding is not None else "") + request.query
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="oam-recall-text") as executor:
+        with ThreadPoolExecutor(
+            max_workers=2 if parallel_page_lexical else 1, thread_name_prefix="oam-recall-text"
+        ) as executor:
             text_future = executor.submit(text_arms)
+            page_future = executor.submit(read_page_lexical) if parallel_page_lexical else None
             embedding = stage(
                 "embedding",
-                lambda: self.models.embed((embedding_query,), timeout_seconds=_remaining(deadline)),
+                lambda: self.models.embed(
+                    (embedding_query,),
+                    timeout_seconds=_remaining(deadline),
+                    **({"preserve_input": True} if resource_page_search else {}),
+                ),
             )
+            vector = embedding.vectors[0] if embedding is not None else None
+            if (
+                vector is not None
+                and mode == "normal"
+                and parallel_page_lexical
+                and initial_index_state["readiness"] == "ready"
+                and not initial_index_state["parse_partial"]
+                and initial_index_state.get("accepted_seq") is not None
+            ):
+                page_executor = sql_phase.enter_context(
+                    ThreadPoolExecutor(max_workers=1, thread_name_prefix="oam-recall-page-vector")
+                )
+                page_dense_future = page_executor.submit(prefetch_page_groups, vector)
+                sql_phase.callback(page_dense_future.cancel)
             if (
                 resource_guidance
                 and embedding is not None
@@ -391,18 +683,26 @@ class RecallService:
                 prefetched_rank = self._prefetch_document_rank(
                     authority, request, deadline, generation_id, text_future, timing
                 )
-            lexical, anchors = text_future.result(timeout=_remaining(deadline))
+            lexical, anchors, page_lexical = text_future.result(timeout=_remaining(deadline))
+            if page_future is not None:
+                page_lexical = stage(
+                    "resource_page_lexical",
+                    lambda: page_future.result(timeout=_remaining(deadline)),
+                )
+                if page_lexical_ms is not None:
+                    timing["resource_page_lexical"] = page_lexical_ms
         sql_phase_ready = True
         arms["lexical"] = tuple(
             dict.fromkeys(
                 (*[row["unit_id"] for row in anchors], *[row["unit_id"] for row in lexical])
             )
         )[: tier.channel_candidates]
+        if page_lexical:
+            arms["resource_page_lexical"] = tuple(page_lexical)
         strict_lexical_ids = {row["unit_id"] for row in anchors} | {
             row["unit_id"] for row in lexical if row.get("strict_match")
         }
         query_entity_ids = {row["unit_id"] for row in lexical if row.get("entity_match")}
-        vector = embedding.vectors[0] if embedding is not None else None
         dense_pool = []
         if embedding is not None:
             usage["embedding"] = embedding.usage.model_dump(mode="json")
@@ -414,6 +714,37 @@ class RecallService:
             dense_pool = stage("dense", lambda: read("dense", vector, pool_limit)) or []
             arms["dense"] = tuple(row["unit_id"] for row in dense_pool[: tier.channel_candidates])
         if vector is not None:
+            if resource_page_search:
+                page_leaders = tuple(dict.fromkeys((*(page_lexical or ()), *arms["lexical"])))
+
+                def load_page_leaders():
+                    if page_dense_future is not None:
+                        prefetched, elapsed = page_dense_future.result(timeout=_remaining(deadline))
+                        timing["resource_page_dense_prefetch"] = elapsed
+                        if prefetched is not None:
+                            revision, groups = prefetched
+                            if revision is not None and read("resource_page_revision") == revision:
+                                priorities = {unit_id: i for i, unit_id in enumerate(page_leaders)}
+                                return [
+                                    min(
+                                        group,
+                                        key=lambda unit_id: priorities.get(
+                                            unit_id, len(priorities)
+                                        ),
+                                    )
+                                    for group in groups
+                                ]
+                    return read(
+                        "resource_page_dense",
+                        vector,
+                        generation_id,
+                        tier.channel_candidates,
+                        lexical_ids=page_leaders,
+                    )
+
+                pages = stage("resource_page_dense", load_page_leaders)
+                if pages:
+                    arms["resource_page_dense"] = tuple(pages)
             if request.include.chunks and tier.personal_evidence_candidates:
                 personal = stage(
                     "personal_evidence",
@@ -640,9 +971,12 @@ class RecallService:
             if mode == "fast":
                 return (1.0,) * len(arms)
             weights = self.config.search.normal_arm_weights
-            return tuple(
-                getattr(weights, "dense" if name == "personal_evidence" else name) for name in arms
-            )
+            resource_weights = {
+                "personal_evidence": "dense",
+                "resource_page_dense": "dense",
+                "resource_page_lexical": "lexical",
+            }
+            return tuple(getattr(weights, resource_weights.get(name, name)) for name in arms)
 
         def fused_ids():
             return tuple(
@@ -653,8 +987,96 @@ class RecallService:
             )
 
         rerank_scores = None
+        resource_page_order = ()
+        resource_primary_order = ()
+        markdown_companion = {}
+        pdf_companion_job = None
+        pdf_visual_gate = self.config.resource.pdf_visual_rerank_gate
+        markdown_pages = []
+        markdown_terms = ()
+        prefetched_markdown_stats = None
+        resource_pdf_pages = []
+        resource_pdf_evidence = {}
         resource_rerank_ids = None
         neighbor_future = None
+        page_ids = set(arms.get("resource_page_dense", ())) | set(
+            arms.get("resource_page_lexical", ())
+        )
+        page_decision_enabled = (
+            mode == "normal"
+            and isinstance(tier, NormalSearchTier)
+            and resource_page_search
+            and bool(page_ids)
+            and self.config.models.binding_for("decision") is not None
+            and self.models.decision_configured
+        )
+        reranker = self.config.models.reranker
+        page_companion_enabled = (
+            page_decision_enabled
+            and reranker is not None
+            and reranker.protocol == "dashscope_rerank"
+        )
+
+        def start_pdf_companion(pdf_pages):
+            pdf_companion_started = time.monotonic()
+            pdf_companion_deadline = min(
+                deadline - PDF_COMPANION_RETURN_RESERVE_SECONDS,
+                pdf_companion_started + PDF_COMPANION_SECONDS,
+            )
+            pdf_companion_pages = tuple(dict(page) for page in pdf_pages)
+            pdf_companion_dense = tuple(arms.get("resource_page_dense", ()))
+
+            def load_original(source_id, source_version):
+                with self._repository(authority, request, pdf_companion_deadline) as repository:
+                    return repository.resource_pdf_original(source_id, source_version)
+
+            def score_pdf_companion():
+                scores, meter = self._score_pdf_companion(
+                    request.query,
+                    pdf_companion_pages,
+                    pdf_companion_dense,
+                    load_original,
+                    pdf_companion_deadline,
+                )
+                elapsed_ms = (time.monotonic() - pdf_companion_started) * 1000
+                logging.getLogger(__name__).info(
+                    "oam.page_companion trace_id=%s format=pdf outcome=%s "
+                    "elapsed_ms=%.1f input_tokens=%s image_tokens=%s",
+                    trace_id,
+                    meter["outcome"],
+                    elapsed_ms,
+                    meter.get("input_tokens"),
+                    meter.get("image_tokens"),
+                )
+                return scores, meter, elapsed_ms
+
+            outcome = "late"
+            if pdf_companion_deadline > pdf_companion_started:
+                pdf_companion_work = self.pdf_companions.submit(score_pdf_companion)
+                outcome = "busy"
+            else:
+                pdf_companion_work = None
+            if pdf_companion_work is None:
+                usage["resource_pdf_companion"] = {"outcome": outcome, "applied": False}
+                return None
+            return pdf_companion_work, pdf_companion_started, pdf_companion_deadline
+
+        def wait_pdf_companion(job):
+            if job is None:
+                return ()
+            pdf_companion_work, pdf_companion_started, pdf_companion_deadline = job
+            try:
+                pdf_companion_scores, meter, elapsed_ms = pdf_companion_work.result(
+                    timeout=max(0.0, pdf_companion_deadline - time.monotonic())
+                )
+            except TimeoutError:
+                pdf_companion_work.cancel()
+                pdf_companion_scores = ()
+                meter = {"outcome": "late"}
+                elapsed_ms = (time.monotonic() - pdf_companion_started) * 1000
+            usage["resource_pdf_companion"] = {**meter, "applied": False}
+            timing["resource_pdf_companion"] = elapsed_ms
+            return pdf_companion_scores
 
         def final_order():
             identifiers = resource_rerank_ids if resource_rerank_ids is not None else fused_ids()
@@ -664,6 +1086,14 @@ class RecallService:
                         (node for node in identifiers if node in rerank_scores),
                         key=lambda node: (-rerank_scores[node], node),
                     )
+                )
+            if resource_page_order:
+                included = set(identifiers)
+                ranked = tuple(node for node in resource_page_order if node in included)
+                slots = set(ranked)
+                ordered = iter(ranked)
+                identifiers = tuple(
+                    next(ordered) if node in slots else node for node in identifiers
                 )
             return identifiers
 
@@ -679,7 +1109,11 @@ class RecallService:
                 name = "resource_slate_hydration" if method == "hydrate" else method
                 timing[name] = timing.get(name, 0) + (time.monotonic() - began) * 1000
 
-        if isinstance(tier, NormalSearchTier) and self.config.models.reranker is not None:
+        if (
+            isinstance(tier, NormalSearchTier)
+            and reranker is not None
+            and not page_companion_enabled
+        ):
             validate_paths()
             global_ids = fused_ids()
             rows = read("hydrate", global_ids)[: tier.rerank_candidates]
@@ -739,6 +1173,127 @@ class RecallService:
                     if guided is not None:
                         resource_rerank_ids = tuple(rerank_scores)
                     usage["rerank"] = scored.usage.model_dump(mode="json")
+        if page_decision_enabled:
+            slate = tuple(node for node in final_order() if node in page_ids)[
+                : tier.rerank_candidates
+            ]
+            if slate:
+                pages = (
+                    stage(
+                        "resource_page_evidence",
+                        lambda: read("resource_page_evidence", slate, generation_id, vector=vector),
+                    )
+                    or []
+                )
+                pages = [item for item in pages if item["text"] and item["text"].strip()]
+                if pages:
+                    meters = []
+                    markdown_pages = [page for page in pages if page["kind"] == "text"]
+                    pdf_pages = [page for page in pages if page["kind"] == "image"]
+                    if len(markdown_pages) > PROTECTED_PDF_PAGES:
+                        markdown_terms = tuple(sorted(coverage_terms(request.query)))
+
+                    if (
+                        page_companion_enabled
+                        and self.pdf_companions is not None
+                        and len(pdf_pages) > PROTECTED_PDF_PAGES
+                        and not pdf_visual_gate
+                    ):
+                        pdf_companion_job = start_pdf_companion(pdf_pages)
+
+                    def prefetch_markdown_stats():
+                        nonlocal prefetched_markdown_stats
+                        began = time.monotonic()
+                        try:
+                            with self._repository(
+                                authority,
+                                request,
+                                min(deadline, began + RESOURCE_TERM_PREFETCH_SECONDS),
+                                checkout_timeout=RESOURCE_PREFETCH_CHECKOUT_SECONDS,
+                            ) as repository:
+                                stats = repository.resource_markdown_term_stats(
+                                    markdown_terms, generation_id
+                                )
+                        except (
+                            PermissionError,
+                            TimeoutError,
+                            RuntimeError,
+                            ValueError,
+                            psycopg.Error,
+                        ):
+                            return
+                        prefetched_markdown_stats = stats
+                        timing["resource_markdown_term_stats_prefetch"] = (
+                            time.monotonic() - began
+                        ) * 1000
+
+                    use_prefetch = (
+                        markdown_terms
+                        and self.pool is not None
+                        and initial_index_state["readiness"] == "ready"
+                        and not initial_index_state["parse_partial"]
+                        and initial_index_state.get("accepted_seq") is not None
+                    )
+                    optional = None
+                    with ExitStack() as optional_work:
+                        if page_companion_enabled and markdown_pages:
+                            companion_pages = markdown_pages[:MARKDOWN_COMPANION_CANDIDATES]
+                            optional_deadline = min(
+                                deadline, time.monotonic() + PAGE_COMPANION_SECONDS
+                            )
+                            executor = ThreadPoolExecutor(
+                                max_workers=1, thread_name_prefix="oam-page-companion"
+                            )
+                            optional_work.callback(
+                                executor.shutdown, wait=False, cancel_futures=True
+                            )
+                            optional = executor.submit(
+                                self._score_markdown_companion,
+                                request.query,
+                                companion_pages,
+                                optional_deadline,
+                                trace_id,
+                            )
+                        ranking = stage(
+                            "resource_page_decision",
+                            lambda: self._rank_resource_pages(
+                                request.query,
+                                pages,
+                                deadline,
+                                meters,
+                                while_pending=prefetch_markdown_stats if use_prefetch else None,
+                            ),
+                        )
+                        decision, primary_ready = ranking if ranking is not None else (None, None)
+                        if optional is not None:
+                            meter = {"outcome": "late"}
+                            if optional.done():
+                                completed, scores, meter = optional.result()
+                                if primary_ready is None or completed > min(
+                                    primary_ready, optional_deadline
+                                ):
+                                    meter["outcome"] = "late"
+                                elif decision is not None and scores:
+                                    markdown_companion = dict(
+                                        zip(
+                                            (page["unit_id"] for page in companion_pages),
+                                            scores,
+                                            strict=True,
+                                        )
+                                    )
+                            usage["resource_page_companion"] = {**meter, "applied": False}
+                    if meters:
+                        usage["resource_page_decision"] = meters
+                    if decision is not None:
+                        primary = tuple(sorted(decision, key=lambda key: -decision[key]))
+                        resource_primary_order = primary
+                        resource_page_order = rank_pdf_tail(primary, pages)
+                        resource_pdf_pages = pdf_pages
+                        resource_pdf_evidence = {
+                            (page["source_id"], page["source_version"], page["page"]): page
+                            for page in resource_pdf_pages
+                            if page.get("filename")
+                        }
         validate_paths()
         final_ids = final_order()
         related = (
@@ -767,6 +1322,7 @@ class RecallService:
         gate_active = settings.partial_match_gate == "user_fact_exchange" and "dense" in executed
         independent_ids = (
             set(arms.get("dense", ()))
+            | set(arms.get("resource_page_dense", ()))
             | set(arms.get("graph", ()))
             | strict_lexical_ids
             | query_entity_ids
@@ -786,6 +1342,10 @@ class RecallService:
         hydrated = [hydrated_rows[node] for node in final_ids if node in hydrated_rows]
         hydrated_passages = {row["unit_id"]: row for row in hydrated if row["kind"] == "passage"}
         context_limit = request.context_limit(self.config)
+        ranking_limit = None if rank_pages else context_limit
+        base_context_limit = (
+            min(context_limit, RANKED_EVIDENCE_DEFAULT_TOKENS) if rank_pages else context_limit
+        )
         chunks = request.include.chunks
         fact_source_bodies = settings.fact_source_bodies if chunks else "required"
         admission_source_bodies = (
@@ -1521,26 +2081,332 @@ class RecallService:
             and related["unit_id"] in arms.get("dense", ())
         ):
             related_fact_pair = related_seed_id, related["unit_id"]
+
+        def pack_context(ordered_candidates):
+            return assemble_context(
+                ordered_candidates,
+                source_passages,
+                context_max_tokens=base_context_limit,
+                include_chunks=chunks,
+                max_results=tier.max_results,
+                evidence_groups=evidence_groups,
+                optional_context=optional_context,
+                resource_windows=resource_windows,
+                fact_source_bodies=admission_source_bodies,
+                ranked_original_ids=(
+                    primary_direct_ids
+                    if mode == "normal" and fact_source_bodies == "required"
+                    else frozenset()
+                ),
+                related_user_fact=related_fact_pair,
+                deadline=deadline,
+            )
+
+        def ranking_view(ordered_candidates):
+            if rank_pages:
+                return ordered_candidates, [], [], False
+            return pack_context(ordered_candidates)
+
         packing_started = time.monotonic()
-        items, budget_omissions, admitted_roots, _ = assemble_context(
-            packing_candidates,
-            source_passages,
-            context_max_tokens=context_limit,
-            include_chunks=chunks,
-            max_results=tier.max_results,
-            evidence_groups=evidence_groups,
-            optional_context=optional_context,
-            resource_windows=resource_windows,
-            fact_source_bodies=admission_source_bodies,
-            ranked_original_ids=(
-                primary_direct_ids
-                if mode == "normal" and fact_source_bodies == "required"
-                else frozenset()
-            ),
-            related_user_fact=related_fact_pair,
-            deadline=deadline,
-        )
+        items, budget_omissions, admitted_roots, _ = ranking_view(packing_candidates)
         timing["context_packing"] = (time.monotonic() - packing_started) * 1000
+
+        markdown_key = markdown_page_selector(markdown_pages)
+        markdown_text = {page["unit_id"]: page["text"] for page in markdown_pages}
+        markdown_primary = tuple(node for node in resource_primary_order if node in markdown_text)
+        if markdown_primary and (head := cited_page_head(items, markdown_key)):
+            markdown_lexical = tuple(
+                markdown_key(item)
+                for unit in arms.get("resource_page_lexical", ())
+                if (item := hydrated_rows.get(unit)) is not None
+            )
+            preferred = markdown_lexical_head(head, markdown_lexical)
+            roster = tuple(dict.fromkeys((*preferred, *markdown_primary)))
+            if preferred != head:
+                reorder = reorder_page_candidates(packing_candidates, roster, markdown_key)
+                trial = ranking_view(reorder)
+                if cited_page_head(trial[0], markdown_key) == preferred:
+                    packing_candidates = reorder
+                    items, budget_omissions, admitted_roots, _ = trial
+                    head = preferred
+                else:
+                    roster = tuple(dict.fromkeys((*head, *markdown_primary)))
+            if markdown_terms and len(head) > PROTECTED_PDF_PAGES:
+                reusable_stats = (
+                    prefetched_markdown_stats
+                    if index_state["readiness"] == "ready"
+                    and not index_state["parse_partial"]
+                    and index_state.get("accepted_seq") == initial_index_state.get("accepted_seq")
+                    and index_state["policy_epoch"] == initial_index_state["policy_epoch"]
+                    else None
+                )
+                stats = stage(
+                    "resource_markdown_term_stats",
+                    lambda: (
+                        reusable_stats
+                        or read("resource_markdown_term_stats", markdown_terms, generation_id)
+                    ),
+                )
+                if stats is not None:
+                    began = time.monotonic()
+                    covered = markdown_coverage_order(roster, markdown_text, *stats)
+                    if covered != roster:
+                        reorder = reorder_page_candidates(packing_candidates, covered, markdown_key)
+                        trial = ranking_view(reorder)
+                        actual = cited_page_head(trial[0], markdown_key)
+                        if (
+                            len(actual) == len(head)
+                            and actual[:PROTECTED_PDF_PAGES] == head[:PROTECTED_PDF_PAGES]
+                        ):
+                            packing_candidates = reorder
+                            items, budget_omissions, admitted_roots, _ = trial
+                            executed.append("resource_markdown_coverage")
+                    timing["resource_markdown_coverage"] = (time.monotonic() - began) * 1000
+
+        def assess_pdf_scope(questions):
+            try:
+                result = self.models.decide(
+                    request.query, questions, timeout_seconds=_remaining(deadline)
+                )
+            except ModelOutputError as error:
+                if error.usage is not None:
+                    usage["resource_pdf_scope"] = error.usage.model_dump(mode="json")
+                raise
+            usage["resource_pdf_scope"] = {
+                "model": result.model,
+                **result.usage.model_dump(mode="json"),
+            }
+            return result
+
+        cited_pages = (
+            {item["unit_id"]: cited_pdf_page(item) for item in hydrated}
+            if resource_pdf_evidence
+            else {}
+        )
+        pdf_lexical = [cited_pages.get(unit) for unit in arms.get("resource_page_lexical", ())]
+        pdf_scope_plan = None
+        if resource_pdf_evidence and len(prepack_head := cited_pdf_head(items)) > 1:
+            grades = stage(
+                "resource_pdf_scope",
+                lambda: grade_cited_pdf_context(
+                    items,
+                    prepack_head,
+                    resource_pdf_evidence,
+                    pdf_lexical,
+                    assess_pdf_scope,
+                    ranking_limit,
+                ),
+            )
+            if grades is not None:
+                preferred, conflicts, _ = grades
+                pdf_scope_plan = preferred, conflicts
+        pdf_companion_scores = wait_pdf_companion(pdf_companion_job)
+
+        def project_markdown(items):
+            return rank_cited_markdown_context(
+                items,
+                markdown_key,
+                arms.get("resource_page_dense", ()),
+                ranking_limit,
+            )
+
+        def project_pdf(items):
+            return (
+                apply_pdf_scope_order(items, *pdf_scope_plan, ranking_limit)
+                if pdf_scope_plan is not None
+                else None
+            )
+
+        pdf_by_unit = {
+            page["unit_id"]: (page["source_id"], page["source_version"], page["page"])
+            for page in resource_pdf_pages
+            if "source_id" in page
+        }
+        pdf_text = {
+            pdf_by_unit[p["unit_id"]]: p["text"]
+            for p in resource_pdf_pages
+            if p["unit_id"] in pdf_by_unit
+        }
+        navigation_formats = set()
+        for format_, key, texts, primary, projection in (
+            ("markdown", markdown_key, markdown_text, markdown_primary, project_markdown),
+            (
+                "pdf",
+                cited_pdf_page,
+                pdf_text,
+                tuple(pdf_by_unit[node] for node in resource_primary_order if node in pdf_by_unit),
+                project_pdf,
+            ),
+        ):
+            if not primary:
+                continue
+            head = cited_page_head(items, key)
+            if not any(is_navigation_page(texts.get(node, "")) for node in head):
+                continue
+            began = time.monotonic()
+            projected = projection(items)
+            if projected is not None:
+                head = cited_page_head(projected[0], key)
+            order = contents_repack_order(head, primary, texts)
+            if order:
+                packing_candidates = reorder_page_candidates(packing_candidates, order, key)
+                items, budget_omissions, admitted_roots, _ = ranking_view(packing_candidates)
+                navigation_formats.add(format_)
+                timing["resource_navigation"] = (
+                    timing.get("resource_navigation", 0) + (time.monotonic() - began) * 1000
+                )
+        if navigation_formats:
+            executed.append("resource_navigation")
+
+        def project_pdf_unit_tail(items):
+            fixed = pdf_scope_plan[1].union(
+                page
+                for page in {cited_pdf_page(item) for item in items}
+                if page in pdf_text and is_navigation_page(pdf_text[page])
+            )
+            scores = {
+                page: resource_pdf_evidence[page].get("unit_score")
+                for node in resource_page_order
+                if (page := pdf_by_unit.get(node)) in resource_pdf_evidence
+            }
+            return rank_cited_pdf_unit_tail(items, scores, fixed, ranking_limit)
+
+        if (
+            pdf_visual_gate
+            and page_companion_enabled
+            and self.pdf_companions is not None
+            and len(resource_pdf_pages) > PROTECTED_PDF_PAGES
+            and pdf_scope_plan is not None
+        ):
+            projected = project_pdf(items) if "pdf" not in navigation_formats else None
+            base_items = projected[0] if projected is not None else items
+            refined = project_pdf_unit_tail(base_items)
+            baseline = refined[0] if refined is not None else base_items
+            if pdf_visual_agreement(cited_pdf_head(baseline), resource_pdf_pages):
+                usage["resource_pdf_companion"] = {
+                    "outcome": "skipped_visual_agreement",
+                    "applied": False,
+                }
+            else:
+                pdf_companion_scores = wait_pdf_companion(start_pdf_companion(resource_pdf_pages))
+
+        if pdf_companion_scores and pdf_scope_plan is not None:
+            projection = project_pdf if "pdf" not in navigation_formats else None
+            projected = projection(items) if projection is not None else None
+            baseline = projected[0] if projected is not None else items
+            head = cited_pdf_head(baseline)
+            protected = pdf_scope_plan[1].union(
+                page for page, body in pdf_text.items() if is_navigation_page(body)
+            )
+            scores = dict(
+                zip(
+                    (pdf_by_unit[page["unit_id"]] for page in resource_pdf_pages),
+                    pdf_companion_scores,
+                    strict=True,
+                )
+            )
+            roster = tuple(
+                dict.fromkeys(
+                    pdf_by_unit[node] for node in resource_page_order if node in pdf_by_unit
+                )
+            )
+            order = pdf_companion_page_order(
+                head,
+                roster,
+                {page: score for page, score in scores.items() if page not in protected},
+            )
+
+            def companion_key(item):
+                page = cited_pdf_page(item)
+                return page if page in scores else None
+
+            reordered = reorder_page_candidates(packing_candidates, order, companion_key)
+            trial = ranking_view(reordered)
+            projected = projection(trial[0]) if projection is not None else None
+            proposed = projected[0] if projected is not None else trial[0]
+            target = cited_pdf_head(proposed)
+            pdf_sources = {page[:2] for page in scores}
+            if (
+                len(target) == len(head)
+                and target[:PROTECTED_PDF_PAGES] == head[:PROTECTED_PDF_PAGES]
+                and {i: p for i, p in enumerate(head) if p in protected}
+                == {i: p for i, p in enumerate(target) if p in protected}
+                and pdf_companion_preserves_other_evidence(baseline, proposed, pdf_sources)
+                and (
+                    ranking_limit is None
+                    or context_token_count(render_context(proposed)) <= ranking_limit
+                )
+            ):
+                items, budget_omissions, admitted_roots, _ = trial
+                usage["resource_pdf_companion"]["applied"] = True
+                if "resource_page_companion" not in executed:
+                    executed.append("resource_page_companion")
+
+        def finalize_page_order(items, context, context_tokens):
+            if pdf_scope_plan is not None and "pdf" not in navigation_formats:
+                ranked = project_pdf(items)
+                if ranked is not None:
+                    items, context, context_tokens = ranked
+            if markdown_primary and "markdown" not in navigation_formats:
+                timing_started = time.monotonic()
+                ranked = project_markdown(items)
+                timing["resource_markdown_projection"] = (time.monotonic() - timing_started) * 1000
+                if ranked is not None:
+                    items, context, context_tokens = ranked
+            if (
+                page_decision_enabled
+                and (reranker is None or page_companion_enabled)
+                and markdown_primary
+            ):
+                timing_started = time.monotonic()
+                ranked = rank_cited_markdown_passage_tail(
+                    items, markdown_key, arms.get("dense", ()), ranking_limit
+                )
+                if ranked is not None:
+                    items, context, context_tokens = ranked
+                    timing["resource_markdown_passage_tail"] = (
+                        time.monotonic() - timing_started
+                    ) * 1000
+                    executed.append("resource_markdown_passage_tail")
+            if markdown_companion:
+                ranked = rank_cited_markdown_companion(
+                    items, markdown_key, markdown_companion, ranking_limit
+                )
+                if ranked is not None:
+                    items, context, context_tokens = ranked
+                    executed.append("resource_page_companion")
+                    usage["resource_page_companion"]["applied"] = True
+            if (
+                page_decision_enabled
+                and pdf_scope_plan is not None
+                and (reranker is None or page_companion_enabled)
+                and not usage.get("resource_pdf_companion", {}).get("applied")
+            ):
+                timing_started = time.monotonic()
+                ranked = project_pdf_unit_tail(items)
+                if ranked is not None:
+                    items, context, context_tokens = ranked
+                    timing["resource_pdf_unit_tail"] = (time.monotonic() - timing_started) * 1000
+                    executed.append("resource_pdf_unit_tail")
+            return items, context, context_tokens
+
+        ranked_references = []
+        if rank_pages:
+            items, _, _ = finalize_page_order(items, "", 0)
+            ranked_references = ranked_resource_references(items, tier.max_results)
+            keys = {
+                (ref["source_id"], ref["source_version"], ref.get("page"))
+                for ref, _ in ranked_references
+            }
+            ranked_candidates = [
+                item
+                for item in items
+                if item["kind"] != "resource_passage"
+                or keys.issuperset(resource_reference_keys(item))
+            ]
+            packing_started = time.monotonic()
+            items, budget_omissions, admitted_roots, _ = pack_context(ranked_candidates)
+            timing["context_packing"] += (time.monotonic() - packing_started) * 1000
         selected_insights = [
             item for item in items if item["kind"] == "insight" and item["unit_id"] in l2_supports
         ]
@@ -1587,7 +2453,7 @@ class RecallService:
         items = bundle_items(admitted_roots, fact_source_bodies=admission_source_bodies)
         context = render_context(items)
         context_tokens = context_token_count(context)
-        while context_tokens > context_limit and admitted_roots:
+        while context_tokens > base_context_limit and admitted_roots:
             removed = admitted_roots.pop()
             budget_omissions.append(removed[0]["unit_id"])
             items = bundle_items(admitted_roots, fact_source_bodies=admission_source_bodies)
@@ -1603,6 +2469,15 @@ class RecallService:
             projected_ids = {item["unit_id"] for item in items}
             assistant_deduplicated_fact_ids = sorted(required_ids - projected_ids)
             timing["context_packing"] += (time.monotonic() - projection_started) * 1000
+        if rank_pages:
+            if chunks and context_limit > base_context_limit:
+                items, context, context_tokens = extend_resource_evidence(
+                    items, ranked_candidates, context_limit, tier.max_results
+                )
+                attached = {item["unit_id"] for item in items}
+                budget_omissions = [node for node in budget_omissions if node not in attached]
+        else:
+            items, context, context_tokens = finalize_page_order(items, context, context_tokens)
         selected_ids = {item["unit_id"] for item in items}
         passed_to_packing = selected_ids.union(budget_omissions)
         omitted_by_gate = [node for node in gate_omissions if node not in passed_to_packing]
@@ -1667,10 +2542,12 @@ class RecallService:
             "context": context,
             "context_tokens": context_tokens,
             "tokenizer": CONTEXT_TOKENIZER,
+            **({"ranked_pages": [ref for ref, _ in ranked_references]} if rank_pages else {}),
             "diagnostics": {
                 "recall_level": mode,
                 "search_config": {
                     **tier.model_dump(mode="json"),
+                    **({"context_max_tokens": context_limit} if rank_pages else {}),
                     "lexical_ranking": settings.lexical_ranking,
                     "partial_match_gate": settings.partial_match_gate,
                     "adjacent_user_context": settings.adjacent_user_context,
@@ -1720,13 +2597,24 @@ class RecallService:
                     for name in (
                         "fts",
                         "anchors",
+                        "resource_page_lexical",
                         "embedding",
                         "dense",
+                        "resource_page_dense",
                         "personal_evidence",
                         "related_user_fact",
                         "graph",
                         "temporal",
                         "rerank",
+                        "resource_page_evidence",
+                        "resource_page_decision",
+                        "resource_markdown_term_stats",
+                        "resource_markdown_coverage",
+                        "resource_markdown_passage_tail",
+                        "resource_pdf_scope",
+                        "resource_pdf_unit_tail",
+                        "resource_page_companion",
+                        "resource_navigation",
                         "resource_document_guidance",
                         "resource_neighbors",
                         "source_user_originals",
@@ -1792,6 +2680,7 @@ class RecallService:
             "arms": {name: list(ids) for name, ids in arms.items()},
             "fusion": fusion,
             "rerank_scores": rerank_scores,
+            **({"resource_page_order": list(resource_page_order)} if resource_page_order else {}),
             **(
                 {"resource_rerank_ids": list(resource_rerank_ids)}
                 if resource_rerank_ids is not None
@@ -1799,6 +2688,11 @@ class RecallService:
             ),
             "related_user_fact": related,
             "result_ids": [item["unit_id"] for item in items],
+            **(
+                {"ranked_page_unit_ids": list(dict.fromkeys(unit for _, unit in ranked_references))}
+                if rank_pages
+                else {}
+            ),
             "l2_source_expansion": l2_diagnostics,
             "packing": {
                 "context_budget": context_budget,

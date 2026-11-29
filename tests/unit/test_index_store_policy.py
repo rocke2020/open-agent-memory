@@ -1,5 +1,6 @@
 """A source fence must preserve independent indexing across other source changes."""
 
+from contextlib import nullcontext
 from types import SimpleNamespace
 
 import pytest
@@ -65,6 +66,18 @@ def test_existing_source_work_remains_valid_after_namespace_changes():
     rows[0] = ("active", 2, "new-namespace")
     connection.rows = iter(rows)
     guarded_store("index_source").guard(connection)
+
+
+def test_resource_page_publication_rejects_a_retired_generation():
+    connection = GuardConnection()
+    rows = list(connection.rows)
+    rows[0] = ("active", 2, "new-namespace")
+    connection.rows = iter(rows)
+    store = guarded_store("index_source")
+    store.transaction = lambda: nullcontext(connection)
+
+    with pytest.raises(StaleIndexWork, match="Resource page index generation"):
+        store.publish_resource_page_embeddings("evidence", 1, [("image", 0, [1.0, 0.0])])
 
 
 def test_consolidation_rejects_changed_related_source_policy():

@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import math
 import subprocess
 import sys
-from dataclasses import dataclass
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
 
 from oam.config import ResourceConfig
 from oam.contracts.resources import ResourceMediaType
 from oam.resources.limits import enforce_byte_limit
 from oam.resources.originals import OriginalDescriptor
-from oam.resources.types import ResourceLimitError, ResourceParseError
+from oam.resources.types import PdfLayoutBlock, ResourceLimitError, ResourceParseError
 
 PDF_CHILD_OUTPUT_MULTIPLIER = 4
 PDF_CHILD_ADDRESS_SPACE_BYTES = 1_073_741_824
@@ -24,6 +27,7 @@ class InspectedPdfPage:
     page_number: int
     text: str
     needs_vision: bool
+    layout_blocks: tuple[PdfLayoutBlock, ...] = ()
 
 
 def _run_child(
@@ -33,6 +37,10 @@ def _run_child(
     *,
     page_number: int = 0,
     remaining_pixels: int = 0,
+    for_search: bool = False,
+    page_numbers: tuple[int, ...] = (),
+    timeout_seconds: float | None = None,
+    include_layout: bool = False,
 ) -> bytes:
     if original.media_type is not ResourceMediaType.PDF:
         raise ResourceParseError("PDF child requires application/pdf original bytes")
@@ -46,13 +54,24 @@ def _run_child(
         str(page_number),
         str(remaining_pixels),
     ]
+    if for_search:
+        command.append("--search")
+    if include_layout:
+        command.append("--layout")
+    if page_numbers:
+        command.extend(("--pages", ",".join(map(str, page_numbers))))
+    timeout = float(limits.pdf_child_timeout_seconds)
+    if timeout_seconds is not None:
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ResourceParseError("PDF child timed out")
+        timeout = min(timeout, timeout_seconds)
     try:
         result = subprocess.run(
             command,
             input=original.content,
             capture_output=True,
             check=False,
-            timeout=limits.pdf_child_timeout_seconds,
+            timeout=timeout,
             env={},
             cwd="/",
         )
@@ -68,11 +87,36 @@ def _run_child(
 
 
 def inspect_pdf(
-    original: OriginalDescriptor, limits: ResourceConfig
+    original: OriginalDescriptor, limits: ResourceConfig, *, include_layout: bool | None = None
 ) -> tuple[InspectedPdfPage, ...]:
+    if include_layout is None:
+        include_layout = limits.pdf_layout_embeddings
     try:
-        response = json.loads(_run_child("inspect", original, limits))
-        pages = tuple(InspectedPdfPage(**item) for item in response["pages"])
+        data = _run_child("inspect", original, limits, include_layout=include_layout)
+        response = json.loads(data)
+        parsed = []
+        for item in response["pages"]:
+            layout = tuple(
+                PdfLayoutBlock(
+                    block["kind"],
+                    block["qualifiers"],
+                    block["body"],
+                    tuple(tuple(region) for region in block["regions"]),
+                )
+                for block in item.pop("layout_blocks", ())
+            )
+            if any(
+                not block.body
+                or not block.regions
+                or any(
+                    len(r) != 4 or not all(map(math.isfinite, r)) or r[0] >= r[2] or r[1] >= r[3]
+                    for r in block.regions
+                )
+                for block in layout
+            ):
+                raise ValueError("invalid layout block")
+            parsed.append(InspectedPdfPage(**item, layout_blocks=layout))
+        pages = tuple(parsed)
     except ResourceParseError:
         raise
     except (KeyError, TypeError, ValueError) as exc:
@@ -92,6 +136,7 @@ def render_page(
     limits: ResourceConfig,
     *,
     remaining_pixels: int,
+    for_search: bool = False,
 ) -> tuple[bytes, int]:
     response = _run_child(
         "render",
@@ -99,6 +144,7 @@ def render_page(
         limits,
         page_number=page_number,
         remaining_pixels=remaining_pixels,
+        for_search=for_search,
     )
     if len(response) < 16:
         raise ResourceParseError("PDF child returned invalid rendered page")
@@ -112,6 +158,41 @@ def render_page(
     ):
         raise ResourceParseError("PDF child returned invalid rendered page")
     return image, pixels
+
+
+def render_rerank_pages(
+    original: OriginalDescriptor,
+    page_numbers: tuple[int, ...],
+    limits: ResourceConfig,
+    *,
+    timeout_seconds: float,
+) -> dict[int, bytes]:
+    """Render selected 1-based physical pages in one deadline-bounded child."""
+    if not page_numbers:
+        return {}
+    if len(set(page_numbers)) != len(page_numbers) or any(number < 1 for number in page_numbers):
+        raise ResourceParseError("PDF page selection is invalid")
+    if len(page_numbers) > limits.max_pdf_pages:
+        raise ResourceLimitError("PDF page selection exceeds page limit")
+    response = _run_child(
+        "rerank",
+        original,
+        limits,
+        page_numbers=page_numbers,
+        timeout_seconds=timeout_seconds,
+    )
+    try:
+        data = json.loads(response)
+        result = {
+            int(number): base64.b64decode(value, validate=True) for number, value in data.items()
+        }
+        if tuple(result) != page_numbers or any(
+            not image.startswith(b"\xff\xd8\xff") for image in result.values()
+        ):
+            raise ValueError("invalid page selection or JPEG")
+        return result
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise ResourceParseError("PDF child returned invalid rerank pages") from exc
 
 
 def _apply_linux_limits() -> None:
@@ -137,13 +218,17 @@ def _main() -> int:
         page_has_visual_structure,
         parse_pdf,
         render_pdf_page,
+        render_pdf_rerank_pages,
     )
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("inspect", "render"))
+    parser.add_argument("mode", choices=("inspect", "render", "rerank"))
     parser.add_argument("limits")
     parser.add_argument("page_number", type=int)
     parser.add_argument("remaining_pixels", type=int)
+    parser.add_argument("--search", action="store_true")
+    parser.add_argument("--pages", default="")
+    parser.add_argument("--layout", action="store_true")
     arguments = parser.parse_args()
     limits = ResourceConfig.model_validate_json(arguments.limits)
     content = sys.stdin.buffer.read(limits.max_bytes + 1)
@@ -152,26 +237,54 @@ def _main() -> int:
     original = OriginalDescriptor.from_bytes(ResourceMediaType.PDF, content)
     try:
         if arguments.mode == "inspect":
+            import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
             parsed = parse_pdf(original, limits)
             pages = []
-            for page in parsed.pages:
-                usable = native_text_usable(page.text)
-                pages.append(
-                    {
+            if arguments.layout:
+                from oam.resources.pdf_layout import extract_pdf_layout
+
+            usable_pages = [native_text_usable(page.text) for page in parsed.pages]
+            source = pdfium.PdfDocument(content) if any(usable_pages) else nullcontext()
+            with source as document:
+                for page, usable in zip(parsed.pages, usable_pages, strict=True):
+                    item = {
                         "locator": page.locator,
                         "page_number": page.page_number,
                         "text": page.text if usable else "",
-                        "needs_vision": not usable
-                        or page_has_visual_structure(original, page.page_number),
+                        "needs_vision": True,
                     }
-                )
+                    if usable and document is not None:
+                        pdf_page = document[page.page_number - 1]
+                        try:
+                            item["needs_vision"] = page_has_visual_structure(pdf_page)
+                            if arguments.layout:
+                                try:
+                                    blocks = extract_pdf_layout(pdf_page)
+                                except (OSError, RuntimeError, ValueError):
+                                    blocks = ()
+                                if blocks:
+                                    item["layout_blocks"] = [asdict(block) for block in blocks]
+                        finally:
+                            pdf_page.close()
+                    pages.append(item)
             output = json.dumps({"pages": pages}, ensure_ascii=False).encode()
+        elif arguments.mode == "rerank":
+            selected = tuple(int(number) for number in arguments.pages.split(",") if number)
+            images = render_pdf_rerank_pages(original, selected, limits)
+            output = json.dumps(
+                {
+                    number: base64.b64encode(image).decode("ascii")
+                    for number, image in images.items()
+                }
+            ).encode()
         else:
             image, pixels = render_pdf_page(
                 original,
                 arguments.page_number,
                 limits,
                 remaining_pixels=arguments.remaining_pixels,
+                for_search=arguments.search,
             )
             output = pixels.to_bytes(8, "big") + image
         if len(output) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:

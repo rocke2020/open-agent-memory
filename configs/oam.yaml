@@ -7,6 +7,11 @@ resource:
   generate_abstract: true
   # For new index generations, add the original document opening to plain-text embedding inputs.
   plain_text_embedding_opening: false
+  # Index derived page vectors. PDF page vectors use an image_embeddings binding.
+  index_page_embeddings: false
+  pdf_layout_embeddings: false
+  # Defer optional PDF reranking until the image and two-model rankings can be compared.
+  pdf_visual_rerank_gate: false
   # Resource abstracts and vision keep a separate completion budget from learned-memory extraction.
   max_output_tokens: 4096
   # Maximum original file size per Resource: 100 MB, combined when there are multiple images.
@@ -441,7 +446,8 @@ models:
     # Input auto follows a scalar preset first, otherwise the recognized model ID.
     # Request auto always follows the model ID, independently of the scalar preset.
     # Strict positive integers override each bound.
-    # Oversized individual payloads trim with a warning; whole-batch bounds reject before HTTP.
+    # Ordinary inputs may trim. Resource page search submits its complete prefixed query.
+    # Whole-batch bounds reject before HTTP.
     # Unknown request bounds and explicit null do not add a local bound.
     # auto: OpenAI 8192; Qwen3 32768; Tencent KinFRA text 32768; unknown model 8192.
     max_input_tokens: auto
@@ -459,7 +465,7 @@ models:
     endpoint_env: OAM_EMBEDDING_URL
     # Environment variable holding the required Bearer API credential.
     api_key_env: OAM_EMBEDDING_KEY
-    # Declared capabilities; embedding roles require embeddings.
+    # Add image_embeddings when this endpoint accepts PNG messages in the same embedding space.
     capabilities: [embeddings]
   # Optional reranker for normal and deep recall.
   reranker: null

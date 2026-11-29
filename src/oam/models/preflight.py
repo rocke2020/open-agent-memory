@@ -63,6 +63,8 @@ class CapabilityProbeClient(Protocol):
         self, binding: ResolvedModelBinding, texts: tuple[str, ...]
     ) -> EmbeddingProbeOutput: ...
 
+    def probe_image_embeddings(self, binding: ResolvedModelBinding) -> EmbeddingProbeOutput: ...
+
     def probe_vision(
         self, binding: ResolvedModelBinding, *, max_output_tokens: int
     ) -> VisionProbeOutput: ...
@@ -122,6 +124,8 @@ def run_model_preflight(
                 continue
             status = PreflightStatus.PASSED
             details = []
+            if role == "embedding" and ModelCapability.IMAGE_EMBEDDINGS in binding.capabilities:
+                capabilities = (*capabilities, ModelCapability.IMAGE_EMBEDDINGS)
             for required_capability in capabilities:
                 try:
                     detail = _probe(binding, required_capability, client)
@@ -179,6 +183,8 @@ def _probe(
     if capability is ModelCapability.EMBEDDINGS:
         response = client.probe_embeddings(binding, _EMBEDDING_PROBE_TEXTS)
         return _validate_embeddings(response, expected_count=len(_EMBEDDING_PROBE_TEXTS))
+    if capability is ModelCapability.IMAGE_EMBEDDINGS:
+        return _validate_embeddings(client.probe_image_embeddings(binding), expected_count=1)
     if capability is ModelCapability.VISION:
         response = client.probe_vision(
             binding,

@@ -8,7 +8,7 @@ import math
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager, nullcontext
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from threading import BoundedSemaphore, Lock
 from typing import TYPE_CHECKING
 
@@ -23,6 +23,7 @@ from oam.capacity import CAPACITY_POLL_SECONDS, CapacityUnavailable
 from oam.config import InsightSourceBatchConfig, OAMConfig
 from oam.db.context import bind_user
 from oam.indexing.budget import GenerationBudgetRejection
+from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
 from oam.models.embedding_inputs import EmbeddingInputLimitError
 from oam.workers.claims import RENEW_LEASE_SQL, ClaimedWork
 
@@ -479,7 +480,7 @@ class IndexStore:
             with self.pool.connection(timeout=timeout) as connection:
                 yield connection
 
-    def guard(self, connection, *, allow_policy_change=False):
+    def guard(self, connection, *, allow_policy_change=False, require_active_generation=False):
         if self.claim.stage == "index_semantic_links":
             connection.execute("SET LOCAL jit = off")
         user = connection.execute(
@@ -516,12 +517,56 @@ class IndexStore:
             or bytes(row[13]) != bytes(self.source["input_digest"])
         ):
             raise StaleIndexWork("claim, policy, or source is no longer eligible")
+        if require_active_generation and user[2] != self.generation_id:
+            raise StaleIndexWork("Resource page index generation is no longer current")
         if (
             not allow_policy_change
             and self.claim.stage == "consolidate"
             and user[1] != self.source["policy_epoch"]
         ):
             raise StaleConsolidationPolicy("consolidation policy changed")
+
+    def publish_resource_page_embeddings(self, evidence_id, page, vectors, *, layout_blocks=None):
+        layout_blocks = layout_blocks or {}
+        with self.transaction() as connection:
+            self.guard(connection, require_active_generation=True)
+            with connection.cursor() as cursor:
+                cursor.executemany(
+                    "INSERT INTO resource_page_embeddings(tenant_id,user_id,evidence_id,"
+                    "generation_id,page,kind,ordinal,embedding,layout) "
+                    "VALUES (%s,%s,%s,%s,%s,%s,%s,%s::vector,%s) "
+                    "ON CONFLICT (tenant_id,user_id,evidence_id,generation_id,page,kind,ordinal) "
+                    "DO UPDATE SET embedding=EXCLUDED.embedding,layout=EXCLUDED.layout",
+                    [
+                        (
+                            *self.key,
+                            evidence_id,
+                            self.generation_id,
+                            page,
+                            kind,
+                            ordinal,
+                            json.dumps(vector),
+                            Jsonb(asdict(layout_blocks[ordinal]))
+                            if kind == "unit" and ordinal in layout_blocks
+                            else None,
+                        )
+                        for kind, ordinal, vector in vectors
+                    ],
+                )
+                if page and self.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX):
+                    # A transient layout fallback can change unit count on source retry.
+                    cursor.execute(
+                        "DELETE FROM resource_page_embeddings WHERE "
+                        "(tenant_id,user_id,evidence_id,generation_id,page)=(%s,%s,%s,%s,%s) "
+                        "AND kind='unit' AND ordinal>=%s",
+                        (
+                            *self.key,
+                            evidence_id,
+                            self.generation_id,
+                            page,
+                            sum(kind == "unit" for kind, _, _ in vectors),
+                        ),
+                    )
 
     @property
     def model_lease_seconds(self):

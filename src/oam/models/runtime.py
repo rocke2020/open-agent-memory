@@ -15,13 +15,13 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import uuid4
 
 import httpx
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from oam.capacity import CapacityUnavailable, PostgresCapacity
 from oam.config import OAMConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.embedding_inputs import configured_embedding_admission
-from oam.models.protocols import generation_request, normalize_generation
+from oam.models.protocols import generation_request, normalize_generation, rerank_request
 from oam.tokens import resolve_counter
 
 if TYPE_CHECKING:
@@ -78,6 +78,7 @@ class Usage(FrozenResult):
     """Reported token totals; reasoning is a subset of completion, never an addend."""
 
     input_tokens: int | None = None
+    image_tokens: int | None = None
     cached_input_tokens: int | None = None
     uncached_input_tokens: int | None = None
     cache_creation_input_tokens: int | None = None
@@ -85,6 +86,13 @@ class Usage(FrozenResult):
     total_tokens: int | None = None
     reasoning_tokens: int | None = None
     coverage: Literal["complete", "partial", "unavailable"] = "unavailable"
+
+    @model_serializer(mode="wrap")
+    def serialize_usage(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        values = handler(self)
+        if self.image_tokens is None:
+            values.pop("image_tokens", None)
+        return values
 
 
 # A local refusal adds no provider usage fields when combined with other calls.
@@ -148,6 +156,10 @@ class RuntimeModels:
             - (config.provider.embedding_search_reserved if background else 0)
         )
         self._rerank_slots = BoundedSemaphore(config.provider.rerank_concurrency)
+
+    @property
+    def decision_configured(self) -> bool:
+        return resolve_model_binding(self.config.models, "decision", self._environment) is not None
 
     def decide(
         self,
@@ -294,18 +306,58 @@ class RuntimeModels:
         )
         return result
 
-    def embed(self, texts: tuple[str, ...], *, timeout_seconds: float) -> EmbeddingResult:
-        texts = self.embedding_admission.prepare(texts)
+    def embed(
+        self, texts: tuple[str, ...], *, timeout_seconds: float, preserve_input: bool = False
+    ) -> EmbeddingResult:
+        if preserve_input:
+            self.embedding_admission.validate(texts)
+        else:
+            texts = self.embedding_admission.prepare(texts)
         binding = self._binding("embedding", "embeddings")
-        body = self._post(
+        return self._embed_request(binding, {"input": list(texts)}, len(texts), timeout_seconds)
+
+    def embed_image(
+        self,
+        png: bytes,
+        *,
+        title: str | None,
+        image_tokens: int,
+        timeout_seconds: float,
+        binding: ResolvedModelBinding | None = None,
+    ) -> EmbeddingResult:
+        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("image embedding requires PNG bytes")
+        if type(image_tokens) is not int or image_tokens <= 0:
+            raise ValueError("image embedding requires a positive image-token budget")
+        if binding is None:
+            binding = self._binding("embedding", "image_embeddings")
+        elif binding.role != "embedding" or "image_embeddings" not in binding.capabilities:
+            raise ValueError("image embedding requires an image-capable embedding binding")
+        content: list[dict[str, Any]] = (
+            [{"type": "text", "text": f"title: {title} | text: "}] if title else []
+        )
+        url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": url}})
+        return self._embed_request(
             binding,
-            "/embeddings",
-            {"model": binding.model, "input": list(texts)},
+            {"messages": [{"role": "user", "content": content}], "image_tokens": image_tokens},
+            1,
             timeout_seconds,
+        )
+
+    def _embed_request(
+        self,
+        binding: ResolvedModelBinding,
+        payload: dict[str, Any],
+        count: int,
+        timeout_seconds: float,
+    ) -> EmbeddingResult:
+        body = self._post(
+            binding, "/embeddings", {"model": binding.model, **payload}, timeout_seconds
         )
         usage = _usage(body.get("usage"), generates=False)
         try:
-            ordered = _indexed(body.get("data"), len(texts))
+            ordered = _indexed(body.get("data"), count)
             vectors = []
             for item in ordered:
                 raw = item.get("embedding")
@@ -325,21 +377,38 @@ class RuntimeModels:
         documents: tuple[str, ...],
         *,
         timeout_seconds: float,
+        images: tuple[str | None, ...] | None = None,
     ) -> RerankResult:
         _require_texts(documents)
         if not query.strip():
             raise ValueError("reranking query cannot be empty")
         binding = self._binding("reranker", "rerank")
+        native = binding.protocol == "dashscope_rerank"
+        if images is not None:
+            if not native or len(images) != len(documents):
+                raise ValueError("rerank images require the native protocol and aligned documents")
+            prefix = "data:image/jpeg;base64,"
+            for image in images:
+                if image is None:
+                    continue
+                if not isinstance(image, str) or not image.startswith(prefix):
+                    raise ValueError("rerank image must be an inline JPEG")
+                try:
+                    content = base64.b64decode(image[len(prefix) :], validate=True)
+                except ValueError as exc:
+                    raise ValueError("rerank image contains invalid base64") from exc
+                if not content.startswith(b"\xff\xd8"):
+                    raise ValueError("rerank image must contain JPEG bytes")
+        path, payload = rerank_request(binding, query, documents, images)
         body = self._post(
             binding,
-            "/rerank",
-            {"model": binding.model, "query": query, "documents": list(documents)},
+            path,
+            payload,
             timeout_seconds,
         )
-        usage = _usage(body.get("usage"), generates=False)
+        usage = _usage(body.get("usage"), generates=False, separate_image_input=native)
         try:
-            ordered = _indexed(body.get("results"), len(documents))
-            scores = tuple(_finite_number(item.get("relevance_score")) for item in ordered)
+            scores = _rerank_scores(body, len(documents), native=native)
         except ModelOutputError as exc:
             raise ModelOutputError(str(exc), usage=usage) from exc
         return RerankResult(scores=scores, usage=usage)
@@ -369,10 +438,10 @@ class RuntimeModels:
             if binding._api_key is not None:
                 headers["authorization"] = f"Bearer {binding._api_key}"
         deadline = time.monotonic() + timeout_seconds
-        kind = "embedding" if path == "/embeddings" else "llm"
+        kind = "embedding" if binding.role == "embedding" else "llm"
         slots = (
             self._rerank_slots
-            if path == "/rerank"
+            if binding.role == "reranker"
             else self._embedding_slots
             if kind == "embedding"
             else self._llm_slots
@@ -391,7 +460,7 @@ class RuntimeModels:
             if not slots.acquire(timeout=remaining_time()):
                 raise ModelDispatchUnavailable("model capacity wait expired before dispatch")
             acquired = True
-            if self._admission is not None and path != "/rerank":
+            if self._admission is not None and binding.role != "reranker":
                 permit = self._admission.acquire_model(
                     kind, background=self._background, timeout=remaining_time()
                 )
@@ -519,7 +588,7 @@ def _indexed(raw: object, count: int) -> tuple[dict[str, Any], ...]:
     return tuple(indexed[index] for index in range(count))
 
 
-def _usage(raw: object, *, generates: bool = True) -> Usage:
+def _usage(raw: object, *, generates: bool = True, separate_image_input: bool = False) -> Usage:
     if raw is None or raw == {}:
         return Usage()
     if not isinstance(raw, dict):
@@ -533,6 +602,19 @@ def _usage(raw: object, *, generates: bool = True) -> Usage:
         return value
 
     input_tokens = count(raw.get("prompt_tokens", raw.get("input_tokens")))
+    image_tokens = count(raw.get("image_tokens"))
+    output_tokens = count(raw.get("completion_tokens", raw.get("output_tokens")))
+    if not generates and output_tokens is None:
+        output_tokens = 0
+    total_tokens = count(raw.get("total_tokens"))
+    if (
+        separate_image_input
+        and image_tokens
+        and input_tokens is not None
+        and output_tokens is not None
+        and total_tokens == input_tokens + image_tokens + output_tokens
+    ):
+        input_tokens += image_tokens
     input_details = raw.get("prompt_tokens_details", raw.get("input_tokens_details"))
     if input_details is not None and not isinstance(input_details, dict):
         raise ModelOutputError("input token details must be an object")
@@ -547,16 +629,12 @@ def _usage(raw: object, *, generates: bool = True) -> Usage:
             uncached = input_tokens - cached
     if input_tokens is not None and cached is not None and cached > input_tokens:
         raise ModelOutputError("cached tokens exceed input tokens")
-    output_tokens = count(raw.get("completion_tokens", raw.get("output_tokens")))
-    if not generates and output_tokens is None:
-        output_tokens = 0
     details = raw.get("completion_tokens_details", raw.get("output_tokens_details"))
     if details is None:
         details = {}
     if not isinstance(details, dict):
         raise ModelOutputError("completion token details must be an object")
     reasoning_tokens = count(details.get("reasoning_tokens", raw.get("reasoning_tokens")))
-    total_tokens = count(raw.get("total_tokens"))
     if input_tokens is not None and output_tokens is not None:
         combined = input_tokens + output_tokens
         if total_tokens is not None and total_tokens != combined:
@@ -572,6 +650,7 @@ def _usage(raw: object, *, generates: bool = True) -> Usage:
     coverage = "complete" if all(value is not None for value in available) else "partial"
     return Usage(
         input_tokens=input_tokens,
+        image_tokens=image_tokens,
         cached_input_tokens=cached,
         uncached_input_tokens=uncached,
         cache_creation_input_tokens=cache_creation,
@@ -580,3 +659,14 @@ def _usage(raw: object, *, generates: bool = True) -> Usage:
         reasoning_tokens=reasoning_tokens,
         coverage=coverage,
     )
+
+
+def _rerank_scores(body: dict[str, Any], count: int, *, native: bool) -> tuple[float, ...]:
+    output = body.get("output") if native else body
+    if not isinstance(output, dict):
+        raise ModelOutputError("rerank response has invalid output")
+    ordered = _indexed(output.get("results"), count)
+    scores = tuple(_finite_number(item.get("relevance_score")) for item in ordered)
+    if native and any(not 0 <= score <= 1 for score in scores):
+        raise ModelOutputError("native rerank scores must be between zero and one")
+    return scores

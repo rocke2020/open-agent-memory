@@ -15,7 +15,10 @@ from oam.contracts.evidence import (
     TemporalAnnotation,
 )
 from oam.contracts.resources import ResourceTemporalAnnotation
-from oam.contracts.search import SearchRequest
+from oam.contracts.search import RecallLevel, SearchIncludeOptions, SearchRequest
+
+RANKED_EVIDENCE_DEFAULT_TOKENS = 8000
+RANKED_EVIDENCE_MAX_TOKENS = 16000
 
 
 class UserRequest(FrozenContract):
@@ -95,5 +98,25 @@ RetainJSON = Annotated[
 RETAIN_JSON = TypeAdapter(RetainJSON)
 
 
+class RecallIncludeOptions(SearchIncludeOptions):
+    ranked_pages: bool = Field(default=False, strict=True)
+
+
 class RecallRequest(SearchRequest):
     user_id: NonBlank = Field(max_length=256)
+    include: RecallIncludeOptions = Field(default_factory=RecallIncludeOptions)
+
+    def validate_limits(self, config: OAMConfig) -> None:
+        super().validate_limits(config)
+        if self.include.ranked_pages:
+            if self.resolve_defaults(config).recall_level != RecallLevel.NORMAL:
+                raise ValueError("include.ranked_pages requires Normal recall")
+            if self.context_limit(config) > RANKED_EVIDENCE_MAX_TOKENS:
+                raise ValueError(
+                    f"include.ranked_pages allows up to {RANKED_EVIDENCE_MAX_TOKENS} context tokens"
+                )
+
+    def context_limit(self, config: OAMConfig) -> int:
+        if self.include.ranked_pages and "context_max_tokens" not in self.overrides:
+            return RANKED_EVIDENCE_DEFAULT_TOKENS
+        return super().context_limit(config)

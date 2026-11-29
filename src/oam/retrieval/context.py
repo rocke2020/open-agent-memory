@@ -841,3 +841,38 @@ def assemble_context(
             ):
                 exchange(related, 2, deadline)
     return selected, omissions, admitted, False
+
+
+def extend_resource_evidence(items, candidates, budget, max_results):
+    """Append ranked source passages while preserving every admitted evidence item."""
+    extended = list(items)
+    seen_ids = {item["unit_id"] for item in items}
+    originals = sum(item["kind"] in ORIGINAL_KINDS for item in items)
+    citations = [
+        citation
+        for item in items
+        if item["kind"] == "resource_passage"
+        for citation in item["citations"]
+    ]
+    renderer = _ContextRenderer()
+    context = renderer.render(extended)[0]
+    tokens = context_token_count(context)
+    for candidate in candidates:
+        if originals >= max_results:
+            break
+        if (
+            candidate["kind"] != "resource_passage"
+            or candidate["origin"] != "evidence"
+            or candidate["unit_id"] in seen_ids
+            or any(citation in citations for citation in candidate["citations"])
+        ):
+            continue
+        proposed = renderer.render([*extended, candidate])[0]
+        proposed_tokens = context_token_count(proposed)
+        if proposed_tokens <= budget:
+            extended.append(candidate)
+            citations.extend(candidate["citations"])
+            seen_ids.add(candidate["unit_id"])
+            context, tokens = proposed, proposed_tokens
+            originals += 1
+    return extended, context, tokens

@@ -1,7 +1,9 @@
 """Startup rejection and database-backed HTTP readiness without external services."""
 
 from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Thread
 from types import SimpleNamespace
 
 import httpx
@@ -9,6 +11,7 @@ import psycopg
 import pytest
 import uvicorn
 import yaml
+from httpcore._sync import http11
 
 from oam.api.app import create_app
 from oam.api.runtime import DatabaseRuntime
@@ -16,6 +19,36 @@ from oam.cli import main
 from oam.config import load_config
 from oam.db.migrations import load_migrations
 from oam.startup import validate_startup_environment
+
+
+def test_api_model_http_connection_survives_ten_seconds_idle(tmp_path, monkeypatch):
+    class Provider(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_GET(self):
+            body = str(self.client_address[1]).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    now = 100.0
+    monkeypatch.setattr(http11, "time", SimpleNamespace(monotonic=lambda: now))
+    config = load_config(runtime_config(tmp_path)).config
+    runtime = DatabaseRuntime(config, SimpleNamespace(close=lambda: None), models=object())
+    with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            endpoint = f"http://127.0.0.1:{server.server_port}"
+            first = runtime._http.get(endpoint).raise_for_status().text
+            now += 10
+            second = runtime._http.get(endpoint).raise_for_status().text
+            assert first.isdigit() and first == second
+        finally:
+            runtime.close()
+            server.shutdown()
+            worker.join(timeout=2)
 
 
 @pytest.fixture

@@ -26,8 +26,8 @@ from oam.models.preflight import (
     RerankProbeOutput,
     VisionProbeOutput,
 )
-from oam.models.protocols import generation_request, normalize_generation
-from oam.models.runtime import _usage
+from oam.models.protocols import generation_request, normalize_generation, rerank_request
+from oam.models.runtime import ModelOutputError, RuntimeModels, _rerank_scores, _usage
 
 logger = logging.getLogger(__name__)
 
@@ -52,15 +52,18 @@ _RERANK_PROBE_QUERY = (
 )
 
 
-def _vision_probe_png_data_url() -> str:
+def _vision_probe_png() -> bytes:
     image = Image.new("RGB", (_VISION_PROBE_SIZE, _VISION_PROBE_SIZE), (255, 0, 0))
     image.paste((0, 0, 255), (_VISION_PROBE_SIZE // 2, 0, _VISION_PROBE_SIZE, _VISION_PROBE_SIZE))
     output = BytesIO()
     image.save(output, format="PNG")
-    return "data:image/png;base64," + base64.b64encode(output.getvalue()).decode("ascii")
+    return output.getvalue()
 
 
-_VISION_PROBE_PNG_DATA_URL = _vision_probe_png_data_url()
+_VISION_PROBE_PNG = _vision_probe_png()
+_VISION_PROBE_PNG_DATA_URL = "data:image/png;base64," + base64.b64encode(_VISION_PROBE_PNG).decode(
+    "ascii"
+)
 
 
 class ModelProtocolError(ValueError):
@@ -160,6 +163,19 @@ class OpenAICompatibleProbeClient:
             raise ModelProtocolError("embedding response has an invalid data shape") from exc
         return EmbeddingProbeOutput(vectors=vectors)
 
+    def probe_image_embeddings(self, binding: ResolvedModelBinding) -> EmbeddingProbeOutput:
+        if self._config is None:
+            raise ModelProtocolError("image embedding probe requires the runtime configuration")
+        runtime = RuntimeModels(self._config, self._environment, self._http)
+        embedded = runtime.embed_image(
+            _VISION_PROBE_PNG,
+            title="Synthetic color page",
+            image_tokens=560,
+            timeout_seconds=self._config.model.attempt_timeout_seconds,
+            binding=binding,
+        )
+        return EmbeddingProbeOutput(vectors=embedded.vectors)
+
     def probe_vision(
         self, binding: ResolvedModelBinding, *, max_output_tokens: int
     ) -> VisionProbeOutput:
@@ -201,19 +217,13 @@ class OpenAICompatibleProbeClient:
     def probe_rerank(
         self, binding: ResolvedModelBinding, documents: tuple[str, ...]
     ) -> RerankProbeOutput:
-        payload = {
-            "model": binding.model,
-            "query": _RERANK_PROBE_QUERY,
-            "documents": list(documents),
-        }
-        body = self._post(binding, "/rerank", payload)
+        path, payload = rerank_request(binding, _RERANK_PROBE_QUERY, documents)
+        body = self._post(binding, path, payload)
         try:
-            results = body["results"]
-            indexed_scores = {
-                int(result["index"]): float(result["relevance_score"]) for result in results
-            }
-            scores = tuple(indexed_scores[index] for index in range(len(documents)))
-        except (KeyError, TypeError, ValueError) as exc:
+            scores = _rerank_scores(
+                body, len(documents), native=binding.protocol == "dashscope_rerank"
+            )
+        except ModelOutputError as exc:
             raise ModelProtocolError("rerank response has an invalid results shape") from exc
         return RerankProbeOutput(scores=scores)
 

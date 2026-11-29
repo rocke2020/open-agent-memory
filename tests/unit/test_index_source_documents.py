@@ -4,6 +4,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Lock
@@ -13,7 +14,7 @@ import pytest
 from PIL import Image
 from pypdf import PdfWriter
 
-from oam.config import ModelsConfig, load_config
+from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, load_config
 from oam.contracts.resources import EvidenceResourceCreate
 from oam.indexing.identity import index_generation
 from oam.indexing.store import input_digest, stable_id
@@ -23,6 +24,15 @@ from oam.tokens import TokenCounter
 from oam.workers import index_source
 
 MEDICAL_FIXTURES = Path(__file__).parents[2] / "conformance/fixtures/medical"
+IMAGE_EMBEDDING_MODELS = ModelsConfig(
+    embedding=EmbeddingModelBinding(
+        protocol="openai_compatible",
+        model="fixture",
+        endpoint_env="TEST_EMBEDDING_ENDPOINT",
+        capabilities=frozenset({ModelCapability.EMBEDDINGS, ModelCapability.IMAGE_EMBEDDINGS}),
+    )
+)
+IMAGE_EMBEDDING_ENV = {"TEST_EMBEDDING_ENDPOINT": "http://127.0.0.1:9"}
 
 
 class MemoryStore:
@@ -516,6 +526,187 @@ def test_native_pdf_resource_indexes_page_text_with_page_citation():
     assert models.generated_roles == ["abstract"]
 
 
+def test_existing_pdf_generation_does_not_inherit_new_layout_setting(monkeypatch):
+    from oam.resources import pdf_isolated
+
+    original = (MEDICAL_FIXTURES / "bilingual/en-native.pdf").read_bytes()
+    store = MemoryStore(content=original, media_type="application/pdf")
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(update={"pdf_layout_embeddings": True})
+        }
+    )
+    requested_layout = []
+
+    def inspect_pdf(original, limits, *, include_layout=None):
+        requested_layout.append(
+            limits.pdf_layout_embeddings if include_layout is None else include_layout
+        )
+        return (pdf_isolated.InspectedPdfPage("pdf:page:0001", 1, "Report text", False),)
+
+    monkeypatch.setattr(pdf_isolated, "inspect_pdf", inspect_pdf)
+
+    index_source._resource(store, LocalModels())
+
+    assert requested_layout == [False]
+    assert store.units[0]["text"] == "Report text"
+
+
+@pytest.mark.parametrize("add_image_capability", [False, True])
+def test_page_index_with_text_only_embedding_keeps_native_pdf_searchable(add_image_capability):
+    original = (MEDICAL_FIXTURES / "bilingual/en-native.pdf").read_bytes()
+    store = MemoryStore(content=original, media_type="application/pdf")
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(update={"index_page_embeddings": True})
+        }
+    )
+    store.generation_id = index_generation(store.config, {})
+    if add_image_capability:
+        store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+
+    index_source._resource(store, LocalModels())
+
+    assert store.units[0]["locator"]["extraction_method"] == "native_text"
+    assert store.stages["parse_coverage"] == "complete"
+
+
+def test_oversized_text_page_keeps_its_original_searchable_passages():
+    class BoundedModels(LocalModels):
+        embedding_admission = EmbeddingAdmission(
+            TokenCounter("fixture", len), 96, None, None, False
+        )
+
+        def embed(self, texts, **kwargs):
+            if kwargs.get("preserve_input"):
+                self.embedding_admission.validate(texts)
+            return super().embed(texts, **kwargs)
+
+    text = "Retain the sealed backup. " * 20
+    store = MemoryStore(content=text.encode())
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(update={"index_page_embeddings": True})
+        }
+    )
+    store.generation_id = index_generation(store.config, {})
+
+    index_source._resource(store, BoundedModels())
+
+    assert "".join(item["text"] for item in store.units) == text
+    assert store.stages["parse_coverage"] == "complete"
+
+
+@pytest.mark.parametrize(
+    ("media_type", "oversized_unit"),
+    (("text/plain", False), ("application/pdf", False), ("application/pdf", True)),
+)
+def test_page_embedding_generation_publishes_vectors_without_extra_citations(
+    media_type, oversized_unit, monkeypatch
+):
+    from oam.resources import page_embeddings
+
+    if media_type == "application/pdf":
+        fixture = MEDICAL_FIXTURES / "synthetic-lab-report.pdf.b64"
+        content = base64.b64decode(fixture.read_text(encoding="ascii"))
+    else:
+        content = b"# A report\n\nDose: 10 mg.\n"
+
+    class PageStore(MemoryStore):
+        def publish_resource_page_embeddings(self, evidence_id, page, vectors):
+            self.page_embeddings.append((evidence_id, page, vectors))
+
+    class PageModels(LocalModels):
+        def embed(self, texts, **kwargs):
+            if kwargs.get("preserve_input"):
+                assert len(texts) == 1
+            return super().embed(texts, **kwargs)
+
+        def embed_image(self, image, *, title, image_tokens, timeout_seconds):
+            with Image.open(BytesIO(image)) as page:
+                assert page.mode == "RGB" and max(page.size) == 1536
+            assert title == "document" and image_tokens == 560
+            return EmbeddingResult(vectors=((0.0, 1.0),), usage=Usage())
+
+    store = PageStore(content=content, media_type=media_type)
+    store.page_embeddings = []
+    base = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+    store.config = base.model_copy(
+        update={"resource": base.resource.model_copy(update={"index_page_embeddings": True})}
+    )
+    store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
+    assert store.generation_id != index_generation(base, IMAGE_EMBEDDING_ENV)
+
+    models = PageModels()
+    models.embedding_admission = replace(
+        index_source._embedding_admission(store.config, models),
+        max_request_items=1,
+        max_input_tokens=128,
+    )
+    if media_type == "application/pdf":
+        unit = "extra clause " * 512 if oversized_unit else "second unit"
+        monkeypatch.setattr(page_embeddings, "_pdf_text_units", lambda text: [text, unit])
+    index_source._resource(store, models)
+
+    assert len(store.units) == 1
+    [(evidence_id, page, indexed)] = store.page_embeddings
+    assert evidence_id == store.units[0]["evidence_id"]
+    if media_type == "application/pdf":
+        assert page == 1 and store.units[0]["locator"]["page"] == 1
+        expected = [("image", 0), ("unit", 0)]
+        if not oversized_unit:
+            expected.append(("unit", 1))
+        assert [(kind, ordinal) for kind, ordinal, _ in indexed] == expected
+        assert any(
+            s.startswith("title: document | text: ") and "Sodium" in s for s in models.embedded
+        )
+    else:
+        assert page == 0 and "page" not in store.units[0]["locator"]
+        assert [(kind, ordinal) for kind, ordinal, _ in indexed] == [("text", 0)]
+        assert "title: none | text: " + content.decode() in models.embedded
+
+
+def test_resource_page_embeddings_share_visual_render_pixel_allowance(monkeypatch):
+    from oam.resources import page_embeddings, pdf_isolated
+    from oam.resources.types import ResourceLimitError
+
+    store = MemoryStore(content=b"illustrative PDF", media_type="application/pdf")
+    store.config = store.config.model_copy(
+        update={
+            "models": IMAGE_EMBEDDING_MODELS,
+            "resource": store.config.resource.model_copy(
+                update={"index_page_embeddings": True, "max_total_pixels": 100}
+            ),
+        }
+    )
+    store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
+    store.publish_resource_page_embeddings = lambda *args: None
+    models = LocalModels()
+    models.embed_image = lambda *args, **kwargs: EmbeddingResult(
+        vectors=((0.0, 1.0),), usage=Usage()
+    )
+    monkeypatch.setattr(
+        pdf_isolated,
+        "inspect_pdf",
+        lambda *args, **kwargs: (pdf_isolated.InspectedPdfPage("pdf:page:0001", 1, "", True),),
+    )
+    render_budgets = []
+
+    def render(*args, remaining_pixels, for_search=False):
+        render_budgets.append(remaining_pixels)
+        pixels = 50 if for_search else 80
+        if pixels > remaining_pixels:
+            raise ResourceLimitError("PDF rendered page exceeds Resource pixel limit")
+        return b"page PNG", pixels
+
+    monkeypatch.setattr(pdf_isolated, "render_page", render)
+    monkeypatch.setattr(page_embeddings, "render_page", render)
+
+    with pytest.raises(ResourceLimitError, match="pixel limit"):
+        index_source._resource(store, models)
+    assert render_budgets == [100, 20]
+
+
 def test_native_pdf_splits_large_pages_into_exact_bounded_page_spans(monkeypatch):
     from oam.resources import pdf_isolated
     from oam.resources.pdf_isolated import InspectedPdfPage
@@ -538,7 +729,7 @@ def test_native_pdf_splits_large_pages_into_exact_bounded_page_spans(monkeypatch
     monkeypatch.setattr(
         pdf_isolated,
         "inspect_pdf",
-        lambda *_: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
+        lambda *_, **kwargs: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
     )
     models = LocalModels()
 
@@ -582,7 +773,7 @@ def test_partial_native_pdf_preserves_published_spans_after_limit_change(monkeyp
     monkeypatch.setattr(
         pdf_isolated,
         "inspect_pdf",
-        lambda *_: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
+        lambda *_, **kwargs: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
     )
     index_source._resource(store, LocalModels())
     assert store.units[0]["locator"]["block"] == "pdf:page:0001:span:0:2"
@@ -614,7 +805,7 @@ def test_caller_annotated_pdf_keeps_legacy_page_text_locator_and_annotation(monk
     monkeypatch.setattr(
         pdf_isolated,
         "inspect_pdf",
-        lambda *_: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
+        lambda *_, **kwargs: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
     )
     store.config = store.config.model_copy(
         update={
@@ -797,7 +988,7 @@ def test_pdf_inspection_marks_unusable_text_for_vision(monkeypatch):
     monkeypatch.setattr(
         pdf_isolated,
         "inspect_pdf",
-        lambda original, limits: (
+        lambda original, limits, **kwargs: (
             InspectedPdfPage(locator="pdf:page:0001", page_number=1, text="", needs_vision=True),
         ),
     )
@@ -1319,7 +1510,7 @@ def test_existing_source_chunking_paths_prefer_embedding_counter(source_kind, mo
             monkeypatch.setattr(
                 pdf_isolated,
                 "inspect_pdf",
-                lambda original, limits: (
+                lambda original, limits, **kwargs: (
                     InspectedPdfPage("pdf:page:0001", 1, text, needs_vision=False),
                 ),
             )
