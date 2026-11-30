@@ -10,7 +10,13 @@ resource:
   # Index derived page vectors. PDF page vectors use an image_embeddings binding.
   index_page_embeddings: false
   pdf_layout_embeddings: false
-  # Defer optional PDF reranking until the image and two-model rankings can be compared.
+  # Use the configured decision model to rank Resource pages in Normal recall.
+  page_decision_enabled: true
+  # Use models.reranker to rank Resource pages. False leaves it available for general Normal/Deep reranking.
+  page_reranker_enabled: false
+  # Resource reranker input: text only, or text plus selected PDF page images with DashScope.
+  page_reranker_mode: text
+  # Defer optional PDF companion reranking until image agreement is checked.
   pdf_visual_rerank_gate: false
   # Resource abstracts and vision keep a separate completion budget from learned-memory extraction.
   max_output_tokens: 4096

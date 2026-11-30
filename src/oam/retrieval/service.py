@@ -285,14 +285,9 @@ class RecallService:
             )
             usage = result.usage.model_dump(mode="json")
             if (
-                not result.usage.input_tokens
-                or (
-                    not result.usage.image_tokens
-                    if images is not None
-                    else result.usage.image_tokens != 0
-                )
-                or len(result.scores) != len(documents)
-            ):
+                images is not None
+                and (not result.usage.input_tokens or not result.usage.image_tokens)
+            ) or len(result.scores) != len(documents):
                 raise ModelOutputError(
                     "incomplete page-companion scores or usage", usage=result.usage
                 )
@@ -336,39 +331,48 @@ class RecallService:
         )
         return result
 
-    def _score_pdf_companion(self, query, pages, dense, load_original, deadline):
+    def _render_pdf_page_images(self, query, pages, dense, load_original, deadline):
         selected = pdf_companion_image_ids(query, pages, dense)
         if not selected:
-            return (), {"outcome": "ineligible"}
+            return tuple(None for _ in pages), 0
         by_id = {page["unit_id"]: page for page in pages}
         grouped = defaultdict(dict)
         for node in selected:
             info = by_id[node]
             grouped[info["source_id"], info["source_version"]][info["page"]] = node
         images = {}
+        for identity, nodes in grouped.items():
+            original = load_original(*identity)
+            if original is None:
+                raise RuntimeError("PDF original is unavailable for image reranking")
+            rendered = render_rerank_pages(
+                original,
+                tuple(nodes),
+                self.config.resource,
+                timeout_seconds=_remaining(deadline),
+            )
+            for physical_page, node in nodes.items():
+                images[node] = "data:image/jpeg;base64," + b64encode(
+                    rendered[physical_page]
+                ).decode("ascii")
+        return tuple(images.get(page["unit_id"]) for page in pages), len(images)
+
+    def _score_pdf_companion(self, query, pages, dense, load_original, deadline):
         try:
-            for identity, nodes in grouped.items():
-                original = load_original(*identity)
-                if original is None:
-                    return (), {"outcome": "source_unavailable"}
-                rendered = render_rerank_pages(
-                    original,
-                    tuple(nodes),
-                    self.config.resource,
-                    timeout_seconds=_remaining(deadline),
+            aligned_images, image_count = None, 0
+            if self.config.resource.page_reranker_mode == "text_image":
+                aligned_images, image_count = self._render_pdf_page_images(
+                    query, pages, dense, load_original, deadline
                 )
-                for physical_page, node in nodes.items():
-                    images[node] = "data:image/jpeg;base64," + b64encode(
-                        rendered[physical_page]
-                    ).decode("ascii")
+                if not image_count:
+                    return (), {"outcome": "ineligible"}
             documents = tuple(page["text"] for page in pages)
-            aligned_images = tuple(images.get(page["unit_id"]) for page in pages)
             completed, scores, meter = self._score_page_companion(
                 query, documents, deadline, images=aligned_images
             )
         except (PermissionError, TimeoutError, RuntimeError, ValueError, psycopg.Error) as error:
             return (), {"outcome": "unavailable", "error": type(error).__name__}
-        meter = {**meter, "images": len(images)}
+        meter = {**meter, "images": image_count}
         if completed > deadline:
             return (), {**meter, "outcome": "late"}
         return scores, meter
@@ -1002,19 +1006,30 @@ class RecallService:
         page_ids = set(arms.get("resource_page_dense", ())) | set(
             arms.get("resource_page_lexical", ())
         )
-        page_decision_enabled = (
+        resource_page_ranking = (
             mode == "normal"
             and isinstance(tier, NormalSearchTier)
             and resource_page_search
             and bool(page_ids)
+        )
+        page_decision_enabled = (
+            resource_page_ranking
+            and self.config.resource.page_decision_enabled
             and self.config.models.binding_for("decision") is not None
             and self.models.decision_configured
         )
         reranker = self.config.models.reranker
         page_companion_enabled = (
-            page_decision_enabled
+            resource_page_ranking
+            and self.config.resource.page_reranker_enabled
+            and reranker is not None
+        )
+        page_reranker_primary = page_companion_enabled and not page_decision_enabled
+        pdf_image_companion_enabled = (
+            page_companion_enabled
             and reranker is not None
             and reranker.protocol == "dashscope_rerank"
+            and self.config.resource.page_reranker_mode == "text_image"
         )
 
         def start_pdf_companion(pdf_pages):
@@ -1112,7 +1127,7 @@ class RecallService:
         if (
             isinstance(tier, NormalSearchTier)
             and reranker is not None
-            and not page_companion_enabled
+            and not resource_page_ranking
         ):
             validate_paths()
             global_ids = fused_ids()
@@ -1173,7 +1188,7 @@ class RecallService:
                     if guided is not None:
                         resource_rerank_ids = tuple(rerank_scores)
                     usage["rerank"] = scored.usage.model_dump(mode="json")
-        if page_decision_enabled:
+        if page_decision_enabled or page_reranker_primary:
             slate = tuple(node for node in final_order() if node in page_ids)[
                 : tier.rerank_candidates
             ]
@@ -1195,9 +1210,10 @@ class RecallService:
 
                     if (
                         page_companion_enabled
+                        and page_decision_enabled
                         and self.pdf_companions is not None
                         and len(pdf_pages) > PROTECTED_PDF_PAGES
-                        and not pdf_visual_gate
+                        and not (pdf_visual_gate and pdf_image_companion_enabled)
                     ):
                         pdf_companion_job = start_pdf_companion(pdf_pages)
 
@@ -1236,7 +1252,7 @@ class RecallService:
                     )
                     optional = None
                     with ExitStack() as optional_work:
-                        if page_companion_enabled and markdown_pages:
+                        if page_companion_enabled and page_decision_enabled and markdown_pages:
                             companion_pages = markdown_pages[:MARKDOWN_COMPANION_CANDIDATES]
                             optional_deadline = min(
                                 deadline, time.monotonic() + PAGE_COMPANION_SECONDS
@@ -1254,16 +1270,19 @@ class RecallService:
                                 optional_deadline,
                                 trace_id,
                             )
-                        ranking = stage(
-                            "resource_page_decision",
-                            lambda: self._rank_resource_pages(
-                                request.query,
-                                pages,
-                                deadline,
-                                meters,
-                                while_pending=prefetch_markdown_stats if use_prefetch else None,
-                            ),
-                        )
+                        if page_decision_enabled:
+                            ranking = stage(
+                                "resource_page_decision",
+                                lambda: self._rank_resource_pages(
+                                    request.query,
+                                    pages,
+                                    deadline,
+                                    meters,
+                                    while_pending=prefetch_markdown_stats if use_prefetch else None,
+                                ),
+                            )
+                        else:
+                            ranking = None
                         decision, primary_ready = ranking if ranking is not None else (None, None)
                         if optional is not None:
                             meter = {"outcome": "late"}
@@ -1294,6 +1313,102 @@ class RecallService:
                             for page in resource_pdf_pages
                             if page.get("filename")
                         }
+                    elif page_reranker_primary:
+                        ranked_pages = pages[: tier.rerank_candidates]
+
+                        def score_resource_pages():
+                            began = time.monotonic()
+                            try:
+                                rerank_documents = tuple(page["text"] for page in ranked_pages)
+                                rerank_images = None
+                                image_count = 0
+                                pdf_ranked_pages = tuple(
+                                    page for page in ranked_pages if page["kind"] == "image"
+                                )
+                                if (
+                                    reranker.protocol == "dashscope_rerank"
+                                    and self.config.resource.page_reranker_mode == "text_image"
+                                    and pdf_ranked_pages
+                                ):
+                                    pdf_images, image_count = self._render_pdf_page_images(
+                                        request.query,
+                                        pdf_ranked_pages,
+                                        arms.get("resource_page_dense", ()),
+                                        lambda source_id, source_version: read_resource(
+                                            "resource_pdf_original", source_id, source_version
+                                        ),
+                                        deadline,
+                                    )
+                                    images_by_id = {
+                                        page["unit_id"]: image
+                                        for page, image in zip(
+                                            pdf_ranked_pages, pdf_images, strict=True
+                                        )
+                                        if image is not None
+                                    }
+                                    rerank_images = tuple(
+                                        images_by_id.get(page["unit_id"]) for page in ranked_pages
+                                    )
+                                scored = self.models.rerank(
+                                    request.query,
+                                    rerank_documents,
+                                    timeout_seconds=_remaining(deadline),
+                                    **({"images": rerank_images} if image_count else {}),
+                                )
+                                return scored, image_count
+                            except ModelOutputError as error:
+                                meter = error.usage
+                                if error.usage is not None:
+                                    usage["resource_page_reranker"] = error.usage.model_dump(
+                                        mode="json"
+                                    )
+                                logging.getLogger(__name__).warning(
+                                    "oam.page_reranker trace_id=%s outcome=invalid_response "
+                                    "duration_ms=%.1f input_tokens=%s image_tokens=%s "
+                                    "output_tokens=%s reasoning_tokens=%s total_tokens=%s",
+                                    trace_id,
+                                    (time.monotonic() - began) * 1000,
+                                    meter.input_tokens if meter else None,
+                                    meter.image_tokens if meter else None,
+                                    meter.output_tokens if meter else None,
+                                    meter.reasoning_tokens if meter else None,
+                                    meter.total_tokens if meter else None,
+                                )
+                                raise
+
+                        ranking = stage("resource_page_reranker", score_resource_pages)
+                        if ranking is None:
+                            usage["resource_page_reranker"] = {
+                                **usage.get("resource_page_reranker", {}),
+                                "outcome": "unavailable",
+                                "fallback": "fused_resource_page_order",
+                                "applied": False,
+                            }
+                        else:
+                            scored, image_count = ranking
+                            ranked_ids = tuple(
+                                page["unit_id"]
+                                for _, page in sorted(
+                                    zip(scored.scores, ranked_pages, strict=True),
+                                    key=lambda pair: -pair[0],
+                                )
+                            )
+                            ranked_set = set(ranked_ids)
+                            resource_page_order = (
+                                *ranked_ids,
+                                *(
+                                    page["unit_id"]
+                                    for page in pages
+                                    if page["unit_id"] not in ranked_set
+                                ),
+                            )
+                            usage["resource_page_reranker"] = {
+                                **scored.usage.model_dump(mode="json"),
+                                "model": reranker.model,
+                                "role": "primary",
+                                "images": image_count,
+                                "applied": True,
+                            }
         validate_paths()
         final_ids = final_order()
         related = (
@@ -1935,6 +2050,19 @@ class RecallService:
         packing_candidates = [
             item for item in candidates if item["unit_id"] not in unavailable_roots
         ]
+        if page_reranker_primary and resource_page_order:
+
+            def page_key(item):
+                if item["kind"] == "resource_passage" and item["origin"] == "evidence":
+                    return resource_reference_keys(item)
+                return None
+
+            page_order = tuple(
+                page_key(hydrated_rows[node])
+                for node in resource_page_order
+                if node in hydrated_rows
+            )
+            packing_candidates = reorder_page_candidates(packing_candidates, page_order, page_key)
         selection_started = time.monotonic()
         available_originals = {
             item["unit_id"]: item
@@ -2273,7 +2401,7 @@ class RecallService:
 
         if (
             pdf_visual_gate
-            and page_companion_enabled
+            and pdf_image_companion_enabled
             and self.pdf_companions is not None
             and len(resource_pdf_pages) > PROTECTED_PDF_PAGES
             and pdf_scope_plan is not None
@@ -2343,21 +2471,25 @@ class RecallService:
                     executed.append("resource_page_companion")
 
         def finalize_page_order(items, context, context_tokens):
-            if pdf_scope_plan is not None and "pdf" not in navigation_formats:
+            if (
+                not page_reranker_primary
+                and pdf_scope_plan is not None
+                and "pdf" not in navigation_formats
+            ):
                 ranked = project_pdf(items)
                 if ranked is not None:
                     items, context, context_tokens = ranked
-            if markdown_primary and "markdown" not in navigation_formats:
+            if (
+                not page_reranker_primary
+                and markdown_primary
+                and "markdown" not in navigation_formats
+            ):
                 timing_started = time.monotonic()
                 ranked = project_markdown(items)
                 timing["resource_markdown_projection"] = (time.monotonic() - timing_started) * 1000
                 if ranked is not None:
                     items, context, context_tokens = ranked
-            if (
-                page_decision_enabled
-                and (reranker is None or page_companion_enabled)
-                and markdown_primary
-            ):
+            if page_decision_enabled and markdown_primary:
                 timing_started = time.monotonic()
                 ranked = rank_cited_markdown_passage_tail(
                     items, markdown_key, arms.get("dense", ()), ranking_limit
@@ -2379,7 +2511,6 @@ class RecallService:
             if (
                 page_decision_enabled
                 and pdf_scope_plan is not None
-                and (reranker is None or page_companion_enabled)
                 and not usage.get("resource_pdf_companion", {}).get("applied")
             ):
                 timing_started = time.monotonic()
@@ -2608,6 +2739,7 @@ class RecallService:
                         "rerank",
                         "resource_page_evidence",
                         "resource_page_decision",
+                        "resource_page_reranker",
                         "resource_markdown_term_stats",
                         "resource_markdown_coverage",
                         "resource_markdown_passage_tail",

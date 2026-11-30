@@ -292,8 +292,8 @@ class DatabaseRuntime:
         reranker = self.config.models.reranker
         if (
             self.config.resource.index_page_embeddings
+            and self.config.resource.page_reranker_enabled
             and reranker is not None
-            and reranker.protocol == "dashscope_rerank"
         ):
             self._pdf_companions = PdfCompanionWork(self.config.provider.rerank_concurrency)
         self._auth = AuthRepository()

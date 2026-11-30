@@ -187,7 +187,51 @@ Page search embeds the complete query, including the configured embedding prefix
 
 In development after v0.2.1, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
 
-The development option `resource.pdf_visual_rerank_gate` defaults to `false`. Enable it to defer the optional DashScope PDF reranker until OAM has a two-model ranking. OAM skips the call when at least three of the five strongest distinct PDF image matches are already among the first ten pages. Otherwise it can send the existing compact PDF request. This retrieval option uses existing page embeddings and changes when the optional request starts.
+`resource.page_decision_enabled` defaults to `true` and controls decision-model Resource page ranking and its PDF applicability grading. `resource.page_reranker_enabled` defaults to `false` and controls use of `models.reranker` for Resource pages. `resource.page_reranker_mode` defaults to `text` and explicitly selects `text` or `text_image` inputs. The `text_image` mode requires `models.reranker.protocol: dashscope_rerank` and sends selected rendered PDF page images with their text in both primary and companion Resource ranking. With both decision and reranker switches enabled, the decision model supplies the primary order and the configured reranker is an optional companion. `resource.pdf_visual_rerank_gate` defaults to `false`; with both stages active, it can defer the PDF companion call until OAM compares its image ranking with the decision-model order.
+
+### Resource ranking pipeline choices
+
+The five options in the pipeline comparison are experiments, not five runtime modes. In the current development implementation, Normal recall with `include.chunks: true` or `include.ranked_pages: true` supports these configurations when Resource page embeddings are enabled:
+
+| Plan option | Runtime configuration | Current behavior |
+|---|---|---|
+| 1. Decision model + VL embedding | Set `page_decision_enabled: true`; leave `page_reranker_enabled: false` | Jev scores eligible Resource pages. Local PDF text-unit ranking can refine the tail. |
+| 2. Decision model + VL embedding + VL rerank | Set both switches to `true`; configure `models.reranker`; set `page_reranker_mode: text_image` for DashScope images | Jev ranks pages and the configured reranker acts as an optional companion. In `text_image` mode, DashScope-native bindings receive selected PDF page images. |
+| 3. VL embedding only | Set both switches to `false` | Resource page candidates use local fused retrieval order without hosted page scoring. |
+| 4. VL embedding + VL rerank as primary | Set `page_decision_enabled: false` and `page_reranker_enabled: true`; configure `models.reranker`; set `page_reranker_mode: text_image` for DashScope images | The configured reranker orders the Resource page slate. `text` scores extracted page text; `text_image` sends page text and selected rendered PDF images to DashScope-native reranking. Decision-model PDF applicability grading is disabled with the decision switch. |
+| 5. VL embedding + listwise VLM ranker | Not supported by these switches | No Resource page-listwise VLM ranking stage is wired to configuration. |
+
+Options 1–4 require `resource.index_page_embeddings: true` and a Resource index generation built with that recipe. An existing page-enabled generation can be reused when changing these query-time ranking switches. Markdown page projections support text-only embedding bindings; PDF page projections require `image_embeddings` on the embedding binding. Existing indexes do not gain page vectors from changing runtime YAML alone. Set `models.decision.enabled: true` as well as `page_decision_enabled: true` to activate Jev page scoring. The canonical decision binding uses `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY`. The reranker stage uses the existing `models.reranker` binding and accepts any supported `rerank` protocol. These snippets show the relevant settings; retain the other required settings from the canonical configuration:
+
+```yaml
+resource:
+  index_page_embeddings: true
+  page_decision_enabled: false
+  page_reranker_enabled: true
+  page_reranker_mode: text_image
+  pdf_visual_rerank_gate: false
+models:
+  reranker:
+    protocol: dashscope_rerank
+    model_env: RESOURCE_RERANKER_MODEL
+    endpoint_env: RESOURCE_RERANKER_BASE_URL
+    api_key_env: RESOURCE_RERANKER_API_KEY
+    capabilities: [rerank]
+```
+
+For option 1, enable `models.decision.enabled` and set `page_decision_enabled: true`. Option 2 adds `page_reranker_enabled: true` and the reranker binding. Choose `page_reranker_mode: text` for text inputs or `text_image` for multimodal PDF inputs. The latter requires `protocol: dashscope_rerank`. When `page_reranker_enabled` is false, Resource page search skips that model; `models.reranker` remains available for ordinary Normal recall outside page search and for Deep candidate reranking. Option 5 requires a separate listwise VLM implementation.
+
+```yaml
+models:
+  reranker:
+    protocol: dashscope_rerank
+    model_env: RERANKER_MODEL
+    endpoint_env: RERANKER_BASE_URL
+    api_key_env: RERANKER_API_KEY
+    capabilities: [rerank]
+```
+
+The environment-variable names above are examples. Define the referenced variables in the operator's secret/environment configuration and use the exact provider model identifier and endpoint expected by that binding.
 
 The independent `resource.plain_text_embedding_opening` setting defaults to `false`. It selects whether a newly initialized index embeds each plain-text passage with the first 40 words of its document. Existing indexes retain their admitted recipe when the runtime setting changes. Enable the setting on a fresh index after upgrading the API and every worker that processes its sources. Returned passage text and citations continue to use original evidence.
 

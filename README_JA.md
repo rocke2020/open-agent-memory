@@ -12,7 +12,7 @@ Open Agent Memory（OAM）は、AI エージェント向けの完全にオープ
 
 ## パフォーマンスと精度
 
-![LongMemEval S、BEAM-10M、LegalBench-RAG mini の評価スコアと平均コンテキストトークン数](docs/assets/memory-performance.svg)
+![ViDoRe V3 Finance English と各検索ベンチマーク：関連度スコア、正答率、平均評価点、平均コンテキストトークン数](docs/assets/memory-performance.svg)
 
 **LongMemEval S（LME-500）では、上限 8,000 トークンで 476/500 問（95.2%）に正答しました。** OAM の Fast 全文検索（FTS）と BM25 の評価で保存済みコンテキストは平均 **7,990** トークン、Hindsight の公開結果 **473/500（94.6%）** では **43,125** トークンでした。OAM の 18k Normal FTS 評価は **478/500（95.6%）** でした。8k の評価はアダプター経由で既存の L1 インデックスを再利用し、平均コンテキストは 18k の評価より **29.8% 少なく**なりました。[LME-500 の評価方法と結果](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
 
@@ -23,6 +23,8 @@ OAM は、Past.dev の公開比較表で最高の **85.03%** を上回り、Hind
 **Past.dev との同条件での再評価**では、双方に同じ 12,000 トークンの上限とプロンプトを適用し、MiniMax M3.1 Flash の adaptive モードで回答と判定を行いました。OAM は **85.49%（180/200 問合格）**、Past.dev の保存済み検索結果は **80.54%（172/200 問合格）** で、OAM が **4.95 ポイント**上回りました。平均コンテキストはそれぞれ **11,973** トークンと **10,142** トークンでした。[再評価の詳細](docs/benchmarks.md#beam-10m-matched-replay)
 
 回答・判定モデルを再実行すると、スコアが変わることがあります。[同じ入力を使った MiniMax の実例](docs/benchmarks.md#answer-and-judge-variability)では、一方の回答は正解、もう一方は不正解でした。これは観測された変動の例であり、その発生頻度を示すものではありません。
+
+**ViDoRe V3 Finance English。** **2,942 ページ**を対象に、各形式で全 **309 クエリ**を評価しました。OAM の **nDCG@10 / Recall@10** は、Markdown で **72.61% / 75.66%**、PDF で **74.77% / 79.10%** でした。2 指標の合計は、Hindsight の公開結果を Markdown で **0.609 ポイント**、PDF で **0.526 ポイント**上回りました。呼び出し側の p95 レイテンシーは、Markdown で **2.205 秒対 5.005 秒**、PDF で **4.631 秒対 6.206 秒**でした。OAM はページを順位付けするネイティブの Resource 検索を使用し、返却する根拠の上限を **8,000 トークン**に設定しました。 [ViDoRe V3 Finance English の評価方法と結果](docs/benchmarks/vidore-v3-finance-en-20261129.md)
 
 **LegalBench-RAG mini の文書検索で、OAM の文字単位 Recall@5 は 88.45%、Hindsight の公開結果は 87.22% でした。** 全 **776 クエリ**と **714 文書**を対象に、上位 5 件で取得できた正解根拠の文字の割合を平均しました。Agent Memory Benchmark の形式で計測した平均コンテキストは、OAM が **3,702** トークン、Hindsight が **3,821** トークンでした。OAM は文書単位の候補選定を組み込んだ Normal 検索を使い、コンテキスト上限は **4,096 トークン**でした。[LegalBench-RAG mini の評価方法と結果](docs/benchmarks.md#legalbench-rag-mini)
 

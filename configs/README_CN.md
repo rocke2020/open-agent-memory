@@ -183,6 +183,52 @@ Normal 和 Deep 可配置具有 `rerank` 能力的 `models.reranker`，在组装
 
 v0.2.1 之后的开发版本将 `search.resource_document_guidance` 默认设为 `false`。开启后，Normal 召回可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求已配置重排模型、请求包含 chunks、请求无时间窗口，且候选均为符合条件的纯文本 Resource 段落。此检索选项可使用现有索引。
 
+`resource.page_decision_enabled` 默认为 `true`，控制决策模型对 Resource 页面排序及 PDF 适用性评分。`resource.page_reranker_enabled` 默认为 `false`，控制是否使用 `models.reranker` 对 Resource 页面排序。`resource.page_reranker_mode` 默认为 `text`，明确选择 `text` 或 `text_image` 输入。`text_image` 要求 `models.reranker.protocol: dashscope_rerank`，并在主排序和辅助排序中随页面文本发送选定的 PDF 渲染页图像。两个排序开关都启用时，决策模型提供主顺序，配置的重排器作为可选辅助步骤。`resource.pdf_visual_rerank_gate` 默认为 `false`；两阶段都启用时，可先将 PDF 图像排序与决策模型顺序比较，再延迟 PDF 辅助请求。
+
+### Resource 排序流水线选项
+
+流水线对比中的五个选项属于实验方案，并非五种运行时模式。当前开发实现中，Normal 召回请求 `include.chunks: true` 或 `include.ranked_pages: true`，且启用了 Resource 页面向量后，可通过以下配置选择已接入的路径：
+
+| 设计选项 | 运行时配置 | 当前行为 |
+|---|---|---|
+| 1. 决策模型 + VL 向量 | 设置 `page_decision_enabled: true`，`page_reranker_enabled: false` | Jev 为合格 Resource 页面打分。PDF 本地文本单元排序可调整尾部顺序。 |
+| 2. 决策模型 + VL 向量 + VL 重排 | 两个开关都设为 `true` 并配置 `models.reranker`；DashScope 图像输入需设 `page_reranker_mode: text_image` | Jev 为页面排序，配置的重排器作为可选辅助步骤。使用 `text_image` 时，DashScope 原生绑定会收到选定 PDF 页面图像。 |
+| 3. 仅 VL 向量 | 两个开关都设为 `false` | Resource 页面候选使用本地融合顺序，不调用托管页面打分模型。 |
+| 4. VL 向量 + VL 重排器作为主排序器 | 设置 `page_decision_enabled: false`、`page_reranker_enabled: true` 并配置 `models.reranker`；DashScope 图像输入需设 `page_reranker_mode: text_image` | 配置的重排器为 Resource 页面候选排序。`text` 只处理提取的页面文本；`text_image` 通过 DashScope 原生协议同时发送页面文本和选定 PDF 渲染页图像。关闭决策开关后，决策模型也不会执行 PDF 适用性评分。 |
+| 5. VL 向量 + listwise VLM 排序器 | 这些开关不支持 | Resource 页面列表的 listwise VLM 排序尚未接入配置。 |
+
+选项 1–4 要求 `resource.index_page_embeddings: true`，以及按照该方案建立的 Resource 索引代次。已有的页面索引代次可在调整这些查询时排序开关后继续复用。Markdown 页面投影支持纯文本向量绑定；PDF 页面投影要求向量绑定支持 `image_embeddings`。仅修改运行时 YAML 不会为已有索引补建页面向量。启用 Jev 页面打分需同时设置 `models.decision.enabled: true` 和 `page_decision_enabled: true`。规范决策绑定使用 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`。重排阶段使用现有 `models.reranker` 绑定，支持任意已支持的 `rerank` 协议。以下片段展示选项 4 的相关字段，其余必需配置沿用规范配置：
+
+```yaml
+resource:
+  index_page_embeddings: true
+  page_decision_enabled: false
+  page_reranker_enabled: true
+  page_reranker_mode: text_image
+  pdf_visual_rerank_gate: false
+models:
+  reranker:
+    protocol: dashscope_rerank
+    model_env: RESOURCE_RERANKER_MODEL
+    endpoint_env: RESOURCE_RERANKER_BASE_URL
+    api_key_env: RESOURCE_RERANKER_API_KEY
+    capabilities: [rerank]
+```
+
+选项 1 需启用 `models.decision.enabled` 和 `page_decision_enabled: true`。选项 2 再将 `page_reranker_enabled` 设为 `true`。使用 `page_reranker_mode: text` 仅发送文本；使用 `text_image` 时，必须选择 `protocol: dashscope_rerank`，主排序及辅助排序会将选定 PDF 渲染页图像与页面文本一并发送。`page_reranker_enabled` 为 `false` 时，Resource 页面搜索跳过该模型；`models.reranker` 仍可用于页面搜索之外的普通 Normal 召回和 Deep 候选重排。选项 5 需要单独实现 listwise VLM 排序路径。
+
+```yaml
+models:
+  reranker:
+    protocol: dashscope_rerank
+    model_env: RERANKER_MODEL
+    endpoint_env: RERANKER_BASE_URL
+    api_key_env: RERANKER_API_KEY
+    capabilities: [rerank]
+```
+
+这些环境变量名称仅为示例。请在运维密钥或环境配置中定义相应变量，并填写该绑定要求的准确供应商模型标识和端点。
+
 独立配置 `resource.plain_text_embedding_opening` 默认为 `false`，控制新建索引是否将原文开头的前 40 个词与各纯文本段落一起送入向量模型。运行配置改变后，已有索引继续使用创建时的方案。升级 API 和处理该索引的全部 worker 后，可在新建索引上开启此配置。返回的段落及引用仍使用原始证据。
 
 ## 7. 时间遍历预算与请求覆盖

@@ -651,7 +651,7 @@ async def test_public_pdf_and_image_retain_to_cited_recall(
     assert ("extraction" in models.generation_calls) is uses_vision
 
 
-@pytest.mark.parametrize("page_recipe", ["off", "pages", "layout"])
+@pytest.mark.parametrize("page_recipe", ["off", "pages", "layout", "primary_text", "primary_image"])
 async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context(
     core_database, tmp_path, page_recipe
 ):
@@ -670,6 +670,8 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
     dsn, tenant, headers = core_database
     index_pages = page_recipe != "off"
     use_layout = page_recipe == "layout"
+    primary_reranker = page_recipe.startswith("primary_")
+    rerank_images = page_recipe == "primary_image"
     values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
     values["chunk"]["ingestion"]["target_estimated_tokens"] = 512
     values["chunk"]["ingestion"]["max_estimated_tokens"] = 1024
@@ -678,6 +680,16 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
     if index_pages:
         values["models"]["embedding"]["capabilities"].append("image_embeddings")
     values["models"]["decision"]["enabled"] = index_pages
+    if primary_reranker:
+        values["resource"]["page_decision_enabled"] = False
+        values["resource"]["page_reranker_enabled"] = True
+        values["resource"]["page_reranker_mode"] = "text_image" if rerank_images else "text"
+        values["models"]["reranker"] = {
+            "model": "synthetic-ranker",
+            "protocol": "dashscope_rerank" if rerank_images else "openai_compatible",
+            "endpoint_env": "OAM_EMBEDDING_URL",
+            "capabilities": ["rerank"],
+        }
     config_path = tmp_path / "pdf-chunks.yaml"
     config_path.write_text(yaml.safe_dump(values))
     config = load_config(config_path).config
@@ -729,6 +741,25 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
         def __init__(self):
             super().__init__()
             self.scope_inputs: list[dict[str, str]] = []
+            self.rerank_inputs: list[tuple[str, ...]] = []
+            self.ranking_error = None
+
+        def rerank(self, query, documents, *, timeout_seconds, images=None):
+            from oam.models.runtime import RerankResult, Usage
+
+            assert primary_reranker
+            if self.ranking_error is not None:
+                raise self.ranking_error
+            self.rerank_inputs.append(documents)
+            if rerank_images:
+                assert images is not None and len(images) == len(documents)
+                assert all(image.startswith("data:image/jpeg;base64,") for image in images)
+            else:
+                assert images is None
+            return RerankResult(
+                scores=tuple(float(target in body) for body in documents),
+                usage=Usage(input_tokens=10, image_tokens=len(images or ())),
+            )
 
         def embed_image(self, image, **kwargs):
             result = self.embed(("rendered page",), **kwargs)
@@ -834,7 +865,12 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
             assert (
                 "resource_page_lexical" in payload["diagnostics"]["executed_arms"]
             ) is index_pages
-            if index_pages and mode == "normal":
+            if primary_reranker and mode == "normal":
+                assert not models.decision_inputs and not models.scope_inputs
+                assert "resource_page_reranker" in payload["diagnostics"]["executed_stages"]
+                complete_page = next(body for body in models.rerank_inputs[-1] if target in body)
+                assert complete_page.count("General safety procedure") == 120
+            elif index_pages and mode == "normal":
                 state, decision_inputs = models.decision_inputs[-1]
                 assert state == query
                 complete_page = next(body for body in decision_inputs.values() if target in body)
@@ -860,6 +896,37 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                     "context": payload["context"],
                 }
             )
+        if primary_reranker:
+            from oam.models.runtime import ModelOutputError, Usage
+
+            body = {
+                "user_id": "scope",
+                "query": "What should I do when the seal is broken?",
+                "recall_level": "normal",
+                "include": {"ranked_pages": True},
+            }
+            ranked = await client.post("/v1/recall", json=body)
+            assert ranked.status_code == 200, ranked.text
+            assert ranked.json()["ranked_pages"][0]["page"] == 2
+            assert target in ranked.json()["context"]
+            for error, expected_status, code in (
+                (TimeoutError("deadline reached"), 504, "RecallDeadlineExceeded"),
+                (PermissionError("source is no longer eligible"), 404, "UserUnavailable"),
+                (
+                    ModelOutputError("invalid scores", usage=Usage(input_tokens=10)),
+                    503,
+                    "RecallUnavailable",
+                ),
+            ):
+                models.ranking_error = error
+                failed = await client.post("/v1/recall", json=body)
+                assert failed.status_code == expected_status, failed.text
+                assert failed.json()["detail"]["code"] == code
+            partial = await client.post("/v1/recall", json={**body, "allow_partial": True})
+            assert partial.status_code == 200, partial.text
+            meter = partial.json()["diagnostics"]["usage"]["resource_page_reranker"]
+            assert meter["input_tokens"] == 10 and meter["applied"] is False
+            assert target in partial.json()["context"]
         (tmp_path / "context-results.json").write_text(
             json.dumps(measurements, ensure_ascii=False, indent=2), encoding="utf-8"
         )

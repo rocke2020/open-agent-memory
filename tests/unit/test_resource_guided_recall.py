@@ -1,20 +1,22 @@
 """Source-guided text Resource retrieval through the recall service."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Barrier, Event
 from time import monotonic
 
 import pytest
+from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
 from test_query_time_recall import CONFIG, DatedRepository, EmbeddingOnly
 
+from oam.api.runtime import DatabaseRuntime
 from oam.auth.credentials import AuthorizedUser
 from oam.config import DecisionModelBinding, ModelBinding
 from oam.contracts.retain import RecallRequest
 from oam.contracts.search import SearchRequest
 from oam.models.decision import DecisionAnswer, DecisionResult
-from oam.models.runtime import RerankResult, Usage
+from oam.models.runtime import ModelOutputError, RerankResult, Usage
 from oam.retrieval.context import assemble_context, context_token_count, render_context
 from oam.retrieval.pdf_companion import PdfCompanionWork
 from oam.retrieval.repository import RecallRepository
@@ -167,6 +169,483 @@ def test_pdf_visual_agreement_uses_distinct_measured_pages_and_breaks_ties_by_pa
     assert pdf_visual_agreement((*first_two, ("report", 1, 5)), list(reversed(pages)))
     assert not pdf_visual_agreement((*first_two, ("report", 1, 6)), pages)
     assert not pdf_visual_agreement((*first_two, ("report", 1, 3)), pages[:5])
+
+
+@pytest.mark.parametrize(
+    "failure", [None, TimeoutError, PermissionError, QueryCanceled, ModelOutputError]
+)
+@pytest.mark.parametrize("allow_partial", [False, True])
+def test_resource_ranker_can_be_enabled_as_primary_without_decision_model(
+    failure, allow_partial, caplog
+):
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    page_ids = ["page-1", "page-2", "page-3"]
+    service.repo.rows = {
+        node: resource(node, "report", index, f"Resource page {index}.")
+        for index, node in enumerate(page_ids, 1)
+    }
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: []
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: page_ids
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {"unit_id": node, "kind": "text", "text": service.repo.rows[node]["text"]} for node in ids
+    ]
+    service.config = CONFIG.model_copy(
+        update={
+            "resource": CONFIG.resource.model_copy(
+                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+            ),
+            "models": CONFIG.models.model_copy(
+                update={
+                    "reranker": ModelBinding(
+                        model="generic-ranker",
+                        protocol="openai_compatible",
+                        endpoint_env="RANK_URL",
+                        capabilities=frozenset({"rerank"}),
+                    )
+                }
+            ),
+            "search": CONFIG.search.model_copy(
+                update={"normal": CONFIG.search.normal.model_copy(update={"max_results": 3})}
+            ),
+        }
+    )
+    reranked = []
+
+    class GenericReranker(EmbeddingOnly):
+        def rerank(self, query, documents, *, timeout_seconds):
+            reranked.append(documents)
+            if failure is ModelOutputError:
+                raise ModelOutputError(
+                    "invalid response", usage=Usage(input_tokens=12, total_tokens=12)
+                )
+            if failure is not None:
+                raise failure("ranking failed")
+            return RerankResult(
+                scores=(0.1, 0.9, 0.2), usage=Usage(input_tokens=12, total_tokens=12)
+            )
+
+    service.models = GenericReranker()
+    if failure is not None and failure is not ModelOutputError:
+        with pytest.raises(TimeoutError if failure is QueryCanceled else failure):
+            recall(service, allow_partial=allow_partial)
+        return
+    if failure is ModelOutputError and not allow_partial:
+        with pytest.raises(RecallUnavailable, match="resource_page_reranker"):
+            recall(service)
+        assert "oam.page_reranker trace_id=trace_" in caplog.text
+        assert "outcome=invalid_response" in caplog.text and "total_tokens=12" in caplog.text
+        return
+    result = recall(service, allow_partial=allow_partial)
+
+    assert reranked == [("Resource page 1.", "Resource page 2.", "Resource page 3.")]
+    if failure:
+        assert [item["unit_id"] for item in result["items"]] == page_ids
+        assert result["diagnostics"]["usage"]["resource_page_reranker"]["input_tokens"] == 12
+        assert result["diagnostics"]["degraded"] == ["resource_page_reranker"]
+        return
+    assert [item["unit_id"] for item in result["items"]] == ["page-2", "page-3", "page-1"]
+    assert result["diagnostics"]["usage"]["resource_page_reranker"]["applied"] is True
+    assert result["diagnostics"]["timing_ms"]["resource_page_reranker"] > 0
+
+
+@pytest.mark.parametrize("pdf", [False, True], ids=["markdown", "pdf"])
+def test_primary_page_reranker_orders_all_passages_of_ranked_references(pdf):
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    service.repo.rows = {
+        "a-first-extra": resource("a-first-extra", "a", 2, "Another passage from A."),
+        "a-leader": resource("a-leader", "a", 1, "Page A."),
+        "b-leader": resource("b-leader", "b", 0, "Page B."),
+    }
+    if pdf:
+        for item in service.repo.rows.values():
+            item["citations"][0]["page"] = 1
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: [{"unit_id": "a-first-extra", "kind": "resource_passage"}]
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: ["a-leader", "b-leader"]
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {
+            "unit_id": node,
+            "kind": "image" if pdf else "text",
+            "text": service.repo.rows[node]["text"],
+        }
+        for node in ids
+    ]
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={
+                    "index_page_embeddings": True,
+                    "page_decision_enabled": False,
+                    "page_reranker_enabled": True,
+                }
+            ),
+            "search": service.config.search.model_copy(
+                update={
+                    "normal": service.config.search.normal.model_copy(update={"max_results": 3})
+                }
+            ),
+        }
+    )
+
+    class PageReranker(EmbeddingOnly):
+        def rerank(self, query, documents, *, timeout_seconds):
+            return RerankResult(scores=(0.1, 0.9), usage=Usage(input_tokens=2))
+
+    service.models = PageReranker()
+    result = service.search(
+        object(),
+        RecallRequest(
+            user_id="reader",
+            query=TEST_QUERY,
+            recall_level="normal",
+            include={"ranked_pages": True},
+        ),
+    )
+
+    assert [page["source_id"] for page in result["ranked_pages"]] == ["b", "a"]
+    assert result["items"][0]["citations"][0]["source_id"] == "b"
+
+
+def test_generic_resource_reranker_primary_orders_pdf_pages_by_extracted_text():
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    page_ids = ["pdf-1", "pdf-2", "pdf-3"]
+    service.repo.rows = {
+        node: resource(node, "report", index, f"Extracted PDF text {index}.")
+        for index, node in enumerate(page_ids, 1)
+    }
+    for index, node in enumerate(page_ids, 1):
+        service.repo.rows[node]["citations"][0]["page"] = index
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: []
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: page_ids
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {
+            "unit_id": node,
+            "kind": "image",
+            "text": service.repo.rows[node]["text"],
+            "source_id": "report",
+            "source_version": 1,
+            "page": page_ids.index(node) + 1,
+        }
+        for node in ids
+    ]
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+            ),
+            "search": service.config.search.model_copy(
+                update={
+                    "normal": service.config.search.normal.model_copy(update={"max_results": 3})
+                }
+            ),
+        }
+    )
+    seen_documents = []
+
+    class TextOnlyReranker(EmbeddingOnly):
+        def rerank(self, query, documents, *, timeout_seconds):
+            seen_documents.append(documents)
+            return RerankResult(
+                scores=(0.1, 0.9, 0.2), usage=Usage(input_tokens=12, total_tokens=12)
+            )
+
+    service.models = TextOnlyReranker()
+    result = recall(service)
+
+    assert seen_documents == [
+        ("Extracted PDF text 1.", "Extracted PDF text 2.", "Extracted PDF text 3.")
+    ]
+    assert [item["citations"][0]["page"] for item in result["items"]] == [2, 3, 1]
+
+
+def test_dashscope_resource_reranker_primary_sends_selected_pdf_images(monkeypatch):
+    from oam.resources.originals import OriginalDescriptor
+
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    page_ids = ["pdf-1", "pdf-2", "pdf-3"]
+    service.repo.rows = {
+        node: resource(node, "report", index, f"Extracted PDF text {index}.")
+        for index, node in enumerate(page_ids, 1)
+    }
+    for index, node in enumerate(page_ids, 1):
+        service.repo.rows[node]["citations"][0]["page"] = index
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: []
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: page_ids
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {
+            "unit_id": node,
+            "kind": "image",
+            "text": service.repo.rows[node]["text"],
+            "source_id": "report",
+            "source_version": 1,
+            "page": page_ids.index(node) + 1,
+            "filename": "report.pdf",
+        }
+        for node in ids
+    ]
+    original = OriginalDescriptor.from_bytes("application/pdf", b"original PDF bytes")
+    service.repo.resource_pdf_original = lambda source_id, source_version: original
+    rendered = []
+
+    def render(descriptor, pages, limits, *, timeout_seconds):
+        assert descriptor is original
+        assert timeout_seconds > 0
+        rendered.append(tuple(pages))
+        return {page: b"\xff\xd8JPG" for page in pages}
+
+    monkeypatch.setattr("oam.retrieval.service.render_rerank_pages", render)
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={
+                    "index_page_embeddings": True,
+                    "page_decision_enabled": False,
+                    "page_reranker_enabled": True,
+                    "page_reranker_mode": "text_image",
+                }
+            ),
+            "models": service.config.models.model_copy(
+                update={
+                    "reranker": ModelBinding(
+                        model="native-vl-ranker",
+                        protocol="dashscope_rerank",
+                        endpoint_env="RANK_URL",
+                        capabilities=frozenset({"rerank"}),
+                    )
+                }
+            ),
+            "search": service.config.search.model_copy(
+                update={
+                    "normal": service.config.search.normal.model_copy(update={"max_results": 3})
+                }
+            ),
+        }
+    )
+    reranked = []
+
+    class NativeReranker(EmbeddingOnly):
+        def rerank(self, query, documents, *, timeout_seconds, images=None):
+            reranked.append((documents, images))
+            return RerankResult(
+                scores=(0.1, 0.9, 0.2),
+                usage=Usage(input_tokens=12, image_tokens=2, total_tokens=14),
+            )
+
+    service.models = NativeReranker()
+    result = recall(service)
+
+    assert rendered == [(1, 2, 3)]
+    assert reranked[0][0] == tuple(f"Extracted PDF text {i}." for i in range(1, 4))
+    assert all(image.startswith("data:image/jpeg;base64,") for image in reranked[0][1])
+    assert [item["citations"][0]["page"] for item in result["items"]] == [2, 3, 1]
+
+
+def test_resource_decision_switch_disables_pdf_scope_decisions():
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    page_ids = ["pdf-1", "pdf-2", "pdf-3"]
+    service.repo.rows = {
+        node: resource(node, "report", index, f"Extracted PDF text {index}.")
+        for index, node in enumerate(page_ids, 1)
+    }
+    for index, node in enumerate(page_ids, 1):
+        service.repo.rows[node]["citations"][0]["page"] = index
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: []
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: page_ids
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {
+            "unit_id": node,
+            "kind": "image",
+            "text": service.repo.rows[node]["text"],
+            "source_id": "report",
+            "source_version": 1,
+            "page": page_ids.index(node) + 1,
+            "filename": "report.pdf",
+        }
+        for node in ids
+    ]
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={
+                    "index_page_embeddings": True,
+                    "page_decision_enabled": False,
+                    "page_reranker_enabled": True,
+                }
+            ),
+            "search": service.config.search.model_copy(
+                update={
+                    "normal": service.config.search.normal.model_copy(update={"max_results": 3})
+                }
+            ),
+        }
+    )
+
+    class NoDecisionModel(EmbeddingOnly):
+        def decide(self, *args, **kwargs):
+            pytest.fail("disabled Resource decision ranking must not call the decision model")
+
+        def rerank(self, query, documents, *, timeout_seconds):
+            return RerankResult(
+                scores=(0.1, 0.9, 0.2), usage=Usage(input_tokens=12, total_tokens=12)
+            )
+
+    service.models = NoDecisionModel()
+
+    result = recall(service)
+
+    assert [item["citations"][0]["page"] for item in result["items"]] == [2, 3, 1]
+    assert "resource_pdf_scope" not in result["diagnostics"]["usage"]
+
+
+@pytest.mark.parametrize("decision_enabled", [False, True])
+def test_resource_page_switches_skip_general_reranking(decision_enabled):
+    service = ResourceService(guidance=False)
+    generation = "generation_resource_pages_v1"
+    page_ids = ["page-1", "page-2", "page-3"]
+    service.repo.rows = {
+        node: resource(node, "report", index, f"Resource page {index}.")
+        for index, node in enumerate(page_ids, 1)
+    }
+    service.repo.lexical = lambda *_: []
+    service.repo.dense = lambda *_: []
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id=generation
+    )
+    service.repo.resource_page_dense = lambda *_, **_kwargs: page_ids
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_evidence = lambda ids, _generation, **_kwargs: [
+        {"unit_id": node, "kind": "text", "text": service.repo.rows[node]["text"]} for node in ids
+    ]
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={
+                    "index_page_embeddings": True,
+                    "page_decision_enabled": decision_enabled,
+                    "page_reranker_enabled": False,
+                }
+            ),
+            "models": service.config.models.model_copy(
+                update={
+                    "decision": DecisionModelBinding(
+                        enabled=True, model_env="DECISION", endpoint_env="URL", api_key_env="KEY"
+                    )
+                }
+            ),
+            "search": service.config.search.model_copy(
+                update={
+                    "normal": service.config.search.normal.model_copy(update={"max_results": 3})
+                }
+            ),
+        }
+    )
+
+    class DisabledDecision(EmbeddingOnly):
+        decision_configured = True
+
+        def decide(self, state, questions, *, timeout_seconds):
+            assert decision_enabled
+            return DecisionResult(
+                answers={node: DecisionAnswer(type="noul", noul=0.5) for node in questions},
+                usage=Usage(input_tokens=3),
+            )
+
+        def rerank(self, *args, **kwargs):
+            pytest.fail("Resource page reranking is disabled even with a general binding")
+
+    service.models = DisabledDecision()
+
+    result = recall(service)
+
+    assert [item["unit_id"] for item in result["items"]] == page_ids
+    assert (
+        "resource_page_decision" in result["diagnostics"]["executed_stages"]
+    ) == decision_enabled
+
+
+def test_resource_reranker_switch_off_preserves_general_reranking():
+    service = ResourceService(guidance=False)
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={"index_page_embeddings": False, "page_reranker_enabled": False}
+            )
+        }
+    )
+    calls = []
+
+    class GeneralReranker(EmbeddingOnly):
+        def rerank(self, query, documents, *, timeout_seconds):
+            calls.append(documents)
+            return RerankResult(scores=(0.1,), usage=Usage(input_tokens=1, total_tokens=1))
+
+    service.models = GeneralReranker()
+    result = recall(service)
+
+    assert calls == [("General discussion.",)]
+    assert "resource_page_reranker" not in result["diagnostics"]["usage"]
+
+
+@pytest.mark.parametrize("protocol", ["openai_compatible", "dashscope_rerank"])
+def test_resource_text_companion_is_wired_by_the_database_runtime(protocol):
+    from psycopg_pool import ConnectionPool
+
+    config = CONFIG.model_copy(
+        update={
+            "resource": CONFIG.resource.model_copy(
+                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+            ),
+            "models": CONFIG.models.model_copy(
+                update={
+                    "reranker": ModelBinding(
+                        model="text-ranker",
+                        protocol=protocol,
+                        endpoint_env="RANK_URL",
+                        capabilities=frozenset({"rerank"}),
+                    )
+                }
+            ),
+        }
+    )
+    runtime = DatabaseRuntime(
+        config, ConnectionPool("postgresql://unused.invalid/postgres", open=False), models=object()
+    )
+    try:
+        assert runtime._pdf_companions is not None
+        accepted = runtime._pdf_companions.submit(lambda: "completed")
+        assert accepted is not None and accepted.result(timeout=1) == "completed"
+    finally:
+        runtime.close()
+    assert runtime._pdf_companions.submit(lambda: "closed") is None
 
 
 @pytest.mark.parametrize("pdf", [False, True], ids=["markdown", "pdf"])
@@ -710,6 +1189,9 @@ def test_page_decision_batches_markdown_and_preserves_other_origins(
         "valid",
         "missing_probability",
         "companion",
+        "companion_text",
+        "companion_text_generic",
+        "companion_text_unmetered",
         "companion_unavailable",
         "companion_late",
         "tail_contents",
@@ -724,6 +1206,7 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
     service = ResourceService(guidance=False)
     generation = "generation_resource_pages_v1"
     visual_gate = scope_mode.startswith("visual_gate")
+    text_companion = scope_mode.startswith("companion_text")
     pdf_count = 16 if visual_gate else 11
     pdf = tuple(f"pdf-{page:02d}" for page in range(1, pdf_count + 1))
     service.repo.rows = {
@@ -804,6 +1287,7 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
         original = OriginalDescriptor.from_bytes("application/pdf", b"original PDF bytes")
 
         def read_original(source_id, source_version):
+            assert not text_companion, "text reranking must not fetch original PDFs"
             assert scope_mode != "visual_gate_agree", "agreement must skip optional original reads"
             assert (source_id, source_version) == ("report", 1)
             return original
@@ -819,7 +1303,9 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
             update={
                 "reranker": ModelBinding(
                     model="native-qwen",
-                    protocol="dashscope_rerank",
+                    protocol="openai_compatible"
+                    if scope_mode in ("companion_text_generic", "companion_text_unmetered")
+                    else "dashscope_rerank",
                     endpoint_env="RANK_URL",
                     capabilities=frozenset({"rerank"}),
                 )
@@ -832,6 +1318,11 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
                 {
                     **CONFIG.resource.model_dump(),
                     "index_page_embeddings": True,
+                    "page_decision_enabled": True,
+                    "page_reranker_enabled": companion,
+                    "page_reranker_mode": "text_image"
+                    if companion and not text_companion
+                    else "text",
                     **({"pdf_visual_rerank_gate": True} if visual_gate else {}),
                 }
             ),
@@ -839,7 +1330,7 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
             "search": CONFIG.search.model_copy(
                 update={"normal": CONFIG.search.normal.model_copy(update={"max_results": 10})}
             )
-            if scope_mode == "companion" or visual_gate
+            if scope_mode == "companion" or text_companion or visual_gate
             else CONFIG.search,
         }
     )
@@ -848,12 +1339,15 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
         decision_configured = True
 
         def rerank(self, state, documents, *, timeout_seconds, images=None):
-            assert images is not None and len(documents) == len(images)
-            assert all(
-                image.startswith("data:image/jpeg;base64,") if index <= 8 else image is None
-                for doc, image in zip(documents, images, strict=True)
-                for index in [int(doc.removesuffix(".").split()[-1])]
-            )
+            if text_companion:
+                assert images is None
+            else:
+                assert images is not None and len(documents) == len(images)
+                assert all(
+                    image.startswith("data:image/jpeg;base64,") if index <= 8 else image is None
+                    for doc, image in zip(documents, images, strict=True)
+                    for index in [int(doc.removesuffix(".").split()[-1])]
+                )
             companion_documents.append(documents)
             companion_started.set()
             if late:
@@ -864,12 +1358,14 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
             ):
                 raise TimeoutError("optional reranker timed out")
             scores = tuple(float("page 11." in doc) for doc in documents)
-            return RerankResult(
-                scores=scores,
-                usage=Usage(
-                    input_tokens=10, image_tokens=sum(image is not None for image in images)
-                ),
+            meter = Usage(
+                input_tokens=10, image_tokens=sum(image is not None for image in (images or ()))
             )
+            if scope_mode == "companion_text_generic":
+                meter = Usage(input_tokens=10)
+            elif scope_mode == "companion_text_unmetered":
+                meter = Usage()
+            return RerankResult(scores=scores, usage=meter)
 
         def decide(self, state, questions, *, timeout_seconds):
             if any(question.type == "score" for question in questions.values()):
@@ -936,12 +1432,16 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
         assert sorted(companion_documents[0]) == sorted(
             item["text"] for item in service.repo.rows.values()
         )
-    if scope_mode == "companion":
+    if scope_mode == "companion" or text_companion:
         pages = [item["citations"][0]["page"] for item in first]
         assert pages[:4] == [1, 3, 4, 5] and 11 in pages
         assert "resource_page_companion" in result["diagnostics"]["executed_stages"]
         assert "resource_pdf_unit_tail" not in result["diagnostics"]["executed_stages"]
-        assert result["diagnostics"]["usage"]["resource_pdf_companion"]["image_tokens"] == 8
+        meter = result["diagnostics"]["usage"]["resource_pdf_companion"]
+        if scope_mode in ("companion_text_generic", "companion_text_unmetered"):
+            assert "image_tokens" not in meter
+        else:
+            assert meter["image_tokens"] == (0 if text_companion else 8)
         assert result["context"] == render_context(result["items"])
     elif scope_mode == "visual_gate_late":
         assert [item["citations"][0]["page"] for item in first[:5]] == [1, 3, 4, 5, 6]
@@ -1031,7 +1531,7 @@ def test_pdf_companion_capacity_has_no_backlog_and_shutdown_drains():
 
 @pytest.mark.parametrize(
     ("companion_timing", "candidate_count"),
-    [("ready", 4), ("after_jev", 4), ("detached", 4), ("ready", 30)],
+    [("ready", 4), ("queued", 4), ("after_jev", 4), ("detached", 4), ("ready", 30)],
 )
 def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
     companion_timing, candidate_count, caplog, monkeypatch
@@ -1068,7 +1568,9 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
     )
     service.config = CONFIG.model_copy(
         update={
-            "resource": CONFIG.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": CONFIG.resource.model_copy(
+                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+            ),
             "models": models,
         }
     )
@@ -1078,6 +1580,35 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
         Event(),
         Event(),
     )
+    timely = companion_timing in ("ready", "queued")
+    if companion_timing == "queued":
+        queued = Future()
+        submitted = []
+
+        class DeferredExecutor:
+            def submit(self, call, *args):
+                submitted.append(lambda: call(*args))
+                return queued
+
+            def shutdown(self, *, wait, cancel_futures):
+                if cancel_futures:
+                    queued.cancel()
+
+        def executor(**kwargs):
+            if kwargs.get("thread_name_prefix") == "oam-page-companion":
+                return DeferredExecutor()
+            return ThreadPoolExecutor(**kwargs)
+
+        monkeypatch.setattr("oam.retrieval.service.ThreadPoolExecutor", executor)
+        original_primary = service._rank_resource_pages
+
+        def run_queued(*args, **kwargs):
+            assert not queued.cancelled(), "companion was cancelled before primary ranking"
+            primary_entered.set()
+            queued.set_result(submitted[0]())
+            return original_primary(*args, **kwargs)
+
+        monkeypatch.setattr(service, "_rank_resource_pages", run_queued)
 
     class PageModels(EmbeddingOnly):
         decision_configured = True
@@ -1085,7 +1616,7 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
         def decide(self, state, questions, *, timeout_seconds):
             primary_entered.set()
             assert companion_entered.wait(0.8)
-            if companion_timing == "ready":
+            if timely:
                 assert companion_finished.wait(0.8)
             return DecisionResult(
                 answers={
@@ -1101,7 +1632,7 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
             expected = tuple(service.repo.rows[page]["text"] for page in docs[:24])
             assert documents == expected
             companion_entered.set()
-            if companion_timing != "ready":
+            if not timely:
                 assert release_companion.wait(2)
             scores = (0.0, 0.1, 0.2, 0.9) + (0.0,) * (len(documents) - 4)
             return RerankResult(scores=scores, usage=Usage(input_tokens=36, image_tokens=0))
@@ -1144,7 +1675,7 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
     actual = [item["unit_id"] for item in result["items"]]
     assert "rerank" not in result["diagnostics"]["executed_stages"]
     meter = result["diagnostics"]["usage"]["resource_page_companion"]
-    if companion_timing == "ready":
+    if timely:
         assert actual == ["md-1", "md-2", "md-4", "md-3", *docs[4:]]
         assert "resource_page_companion" in result["diagnostics"]["executed_stages"]
         assert meter["input_tokens"] == 36 and meter["applied"]

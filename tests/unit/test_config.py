@@ -185,6 +185,43 @@ def test_optional_reranker_and_planner_may_be_unbound(tmp_path: Path) -> None:
     assert resolved.config.models.reasoning_effort.planner is None
 
 
+@pytest.mark.parametrize("protocol", ["openai_compatible", "dashscope_rerank"])
+def test_resource_text_image_reranker_mode_requires_dashscope(
+    tmp_path: Path, protocol: str
+) -> None:
+    path = tmp_path / "oam.yaml"
+    path.write_text(
+        "\n".join(
+            (
+                "resource:",
+                "  page_reranker_mode: text_image",
+                "models:",
+                "  reranker:",
+                f"    protocol: {protocol}",
+                "    model: test-reranker",
+                "    endpoint_env: RERANK_URL",
+                "    capabilities: [rerank]",
+                "",
+            )
+        ),
+        encoding="utf-8",
+    )
+
+    if protocol == "dashscope_rerank":
+        assert load_config(path).config.resource.page_reranker_mode == "text_image"
+    else:
+        with pytest.raises(ConfigurationError, match="text_image requires a DashScope reranker"):
+            load_config(path)
+
+
+def test_resource_text_image_reranker_mode_requires_a_reranker_binding(tmp_path: Path) -> None:
+    path = tmp_path / "oam.yaml"
+    path.write_text("resource:\n  page_reranker_mode: text_image\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match="text_image requires a DashScope reranker"):
+        load_config(path)
+
+
 @pytest.mark.parametrize("mode", ["dev", "api_key", "trusted"])
 def test_first_release_auth_mode_is_selected_from_operator_config(
     tmp_path: Path, mode: str

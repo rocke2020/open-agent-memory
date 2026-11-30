@@ -55,6 +55,9 @@ class ResourceConfig(FrozenModel):
     plain_text_embedding_opening: StrictBool = False
     index_page_embeddings: StrictBool = False
     pdf_layout_embeddings: StrictBool = False
+    page_decision_enabled: StrictBool = True
+    page_reranker_enabled: StrictBool = False
+    page_reranker_mode: Literal["text", "text_image"] = "text"
     pdf_visual_rerank_gate: StrictBool = False
     max_output_tokens: PositiveInt
     max_bytes: PositiveInt
@@ -519,6 +522,16 @@ class OAMConfig(FrozenModel):
     export: ExportConfig
     backup: BackupConfig
     models: ModelsConfig = Field(default_factory=ModelsConfig)
+
+    @model_validator(mode="after")
+    def validate_resource_reranker_mode(self) -> OAMConfig:
+        if self.resource.page_reranker_mode == "text_image":
+            reranker = self.models.reranker
+            if reranker is None or reranker.protocol != "dashscope_rerank":
+                raise ValueError(
+                    "resource.page_reranker_mode text_image requires a DashScope reranker"
+                )
+        return self
 
     @property
     def pdf_page_embeddings_enabled(self) -> bool:

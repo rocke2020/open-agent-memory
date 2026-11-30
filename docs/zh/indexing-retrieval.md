@@ -111,6 +111,8 @@ BM25 统计按租户和用户统计已物理索引的单元。词法项插入、
 
 Fast 按融合相关性选择上下文。Normal 和 Deep 可用可选的 `models.reranker` 对已加载正文的候选评分，随后验证来源支持、组装上下文。各自的 `rerank_candidates` 限制评分批次，默认 48。[来源正文与重排](../../configs/README_CN.md#6-来源正文与重排)
 
+Normal 直接召回请求 `include.ranked_pages` 时，会在组装证据前对合格且已加载的候选项执行 Resource 排序阶段，并按相关性返回不同的原始来源版本及 PDF 物理页引用。默认 8,000-token 限额适用于证据正文；同一召回请求最多可设置 16,000 tokens。扩展会追加按序排列的原始 Resource 段落，并保留基础证据项。发布检查与已记录跟踪的资格校验也会涵盖 Resource 引用。Resource 页面排序通过 `resource.index_page_embeddings` 启用页面候选，通过 `resource.page_decision_enabled` 选择决策模型打分，通过 `resource.page_reranker_enabled` 选择将配置的重排器用作主排序器或辅助排序器。`resource.pdf_visual_rerank_gate` 控制 DashScope 原生 PDF 辅助请求的延迟执行。开关组合和索引代次前置条件见配置指南。Listwise VLM Resource 排序仍不属于当前打分接口。
+
 ## 7. 上下文组装
 
 三种模式共用 `search.fact_source_bodies`。默认 `required` 依照下面的完整证据组规则。实验性的 `ranked` 将已校验的引用支持与完整原文分开竞争预算。普通事实保留完整文字、准确引用、来源和时间。每份完整原文，包括恢复出的合格项，都须作为独立的最终候选取得位置。仅用于来源详情或附在事实后的可选正文不占独立位置。入选正文保持完整，完整洞察和证据资源保留其必需支持。去重比较完整且已校验的支持。当原文仅能作为事实支持时，此策略可能省略有用的未引用内容。诊断会记录有效策略。
