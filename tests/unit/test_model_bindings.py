@@ -1,6 +1,12 @@
 import pytest
 
-from oam.config import ModelBinding, ModelCapability, ModelsConfig, ReasoningEfforts
+from oam.config import (
+    ModelBinding,
+    ModelCapability,
+    ModelsConfig,
+    ReasoningEfforts,
+    VLMModelBinding,
+)
 from oam.models.bindings import ModelBindingResolutionError, resolve_model_binding
 
 
@@ -49,12 +55,11 @@ def test_one_vlm_is_shared_by_roles_with_independent_reasoning_effort() -> None:
 def _models() -> ModelsConfig:
     return ModelsConfig(
         reasoning_effort=ReasoningEfforts(extraction="low"),
-        vlm=ModelBinding(
+        vlm=VLMModelBinding(
             protocol="openai_chat",
             model="example-chat",
             endpoint_env="OAM_CHAT_URL",
             api_key_env="OAM_CHAT_KEY",
-            capabilities=frozenset({ModelCapability.TEXT, ModelCapability.VISION}),
         ),
     )
 
@@ -83,11 +88,10 @@ def test_resolver_freezes_endpoint_and_redacts_secret_from_all_public_views() ->
 def test_resolver_reads_model_from_environment_without_later_mutation() -> None:
     models = ModelsConfig(
         reasoning_effort=ReasoningEfforts(extraction="low"),
-        vlm=ModelBinding(
+        vlm=VLMModelBinding(
             protocol="openai_chat",
             model_env="OAM_CHAT_MODEL",
             endpoint_env="OAM_CHAT_URL",
-            capabilities=frozenset({ModelCapability.TEXT, ModelCapability.VISION}),
         ),
     )
     environment = {
@@ -128,11 +132,10 @@ def test_resolver_fails_closed_when_endpoint_or_declared_key_is_missing() -> Non
 def test_resolver_fails_closed_when_environment_model_is_missing() -> None:
     models = ModelsConfig(
         reasoning_effort=ReasoningEfforts(extraction="low"),
-        vlm=ModelBinding(
+        vlm=VLMModelBinding(
             protocol="openai_chat",
             model_env="OAM_CHAT_MODEL",
             endpoint_env="OAM_CHAT_URL",
-            capabilities=frozenset({ModelCapability.TEXT, ModelCapability.VISION}),
         ),
     )
 

@@ -358,6 +358,9 @@ class ModelCapability(StrEnum):
     DECISION = "decision"
 
 
+_VLM_CAPABILITIES = frozenset({ModelCapability.TEXT, ModelCapability.VISION})
+
+
 class ModelBinding(FrozenModel):
     protocol: Literal[
         "openai_chat",
@@ -383,6 +386,16 @@ class ModelBinding(FrozenModel):
     @field_serializer("capabilities")
     def serialize_capabilities(self, capabilities: frozenset[ModelCapability]) -> list[str]:
         return sorted(capability.value for capability in capabilities)
+
+
+class VLMModelBinding(ModelBinding):
+    capabilities: frozenset[ModelCapability] = _VLM_CAPABILITIES
+
+    @field_validator("capabilities")
+    @classmethod
+    def use_fixed_capabilities(cls, _: frozenset[ModelCapability]) -> frozenset[ModelCapability]:
+        # Accept declarations in existing configs while using both VLM modalities.
+        return _VLM_CAPABILITIES
 
 
 class EmbeddingModelBinding(ModelBinding):
@@ -427,7 +440,7 @@ REQUIRED_MODEL_ROLES = frozenset({"extraction", "insights", "embedding", "abstra
 
 
 class ModelsConfig(FrozenModel):
-    vlm: ModelBinding | None = None
+    vlm: VLMModelBinding | None = None
     reasoning_effort: ReasoningEfforts = Field(default_factory=ReasoningEfforts)
     embedding: EmbeddingModelBinding | None = None
     reranker: ModelBinding | None = None
@@ -585,15 +598,16 @@ class ResolvedConfig:
 
 
 def load_config(path: str | Path) -> ResolvedConfig:
-    """Load canonical YAML defaults, then apply an optional operator override."""
+    """Apply the default operator file and the selected file over packaged defaults."""
     source_path = Path(path).expanduser().resolve()
-    canonical_path = paths.default_config_path()
-    canonical_values = _read_config_mapping(canonical_path)
+    operator_path = paths.default_config_path()
+    defaults = _read_config_mapping(paths.config_defaults_path())
+    operator_values = _overlay_config(defaults, _read_config_mapping(operator_path))
     try:
-        config = OAMConfig.model_validate(canonical_values)
-        if source_path != canonical_path.resolve():
+        config = OAMConfig.model_validate(operator_values)
+        if source_path != operator_path.resolve():
             selected_values = _read_config_mapping(source_path)
-            config = OAMConfig.model_validate(_overlay_config(canonical_values, selected_values))
+            config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
     canonical = json.dumps(

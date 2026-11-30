@@ -41,7 +41,7 @@ API、队列和内容分别使用非所有者角色，强制行级安全策略�
 
 可选的单来源生成预算启用时，会在发出抽取和洞察调用前预留用量。默认不启用该预算。输入、输出、推理和失败或重试用量都记录为生成用量，向量用量单独记录。输出上限参与预算预留，实际消耗取决于响应。评估预算与阶段就绪还需要实际用量和状态。
 
-[来源工作进程](../../src/oam/workers/index_source.py) · [索引](../../src/oam/indexing/) · [配置](../../configs/oam.yaml)
+[来源工作进程](../../src/oam/workers/index_source.py) · [索引](../../src/oam/indexing/) · [配置](../../configs/defaults.yaml)
 
 ## 4. 洞察整合
 
@@ -79,7 +79,7 @@ L2 将有用且相互支持的 L1 事实整合成更长期的记忆。可在 L1 
 
 ## 6. 候选检索与排序
 
-API 在校验所选模式的覆盖设置、选择预算、分解计划请求和发起检索前，先确定生效模式。显式指定的 `recall_level` 优先。请求省略该字段时，使用 `search.default_recall_level` 配置的 `fast`、`normal` 或 `deep`，默认 YAML 和请求模式均采用 Fast。直接、批量和规划召回使用相同优先级。Inspector 初始选择 Fast，每次显式提交界面选择。随 v0.2.1 提供的 MCP、OpenClaw 和 DSH 接入归档在工具调用未指定模式时也会显式发送 Fast。[召回处理](../../src/oam/api/search.py) · [请求契约](../../src/oam/contracts/search.py) · [默认配置](../../configs/oam.yaml)
+API 在校验所选模式的覆盖设置、选择预算、分解计划请求和发起检索前，先确定生效模式。显式指定的 `recall_level` 优先。请求省略该字段时，使用 `search.default_recall_level` 配置的 `fast`、`normal` 或 `deep`，默认 YAML 和请求模式均采用 Fast。直接、批量和规划召回使用相同优先级。Inspector 初始选择 Fast，每次显式提交界面选择。随 v0.2.1 提供的 MCP、OpenClaw 和 DSH 接入归档在工具调用未指定模式时也会显式发送 Fast。[召回处理](../../src/oam/api/search.py) · [请求契约](../../src/oam/contracts/search.py) · [默认配置](../../configs/defaults.yaml)
 
 召回采用一份绝对截止时间，并用完整原始查询计算语义向量。显式日期窗口优先于确定性的查询时间解释。窗口影响时间排序，其他检索通道找到的合格证据仍可来自窗口外。当前来源策略和租户、用户权限严格限制资格。
 
@@ -105,7 +105,7 @@ v0.1.0 的词法通道将 PostgreSQL 覆盖密度（`ts_rank_cd`）与准确引�
 
 BM25 统计按租户和用户统计已物理索引的单元。词法项插入、替换或物理删除时，PostgreSQL 在同一事务更新倒排项和统计。读取用当前统计评分。已撤回和被替代的来源立即不能召回，在物理清理时移出统计。迁移 0040 利用已有词法字段构建投影，无需重新抽取或计算向量。[词法投影迁移](../../migrations/0040_bm25.sql)
 
-11 月 22 日的 LME-500 结果通过评测适配器在保留的索引上采用 BM25 加覆盖密度，在 8,000 tokens 的 Fast 上限下获得 476/500。v0.2.1 默认 `search.lexical_ranker: bm25`、`search.fast.context_max_tokens: 8000`。评测复现使用固定的适配器与索引状态。[评测设置](benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果) · [默认配置](../../configs/oam.yaml)
+11 月 22 日的 LME-500 结果通过评测适配器在保留的索引上采用 BM25 加覆盖密度，在 8,000 tokens 的 Fast 上限下获得 476/500。v0.2.1 默认 `search.lexical_ranker: bm25`、`search.fast.context_max_tokens: 8000`。评测复现使用固定的适配器与索引状态。[评测设置](benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果) · [默认配置](../../configs/defaults.yaml)
 
 三种模式共用 `search.partial_match_gate`，默认的 `user_fact_exchange` 在组装前筛除证据较弱的会话候选，设为 `"off"` 可关闭。当请求包含正文时，三种模式均可在已入选的普通事实附近附加已发现的相邻用户原文。`search.adjacent_user_context` 默认启用，`search.adjacent_user_context_max_chars` 默认每段可选相邻原文最多 1,000 个字符。
 

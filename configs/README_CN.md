@@ -1,12 +1,444 @@
 # OAM 配置
 
-[中文文档](../docs/zh/README.md) · [English](README.md)
-
 ## 概述
 
-[oam.yaml](oam.yaml) 是公开行为配置的权威来源。本文说明图扩展、因果索引和召回权重之间的关系。模型绑定、环境变量和服务启动方式见[运维文档](../docs/zh/operations.md)。
+[oam.yaml](oam.yaml) 是简短的运维起始配置，只填写需要覆盖的值。[defaults.yaml](defaults.yaml) 是随产品打包的完整 YAML 默认基线。本文先列常见任务和全部配置字段，再保留第 1–8 节的检索解释与已发表测试证据。[中文文档](../docs/zh/README.md) · [English](README.md)
 
-下列设置适用于 v0.2.1。已有运维 YAML 的升级步骤见[升级运维 YAML](../docs/zh/operations.md#升级运维-yaml)。
+## 常见任务与加载规则
+
+| 任务 | 配置位置 |
+| --- | --- |
+| 切换生成协议、模型或推理控制 | [生成协议与推理](#生成协议与推理语义) · `models.vlm` · `models.reasoning_effort`。模型标识、端点和密钥放入对应环境变量。 |
+| 调整默认模式、证据长度或重排 | `search.default_recall_level`、`search.fast/normal/deep`、`models.reranker`。Fast 始终跳过模型重排。 |
+| 控制 L1/L2 预算和分组 | `chunk.ingestion`、`extraction`、`index`。输入、分组估算和 completion 上限各有职责。 |
+| 调整 Profile 或 Resource | `profile`、`resource`。它们的 completion 预算独立于 L1/L2。 |
+| 调整吞吐与数据库连接 | `provider`、`worker`、`database`、`api`。区分单进程与跨副本上限。 |
+| 查找任一键、默认值与约束 | [完整字段参考](#完整字段参考)。后续 [图扩展模式](#1-图扩展模式)至[个人证据候选](#8-个人证据候选)解释检索行为。 |
+
+加载顺序为打包的完整默认基线 → 自动发现的默认运维文件 → 单独指定的运维 YAML（若路径不同）递归覆盖 → schema 校验。默认运维文件依次从当前工作目录、源码检出目录、安装包发现。使用 `--config` 或 `OAM_CONFIG` 指向另一文件时仍继承默认运维文件的站点设置。嵌套对象逐键合并，列表与标量替换。显式 null 也会替换默认值，只有可空字段接受它。未知键会报错。`deploy/oam.yaml` 是稀疏部署覆盖文件，不是另一份默认基线。不要通过修改打包默认文件维护部署差异。
+
+使用 `OAM_CONFIG` 选择覆盖文件，或以命令的 `--config` 显式指定。显式 CLI 选择优先。未显式选择时使用仓库/安装包默认运维配置。CLI 加载当前目录 `.env`，但不覆盖已继承的进程环境变量。行为选项由 YAML 管理。环境变量承载密钥、DSN、端点及经 `model_env` 引用的模型标识，不能任意覆盖 YAML 行为字段。路径与完整命令见[运维文档](../docs/zh/operations.md#1-配置)。
+
+```bash
+OAM_CONFIG=/etc/oam/operator.yaml oam api
+oam api --config /etc/oam/operator.yaml
+```
+
+配置在进程启动时读取，修改后应重启受影响的 API 和 worker，没有自动热加载。仅修改召回排序、预算和模式可复用已有索引。切段、提取、页面向量或向量输入方案改变不自动回填旧内容，应在需要时显式建立新代次。向量维度、模型或 tokenizer 的更改需同时确认既有向量兼容性、数据库 schema 和输入预算。单纯重启不会重算已存向量。不要为启用 L2 重复提取已经完成的 L1。
+
+## 完整字段参考
+
+表中默认值是完整基线合并 schema 默认后的有效值，不是最短运维文件的内容。`整数 > 0`、`数值 > 0` 分别表示正整数、正数。`null` 与省略不同。标记“基线未设”表示可选对象尚未启用，其子键仅在启用对象时适用。`*_bytes` 以字节计，注释中的 KB/MB 按 1024 计算。秒、小时、天分别按字段后缀读取。完整约束以[配置 schema](../src/oam/config.py)为准。
+
+
+### contract_version
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `contract_version` | `0.0.1` | `"0.0.1"` | 公开 API 合约版本，固定字符串 0.0.1。 |
+
+### tokenizer
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `tokenizer.type` | `oam-unicode-quarter-v1`、`o200k_base`、`cl100k_base`、`tokenizer_json` | `"o200k_base"` | 本地计数器：oam-unicode-quarter-v1、o200k_base、cl100k_base 或 tokenizer_json。 |
+| `tokenizer.file_env` | 字符串或 null | `null` | tokenizer.json 路径所在环境变量名。仅 tokenizer_json 必填，其余类型不得设置。 |
+| `tokenizer.add_special_tokens` | 布尔值 | `false` | 是否加入特殊 token。仅 tokenizer_json 可为 true。 |
+
+### resource
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `resource.generate_abstract` | 布尔值 | `true` | 为 Resource 生成摘要元数据。关闭后不要求 abstract 角色。 |
+| `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新代次纯文本段落向量加入原文开头前 40 个词。原始引用不变。 |
+| `resource.index_page_embeddings` | 布尔值 | `false` | 为新 Resource 代次建立页面向量。PDF 需要 image_embeddings 能力。 |
+| `resource.pdf_layout_embeddings` | 布尔值 | `false` | 为 PDF 提取版面信息用于页面向量。已有代次不会自动补建。 |
+| `resource.page_decision_enabled` | 布尔值 | `true` | Normal 页面排序及 PDF 适用性评分使用可用的 decision 绑定。 |
+| `resource.page_reranker_enabled` | 布尔值 | `false` | 使用可用的 reranker 对 Resource 页面排序。不影响普通候选重排的绑定。 |
+| `resource.page_reranker_mode` | `text`、`text_image` | `"text"` | 页面重排输入。text_image 必须配合 dashscope_rerank，发送选定 PDF 页图像。 |
+| `resource.pdf_visual_rerank_gate` | 布尔值 | `false` | 决策及辅助重排同时启用时，先检查图像排序一致性再延迟 PDF 辅助请求。 |
+| `resource.max_output_tokens` | 整数、> 0 | `4096` | Resource 摘要和视觉调用的 completion 预算，独立于事实提取。 |
+| `resource.max_bytes` | 整数、> 0 | `104857600` | 每个 Resource 原始字节总量上限，多图合计。 |
+| `resource.url_fetch_timeout_seconds` | 整数、> 0 | `30` | URL 获取的总超时秒数，包含 DNS、连接和响应体。 |
+| `resource.pdf_child_timeout_seconds` | 整数、> 0 | `30` | PDF 隔离子进程超时秒数，超时终止处理。 |
+| `resource.max_pdf_pages` | 整数、> 0 | `100` | 单个 PDF 的物理页数上限，包含原生文本页。 |
+| `resource.max_images` | 整数、> 0 | `20` | Resource 原始图片数上限。公开图片上传当前仅接收一张。 |
+| `resource.max_input_pixels_per_image` | 整数、> 0 | `100000000` | 原始图像像素上限。完整解码前拒绝超限图像。 |
+| `resource.max_pixels_per_image` | 整数、> 0 | `40000000` | 视觉副本或 PDF 渲染单页像素上限，超限缩小。 |
+| `resource.max_total_pixels` | 整数、> 0 | `250000000` | 每个 Resource 原图或 PDF 渲染图的合计像素上限，超限拒绝。 |
+
+### api
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `api.max_concurrent_requests` | 整数、> 0 | `10` | API 副本共享的请求准入上限，写请求也占请求槽。 |
+| `api.max_concurrent_writes` | 整数、> 0 | `6` | 共享写准入上限。必须小于 max_concurrent_requests，为读取留容量。 |
+| `api.max_request_bytes` | 整数、> 0 | `134217728` | HTTP 请求体字节上限，包含上传封装。 |
+
+### chunk
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `chunk.ingestion.target_estimated_tokens` | 整数、> 0 | `2048` | 单段软目标，完整句段可在硬上限内超过目标。不得大于 max_estimated_tokens。 |
+| `chunk.ingestion.max_estimated_tokens` | 整数、> 0 | `4096` | 单段硬上限，使用本地 token 估算。不是提取分组大小。 |
+| `chunk.ingestion.extractable_overlap_estimated_tokens` | 整数、≥ 0 | `0` | schema 接受非负整数，但当前切段实现拒绝非零值。来源段不重叠。 |
+| `chunk.ingestion.previous_context_estimated_tokens` | 整数、> 0 | `128` | 前一段尾部的上下文预算。只能作上下文，不能支持新事实。 |
+
+### extraction
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `extraction.max_input_tokens` | 整数、> 0 | `8192` | L1 提取和 L2 合成/修复的完整请求输入上限，含系统指令和序列化数据。 |
+| `extraction.group_max_estimated_output_tokens` | 整数、> 0 | `4096` | 分组规划输出估算上限，估算为来源 tokens 的 3 倍加每段 128。不同于 completion 上限。 |
+| `extraction.max_output_tokens` | 整数、> 0 | `64000` | Chat/Messages completion 预算，含推理和可见 JSON。Responses 请求不发送此上限。 |
+| `extraction.max_facts_per_group` | 整数、> 0 | `64` | 单次模型响应中所有段落合计的事实数上限。 |
+| `extraction.group_max_passages` | 整数、> 0 | `64` | 同一来源可合并的相邻合格段落数上限。1 表示每段一次调用。 |
+| `extraction.reference_max_facts` | 整数、≥ 0 | `10` | 提供的既有记忆事实数上限。0 禁用参考记忆。 |
+| `extraction.reference_max_input_tokens` | 整数、> 0 | `2048` | 参考预览软目标，完整句/分句可超过它。完整请求仍受 max_input_tokens 限制。 |
+
+### search
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `search.default_recall_level` | `fast`、`normal`、`deep` | `"fast"` | 请求省略 recall_level 时使用的模式。显式请求优先。 |
+| `search.max_query_tokens` | 整数、> 0 | `512` | 单条查询本地估算 token 上限。 |
+| `search.max_queries` | 整数、> 0 | `4` | 批量召回或规划分解的查询条数上限。 |
+| `search.query_concurrency` | 整数、> 0 | `2` | 单个批量请求内部并行搜索上限。 |
+| `search.rrf_k` | 整数、> 0 | `60` | RRF 融合分母偏移。通道贡献为 weight / (rrf_k + rank)。 |
+| `search.lexical_ranking` | `per_term`、`whole_query` | `"whole_query"` | whole_query 排统一候选列表。per_term 分词项排序再融合。 |
+| `search.resource_document_guidance` | 布尔值 | `false` | 为 Normal 添加来源聚焦的纯文本 Resource 候选。需要重排、chunks、无时间窗口，详见第 6 节。 |
+| `search.partial_match_gate` | `off`、`user_fact_exchange` | `"user_fact_exchange"` | user_fact_exchange 筛除较弱的对话部分匹配。off 关闭。详见第 5.1 节。 |
+| `search.adjacent_user_context` | 布尔值 | `true` | 请求原文时加入合格的相邻用户段落。 |
+| `search.adjacent_user_context_max_chars` | 整数、> 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
+| `search.causal_graph` | 布尔值 | `false` | 所有模式的出向结果到原因遍历开关，也控制时间检索中的因果边。 |
+| `search.fact_source_bodies` | `required`、`ranked`、`ranked_deduplicated`、`assistant_deduplicated` | `"required"` | 来源正文装配策略。required 为默认，实验去重策略和 ranked 的确切差别见第 6 节。 |
+| `search.lexical_ranker` | `bm25`、`fts` | `"bm25"` | bm25 使用用户内 BM25 加邻近度。fts 仅使用邻近度。 |
+| `search.fts_rank_weights` | 4 项数值数组 | `[0.1, 0.2, 0.4, 1.0]` | 四个有限数值，依次为 PostgreSQL D/C/B/A：正文、图注、标题层级、文档标题，各在 [0,1]。 |
+| `search.query_entity_boost` | 数值、≥ 0, ≤ 1 | `0.5` | 查询中受支持实体名的最大词法加权比例。0 跳过名称查找。 |
+| `search.normal_arm_weights.lexical` | 数值、> 0 | `1.0` | 词法通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
+| `search.normal_arm_weights.dense` | 数值、> 0 | `1.0` | 直接向量通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
+| `search.normal_arm_weights.graph` | 数值、> 0 | `0.1` | 合并后的实体/语义/因果图通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
+| `search.normal_arm_weights.temporal` | 数值、> 0 | `1.0` | 时间通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
+| `search.graph_seed_min_similarity` | 数值、≥ 0, ≤ 1 | `0.3` | 直接向量事实成为图扩展种子的最低余弦相似度。 |
+| `search.graph_seed_max` | 整数、> 0 | `12` | 图扩展使用的合格向量事实种子数上限。 |
+| `search.relation_hops` | 2 | `2` | 固定为 2。因果扩展最多两跳。 |
+| `search.relation_candidates` | 整数、> 0 | `32` | 实体、语义、因果扩展合并后的图通道候选上限。 |
+| `search.entity_candidates_per_entity` | 整数、> 0 | `200` | 每个共享实体检查的事实候选数。 |
+| `search.entities_per_seed` | 整数、> 0 | `8` | 每个图种子检查的实体键数量。 |
+| `search.links_per_seed` | 整数、> 0 | `16` | 每个语义方向和因果跳检查的链接数上限。 |
+| `search.temporal_seed_max` | 整数、> 0 | `10` | 扩散前选择的时间种子数上限。 |
+| `search.temporal_coverage_buckets` | 整数、> 0 | `8` | 将时间种子分布到请求时间窗口的桶数。 |
+| `search.temporal_neighbors` | 整数、> 0 | `10` | 每个时间节点访问的邻居数上限。 |
+| `search.temporal_semantic_floor` | 数值、≥ 0, ≤ 1 | `0.1` | 经时间链接找到的事实与查询的最低相似度。 |
+| `search.ann_iterative_scan` | `strict_order` | `"strict_order"` | 固定 strict_order，保持 pgvector 迭代 ANN 距离顺序。 |
+| `search.ann_scan_max_tuples` | 整数、> 0 | `20000` | ANN 迭代扫描访问的 tuple 上限。 |
+| `search.fast.context_max_tokens` | 整数、> 0 | `8000` | 完整渲染证据的 token 上限，批量/分解共享分配。跳过放不下的完整证据组。 |
+| `search.fast.entity_semantic_graph` | `off`、`light`、`full` | `"off"` | off 关闭实体/语义扩展。light 实体及别名。full 再加已存语义链接。不控制直接向量或因果遍历。 |
+| `search.fast.channel_candidates` | 整数、> 0 | `64` | 每个检索通道的候选上限。 |
+| `search.fast.personal_evidence_candidates` | 整数、≥ 0 | `0` | 个人偏好/经历支持的用户原文候选数。0 关闭，受 channel_candidates 限制且要求 chunks 和查询向量。 |
+| `search.fast.fused_candidates` | 整数、> 0 | `128` | RRF 融合后候选上限。 |
+| `search.fast.temporal_nodes` | 整数、> 0 | `64` | 时间遍历种子及访问节点总预算，独立于结果数。 |
+| `search.fast.source_seed_results` | 整数、> 0 | `36` | 事实/原文种子及恢复用户原文上限，同时限制间接助手回复的向量证据范围。 |
+| `search.fast.max_results` | 整数、> 0 | `88` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.normal.context_max_tokens` | 整数、> 0 | `16000` | 完整渲染证据的 token 上限，批量/分解共享分配。跳过放不下的完整证据组。 |
+| `search.normal.entity_semantic_graph` | `off`、`light`、`full` | `"light"` | off 关闭实体/语义扩展。light 实体及别名。full 再加已存语义链接。不控制直接向量或因果遍历。 |
+| `search.normal.channel_candidates` | 整数、> 0 | `64` | 每个检索通道的候选上限。 |
+| `search.normal.personal_evidence_candidates` | 整数、≥ 0 | `0` | 个人偏好/经历支持的用户原文候选数。0 关闭，受 channel_candidates 限制且要求 chunks 和查询向量。 |
+| `search.normal.fused_candidates` | 整数、> 0 | `128` | RRF 融合后候选上限。 |
+| `search.normal.temporal_nodes` | 整数、> 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
+| `search.normal.source_seed_results` | 整数、> 0 | `36` | 事实/原文种子及恢复用户原文上限，同时限制间接助手回复的向量证据范围。 |
+| `search.normal.max_results` | 整数、> 0 | `128` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.normal.rerank_candidates` | 正整数或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
+| `search.deep.context_max_tokens` | 整数、> 0 | `24000` | 完整渲染证据的 token 上限，批量/分解共享分配。跳过放不下的完整证据组。 |
+| `search.deep.entity_semantic_graph` | `off`、`light`、`full` | `"light"` | off 关闭实体/语义扩展。light 实体及别名。full 再加已存语义链接。不控制直接向量或因果遍历。 |
+| `search.deep.channel_candidates` | 整数、> 0 | `64` | 每个检索通道的候选上限。 |
+| `search.deep.personal_evidence_candidates` | 整数、≥ 0 | `0` | 个人偏好/经历支持的用户原文候选数。0 关闭，受 channel_candidates 限制且要求 chunks 和查询向量。 |
+| `search.deep.fused_candidates` | 整数、> 0 | `154` | RRF 融合后候选上限。 |
+| `search.deep.temporal_nodes` | 整数、> 0 | `300` | 时间遍历种子及访问节点总预算，独立于结果数。 |
+| `search.deep.source_seed_results` | 整数、> 0 | `36` | 事实/原文种子及恢复用户原文上限，同时限制间接助手回复的向量证据范围。 |
+| `search.deep.max_results` | 整数、> 0 | `154` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.deep.rerank_candidates` | 正整数或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
+
+### index
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `index.enable_causal_graph` | 布尔值 | `false` | 提取并存储受支持的 caused_by 链接。独立于召回开关，旧事实不会补建。 |
+| `index.insights_enabled` | 布尔值 | `true` | L2 Insight 合成开关，可基于已有 L1 构建。关闭时不要求 insights 角色。 |
+| `index.generation_token_budget` | 正整数或 null | `null` | 每个 interaction 来源/版本/代次的 L1+L2 生成预算。null 关闭。按完整文本请求 UTF-8 字节加输出上限预留，不退款。不包含 Profile、向量和文档 Resource。 |
+| `index.insight_consolidation_delay_hours` | 数值、> 0 | `24.0` | 来源索引完成到新 L2 consolidation 入队的延迟小时数。 |
+| `index.insight_generation_concurrency` | 整数、> 0 | `1` | 一个已拥有 consolidation 工作项内独立 Insight 组的并发数。 |
+| `index.insight_seed_policy` | `related`、`source` | `"related"` | related 使用相似度聚类。source 按来源批次保护各种子的排序目标。 |
+| `index.insight_source_batch` | 对象或 null | `null` | 可选 source 批次专用对象。null 使用共享限制。设置时须同时给出全部三个子键。 |
+| `index.insight_source_batch.seed_max` | 整数、≤ 64, > 0 | `基线未设` | source 批次种子上限，1–64。 |
+| `index.insight_source_batch.input_max_tokens` | 整数、> 0 | `基线未设` | source 批次完整 L2 输入 token 上限，不改变 L1 输入限制。 |
+| `index.insight_source_batch.target_max` | 整数、≤ 128, > 0 | `基线未设` | source 批次合并目标数上限，1–128。单种子目标查找另有上限。 |
+| `index.insight_seed_max` | 整数、≤ 64, > 0 | `8` | 每个 L2 请求包含的新事实数上限，最多 64。 |
+| `index.insight_candidate_max` | 整数、≤ 64, > 0 | `8` | 每个 L2 请求包含的既有完整 Insight 数上限，最多 64。 |
+| `index.insight_max_output_tokens` | 整数、≥ 1024 | `64000` | L2 completion 上限，含推理，至少 1024。 |
+| `index.embedding_dimensions` | 整数、≤ 2000, > 0 | `1024` | 向量维度，最多 2000。必须与模型输出及数据库向量 schema 一致，变更不能直接复用旧维度向量。 |
+| `index.semantic_link_min_similarity` | 数值、≥ 0, ≤ 1 | `0.7` | 索引期建立语义链接的最低余弦相似度。 |
+| `index.semantic_link_max_neighbors` | 整数、> 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
+| `index.semantic_link_ann_iterative_scan` | `strict_order` | `"strict_order"` | 索引期语义链接 ANN 模式，固定 strict_order，独立于召回。 |
+| `index.semantic_link_ann_scan_max_tuples` | 整数、> 0 | `20000` | 每次索引期语义链接 ANN 扫描的 tuple 上限。 |
+| `index.temporal_link_max_neighbors` | 整数、> 0 | `20` | 每个新事实、每种时间基准选择的时间邻居数上限。 |
+| `index.temporal_link_horizon_seconds` | 数值、> 0 | `86400.0` | 允许建立时间链接的事实时间差秒数上限。 |
+| `index.entity_name_max_bytes` | 整数、> 0 | `1024` | 原始实体名和规范化查找键的 UTF-8 字节上限。 |
+| `index.entity_resolution_candidates` | 整数、> 0 | `32` | 名称匹配向提取参考提供的既有实体数上限。 |
+| `index.entity_search_names_per_entity` | 整数、> 0 | `4` | 每个实体用于匹配和参考组装的受支持名称/别名数上限。 |
+| `index.entity_search_rank_normalization` | 0, 1, 2 | `0` | 名称排序长度归一化：0 无、1 除以 1+log(长度)、2 除以长度。长度不是字节数。 |
+
+### recall
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `recall.turn_deadline_seconds` | 数值、> 0 | `10.0` | 可信 turn 共享截止秒数。 |
+| `recall.fast_deadline_seconds` | 数值、> 0 | `3.0` | Fast 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
+| `recall.normal_deadline_seconds` | 数值、> 0 | `5.0` | Normal 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
+| `recall.deep_deadline_seconds` | 数值、> 0 | `5.0` | Deep 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
+
+### profile
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `profile.enabled` | 布尔值 | `true` | Profile 生成开关。关闭不要求 profile 模型角色。 |
+| `profile.min_refresh_interval_seconds` | 整数、≥ 0 | `0` | 默认自动刷新间隔秒数，0 为关闭。用户策略 null 时继承。 |
+| `profile.schedule_poll_seconds` | 整数、≥ 1, ≤ 3600 | `30` | worker 发现自动刷新策略的轮询秒数，1–3600。 |
+| `profile.schedule_batch_size` | 整数、≥ 1, ≤ 1000 | `100` | 每次发现策略的批量大小，1–1000。 |
+| `profile.max_input_tokens` | 整数、> 0 | `49152` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
+| `profile.max_memory_tokens` | 整数、> 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
+| `profile.max_response_tokens` | 整数、> 0 | `18000` | 存储 Profile 在读取/未变化响应中的本地估算内容 token 预算。 |
+| `profile.max_content_bytes` | 整数、> 0 | `16384` | 接受的 Profile UTF-8 内容字节上限，独立于模型 token 上限。 |
+| `profile.max_output_tokens` | 整数、> 0 | `4096` | Profile 刷新 completion token 上限。 |
+| `profile.attempt_timeout_seconds` | 数值、> 0 | `180.0` | Profile 单次调用超时秒数，覆盖 model.attempt_timeout_seconds。 |
+
+### planner
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `planner.max_calls` | 1 | `1` | 固定为 1，仅允许一次生成式分解规划调用。 |
+| `planner.max_context_tokens` | 整数、> 0 | `2048` | 规划输入预算，含指令和问题，不是输出上限。 |
+
+### request
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `request.batch_deadline_seconds` | 数值、> 0 | `10.0` | search-many 中所有搜索共享的截止秒数。 |
+| `request.delegated_deadline_seconds` | 数值、> 0 | `10.0` | decompose-and-search 中规划及全部搜索共享的截止秒数。 |
+
+### model
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `model.attempt_timeout_seconds` | 数值、> 0 | `600.0` | 默认模型尝试超时秒数，含容量等待。请求截止可缩短。 |
+
+### retry
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `retry.max_attempts` | 整数、> 0 | `3` | 持久化工作总尝试次数，包含首次。不是每次模型调用的额外重试数。 |
+
+### worker
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `worker.embedded_enabled` | 布尔值 | `true` | 在 API 进程内运行 worker。 |
+| `worker.max_tasks` | 整数、> 0 | `10` | 同时运行的工作项上限，与模型调用并发分开。 |
+| `worker.claim_semantic_links` | 布尔值 | `true` | 允许领取语义链接工作。闭合导入可等待声明事实就绪。 |
+
+### lease
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `lease.seconds` | 整数、> 0 | `90` | 工作租约有效秒数，心跳可以续租。 |
+| `lease.heartbeat_seconds` | 整数、> 0 | `20` | worker 续租心跳间隔秒数。 |
+| `lease.shutdown_seconds` | 整数、> 0 | `90` | worker 停机等待在途工作秒数。 |
+
+### database
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `database.migration_dsn_env` | 字符串 | `"OAM_MIGRATION_DSN"` | 迁移数据库 DSN 的环境变量名。 |
+| `database.api_dsn_env` | 字符串 | `"OAM_API_DSN"` | API 内容访问 DSN 的环境变量名。 |
+| `database.worker_queue_dsn_env` | 字符串 | `"OAM_WORKER_QUEUE_DSN"` | worker 队列准入 DSN 的环境变量名，和内容角色分离。 |
+| `database.worker_content_dsn_env` | 字符串 | `"OAM_WORKER_CONTENT_DSN"` | worker 内容访问 DSN 的环境变量名。 |
+| `database.api_pool_max` | 整数、> 0 | `10` | 每个 API 进程的连接池上限，不是整个部署的总数。 |
+| `database.worker_pool_max` | 整数、> 0 | `10` | 每个 worker 队列/内容池的容量上限，两者角色独立。 |
+| `database.pool_min_size` | 整数、> 0 | `1` | 每个进程池保留的最小连接数。不得超过 API 或 worker 池上限。 |
+| `database.pool_acquire_timeout_seconds` | 数值、> 0 | `5.0` | 长期进程等待连接池连接的秒数，必须为有限正数。 |
+| `database.indexing_concurrency` | 整数、> 0 | `4` | 跨副本索引数据库事务并发上限。 |
+| `database.vector_index_mode` | `small`、`large`、`growing` | `"small"` | small 使用共享 HNSW。large 使用用户专属 HNSW。growing 达阈值后配置专属 HNSW。不改变提取身份。 |
+| `database.vector_index_min_rows` | 整数、> 0 | `10000` | growing 专属索引的初始行数阈值，不是实测性能交叉点。 |
+| `database.vector_index_poll_seconds` | 整数、> 0 | `900` | 特权向量索引维护轮询秒数。内容角色不能执行 DDL。 |
+
+### auth
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `auth.mode` | `dev`、`api_key`、`trusted` 或 null | `null` | dev、api_key 或 trusted。null 根据根密钥/引导状态选择，详见运维认证说明。 |
+| `auth.root_key_env` | 字符串 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
+| `auth.cache_ttl_seconds` | 整数、> 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |
+| `auth.cache_max_entries` | 整数、> 0 | `4096` | 每个进程内缓存的凭据数量上限。 |
+| `auth.credential_page_size` | 整数、> 0 | `50` | 凭据列表的默认及最大页大小。 |
+
+### ingest
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `ingest.max_bytes` | 整数、> 0 | `131072` | 单次 interaction retain 的消息正文 UTF-8 合计字节上限，不含 JSON 结构和元数据。 |
+| `ingest.max_messages` | 整数、> 0 | `128` | 单次 interaction retain 的消息条数上限。 |
+
+### queue
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `queue.max_pending_per_user` | 整数、> 0 | `1000` | 跨副本每用户待处理根工作上限，不计依赖子工作。 |
+
+### provider
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `provider.llm_concurrency` | 整数、> 0 | `32` | 跨副本生成模型调用并发上限。 |
+| `provider.embedding_concurrency` | 整数、> 0 | `8` | 跨副本向量调用并发上限。 |
+| `provider.embedding_search_reserved` | 整数、≥ 0 | `0` | 为前台搜索保留的向量许可数。必须小于 embedding_concurrency。 |
+| `provider.rerank_concurrency` | 整数、> 0 | `4` | 每个模型客户端的重排并发上限，没有部署共享许可。 |
+
+### user
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `user.max_reports` | 整数、> 0 | `100` | 保留字段，当前未实施的每用户报告数限制。 |
+| `user.max_chats` | 整数、> 0 | `1000` | 保留字段，当前未实施的每用户聊天数限制。 |
+| `user.concurrency` | 整数、> 0 | `2` | 跨副本每用户同时领取的 worker 工作上限。 |
+
+### trace
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `trace.content_retention_days` | 整数、> 0 | `7` | 记录上下文及 replay 产物可用的天数，不自动清理数据库。 |
+| `trace.metadata_retention_days` | 整数、> 0 | `30` | trace 查询记录可用的天数，不自动删除数据库记录。 |
+
+### evidence
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `evidence.default_retention_days` | 整数、> 0 | `365` | 保留字段。尚未实现 Evidence 自动过期。 |
+
+### audit
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `audit.retention_days` | 整数、> 0 | `90` | 保留字段。尚未实现 audit 自动过期。 |
+
+### export
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `export.retention_hours` | 整数、> 0 | `24` | 导出下载/访问有效小时数。过期不清除存储分块。 |
+
+### backup
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `backup.retention_days` | 整数、> 0 | `30` | 保留字段。OAM 尚未自动创建或过期备份。 |
+
+### models
+
+| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
+| --- | --- | --- | --- |
+| `models.vlm.protocol` | `openai_chat`、`openai_responses`、`anthropic_messages` | `"openai_chat"` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
+| `models.vlm.reasoning_split` | 布尔值或 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。 |
+| `models.vlm.reasoning_mode` | `legacy_chat`、`effort`、`provider_default` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。 |
+| `models.vlm.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。 |
+| `models.vlm.model_env` | 字符串或 null | `"VLM_MODEL"` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。 |
+| `models.vlm.endpoint_env` | 字符串 | `"VLM_BASE_URL"` | 服务基础 URL 所在环境变量名，不能为空。 |
+| `models.vlm.api_key_env` | 字符串或 null | `"VLM_API_KEY"` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。 |
+| `models.vlm.capabilities` | 能力字符串数组 | `["text", "vision"]` | 兼容旧声明，固定使用 `[text, vision]`。旧列表中的多余条目可能改变解析后的配置哈希。 |
+| `models.reasoning_effort.extraction` | `none`、`low`、`high`、`max` 或 null | `"low"` | 来源事实提取角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
+| `models.reasoning_effort.insights` | `none`、`low`、`high`、`max` 或 null | `"low"` | L2 Insight 合成角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
+| `models.reasoning_effort.abstract` | `none`、`low`、`high`、`max` 或 null | `"low"` | Resource 摘要角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
+| `models.reasoning_effort.profile` | `none`、`low`、`high`、`max` 或 null | `"low"` | Profile 刷新角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
+| `models.reasoning_effort.planner` | `none`、`low`、`high`、`max` 或 null | `null` | 查询分解角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
+| `models.embedding.protocol` | `openai_compatible` | `"openai_compatible"` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
+| `models.embedding.reasoning_split` | 固定 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。 |
+| `models.embedding.reasoning_mode` | 固定 `legacy_chat` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。 |
+| `models.embedding.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。 |
+| `models.embedding.model_env` | 字符串或 null | `"OAM_EMBEDDING_MODEL"` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。 |
+| `models.embedding.endpoint_env` | 字符串 | `"OAM_EMBEDDING_URL"` | 服务基础 URL 所在环境变量名，不能为空。 |
+| `models.embedding.api_key_env` | 字符串或 null | `"OAM_EMBEDDING_KEY"` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。 |
+| `models.embedding.capabilities` | 能力字符串数组 | `["embeddings"]` | 能力列表，允许 text、vision、embeddings、image_embeddings、rerank、decision。须满足该角色要求。 |
+| `models.embedding.query_prefix` | 字符串 | `""` | 查询专用编码前缀，包含供应商要求的语法和尾部分隔符。文档向量不加此前缀。 |
+| `models.embedding.tokenizer` | 对象、`auto`、`openai`、`qwen` 或 null | `"auto"` | auto 按模型选择。openai/qwen 为标量预设。对象选择本地计数器，null 使用通用计数器。 |
+| `models.embedding.max_input_tokens` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。auto 按标量 tokenizer 预设优先，否则按模型。一般输入可裁剪，页面搜索完整前缀查询不裁剪。 |
+| `models.embedding.max_request_tokens` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。整批 token 上限在 HTTP 前校验，auto 独立按模型识别。null 不加本地整批上限。 |
+| `models.embedding.max_request_items` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。整批条数上限在 HTTP 前校验，auto 独立按模型识别。null 不加本地条数上限。 |
+| `models.reranker` | 对象或 null | `null` | 嵌套配置对象。子键见下表。 |
+| `models.reranker.protocol` | `openai_compatible`、`dashscope_rerank` | `基线未设` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
+| `models.reranker.reasoning_split` | 固定 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。父绑定默认 null。 |
+| `models.reranker.reasoning_mode` | 固定 `legacy_chat` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。父绑定默认 null。 |
+| `models.reranker.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。父绑定默认 null。 |
+| `models.reranker.model_env` | 字符串或 null | `null` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。父绑定默认 null。 |
+| `models.reranker.endpoint_env` | 字符串 | `基线未设` | 服务基础 URL 所在环境变量名，不能为空。 |
+| `models.reranker.api_key_env` | 字符串或 null | `null` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。父绑定默认 null。 |
+| `models.reranker.capabilities` | 能力字符串数组 | `基线未设` | 能力列表，允许 text、vision、embeddings、image_embeddings、rerank、decision。须满足该角色要求。 |
+| `models.decision.enabled` | 布尔值 | `false` | 严格布尔开关，且 model_env 必须解析为非空模型标识才激活。 |
+| `models.decision.protocol` | `system_one` | `"system_one"` | 固定 system_one，独立于 VLM 生成协议。 |
+| `models.decision.model_env` | 字符串 | `"DECISION_MODEL"` | 决策模型标识所在非空环境变量名，不支持直接 model 字段。 |
+| `models.decision.endpoint_env` | 字符串 | `"DECISION_BASE_URL"` | 决策服务 URL 所在非空环境变量名。 |
+| `models.decision.api_key_env` | 字符串 | `"DECISION_API_KEY"` | 决策服务密钥所在非空环境变量名。 |
+| `models.decision.capabilities` | 能力字符串数组 | `["decision"]` | 允许能力枚举列表。启用绑定需要包含 decision。 |
+
+### 可选 tokenizer 对象
+
+`models.embedding.tokenizer` 还接受与顶层 `tokenizer` 相同的对象，全部子键为 `models.embedding.tokenizer.type`、`models.embedding.tokenizer.file_env`、`models.embedding.tokenizer.add_special_tokens`。对象中的 `type` 必填，`file_env` 默认 null、`add_special_tokens` 默认 false，约束与顶层完全相同。通用 tokenizer 服务 Profile 预算和未覆盖的来源计量。提取保留其本地估算策略，召回使用固定本地 o200k_base 计数。
+
+向量模型 auto 配置：OpenAI 输入上限 8192、整批 token 300000、整批条数 2048。Qwen3 输入 32768，整批无额外本地上限。Tencent KinFRA text 输入 32768、条数 128，整批无额外 token 上限。未知模型输入回退 8192、整批无额外本地上限。标量 `tokenizer: openai` / `qwen` 分别提供输入预设 8192 / 32768，但不会改变按模型识别的整批限制。`max_input_tokens: null` 不提供显式本地输入上限。实际供应商限制仍然存在。
+
+### 生成协议与推理语义
+
+角色的 `null` 禁用调用角色。`none` 仍启用角色。`models.vlm`、`models.embedding` 和 `models.decision` 接受 null。完整基线配置了这三个对象，但 decision 默认禁用。任何非 null 角色 effort 均要求存在 VLM。默认必需角色为 extraction、insights、embedding、abstract、profile。关闭 Insights、摘要、Profile 对应功能可移除相应必需角色。planner 默认 null，启用分解搜索时需显式配置。决策模型使用独立绑定，不会自动开启 L2 或 Profile 策略。
+
+| `reasoning_mode` | `openai_chat` | `openai_responses` | `anthropic_messages` |
+| --- | --- | --- | --- |
+| `legacy_chat` | 发送 `thinking: {type: enabled}`，effort=none 时为 disabled、仅非 none 发送 `reasoning_effort`。 | 不允许。 | 不允许。 |
+| `effort` | 发送 `reasoning_effort`，包括字面值 none、不发送 thinking。 | 发送 `reasoning: {effort: <值>}`。 | 发送 `output_config: {effort: <值>}`。none 不允许。 |
+| `provider_default` | 不发送 thinking 或 reasoning_effort。 | 不发送 reasoning 控制。 | 不发送 output_config 推理控制。 |
+
+`reasoning_split` 是独立的 Chat 扩展：null 省略、true 和 false 原样发送，即使选择 provider_default 也如此。其他两个生成协议拒绝非 null 的 split。这里不会把 low/high/max 转换成供应商 thinking token 数，也不会推断模型别名。供应商是否支持选定 effort 由运维者确认。Responses 省略 completion token 上限。Chat 使用 `max_tokens`，Messages 也使用 `max_tokens`。输出必须包含完整可见内容，达到长度上限、拒答、空内容或只有推理的响应不视为有效完成。[协议实现](../src/oam/models/protocols.py) · [Chat 参数](../src/oam/models/bindings.py)
+
+以下是互相独立的稀疏覆盖示例，继承完整默认基线和已有环境变量名。选择与实际服务相符的一段，不要合并三个 protocol 值：
+
+```yaml
+models:
+  vlm:
+    protocol: openai_chat
+    reasoning_mode: effort
+    reasoning_split: null
+  reasoning_effort:
+    extraction: low
+```
+
+```yaml
+models:
+  vlm:
+    protocol: openai_responses
+    reasoning_mode: effort
+    reasoning_split: null
+```
+
+```yaml
+models:
+  vlm:
+    protocol: anthropic_messages
+    reasoning_mode: provider_default
+    reasoning_split: null
+```
+
+基础 URL 的路径规则：Chat 追加 `/chat/completions`，Responses 追加 `/responses`，Messages 追加 `/v1/messages`。因此典型 OpenAI 基础 URL 带 `/v1`，典型 Messages 基础 URL 不带 `/v1`。embedding 追加 `/embeddings`，OpenAI-compatible 重排追加 `/rerank`。DashScope 使用原生 `/services/rerank/text-rerank/text-rerank`，该路径已在端点末尾时不会重复添加。认证密钥应由环境注入，不要写入 YAML。[运维端点说明](../docs/zh/operations.md)
+
+## 检索策略详解
+
+下列第 1–8 节保留检索配置的解释、示例和已测证据。测试成绩只适用于注明的负载及配置，不能视为所有查询的准确率保证。
 
 ## 1. 图扩展模式
 
@@ -29,7 +461,7 @@
 | `light` | 启用 | 关闭 |
 | `full` | 启用 | 启用 |
 
-实体图扩展查找与已召回事实共享同一已存储实体 ID 的其他事实，包括有来源支持的该实体别名。在运维覆盖配置中，将原先每种模式下的 `graph` 键改为 `entity_semantic_graph`；旧键会被拒绝。此次重命名不需要重新索引。
+实体图扩展查找与已召回事实共享同一已存储实体 ID 的其他事实，包括有来源支持的该实体别名。键名为 `entity_semantic_graph`，不接受 `graph`；修改召回图模式不需要重新索引。
 
 实体图扩展和语义图扩展可按需配置，不必始终同时启用。在 YAML 中必须给 `"off"` 加引号。设置 `entity_semantic_graph: "off"` 后，仍保留直接向量检索、词法检索及其配置的实体名加权，以及适用时间窗口时的时间检索。
 
@@ -137,7 +569,7 @@ Normal 和 Deep 默认启用实体扩展。Fast 使用直接检索路径。
 | `normal` | `light` | `false` | 仅实体及别名扩展。 |
 | `deep` | `light` | `false` | 仅实体及别名扩展。 |
 
-默认配置在 `search` 下定义共用召回策略，并为每种模式分别指定实体图选项。[默认配置](oam.yaml)
+默认配置在 `search` 下定义共用召回策略，并为每种模式分别指定实体图选项。[完整默认值](defaults.yaml)
 
 ```yaml
 index:
@@ -163,7 +595,7 @@ Normal 和 Deep 召回启用实体及别名扩展，图融合权重为 `0.1`。�
 
 ### 5.1. 部分匹配筛选
 
-Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact_exchange` 在组装上下文前筛除相关性证据较弱的对话候选。`"off"` 会关闭该筛选。三种召回模式均支持这两个值。可通过 `overrides.partial_match_gate` 为单次请求选择值。[默认配置](oam.yaml)
+Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact_exchange` 在组装上下文前筛除相关性证据较弱的对话候选。`"off"` 会关闭该筛选。三种召回模式均支持这两个值。可通过 `overrides.partial_match_gate` 为单次请求选择值。[完整默认值](defaults.yaml)
 
 假设查询是“我付过研讨会的费用吗？”。一条排名靠后的助手回复讲的是如何报名，也可能因为包含“研讨会”而被召回。如果这条回复仅属于部分词项匹配，并且向量检索没有找到引用同一对话版本中紧邻其前的那条用户消息的事实，筛选就可以将它排除，为付款证据留出空间。筛除一条派生事实，还可能省下该事实所需来源原文占用的空间。
 

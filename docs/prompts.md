@@ -35,7 +35,7 @@ The [source indexing worker](../src/oam/workers/index_source.py) loads these pro
 
 ## 3. Query planning and deployment probes
 
-Optional delegated recall uses the planner template. Deployment preflight uses the fixed probe instructions and rerank query. Loaders strip final newline characters.
+Optional delegated recall uses the planner template. The rerank preflight uses a fixed query. The standalone probe client also has fixed prompts for text and image requests. Loaders strip final newline characters.
 
 | Prompt file | Purpose | Runtime consumer |
 |---|---|---|

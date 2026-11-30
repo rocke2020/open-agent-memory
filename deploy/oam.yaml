@@ -1,4 +1,4 @@
-# Operator selection; omitted behavior comes from the packaged configs/oam.yaml.
+# Deployment overrides inherit the packaged configuration defaults.
 auth:
   mode: api_key
 worker:

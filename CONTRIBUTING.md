@@ -18,7 +18,7 @@ Use isolated synthetic fixtures. Do not read private `.env`, call paid providers
 ## Change Boundaries
 
 - Public request/response behavior changes update OpenAPI contracts, conformance fixtures, and `docs/api.md` together.
-- Configuration changes have one owner in `configs/oam.yaml` and tests proving precedence and fresh-process behavior.
+- Packaged defaults have one owner in `configs/defaults.yaml` and tests proving precedence and fresh-process behavior.
 - Schema changes use versioned migrations and preserve non-bypass RLS.
 - Cross-cutting worker/retry/publication changes update `docs/architecture.md` and failure tests.
 - Generated memories and Profiles are not directly editable; exact typed memory/Insight removal and source/Resource lifecycle use their public API contracts.

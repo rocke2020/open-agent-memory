@@ -107,7 +107,7 @@ async def test_fact_context_does_not_rescan_the_eligible_collection_per_candidat
 
 async def test_l2_worker_preserves_accepted_roles_and_message_dates(core_database, tmp_path):
     dsn, tenant, headers = core_database
-    raw = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     raw["index"]["insight_consolidation_delay_hours"] = 1 / 3600
     path = tmp_path / "config.yaml"
     path.write_text(yaml.safe_dump(raw))

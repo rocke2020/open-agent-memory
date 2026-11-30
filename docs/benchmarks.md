@@ -179,7 +179,7 @@ LegalBench-RAG mini measures retrieval from legal documents. OAM and Hindsight s
 
 The November 25, 2026 UTC OAM run used a fresh index, BGE small English embeddings with the document's first 40 words prepended to each passage, and DeepSeek Flash reranking. The document-guided Normal path considered up to 144 candidates and returned at most five hits. OAM's native context includes citation metadata and averaged **3,993 tokens** under its **4,096-token cap**. The table uses the AMB-formatted count for both systems. Retrieval latencies come from the two recorded environments.
 
-The corresponding passage-body embedding run scored **86.41% Recall@5**. With source openings, MAUD and ContractNLI gained recall and PrivacyQA regressed. Document guidance and source-opening embeddings were benchmark overrides. Both are off in the default product configuration. An offline check reproduced all 776 OAM scores from the saved native replies. [Product defaults](../configs/oam.yaml)
+The corresponding passage-body embedding run scored **86.41% Recall@5**. With source openings, MAUD and ContractNLI gained recall and PrivacyQA regressed. Document guidance and source-opening embeddings were benchmark overrides. Both are off in the default product configuration. An offline check reproduced all 776 OAM scores from the saved native replies. [Product defaults](../configs/defaults.yaml)
 
 ## 5. Inspect and recompute the saved results
 

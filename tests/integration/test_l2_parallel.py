@@ -143,7 +143,7 @@ async def test_seed_policy_resume_reuses_paid_outputs_and_grounded_public_recall
     from oam.indexing import consolidation
 
     dsn, tenant, headers = core_database
-    raw = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     raw["index"].update(
         insight_generation_concurrency=cap,
         insight_consolidation_delay_hours=1e-8,
@@ -244,7 +244,7 @@ async def test_insight_lexical_lookup_ranks_only_insight_hits(
             return "true"
 
     dsn, tenant, headers = core_database
-    raw = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     raw["index"]["insight_consolidation_delay_hours"] = 1e-8
     path = tmp_path / "lexical.yaml"
     path.write_text(yaml.safe_dump(raw))
@@ -341,7 +341,7 @@ async def test_parallel_l2_native_path_is_bounded_grounded_and_resumable(
     monkeypatch,
 ):
     dsn, tenant, headers = core_database
-    raw = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    raw = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     raw["index"].update(insight_generation_concurrency=4, insight_consolidation_delay_hours=1e-8)
     path = tmp_path / "parallel.yaml"
     path.write_text(yaml.safe_dump(raw))

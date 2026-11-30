@@ -81,7 +81,7 @@ def test_adjacent_context_character_cap_rejects_invalid_values(tmp_path, invalid
 def test_index_causal_extraction_switch_is_owned_by_canonical_yaml():
     from oam.config import IndexConfig
 
-    values = yaml.safe_load((REPOSITORY_ROOT / "configs/oam.yaml").read_text())["index"]
+    values = yaml.safe_load((REPOSITORY_ROOT / "configs/defaults.yaml").read_text())["index"]
     disabled = IndexConfig.model_validate(values)
     enabled = IndexConfig.model_validate({**values, "enable_causal_graph": True})
     assert disabled.enable_causal_graph is False
@@ -135,24 +135,26 @@ def test_canonical_config_freezes_v001_trial_limits_and_model_role_bindings() ->
     assert len(resolved.sha256) == 64
 
 
-@pytest.mark.parametrize("capabilities", [["text"], ["vision"]])
-def test_extraction_binding_requires_text_and_vision_capabilities(capabilities) -> None:
-    from pydantic import ValidationError
-
+@pytest.mark.parametrize("legacy_fields", [{}, {"capabilities": ["text"]}])
+def test_vlm_always_resolves_text_and_vision(legacy_fields) -> None:
     from oam.config import ModelsConfig
+    from oam.models.bindings import resolve_model_binding
 
-    with pytest.raises(ValidationError, match="extraction.*requires capability"):
-        ModelsConfig.model_validate(
-            {
-                "reasoning_effort": {"extraction": "low"},
-                "vlm": {
-                    "protocol": "openai_chat",
-                    "model": "synthetic-vlm",
-                    "endpoint_env": "MODEL_URL",
-                    "capabilities": capabilities,
-                },
-            }
-        )
+    models = ModelsConfig.model_validate(
+        {
+            "reasoning_effort": {"extraction": "low"},
+            "vlm": {
+                "protocol": "openai_chat",
+                "model": "synthetic-vlm",
+                "endpoint_env": "MODEL_URL",
+                **legacy_fields,
+            },
+        }
+    )
+
+    binding = resolve_model_binding(models, "extraction", {"MODEL_URL": "https://model.example/v1"})
+    assert binding is not None
+    assert binding.capabilities == {"text", "vision"}
 
 
 def test_role_binding_requires_the_capability_consumed_by_the_role(tmp_path: Path) -> None:
@@ -383,15 +385,14 @@ models:
 
 
 def test_partial_config_inherits_canonical_yaml_in_a_fresh_process(tmp_path: Path) -> None:
-    base = yaml.safe_load((REPOSITORY_ROOT / "configs" / "oam.yaml").read_text())
-    base["resource"]["max_bytes"] = 12345
-    base["search"]["fast"]["fused_candidates"] = 128
-    base["chunk"]["ingestion"]["target_estimated_tokens"] = 37
-    base["search"]["normal"]["context_max_tokens"] = 101
-    base["index"]["insight_consolidation_delay_hours"] = 48
     config_directory = tmp_path / "configs"
     config_directory.mkdir()
-    (config_directory / "oam.yaml").write_text(yaml.safe_dump(base))
+    (config_directory / "oam.yaml").write_text(
+        "resource:\n  max_bytes: 12345\n"
+        "chunk:\n  ingestion:\n    target_estimated_tokens: 37\n"
+        "search:\n  normal:\n    context_max_tokens: 101\n"
+        "index:\n  insight_consolidation_delay_hours: 48\n"
+    )
     override = tmp_path / "operator.yaml"
     override.write_text(
         "search:\n  default_recall_level: deep\n  fast:\n"
@@ -424,11 +425,11 @@ def test_missing_canonical_numeric_limit_is_not_filled_by_python(
 ) -> None:
     from oam import paths
 
-    base = yaml.safe_load((REPOSITORY_ROOT / "configs" / "oam.yaml").read_text())
+    base = yaml.safe_load((REPOSITORY_ROOT / "configs" / "defaults.yaml").read_text())
     del base["resource"]["max_bytes"]
     canonical = tmp_path / "canonical.yaml"
     canonical.write_text(yaml.safe_dump(base))
-    monkeypatch.setattr(paths, "default_config_path", lambda: canonical)
+    monkeypatch.setattr(paths, "config_defaults_path", lambda: canonical)
 
     with pytest.raises(ConfigurationError, match="resource.max_bytes"):
         load_config(canonical)

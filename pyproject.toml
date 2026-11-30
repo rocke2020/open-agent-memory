@@ -60,7 +60,7 @@ oam = [
 ]
 
 [tool.setuptools.data-files]
-"share/open-agent-memory" = ["configs/oam.yaml"]
+"share/open-agent-memory" = ["configs/defaults.yaml", "configs/oam.yaml"]
 "share/open-agent-memory/migrations" = ["migrations/*.sql"]
 
 [tool.pytest.ini_options]

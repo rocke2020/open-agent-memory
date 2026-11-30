@@ -40,7 +40,7 @@ OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85
 
 ## 快速开始
 
-你需要 **Docker 与 Compose**、**Git**、支持文本和图片输入的生成模型端点，以及兼容 OpenAI 的 embedding 端点。OAM 不提供默认模型端点或凭据。模型预检和索引会调用你配置的服务商，可能产生费用。
+你需要 **Docker 与 Compose**、**Git**、支持文本和图片输入的生成模型端点，以及兼容 OpenAI 的 embedding 端点。OAM 不提供默认模型端点或凭据。索引会调用你配置的服务商，可能产生费用。
 
 ### 1. 准备配置
 
@@ -62,7 +62,6 @@ cp deploy/.env.example deploy/.env
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 

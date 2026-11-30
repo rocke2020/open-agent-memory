@@ -43,7 +43,7 @@ Completed groups are embedded and published incrementally with memberships, dire
 
 When the optional per-source generation budget is configured, reservations bound extraction and Insight work before dispatch; the default configuration leaves that guard disabled. Input, output, reasoning and failed/retry usage belong to generation accounting; embedding usage is recorded separately. Output ceilings contribute to reservations, not a promise that every call consumes its ceiling. Budgets and stage readiness cannot be inferred from call count alone.
 
-Source: [source worker](../src/oam/workers/index_source.py), [indexing](../src/oam/indexing/), [configuration](../configs/oam.yaml).
+Source: [source worker](../src/oam/workers/index_source.py), [indexing](../src/oam/indexing/), [configuration](../configs/defaults.yaml).
 
 ## 4. Insight consolidation
 
@@ -83,7 +83,7 @@ Source: [resources](../src/oam/resources/), [Profiles](../src/oam/profiles/).
 
 ## 6. Candidate retrieval and ranking
 
-The API resolves the effective recall mode before validating mode-specific overrides, choosing budgets, decomposing a planned request or dispatching retrieval. An explicit `recall_level` wins. If the field is omitted, `search.default_recall_level` selects `fast`, `normal` or `deep`. The canonical YAML and request schema declare Fast as the fallback. Direct, batch and planned recall use the same precedence. The Inspector sends its selected mode explicitly and initially selects Fast. The MCP, OpenClaw and DSH archives for v0.2.1 also send Fast for omitted tool modes. [Recall handlers](../src/oam/api/search.py) · [Request contract](../src/oam/contracts/search.py) · [Default configuration](../configs/oam.yaml)
+The API resolves the effective recall mode before validating mode-specific overrides, choosing budgets, decomposing a planned request or dispatching retrieval. An explicit `recall_level` wins. If the field is omitted, `search.default_recall_level` selects `fast`, `normal` or `deep`. The canonical YAML and request schema declare Fast as the fallback. Direct, batch and planned recall use the same precedence. The Inspector sends its selected mode explicitly and initially selects Fast. The MCP, OpenClaw and DSH archives for v0.2.1 also send Fast for omitted tool modes. [Recall handlers](../src/oam/api/search.py) · [Request contract](../src/oam/contracts/search.py) · [Default configuration](../configs/defaults.yaml)
 
 Recall validates one absolute deadline and keeps the complete original query for semantic embedding. Explicit date windows take precedence over deterministic query-time interpretation. A date window affects temporal ranking; evidence discovered through another eligible arm remains eligible outside that window. Source and tenant/user policy are hard exclusions.
 
@@ -113,7 +113,7 @@ Recall uses PostgreSQL full-text matching and ranks ordinary matches with field-
 
 BM25 statistics count the physically indexed units for one tenant and user. PostgreSQL updates the affected postings and statistics in the same transaction as each lexical insertion, replacement or physical deletion. Scores use current statistics at read time. Withdrawn or superseded sources are immediately excluded by recall eligibility and leave the statistics at physical cleanup. Migration 0040 populates the projection from stored lexical fields without rerunning extraction or embeddings. [Lexical projection migration](../migrations/0040_bm25.sql)
 
-The November 22 LME-500 result used the BM25 plus cover-density formula through an evaluation adapter over retained indexes. It scored 476/500 with an 8,000-token Fast context cap. The current defaults use `search.lexical_ranker: bm25` and `search.fast.context_max_tokens: 8000`. [Evaluation settings](benchmarks.md#1-longmemeval-s-at-8k-and-18k) · [Default configuration](../configs/oam.yaml)
+The November 22 LME-500 result used the BM25 plus cover-density formula through an evaluation adapter over retained indexes. It scored 476/500 with an 8,000-token Fast context cap. The current defaults use `search.lexical_ranker: bm25` and `search.fast.context_max_tokens: 8000`. [Evaluation settings](benchmarks.md#1-longmemeval-s-at-8k-and-18k) · [Default configuration](../configs/defaults.yaml)
 
 All three modes use `search.partial_match_gate`, which defaults to `user_fact_exchange` and filters weak conversation matches before context assembly. Set it to `"off"` to disable the filter. All three modes can attach already-discovered neighboring user passages to admitted ordinary facts when chunks are requested. `search.adjacent_user_context` is enabled by default and `search.adjacent_user_context_max_chars` defaults to 1,000 characters per optional neighbor.
 

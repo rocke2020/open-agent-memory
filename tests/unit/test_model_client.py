@@ -6,25 +6,44 @@ import httpx
 import pytest
 from PIL import Image
 
-from oam.config import ModelBinding, ModelCapability, ModelsConfig, ReasoningEfforts
+from oam.config import (
+    EmbeddingModelBinding,
+    ModelBinding,
+    ModelCapability,
+    ModelsConfig,
+    ReasoningEfforts,
+    VLMModelBinding,
+)
 from oam.models.bindings import resolve_model_binding
 from oam.models.client import ModelProtocolError, OpenAICompatibleProbeClient
 
 
-def _binding(capability: ModelCapability, effort="low"):
+def _binding(effort="low", *, role="extraction"):
+    model_source = {
+        "model": "synthetic-model",
+        "endpoint_env": "MODEL_URL",
+        "api_key_env": "MODEL_KEY",
+    }
     models = ModelsConfig(
+        embedding=EmbeddingModelBinding(
+            protocol="openai_compatible",
+            capabilities=frozenset({ModelCapability.EMBEDDINGS}),
+            **model_source,
+        ),
+        reranker=ModelBinding(
+            protocol="openai_compatible",
+            capabilities=frozenset({ModelCapability.RERANK}),
+            **model_source,
+        ),
         reasoning_effort=ReasoningEfforts(extraction=effort),
-        vlm=ModelBinding(
+        vlm=VLMModelBinding(
             protocol="openai_chat",
-            model="synthetic-model",
-            endpoint_env="MODEL_URL",
-            api_key_env="MODEL_KEY",
-            capabilities=frozenset({ModelCapability.TEXT, ModelCapability.VISION, capability}),
+            **model_source,
         ),
     )
     binding = resolve_model_binding(
         models,
-        "extraction",
+        role,
         {"MODEL_URL": "https://models.example.test/v1", "MODEL_KEY": "secret"},
     )
     assert binding is not None
@@ -56,7 +75,7 @@ def test_openai_compatible_client_uses_visible_chat_content_and_output_limit(eff
     transport = httpx.MockTransport(handler)
     with httpx.Client(transport=transport) as http:
         result = OpenAICompatibleProbeClient(http=http).probe_chat(
-            _binding(ModelCapability.TEXT, effort), max_output_tokens=1_024
+            _binding(effort), max_output_tokens=1_024
         )
 
     assert result.content == '{"ok":true,"message":"visible"}'
@@ -95,9 +114,9 @@ def test_openai_compatible_client_decodes_embedding_and_rerank_responses() -> No
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         client = OpenAICompatibleProbeClient(http=http)
-        binding = _binding(ModelCapability.EMBEDDINGS)
+        binding = _binding(role="embedding")
         embeddings = client.probe_embeddings(binding, ("first", "second"))
-        reranked = client.probe_rerank(binding, ("first", "second"))
+        reranked = client.probe_rerank(_binding(role="reranker"), ("first", "second"))
 
     assert embeddings.vectors == ((0.1, 0.2), (0.3, 0.4))
     assert reranked.scores == (0.2, 0.9)
@@ -134,7 +153,7 @@ def test_openai_compatible_vision_probe_sends_a_real_image_part() -> None:
 
     with httpx.Client(transport=httpx.MockTransport(handler)) as http:
         result = OpenAICompatibleProbeClient(http=http).probe_vision(
-            _binding(ModelCapability.VISION), max_output_tokens=1_024
+            _binding(), max_output_tokens=1_024
         )
 
     assert result.content == '{"left":"red","right":"blue"}'
@@ -150,9 +169,7 @@ def test_chat_client_rejects_non_object_messages_as_protocol_errors(message) -> 
         ) as http,
         pytest.raises(ModelProtocolError, match="choices shape"),
     ):
-        OpenAICompatibleProbeClient(http=http).probe_chat(
-            _binding(ModelCapability.TEXT), max_output_tokens=1_024
-        )
+        OpenAICompatibleProbeClient(http=http).probe_chat(_binding(), max_output_tokens=1_024)
 
 
 @pytest.mark.parametrize(
@@ -168,7 +185,7 @@ def test_embedding_client_rejects_invalid_response_indices(indices) -> None:
         pytest.raises(ModelProtocolError, match="data shape"),
     ):
         OpenAICompatibleProbeClient(http=http).probe_embeddings(
-            _binding(ModelCapability.EMBEDDINGS), ("first", "second")
+            _binding(role="embedding"), ("first", "second")
         )
 
 
@@ -189,7 +206,7 @@ def test_chat_preflight_rejects_non_stop_termination(finish_reason):
         )
     ) as http:
         result = OpenAICompatibleProbeClient(http=http).probe_chat(
-            _binding(ModelCapability.TEXT), max_output_tokens=1024
+            _binding(), max_output_tokens=1024
         )
         with pytest.raises(ValueError):
             _validate_chat(result)

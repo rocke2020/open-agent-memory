@@ -17,6 +17,13 @@ def default_config_path() -> Path:
     )
 
 
+def config_defaults_path() -> Path:
+    return _first_existing(
+        _SOURCE_ROOT / "configs" / "defaults.yaml",
+        _DISTRIBUTION_ROOT / "defaults.yaml",
+    )
+
+
 def default_migration_directory() -> Path:
     return _first_existing(
         Path.cwd() / "migrations",

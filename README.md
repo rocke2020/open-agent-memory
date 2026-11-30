@@ -42,7 +42,7 @@ Scores can vary when answer and judge models are rerun. In a [same-input MiniMax
 
 ## Quick Start
 
-You need **Docker with Compose**, **Git**, a generation endpoint that supports text and image inputs, and an OpenAI-compatible embedding endpoint. OAM has no default model endpoints or credentials. Model preflight and indexing use your configured providers and may incur charges.
+You need **Docker with Compose**, **Git**, a generation endpoint that supports text and image inputs, and an OpenAI-compatible embedding endpoint. OAM has no default model endpoints or credentials. Indexing uses your configured providers and may incur charges.
 
 ### 1. Prepare your settings
 
@@ -64,7 +64,6 @@ Edit `deploy/.env`:
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 

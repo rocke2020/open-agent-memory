@@ -12,7 +12,7 @@
 
 ## 1. 启动服务
 
-需要 Docker Compose、Git、Bash、`curl`、`jq`，以及支持文本和图像输入的生成模型和兼容 OpenAI 的向量端点。即便示例仅含文本，默认抽取模型预检仍会检查文本和视觉能力。索引和预检调用你配置的端点，可能产生费用。普通召回会使用查询向量，答案由应用生成。OAM 未预置模型端点或凭据；安装时间取决于镜像下载、机器和服务商。
+需要 Docker Compose、Git、Bash、`curl`、`jq`，以及支持文本和图像输入的生成模型和兼容 OpenAI 的向量端点。索引会调用你配置的端点，可能产生费用。普通召回会使用查询向量，答案由应用生成。OAM 未预置模型端点或凭据；安装时间取决于镜像下载、机器和服务商。
 
 克隆仓库，拉取 Linux AMD64 或 ARM64 镜像，创建私有配置文件。
 
@@ -31,11 +31,10 @@ cp deploy/.env.example deploy/.env
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-任何一步失败时，先解决报错再继续。预检会实际调用你配置的模型。打开 `http://127.0.0.1:17333/ui/` 检查页面能否加载。接下来的步骤会验证用户授权、数据访问和召回结果。若端口已被占用，启动前在 `deploy/.env` 修改 `OAM_HTTP_PORT`，并在后续步骤使用该端口。
+任何一步失败时，先解决报错再继续。打开 `http://127.0.0.1:17333/ui/` 检查页面能否加载。接下来的步骤会验证用户授权、数据访问和召回结果。若端口已被占用，启动前在 `deploy/.env` 修改 `OAM_HTTP_PORT`，并在后续步骤使用该端口。
 
 ## 2. 创建个人记忆集合
 

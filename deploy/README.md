@@ -21,7 +21,7 @@ The example selects that release image through `OAM_IMAGE`. To build from source
 
 Fill `deploy/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
-`deploy/oam.yaml` selects keyed authentication and dedicated workers; all omitted behavior comes from packaged `configs/oam.yaml`. To use another operator file, change the read-only mount while preserving the same file for all roles. A model endpoint on this Mac must use a container-reachable address such as `host.docker.internal`, rather than container loopback. The model endpoint still needs to accept requests from Docker's network.
+`deploy/oam.yaml` selects keyed authentication and dedicated workers; omitted settings inherit the packaged defaults. To use another operator file, change the read-only mount while preserving the same file for all roles. A model endpoint on this Mac must use a container-reachable address such as `host.docker.internal`, rather than container loopback. The model endpoint still needs to accept requests from Docker's network.
 
 On a source-built image with Jev support, opt in with `models.decision.enabled: true` in operator YAML and set `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY` in `deploy/.env`. Compose passes these settings to the API and worker. [Decision model setup](../docs/operations.md#optional-decision-model)
 
@@ -33,11 +33,10 @@ Run these commands from the repository root:
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-Migration uses operator authority and initializes the root credential. The role script creates the three runtime logins only when absent and grants the corresponding roles created by migrations. Repeating it does not rotate existing passwords; coordinate any intentional rotation with all replicas. Preflight makes real configured-provider requests; startup/readiness alone do not prove provider capability. Named PostgreSQL storage survives application restarts. The one-off command containers are retained for inspection.
+Migration uses operator authority and initializes the root credential. The role script creates the three runtime logins only when absent and grants the corresponding roles created by migrations. Repeating it does not rotate existing passwords; coordinate any intentional rotation with all replicas. Run `docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json` for optional model diagnostics. Preflight may incur provider charges. Named PostgreSQL storage survives application restarts. The one-off command containers are retained for inspection.
 
 Open `http://127.0.0.1:17333/ui/`. Use an administrator/root key to create a user through `POST /v1/users`, then connect the Inspector using the returned user key; see [administration](../docs/api.md#2-administration) and [operations](../docs/operations.md). Run the [retain → readiness → recall example](../docs/quickstart.md) to check your first cited memory. Change `OAM_HTTP_PORT` before starting if the port is occupied.
 

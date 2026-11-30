@@ -127,7 +127,7 @@ class CompletedInvalidModels(SyntheticIndexModels):
 @pytest.fixture
 async def accepted_source(core_database, tmp_path):
     dsn, tenant, headers = core_database
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["extraction"]["group_max_passages"] = 1
     values["index"]["insights_enabled"] = True
     path = tmp_path / "singleton.yaml"
@@ -339,7 +339,7 @@ async def test_serialized_input_bound_preserves_source_or_reports_known_local_fa
     from oam.indexing.extraction import model_input_tokens
 
     dsn, tenant, headers = core_database
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["extraction"]["max_input_tokens"] = input_bound
     path = tmp_path / "input-bound.yaml"
     path.write_text(yaml.safe_dump(values))
@@ -1755,7 +1755,7 @@ async def test_retry_does_not_recreate_removed_fact_from_completed_passage(
     core_database, tmp_path, legacy_receipt
 ):
     dsn, tenant, headers = core_database
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["extraction"]["group_max_passages"] = 2
     values["index"]["insights_enabled"] = False
     path = tmp_path / "grouped.yaml"

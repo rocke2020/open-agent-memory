@@ -672,7 +672,7 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
     use_layout = page_recipe == "layout"
     primary_reranker = page_recipe.startswith("primary_")
     rerank_images = page_recipe == "primary_image"
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["chunk"]["ingestion"]["target_estimated_tokens"] = 512
     values["chunk"]["ingestion"]["max_estimated_tokens"] = 1024
     values["resource"]["index_page_embeddings"] = index_pages
@@ -3604,7 +3604,7 @@ async def test_markdown_term_stats_count_current_sources_and_exact_body_lexemes(
     dsn, tenant, headers = core_database
     import yaml
 
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["resource"]["index_page_embeddings"] = True
     config_path = tmp_path / "markdown-stats.yaml"
     config_path.write_text(yaml.safe_dump(values))

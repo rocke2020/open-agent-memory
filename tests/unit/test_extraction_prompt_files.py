@@ -23,13 +23,13 @@ def test_grouped_extraction_instructions_fit_character_budget(causal):
 
 
 def test_fresh_process_uses_prompt_files_for_all_extraction_variants(tmp_path):
-    # Copy the real package so the process loads edited resources without changing the checkout.
-    package = tmp_path / "oam"
-    shutil.copytree(
-        Path(__file__).parents[2] / "src/oam", package, ignore=shutil.ignore_patterns("__pycache__")
-    )
+    # Copy the source layout so the process loads the isolated configuration and prompts.
+    root = Path(__file__).parents[2]
+    package = tmp_path / "src/oam"
+    shutil.copytree(root / "src/oam", package, ignore=shutil.ignore_patterns("__pycache__"))
     (tmp_path / "configs").mkdir()
-    shutil.copyfile(Path(__file__).parents[2] / "configs/oam.yaml", tmp_path / "configs/oam.yaml")
+    for name in ("oam.yaml", "defaults.yaml"):
+        shutil.copyfile(root / "configs" / name, tmp_path / "configs" / name)
     (package / "indexing/extraction-prompt.txt").write_text(
         "Base extraction instructions — 示例.\n", encoding="utf-8"
     )
@@ -66,7 +66,7 @@ def test_fresh_process_uses_prompt_files_for_all_extraction_variants(tmp_path):
             "c.index.model_copy(update={'enable_causal_graph':True})}); "
             "config=causal(config); disabled=causal(disabled); enabled=causal(enabled); "
             "print(json.dumps(result+variants()))",
-            str(tmp_path),
+            str(package.parent),
             json.dumps([path for path in sys.path if "site-packages" in path]),
             str(tmp_path / "configs/oam.yaml"),
         ],

@@ -457,7 +457,7 @@ def test_generation_rejects_low_output_budget_and_invalid_deadline_before_dispat
                 )
 
 
-def test_missing_usage_remains_unknown_and_http_errors_are_not_hidden():
+def test_missing_usage_remains_unknown_and_http_errors_are_logged(caplog):
     responses = iter(
         [
             httpx.Response(
@@ -481,6 +481,49 @@ def test_missing_usage_remains_unknown_and_http_errors_are_not_hidden():
                 "extraction", system="s", user="u", max_output_tokens=1024, timeout_seconds=1
             )
         assert captured.value.response.status_code == 429
+    assert "role=extraction status=429" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [(b"not JSON", "invalid JSON"), (b"[]", "a non-object response")],
+)
+def test_generation_logs_unusable_http_response(body, message, caplog):
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, content=body))
+    ) as http:
+        runtime = RuntimeModels(
+            runtime_config(), {"MODEL_URL": "http://model.test", "MODEL_KEY": "k"}, http
+        )
+        with pytest.raises(ModelOutputError, match=message):
+            runtime.generate(
+                "extraction", system="s", user="u", max_output_tokens=1024, timeout_seconds=1
+            )
+    assert f"role=extraction outcome=invalid_response reason=model endpoint returned {message}" in (
+        caplog.text
+    )
+
+
+@pytest.mark.parametrize(
+    "finish_reason",
+    ["provider-private-marker\nforged log line", {"detail": "provider-private-marker"}],
+)
+def test_generation_error_log_omits_unrecognized_finish_reason(finish_reason, caplog):
+    body = {
+        "choices": [{"finish_reason": finish_reason, "message": {"content": "{}"}}],
+    }
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
+    ) as http:
+        runtime = RuntimeModels(
+            runtime_config(), {"MODEL_URL": "http://model.test", "MODEL_KEY": "k"}, http
+        )
+        with pytest.raises(ModelOutputError):
+            runtime.generate(
+                "extraction", system="s", user="u", max_output_tokens=1024, timeout_seconds=1
+            )
+    assert "role=extraction outcome=ModelOutputError finish_reason=unknown" in caplog.text
+    assert "provider-private-marker" not in caplog.text
 
 
 def test_embedding_and_reranking_restore_input_order_and_preserve_actual_query():

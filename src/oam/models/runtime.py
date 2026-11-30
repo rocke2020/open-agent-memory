@@ -255,6 +255,16 @@ class RuntimeModels:
             else {}
         )
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
+        finish_reason = choice.get("finish_reason")
+        if finish_reason not in (
+            "stop",
+            "length",
+            "content_filter",
+            "tool_calls",
+            "function_call",
+            "error",
+        ):
+            finish_reason = "unknown"
         reasoning = message.get("reasoning_content")
         reasoning_chars = (
             len(reasoning)
@@ -264,7 +274,7 @@ class RuntimeModels:
         try:
             result = _generation_result(normalized)
         except ModelOutputError as exc:
-            logger.info(
+            logger.error(
                 "model_result protocol=%s role=%s outcome=%s finish_reason=%s "
                 "completion_tokens=%s reasoning_chars=%s input_tokens=%s cached_input_tokens=%s "
                 "uncached_input_tokens=%s cache_creation_input_tokens=%s model=%s call_id=%s "
@@ -272,7 +282,7 @@ class RuntimeModels:
                 binding.protocol,
                 binding.role,
                 type(exc).__name__,
-                choice.get("finish_reason"),
+                finish_reason,
                 exc.usage.output_tokens if exc.usage else None,
                 reasoning_chars,
                 exc.usage.input_tokens if exc.usage else None,
@@ -292,7 +302,7 @@ class RuntimeModels:
             "reasoning_tokens=%s total_tokens=%s",
             binding.protocol,
             binding.role,
-            choice.get("finish_reason"),
+            finish_reason,
             result.usage.output_tokens,
             reasoning_chars,
             result.usage.input_tokens,
@@ -474,7 +484,7 @@ class RuntimeModels:
                     f"{binding.endpoint}{path}", headers=headers, json=payload, timeout=remaining
                 )
             except httpx.TransportError as exc:
-                logger.info(
+                logger.error(
                     "model_dispatch protocol=%s role=%s outcome=%s duration_ms=%.0f call_id=%s "
                     "local_call_finished=true response_usage=unknown",
                     binding.protocol,
@@ -499,7 +509,8 @@ class RuntimeModels:
                     permit.uncertain()
                 raise
             else:
-                logger.info(
+                logger.log(
+                    logging.INFO if response.is_success else logging.ERROR,
                     "model_dispatch protocol=%s role=%s status=%s duration_ms=%.0f call_id=%s",
                     binding.protocol,
                     binding.role,
@@ -525,10 +536,21 @@ class RuntimeModels:
         try:
             body = response.json()
         except ValueError as exc:
-            raise ModelOutputError("model endpoint returned invalid JSON") from exc
-        if not isinstance(body, dict):
-            raise ModelOutputError("model endpoint returned a non-object response")
-        return body
+            reason = "model endpoint returned invalid JSON"
+            cause = exc
+        else:
+            if isinstance(body, dict):
+                return body
+            reason = "model endpoint returned a non-object response"
+            cause = None
+        logger.error(
+            "model_result protocol=%s role=%s outcome=invalid_response reason=%s call_id=%s",
+            binding.protocol,
+            binding.role,
+            reason,
+            call_id,
+        )
+        raise ModelOutputError(reason) from cause
 
 
 def _generation_result(body: dict[str, Any]) -> ModelResult:

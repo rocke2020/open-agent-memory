@@ -12,7 +12,7 @@ Already have a running OAM service and user key? Skip to [store and recall a pre
 
 ## 1. Run the service
 
-You need Docker with Compose, Git, Bash, `curl`, `jq`, and working credentials for a generation model that supports text and image inputs and an OpenAI-compatible embedding endpoint. Default extraction preflight checks both text and vision, even for this text-only example. Indexing and preflight call your configured providers and may incur charges; recall uses query embeddings and does not generate the final answer. There are no default model endpoints or credentials. Setup time depends on image downloads, your machine and your providers; no fixed completion time is promised.
+You need Docker with Compose, Git, Bash, `curl`, `jq`, and working credentials for a generation model that supports text and image inputs and an OpenAI-compatible embedding endpoint. Indexing calls your configured providers and may incur charges; recall uses query embeddings and does not generate the final answer. There are no default model endpoints or credentials. Setup time depends on image downloads, your machine and your providers; no fixed completion time is promised.
 
 Clone the repository, pull the versioned Linux AMD64/ARM64 image, and create your private deployment settings:
 
@@ -31,11 +31,10 @@ The [Compose guide](../deploy/README.md#2-initialize-and-start) owns deployment 
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-Stop at a failed command and resolve its error before continuing. Preflight checks your actual configured model endpoints. Open `http://127.0.0.1:17333/ui/`; a visible page confirms asset delivery, while the following steps check authorized data access and useful memory. If this port is occupied, set another `OAM_HTTP_PORT` in `deploy/.env` before startup and use that port throughout this guide.
+Stop at a failed command and resolve its error before continuing. Open `http://127.0.0.1:17333/ui/`; a visible page confirms asset delivery, while the following steps check authorized data access and useful memory. If this port is occupied, set another `OAM_HTTP_PORT` in `deploy/.env` before startup and use that port throughout this guide.
 
 ## 2. Create your personal collection
 

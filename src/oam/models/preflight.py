@@ -17,7 +17,6 @@ from oam.models.bindings import (
 )
 from oam.models.decision import DecisionResult
 
-MIN_GENERATIVE_PROBE_OUTPUT_TOKENS = 1_024
 _EMBEDDING_PROBE_TEXTS = (
     "synthetic report contains a sodium measurement",
     "synthetic conversation records a hiking preference",
@@ -55,19 +54,11 @@ class RerankProbeOutput:
 class CapabilityProbeClient(Protocol):
     def probe_decision(self, binding: ResolvedModelBinding) -> DecisionResult: ...
 
-    def probe_chat(
-        self, binding: ResolvedModelBinding, *, max_output_tokens: int
-    ) -> ChatProbeOutput: ...
-
     def probe_embeddings(
         self, binding: ResolvedModelBinding, texts: tuple[str, ...]
     ) -> EmbeddingProbeOutput: ...
 
     def probe_image_embeddings(self, binding: ResolvedModelBinding) -> EmbeddingProbeOutput: ...
-
-    def probe_vision(
-        self, binding: ResolvedModelBinding, *, max_output_tokens: int
-    ) -> VisionProbeOutput: ...
 
     def probe_rerank(
         self, binding: ResolvedModelBinding, documents: tuple[str, ...]
@@ -123,20 +114,22 @@ def run_model_preflight(
                 )
                 continue
             status = PreflightStatus.PASSED
-            details = []
-            if role == "embedding" and ModelCapability.IMAGE_EMBEDDINGS in binding.capabilities:
-                capabilities = (*capabilities, ModelCapability.IMAGE_EMBEDDINGS)
-            for required_capability in capabilities:
-                try:
-                    detail = _probe(binding, required_capability, client)
-                except httpx.HTTPError as exc:
-                    detail = f"model request failed: {type(exc).__name__}"
-                    status = PreflightStatus.FAILED
-                except (ValueError, RuntimeError) as exc:
-                    detail = str(exc)
-                    status = PreflightStatus.FAILED
-                details.append(f"{required_capability.value}: {detail}")
-            detail = "; ".join(details)
+            detail = "binding resolved"
+            if binding.alias != "vlm":
+                details = []
+                if role == "embedding" and ModelCapability.IMAGE_EMBEDDINGS in binding.capabilities:
+                    capabilities = (*capabilities, ModelCapability.IMAGE_EMBEDDINGS)
+                for required_capability in capabilities:
+                    try:
+                        detail = _probe(binding, required_capability, client)
+                    except httpx.HTTPError as exc:
+                        detail = f"model request failed: {type(exc).__name__}"
+                        status = PreflightStatus.FAILED
+                    except (ValueError, RuntimeError) as exc:
+                        detail = str(exc)
+                        status = PreflightStatus.FAILED
+                    details.append(f"{required_capability.value}: {detail}")
+                detail = "; ".join(details)
         except (ModelBindingResolutionError, ValueError, RuntimeError) as exc:
             detail = str(exc)
             status = PreflightStatus.FAILED
@@ -174,23 +167,11 @@ def _probe(
         ):
             raise ValueError("decision probe failed: known judgments were incorrect")
         return "choice, positive/negative probability and score judgments validated"
-    if capability is ModelCapability.TEXT:
-        response = client.probe_chat(
-            binding,
-            max_output_tokens=MIN_GENERATIVE_PROBE_OUTPUT_TOKENS,
-        )
-        return _validate_chat(response)
     if capability is ModelCapability.EMBEDDINGS:
         response = client.probe_embeddings(binding, _EMBEDDING_PROBE_TEXTS)
         return _validate_embeddings(response, expected_count=len(_EMBEDDING_PROBE_TEXTS))
     if capability is ModelCapability.IMAGE_EMBEDDINGS:
         return _validate_embeddings(client.probe_image_embeddings(binding), expected_count=1)
-    if capability is ModelCapability.VISION:
-        response = client.probe_vision(
-            binding,
-            max_output_tokens=MIN_GENERATIVE_PROBE_OUTPUT_TOKENS,
-        )
-        return _validate_vision(response)
     response = client.probe_rerank(binding, _RERANK_PROBE_DOCUMENTS)
     return _validate_rerank(response, expected_count=len(_RERANK_PROBE_DOCUMENTS))
 
@@ -231,27 +212,6 @@ def _validate_embeddings(response: EmbeddingProbeOutput, *, expected_count: int)
         raise ValueError("embedding probe failed: non-finite value")
     dimension = dimensions.pop()
     return f"{len(vectors)} finite vectors with dimension {dimension} validated"
-
-
-def _validate_vision(response: VisionProbeOutput) -> str:
-    if response.finish_reason == "length":
-        raise ValueError("vision probe failed: length termination")
-    if response.finish_reason == "content_filter":
-        raise ValueError("vision probe failed: content_filter termination")
-    if response.finish_reason != "stop":
-        raise ValueError("generation probe failed: unexpected termination")
-    content = (response.content or "").strip()
-    if not content:
-        if (response.reasoning_content or "").strip():
-            raise ValueError("vision probe failed: reasoning-only output")
-        raise ValueError("vision probe failed: empty visible content")
-    try:
-        parsed = json.loads(content)
-    except json.JSONDecodeError as exc:
-        raise ValueError("vision probe failed: malformed JSON visible content") from exc
-    if parsed != {"left": "red", "right": "blue"}:
-        raise ValueError("vision probe failed: image colors were not correctly identified")
-    return "visible image colors correctly identified"
 
 
 def _validate_rerank(response: RerankProbeOutput, *, expected_count: int) -> str:

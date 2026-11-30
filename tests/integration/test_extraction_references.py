@@ -62,7 +62,7 @@ class ReferenceModels(SyntheticIndexModels):
 @pytest.fixture
 async def reference_client(core_database, tmp_path, request):
     dsn, tenant, headers = core_database
-    values = yaml.safe_load((ROOT / "configs/oam.yaml").read_text())
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     selection = getattr(request, "param", 8)
     reference_limit, group_limit = selection if isinstance(selection, tuple) else (selection, 1)
     values["extraction"].update(reference_max_facts=reference_limit, reference_max_input_tokens=512)

@@ -7,7 +7,7 @@ COPY pyproject.toml uv.lock README.md LICENSE THIRD_PARTY.md ./
 COPY third_party_licenses/ third_party_licenses/
 COPY src/ src/
 COPY migrations/ migrations/
-COPY configs/oam.yaml configs/oam.yaml
+COPY configs/defaults.yaml configs/oam.yaml configs/
 ENV UV_PROJECT_ENVIRONMENT=/opt/venv UV_LINK_MODE=copy
 RUN uv sync --locked --no-dev --no-editable
 

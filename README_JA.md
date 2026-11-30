@@ -40,7 +40,7 @@ OAM は、Past.dev の公開比較表で最高の **85.03%** を上回り、Hind
 
 ## はじめに
 
-**Docker と Compose**、**Git**、テキストと画像の入力をサポートする生成モデルのエンドポイント、OpenAI 互換の embedding エンドポイントが必要です。OAM は既定のモデルエンドポイントや認証情報を提供しません。モデルの事前チェックとインデックス作成では、設定したプロバイダーを呼び出すため、料金が発生する場合があります。
+**Docker と Compose**、**Git**、テキストと画像の入力をサポートする生成モデルのエンドポイント、OpenAI 互換の embedding エンドポイントが必要です。OAM は既定のモデルエンドポイントや認証情報を提供しません。インデックス作成では設定したプロバイダーを呼び出すため、料金が発生する場合があります。
 
 ### 1. 設定を準備する
 
@@ -62,7 +62,6 @@ cp deploy/.env.example deploy/.env
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 

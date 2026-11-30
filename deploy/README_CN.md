@@ -21,7 +21,7 @@ cp deploy/.env.example deploy/.env
 
 编辑 `deploy/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
-`deploy/oam.yaml` 选择 API 密钥认证和独立工作进程，省略的行为设置从镜像中的 `configs/oam.yaml` 继承。若需其他运维配置，可更改只读挂载，确保各进程角色读到同一份文件。Mac 宿主机上的模型端点应通过容器可访问的地址提供服务，例如 `host.docker.internal`，并允许来自 Docker 网络的请求。
+`deploy/oam.yaml` 选择 API 密钥认证和独立工作进程，省略的设置继承镜像内置的默认值。若需其他运维配置，可更改只读挂载，确保各进程角色读到同一份文件。Mac 宿主机上的模型端点应通过容器可访问的地址提供服务，例如 `host.docker.internal`，并允许来自 Docker 网络的请求。
 
 使用支持 Jev 的源码构建镜像时，可在运维 YAML 中设置 `models.decision.enabled: true`，并在 `deploy/.env` 中填入 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`。Compose 会将这些变量传给 API 和工作进程。 [决策模型配置（英文）](../docs/operations.md#optional-decision-model)
 
@@ -33,11 +33,10 @@ cp deploy/.env.example deploy/.env
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
 docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
 docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-迁移使用数据库运维权限并初始化管理员凭据。角色脚本仅在相应登录不存在时创建三个运行期登录，并授予迁移已建立的角色。重复执行脚本会沿用现有密码。轮换密码时需同步更新所有副本。预检会发起真实的服务商请求，用于验证模型能力。命名的 PostgreSQL 卷在应用重启后保留。一次性命令容器也保留，供检查结果。
+迁移使用数据库运维权限并初始化管理员凭据。角色脚本仅在相应登录不存在时创建三个运行期登录，并授予迁移已建立的角色。重复执行脚本会沿用现有密码。轮换密码时需同步更新所有副本。如需诊断模型配置，可运行 `docker compose --env-file deploy/.env -f deploy/compose.yaml run api preflight --json`。预检可能产生服务商费用。命名的 PostgreSQL 卷在应用重启后保留。一次性命令容器也保留，供检查结果。
 
 打开 `http://127.0.0.1:17333/ui/`。使用管理员密钥通过 `POST /v1/users` 创建用户，再用首次返回的用户密钥连接 Inspector。参见[管理 API](../docs/zh/api.md#2-管理)和[运维](../docs/zh/operations.md)。运行 [保存、就绪、召回示例](../docs/zh/quickstart.md)验证第一条带引用的记忆。如果端口已占用，请在启动前修改 `OAM_HTTP_PORT`。
 

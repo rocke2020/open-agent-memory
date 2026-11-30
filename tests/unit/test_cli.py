@@ -182,7 +182,7 @@ class PassingProbeClient:
         raise AssertionError("the optional reranker is not configured")
 
 
-def test_preflight_command_runs_enabled_role_capability_probes(tmp_path, capsys) -> None:
+def test_preflight_resolves_vlm_and_only_probes_embedding(tmp_path, capsys) -> None:
     config_path = tmp_path / "oam.yaml"
     config_path.write_text(
         """
@@ -198,7 +198,6 @@ models:
     model_env: null
     endpoint_env: SYNTHETIC_MODEL_URL
     api_key_env: null
-    capabilities: [text, vision]
   embedding:
     protocol: openai_compatible
     model: synthetic-model
@@ -223,7 +222,10 @@ models:
     assert payload["ready"] is True
     assert payload["missing_required_roles"] == []
     assert {role["status"] for role in payload["roles"]} == {"passed", "disabled"}
-    assert client.roles_probed == 6
+    assert client.roles_probed == 1
+    extraction = next(role for role in payload["roles"] if role["role"] == "extraction")
+    assert extraction["status"] == "passed"
+    assert extraction["detail"] == "binding resolved"
 
 
 def test_environment_may_select_one_alternate_config_path(tmp_path, monkeypatch, capsys) -> None:

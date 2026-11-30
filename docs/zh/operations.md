@@ -4,7 +4,7 @@
 
 ## 概述
 
-OAM 使用一份权威行为配置文件和显式运维命令。必需的模型角色不会静默回退到其他服务商或模型；已经接收的异步写入不依赖客户端保持连接。
+OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不会静默回退到其他服务商或模型；已经接收的异步写入不依赖客户端保持连接。
 
 来源分段和最终向量输入接收共用 `models.embedding.tokenizer`，默认为 `auto`。精确匹配的模型名称会选择 OpenAI `cl100k_base` 计数器或内置的官方 Qwen3-Embedding 分词器。未知名称使用近似的 `o200k_base`。标量预设 `openai` 选择 `cl100k_base`，并将自动单条输入上限设为 8192；`qwen` 选择对应的已识别 Qwen3-Embedding 资源，无法识别时使用近似的 0.6B 资源，自动单条输入上限为 32768。对于名称不含已公布尺寸标签的在线 Qwen 模型，可设置 `tokenizer: qwen` 使用该近似预设。显式数值 `max_input_tokens` 始终优先，显式 null 表示不设本地上限。请求总量和条数限制仍由模型规则或显式覆盖决定。分词器对象选择配置好的本地计数器；显式 `null` 保留通用 `tokenizer.type`。抽取估算、画像计数和实时召回继续使用各自独立的计数策略。
 
@@ -33,7 +33,7 @@ OAM 使用一份权威行为配置文件和显式运维命令。必需的模型�
 
 发布运行时需要在安装 OAM 前提供系统 PostgreSQL 客户端库 `libpq`。本地开发依赖组安装自带依赖的 Psycopg 二进制扩展，发布安装不包括该组。发布镜像必须保留系统库许可证声明。
 
-Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`partial_match_gate: user_fact_exchange`、`adjacent_user_context: true` 及 `adjacent_user_context_max_chars: 1000`。将 `search.partial_match_gate` 设为 `"off"` 可在三个模式中关闭筛选。来源种子上限也限制用于间接助手回复交叉验证的原始向量候选前缀，但不会将可选用户上下文限制为最早放入的事实。这些流程复用已有向量、词法和来源数据。Fast 始终跳过模型重排。直接词法用户原文，以及词法记忆候选中排名第一、已加载且保存为用户或助手角色的合格原文，可以无需另一个召回事实而通过局部证据检查。排名第一的用户原文会占用此例外；较弱的助手原文仍需既有的独立或局部证据。此资格不改变相关性顺序和预算，也不赋予见证或来源发现权限。启用筛选时，补充用户原文在独立用户事实的来源版本中发现，并共用全局来源种子上限；这些原文在所属事实之后竞争，不得为助手回复或进一步恢复提供资格。检查 `diagnostics.local_context`、`local_context_selection` 耗时及对应召回日志，可确认配置的筛选实际执行。`recovery_sources`、`recovered_user_originals`、`selected_recovered_user_originals` 和 `source_user_context` 分别标识合格来源、发现的完整原文、最终完整原文及所属事实；节选不计入完整原文数。向量检索不可用的部分召回报告 `dense_unavailable` 并保留词法结果。可选相邻用户上下文使用权威配置中的 `search.adjacent_user_context_max_chars` 字符上限，取前一用户段落的尾部及后一用户段落的头部。句子边界优先于分句，并防止错误处理数字或缩写；没有适合且可信的边界时省略可选内容。必需的被引用正文保持完整。节选携带字符范围元数据和可见上下文标记，共用已有条目和 token 上限；关闭 chunks 或节选放不下时跳过。诊断和关联召回日志报告生效字符上限。更改召回配置后应重启 API。修改这些检索字段不会重建或改写已有索引。[权威配置](../../configs/oam.yaml)
+Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`partial_match_gate: user_fact_exchange`、`adjacent_user_context: true` 及 `adjacent_user_context_max_chars: 1000`。将 `search.partial_match_gate` 设为 `"off"` 可在三个模式中关闭筛选。来源种子上限也限制用于间接助手回复交叉验证的原始向量候选前缀，但不会将可选用户上下文限制为最早放入的事实。这些流程复用已有向量、词法和来源数据。Fast 始终跳过模型重排。直接词法用户原文，以及词法记忆候选中排名第一、已加载且保存为用户或助手角色的合格原文，可以无需另一个召回事实而通过局部证据检查。排名第一的用户原文会占用此例外；较弱的助手原文仍需既有的独立或局部证据。此资格不改变相关性顺序和预算，也不赋予见证或来源发现权限。启用筛选时，补充用户原文在独立用户事实的来源版本中发现，并共用全局来源种子上限；这些原文在所属事实之后竞争，不得为助手回复或进一步恢复提供资格。检查 `diagnostics.local_context`、`local_context_selection` 耗时及对应召回日志，可确认配置的筛选实际执行。`recovery_sources`、`recovered_user_originals`、`selected_recovered_user_originals` 和 `source_user_context` 分别标识合格来源、发现的完整原文、最终完整原文及所属事实；节选不计入完整原文数。向量检索不可用的部分召回报告 `dense_unavailable` 并保留词法结果。可选相邻用户上下文使用权威配置中的 `search.adjacent_user_context_max_chars` 字符上限，取前一用户段落的尾部及后一用户段落的头部。句子边界优先于分句，并防止错误处理数字或缩写；没有适合且可信的边界时省略可选内容。必需的被引用正文保持完整。节选携带字符范围元数据和可见上下文标记，共用已有条目和 token 上限；关闭 chunks 或节选放不下时跳过。诊断和关联召回日志报告生效字符上限。更改召回配置后应重启 API。修改这些检索字段不会重建或改写已有索引。[权威配置](../../configs/defaults.yaml)
 
 每个模式独立选择 `entity_semantic_graph`。Fast 默认为 `"off"`，跳过实体图扩展。Normal 和 Deep 默认为 `light`，通过共享的已存储实体 ID 扩展。任一模式均可选 `full`，额外沿已保存的语义链接扩展。共享的 `search.causal_graph` 默认为 `false`，控制普通及时间检索的出向因果链接。关闭两类图控制后，时间日期筛选和时间链接仍然有效。单请求可通过 `overrides.causal_graph` 更改因果遍历。旧的 Fast 专用 `fast_graph` 请求字段控制实体和语义扩展。比较配置时，检查 `diagnostics.graph`（选中的 `entity_semantic_graph` 值）、`diagnostics.causal_graph` 及关联召回日志。
 
@@ -71,25 +71,25 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 既有事实上下文和消息分组默认同时启用：`extraction.reference_max_facts: 10` 最多允许十条事实，`reference_max_input_tokens: 2048` 是可配置的估算 token 软目标。工作进程固定完整合格候选，为抽取请求派生同比例文本预览。计入序列化元数据后，所有长度的文本使用相同比例，不预留短文本或重新分配额度。预览在附近句子或逗号边界结束，因此总量可能超过目标。缩短的预览带 `text_truncated: true`，保留 ID、发言角色及时间元数据，其缺失限定条件仍未知。存储事实和完整新来源不变。`max_input_tokens` 仍对完整序列化模型输入施加硬上限；引用接收保留相关性顺序的前缀，不跳过较大的高排名记录填入低排名记录。将事实条数设为 0 可关闭引用上下文。选择复用段落向量，不增加生成调用。更改引用设置或索引方案不要求重建已经完成的集合。质量提升和第一阶段耗时需同条件真实评测，向量 tokens 应单独报告。
 
-`configs/oam.yaml` 管理认证模式、限制、角色别名、检索和画像策略、工作并发、租约及保留策略。运维方可用其他 YAML 覆盖选定字段，省略字段从权威 YAML 继承，不存在另一套 Python 数值默认值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、运维方提供的私有 `OAM_ROOT_API_KEY`、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。环境变量不会隐式覆盖行为默认值。
+OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、运维方提供的私有 `OAM_ROOT_API_KEY`、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。环境变量不会隐式覆盖行为默认值。[配置参考](../../configs/README_CN.md)
 
-API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型，应独立运行 `oam preflight` 验证实际服务商能力。
+API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型。可选的 `oam preflight` 解析 VLM 配置，并探测已配置的向量、重排和决策模型端点。
 
-必需角色包括抽取、洞察、向量、资源摘要及画像生成。生成角色共享 `models.vlm`，向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`：Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址；Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat：`null` 不发送，`false` 和 `true` 原样发送。各服务商对这些选项、结构化输出和视觉的支持不同，应预检真实端点。抽取预检同时要求文本和视觉。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容失败。Messages 响应报告的缓存和未缓存输入 tokens 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数；未知明细为 null，总输入始终包含这些部分。OAM 不保存价格或计算费用。
+必需角色包括抽取、洞察、向量、资源摘要及画像生成。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`：Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址；Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat：`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容失败。Messages 响应报告的缓存和未缓存输入 tokens 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数；未知明细为 null，总输入始终包含这些部分。OAM 不保存价格或计算费用。
 
-`models.embedding` 独立声明模型、端点、可选密钥及 `embeddings` 能力，使用 `protocol: openai_compatible`。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，默认 null，设置后必须具备 `rerank` 能力。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。预检验证各角色实际行为，不以模型名称或配置存在为依据。
+`models.embedding` 独立声明模型、端点、可选密钥及 `embeddings` 能力，使用 `protocol: openai_compatible`。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，默认 null，设置后必须具备 `rerank` 能力。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 
 旧 `models.roles` 和 `models.bindings` 别名映射已不接受。应将共享生成定义移到 `models.vlm`，角色 effort 移到 `models.reasoning_effort`，向量和重排定义移到对应命名字段，并移除每个绑定下的 `thinking`、`reasoning_effort`。配置的向量维数必须匹配数据库 schema。维数相同不保证不同向量模型兼容；更换模型时，运维方应按需要安排重新生成向量。模型及生成方案变更不会自动重建已完成集合。
 
 ### 升级运维 YAML
 
-沿用 v0.2.0 的运维 YAML 启动 v0.2.1 前，从各模式下移除原有的 `causal_graph`、`fact_source_bodies`、`lexical_ranking`、`partial_match_gate`、`adjacent_user_context` 和 `adjacent_user_context_max_chars`，然后在 `search` 下设置所需共享值。各进程应加载同一份运维配置。旧预设值不同时，可在需要不同共享值的请求中使用 `overrides`。`entity_semantic_graph` 和数值限制仍按模式设置。Fast 跳过模型评分，运维 YAML 和 Fast 请求覆盖不再接受 `search.fast.rerank_candidates`、`search.fast.rerank_min_score` 所对应的字段。Normal 和 Deep 分别接受 `rerank_candidates`，配置了 `models.reranker` 时可调用评分模型。[权威配置](../../configs/oam.yaml)
+沿用 v0.2.0 的运维 YAML 启动 v0.2.1 前，从各模式下移除原有的 `causal_graph`、`fact_source_bodies`、`lexical_ranking`、`partial_match_gate`、`adjacent_user_context` 和 `adjacent_user_context_max_chars`，然后在 `search` 下设置所需共享值。各进程应加载同一份运维配置。旧预设值不同时，可在需要不同共享值的请求中使用 `overrides`。`entity_semantic_graph` 和数值限制仍按模式设置。Fast 跳过模型评分，运维 YAML 和 Fast 请求覆盖不再接受 `search.fast.rerank_candidates`、`search.fast.rerank_min_score` 所对应的字段。Normal 和 Deep 分别接受 `rerank_candidates`，配置了 `models.reranker` 时可调用评分模型。[权威配置](../../configs/defaults.yaml)
 
 Fast、Normal、Deep 的标准上下文上限分别为 8,000、16,000、24,000 tokens。显式 Normal `max_results` 或 `rerank_candidates` 超过默认融合候选上限 128 时，提高 `search.normal.fused_candidates` 或降低相应覆盖值。若要保留以往省略模式时的选择，设置 `search.default_recall_level: normal`，再按需分别配置上下文与候选限制。Deep 默认为 24,000 tokens 和 154 个融合候选，排序与证据策略使用 v0.2.1 的共享设置。
 
 ## 2. 命令
 
-- `oam preflight` 解析配置、隐藏密钥，并测试已启用角色的能力。
+- `oam preflight` 解析 VLM 配置、隐藏密钥，并探测已配置的向量、重排和决策模型。
 - `oam migrate` 使用独立迁移凭据应用版本化 PostgreSQL 迁移。
 - `oam api` 运行 FastAPI、内置 Inspector，以及默认启用的嵌入式后台执行器。嵌入模式除 API DSN 外，还需要队列和工作内容 DSN。纯 API 进程应设置 `worker.embedded_enabled: false`。
 - `oam worker` 使用独立队列和内容数据库角色运行同一组后台处理器。`--once` 最多处理一个队列工作单元后退出。每个执行器最多有 `worker.max_tasks` 个并发任务，用户级认领、生成、向量和索引数据库事务各有独立上限。嵌入开关不会关闭显式启动的工作进程。
