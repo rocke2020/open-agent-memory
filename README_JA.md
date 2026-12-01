@@ -14,11 +14,13 @@ Open Agent Memory（OAM）は、AI エージェント向けの完全にオープ
 
 ![ViDoRe V3 Finance English と各検索ベンチマーク：関連度スコア、正答率、平均評価点、平均コンテキストトークン数](docs/assets/memory-performance.svg)
 
+OAM は同じ問題と評価指標で、LongMemEval S と BEAM-10M の両方で図に示した比較対象を上回りました。最も低価格な部類に入る視覚言語モデルを 2 つ使用しました。**DeepSeek Flash** が両ベンチマークのインデックス構築時に記憶に残す事実を抽出し、**MiniMax M3.1 Flash** が両評価で回答と判定を行いました。
+
 **LongMemEval S（LME-500）では、上限 8,000 トークンで 476/500 問（95.2%）に正答しました。** OAM の Fast 全文検索（FTS）と BM25 の評価で保存済みコンテキストは平均 **7,990** トークン、Hindsight の公開結果 **473/500（94.6%）** では **43,125** トークンでした。OAM の 18k Normal FTS 評価は **478/500（95.6%）** でした。8k の評価はアダプター経由で既存の L1 インデックスを再利用し、平均コンテキストは 18k の評価より **29.8% 少なく**なりました。[LME-500 の評価方法と結果](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
 
 **BEAM-10M で、検索コンテキストの上限 12,000 トークンで平均スコア 85.24%、179/200 問が合格しました。** 11 月 27 日の評価は、1,000 万トークン規模の会話 10 件にわたる全 200 問を対象としています。OAM の Normal 検索を使用し、評価プログラムに原文を補う実験的な処理を加えました。[BEAM-10M の評価方法と結果](docs/benchmarks.md#3-beam-10m)
 
-OAM は、Past.dev の公開比較表で最高の **85.03%** を上回り、Hindsight の公開スコア **64.08%** より **21.16 ポイント高く、合格数も 32 問多く**なりました。検索コンテキストの平均は OAM が **11,973** トークン、Hindsight が **27,373** トークンで、OAM は **56.26% 少ない**結果でした。各システムの評価条件は異なります。[Past.dev の比較表](https://past.dev/benchmarks/beam) · [Hindsight との比較](docs/benchmarks.md#3-beam-10m)
+OAM は、Past.dev の公開比較表で最高の **85.03%** を上回り、Hindsight の公開スコア **64.08%** より **21.16 ポイント高く、合格数も 32 問多く**なりました。検索コンテキストの平均は OAM が **11,973** トークン、Hindsight が **27,373** トークンで、OAM は **56.26% 少ない**結果でした。3 件の評価はすべて同じ 200 問を対象としています。OAM は Past.dev のプロンプトと採点ルールを使用しました。[Past.dev の比較表](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md)
 
 **Past.dev との同条件での再評価**では、双方に同じ 12,000 トークンの上限とプロンプトを適用し、MiniMax M3.1 Flash の adaptive モードで回答と判定を行いました。OAM は **85.49%（180/200 問合格）**、Past.dev の保存済み検索結果は **80.54%（172/200 問合格）** で、OAM が **4.95 ポイント**上回りました。平均コンテキストはそれぞれ **11,973** トークンと **10,142** トークンでした。[再評価の詳細](docs/benchmarks.md#beam-10m-matched-replay)
 

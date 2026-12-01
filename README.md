@@ -16,6 +16,8 @@ Keep your conversations and documents in your own PostgreSQL database, choose yo
 
 ![ViDoRe V3 Finance English and retrieval benchmarks: relevance scores, pass rate, rubric credit, and mean context tokens](docs/assets/memory-performance.svg)
 
+OAM outscored the baselines shown on LongMemEval S and BEAM-10M on the same benchmark questions and metrics, using two of the lowest-priced vision-language models. **DeepSeek Flash** extracted memory facts for the LongMemEval S and BEAM-10M indexes. **MiniMax M3.1 Flash** answered and judged both OAM runs.
+
 ### LongMemEval S (LME-500)
 
 OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text search (FTS) and BM25 run averaged **7,990** saved context tokens versus Hindsight's published **43,125** at **473/500 (94.6%)**. OAM's 18k Normal FTS run scored **478/500 (95.6%)**. The 8k run used a benchmark adapter over retained L1 indexes and **29.8% less context** than the 18k run on average. [LME-500 method and results](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
@@ -24,7 +26,7 @@ OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text s
 
 OAM earned **85.24% mean rubric credit** and **179/200 passes** with a **12,000-token retrieval context cap**. The November 27 evaluation covers all 200 questions across ten histories at the 10-million-token scale. It used OAM Normal recall with an experimental source recovery step in the evaluation harness. [BEAM-10M method and results](docs/benchmarks.md#3-beam-10m)
 
-OAM exceeded Past.dev's published **85.03%**, the highest score in its public BEAM-10M comparison, and led Hindsight's published **64.08%** by **21.16 percentage points and 32 passes**. OAM averaged **11,973** retrieved tokens versus Hindsight's **27,373**, or **56.26% fewer**. These end-to-end runs used different evaluator setups. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [Hindsight comparison](docs/benchmarks.md#3-beam-10m)
+OAM exceeded Past.dev's published **85.03%**, the highest score in its public BEAM-10M comparison, and led Hindsight's published **64.08%** by **21.16 percentage points and 32 passes**. OAM averaged **11,973** retrieved tokens versus Hindsight's **27,373**, or **56.26% fewer**. All three runs cover the full 200-question split. OAM used Past.dev's prompts and scoring rules. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md)
 
 **Matched Past.dev replay:** With the same 12,000-token cap, prompts, and MiniMax M3.1 Flash adaptive model for answering and judging, OAM scored **85.49% (180/200 passes)** versus **80.54% (172/200)** on Past.dev's saved retrieval. OAM led by **4.95 points** and used **11,973** mean context tokens versus **10,142**. [Matched replay details](docs/benchmarks.md#beam-10m-matched-replay)
 

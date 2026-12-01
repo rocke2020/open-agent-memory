@@ -14,6 +14,8 @@ Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会�
 
 ![ViDoRe V3 Finance English 与其他检索基准：相关性得分、通过率、平均评分及平均上下文 tokens](docs/assets/memory-performance.svg)
 
+在相同的基准题目和计分指标下，OAM 在 LongMemEval S 与 BEAM-10M 上的得分超过图中的对照结果，使用的是两款处于最低价位的视觉语言模型。**DeepSeek Flash** 负责 LongMemEval S 和 BEAM-10M 构建索引时的记忆事实提取，**MiniMax M3.1 Flash** 负责两项评测的回答和评判。
+
 ### LongMemEval S（LME-500）
 
 OAM 在 **8,000 tokens** 上限下获得 **476/500（95.2%）**。OAM 的 Fast 全文搜索（FTS）与 BM25 评测平均使用 **7,990** tokens 的已保存上下文，Hindsight 公布的 **473/500（94.6%）** 对应 **43,125** tokens。OAM 的 18k Normal FTS 评测得分为 **478/500（95.6%）**。8k 评测通过适配器复用已有 L1 索引，平均上下文比 18k 评测**少 29.8%**。[LME-500 方法及结果](docs/zh/benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果)
@@ -22,7 +24,7 @@ OAM 在 **8,000 tokens** 上限下获得 **476/500（95.2%）**。OAM 的 Fast �
 
 OAM 在 **12,000 tokens** 的召回上下文上限下获得 **85.24% 的平均评分**，通过 **179/200 题**。11 月 27 日的评测覆盖十段千万 token 规模会话的全部 200 道题，使用 OAM Normal 召回，并在评测程序中加入实验性的原文恢复步骤。[BEAM-10M 方法及结果](docs/zh/benchmarks.md#3-beam-10m)
 
-OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85.03%**，也比 Hindsight 公布的 **64.08%** 高 **21.16 个百分点**，多通过 **32 道题**。OAM 的召回上下文平均为 **11,973** tokens，Hindsight 为 **27,373**，减少 **56.26%**。这些端到端评测采用了不同的评估配置。[Past.dev 成绩表](https://past.dev/benchmarks/beam) · [Hindsight 对比](docs/zh/benchmarks.md#3-beam-10m)
+OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85.03%**，也比 Hindsight 公布的 **64.08%** 高 **21.16 个百分点**，多通过 **32 道题**。OAM 的召回上下文平均为 **11,973** tokens，Hindsight 为 **27,373**，减少 **56.26%**。三项评测都覆盖同样的 200 道题。OAM 使用 Past.dev 的提示词与计分规则。[Past.dev 成绩表](https://past.dev/benchmarks/beam) · [OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md)
 
 **与 Past.dev 的配对重放**采用同样的 12,000 tokens 上限、提示词和 MiniMax M3.1 Flash adaptive 回答与评判配置。OAM 为 **85.49%（通过 180/200 题）**，Past.dev 已保存的召回结果为 **80.54%（通过 172/200 题）**。OAM 高 **4.95 个百分点**，双方平均上下文分别为 **11,973** 和 **10,142** tokens。[配对重放详情](docs/zh/benchmarks.md#beam-10m-matched-replay)
 

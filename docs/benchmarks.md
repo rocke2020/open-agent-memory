@@ -75,15 +75,7 @@ The [saved two-attempt example](https://github.com/rocke2020/open-agent-memory-b
 
 ### Low-cost Flash models
 
-The evaluated pipelines use MiniMax M3.1 Flash and DeepSeek Flash for answering and judging. Their vendors publish the following list prices, checked on November 18, 2026, in USD per million tokens:
-
-| Model | Uncached input | Output | Source |
-| --- | --- | --- | --- |
-| MiniMax M3.1 Flash | **$0.15** | **$0.60** | [MiniMax official announcement](https://www.minimax.io/blog/minimax-m31f) |
-| DeepSeek Flash, off-peak | **$0.15** | **$0.60** | [DeepSeek official pricing](https://api-docs.deepseek.com/quick_start/pricing/) |
-| DeepSeek Flash, peak | **$0.30** | **$1.20** | [DeepSeek official pricing](https://api-docs.deepseek.com/quick_start/pricing/) |
-
-These prices support describing the models as low-cost; they do not establish a market-wide cheapest model, the Tencent route's reconciled bill or a controlled whole-campaign cost comparison. Cached-input discounts and peak schedules are defined by the vendors. Saved context size alone does not include indexing, reasoning, output, retries or all final model-input tokens.
+DeepSeek Flash extracted memory facts for the LongMemEval S and BEAM-10M indexes. The reported LongMemEval S run reused its L1 indexes. MiniMax M3.1 Flash answered and judged both runs. Both models are among the lowest-priced vision-language models. [MiniMax model card](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash) · [DeepSeek models and pricing](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ### Comparison with the recorded Hindsight result
 
@@ -123,7 +115,7 @@ BEAM-10M tests ten memory capabilities across **200 questions from ten conversat
 
 OAM used Normal retrieval over L1 facts and original passages, with L2 Insights and Profile disabled. DeepSeek Flash indexed the source material with low reasoning effort. The evaluation used the benchmark cutoff for all 20 knowledge-update questions and an experimental source recovery step in the evaluation harness. Exact rendered evidence ranged from **11,220 to 12,000 tokens**. Ordinary Normal retrieval in the same campaign scored **84.49% (178/200)**. The experimental step added one pass. Removing a separate disputed half-credit judgment would put the experimental score at **84.99% (179/200)**.
 
-OAM used Past.dev's pinned answer and judge prompts, rubrics and score reducer, with adaptive MiniMax M3.1 Flash in both roles. Past.dev's published run used GPT-5.6 Luna and strict JSON-schema judge requests. Hindsight used the archived Agent Memory Benchmark (AMB) protocol. The published rows compare complete systems and evaluation setups. [Pinned evaluator](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/scoring.py) · [Past.dev result](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/summary.json) · [Hindsight result](https://github.com/vectorize-io/agent-memory-benchmark/blob/5d5e8dbe56f140ad982ae61cbd73f43e100de706/outputs/beam/hindsight/single-query/10m.json.gz)
+OAM used Past.dev's pinned answer and judge prompts, rubrics and score reducer, with adaptive MiniMax M3.1 Flash in both roles. Past.dev's published run used GPT-5.6 Luna and strict JSON-schema judge requests. Hindsight used the archived Agent Memory Benchmark (AMB) protocol. All three runs cover the full 200-question split. [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Pinned evaluator](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/scoring.py) · [Past.dev result](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/summary.json) · [Hindsight result](https://github.com/vectorize-io/agent-memory-benchmark/blob/5d5e8dbe56f140ad982ae61cbd73f43e100de706/outputs/beam/hindsight/single-query/10m.json.gz)
 
 Context counts cover retrieved evidence shown to the answer model. Past.dev's published mean was recounted from the compact JSON `recall` value for each of its 200 questions. Those contexts ranged from **8,086 to 16,318 tokens**. [Past.dev per-question archive](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/results.jsonl)
 

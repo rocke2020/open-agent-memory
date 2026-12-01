@@ -73,15 +73,7 @@
 
 ### Flash 模型的价格
 
-评测用 MiniMax M3.1 Flash 和 DeepSeek Flash 进行回答及评判。下表为 2026 年 11 月 18 日记录的官方标价，单位为美元每百万 tokens。
-
-| 模型 | 未缓存输入 | 输出 | 来源 |
-| --- | ---: | ---: | --- |
-| MiniMax M3.1 Flash | **0.15** | **0.60** | [MiniMax 公告](https://www.minimax.io/blog/minimax-m31f) |
-| DeepSeek Flash，低峰 | **0.15** | **0.60** | [DeepSeek 官方定价](https://api-docs.deepseek.com/quick_start/pricing/) |
-| DeepSeek Flash，高峰 | **0.30** | **1.20** | [DeepSeek 官方定价](https://api-docs.deepseek.com/quick_start/pricing/) |
-
-缓存折扣及峰谷时段以服务商说明为准。记录中的上下文计数不包括索引、推理、输出、重试和其余模型输入。跨路由实际账单与整场受控成本对照未获得。
+DeepSeek Flash 为 LongMemEval S 和 BEAM-10M 的索引提取记忆事实。这里报告的 LongMemEval S 评测复用了已有的 L1 索引。两项评测都使用 MiniMax M3.1 Flash 回答和评判。两款模型均处于视觉语言模型的最低价位。[MiniMax 模型卡](https://huggingface.co/MiniMaxAI/MiniMax-M3.1-Flash) · [DeepSeek 模型与定价](https://api-docs.deepseek.com/quick_start/pricing/)
 
 ### 与 Hindsight 已公布结果比较
 
@@ -121,7 +113,7 @@ BEAM-10M 用十段**千万 token 规模会话**中的 **200 道题**测试十种
 
 OAM 使用 Normal 召回 L1 事实与原始段落，关闭 L2 洞察和画像。原文提取使用低推理强度的 DeepSeek Flash。20 道知识更新题都采用基准规定的时间截点，评测程序加入实验性的原文恢复步骤。渲染后的证据严格控制在 **11,220 至 12,000 tokens**。同一轮评测的常规 Normal 召回为 **84.49%（通过 178/200 题）**，加入实验性步骤后多通过一题。另有半分存在评判争议，去掉这半分后，实验结果为 **84.99%（通过 179/200 题）**。
 
-OAM 使用固定版本的 Past.dev 回答和评判提示词、评分细则与计分代码，由 MiniMax M3.1 Flash 的 adaptive 模式回答和评判。Past.dev 的公开评测使用 GPT-5.6 Luna，评判请求使用严格的 JSON Schema。Hindsight 使用 Agent Memory Benchmark（AMB）的存档协议。公开对照反映各自完整系统和评估配置的结果。[固定评估器](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/scoring.py) · [Past.dev 结果](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/summary.json) · [Hindsight 结果](https://github.com/vectorize-io/agent-memory-benchmark/blob/5d5e8dbe56f140ad982ae61cbd73f43e100de706/outputs/beam/hindsight/single-query/10m.json.gz)
+OAM 使用固定版本的 Past.dev 回答和评判提示词、评分细则与计分代码，由 MiniMax M3.1 Flash 的 adaptive 模式回答和评判。Past.dev 的公开评测使用 GPT-5.6 Luna，评判请求使用严格的 JSON Schema。Hindsight 使用 Agent Memory Benchmark（AMB）的存档协议。三项评测都覆盖同样的 200 道题。[OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [固定评估器](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/scoring.py) · [Past.dev 结果](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/summary.json) · [Hindsight 结果](https://github.com/vectorize-io/agent-memory-benchmark/blob/5d5e8dbe56f140ad982ae61cbd73f43e100de706/outputs/beam/hindsight/single-query/10m.json.gz)
 
 上下文计数对应实际呈现给回答模型的召回证据。Past.dev 公开结果的均值通过将 200 道题的 `recall` 值分别序列化为紧凑 JSON 后重算，上下文范围为 **8,086 至 16,318 tokens**。[Past.dev 逐题存档](https://github.com/pastdotdev/benchmarks/blob/b3971de539aac109448f00ca124b023f2a89a7cb/beam/results/10m/results.jsonl)
 
