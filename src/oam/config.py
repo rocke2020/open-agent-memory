@@ -50,8 +50,12 @@ class TokenizerConfig(FrozenModel):
         return self
 
 
+PdfParser = Literal["builtin", "mineru"]
+
+
 class ResourceConfig(FrozenModel):
     generate_abstract: StrictBool = True
+    pdf_parser: PdfParser = "builtin"
     plain_text_embedding_opening: StrictBool = False
     index_page_embeddings: StrictBool = False
     pdf_layout_embeddings: StrictBool = False

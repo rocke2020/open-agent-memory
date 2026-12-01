@@ -3,7 +3,14 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from oam.contracts.resources import ResourceMediaType
+from oam.config import PdfParser
+from oam.contracts.resources import EvidenceResourceCreate, ResourceMediaType
+
+
+class AcceptedEvidenceResource(EvidenceResourceCreate):
+    """Stored upload metadata, including the server's parser choice for this revision."""
+
+    pdf_parser: PdfParser = "builtin"
 
 
 @dataclass(frozen=True, slots=True)

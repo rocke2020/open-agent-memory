@@ -136,7 +136,7 @@ PAGE_EVIDENCE = (
     LEFT JOIN LATERAL (
         SELECT COALESCE(
             string_agg(u.content_text,'' ORDER BY u.ordinal,u.unit_id)
-                FILTER (WHERE u.locator->>'extraction_method'='native_text'),
+                FILTER (WHERE u.locator->>'extraction_method' IN ('native_text','mineru')),
             string_agg(u.content_text,chr(10) ORDER BY u.ordinal,u.unit_id)
                 FILTER (WHERE u.locator->>'extraction_method'='vision')
         ) AS text

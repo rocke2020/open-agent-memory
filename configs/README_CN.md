@@ -94,6 +94,7 @@ models:
 | --- | --- | --- | --- |
 | `resource` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `resource.generate_abstract` | 布尔值 | `true` | 每次 Resource 索引操作可生成摘要元数据。 |
+| `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新索引代次的纯文本向量输入加入文档原文的开头。 |
 | `resource.index_page_embeddings` | 布尔值 | `false` | 为派生的页面内容建立向量索引。PDF 页面向量需要具备 `image_embeddings` 能力的绑定。 |
 | `resource.pdf_layout_embeddings` | 布尔值 | `false` | 为 PDF 版面单元建立向量。需要在符合条件的新索引代次中启用页面向量和 `image_embeddings`。 |
@@ -104,12 +105,27 @@ models:
 | `resource.max_output_tokens` | 整数 > 0 | `4096` | Resource 摘要和视觉调用使用独立于学习记忆提取的生成 token 预算。 |
 | `resource.max_bytes` | 整数 > 0 | `104857600` | 每个 Resource 的原始文件大小上限为 100 MB，多图合计。 |
 | `resource.url_fetch_timeout_seconds` | 整数 > 0 | `30` | URL 获取的总超时秒数，包含 DNS、连接和响应体。 |
-| `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | PDF 隔离子进程超时秒数，超时终止处理。 |
+| `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | PDF 检查、渲染和 MinerU 解析各自的隔离进程超时秒数。 |
 | `resource.max_pdf_pages` | 整数 > 0 | `100` | 单个 PDF 的物理页数上限，包含原生文本页。 |
 | `resource.max_images` | 整数 > 0 | `20` | Resource 原始图片数上限。公开图片上传当前仅接收一张。 |
 | `resource.max_input_pixels_per_image` | 整数 > 0 | `100000000` | 单张原始图像最多 1 亿像素，例如 10000 × 10000。完整解码前拒绝超限图像。 |
 | `resource.max_pixels_per_image` | 整数 > 0 | `40000000` | 每张视觉副本或每页 PDF 渲染图最多 4,000 万像素，例如 8000 × 5000。超限时缩小图像。 |
 | `resource.max_total_pixels` | 整数 > 0 | `250000000` | 每个 Resource 的原图或 PDF 渲染图合计最多 2.5 亿像素，超限则拒绝该 Resource。例如，10 张 6000 × 4000 的照片共 2.4 亿像素，11 张则超限。图片数量和文件大小限制也适用。 |
+
+#### 使用 MinerU 解析 PDF
+
+启用前，将所有 OAM API 和工作进程副本升级到支持此选项的版本。在每个 Linux 或 macOS 工作进程环境安装 MinerU 4.2.3，包括 API 中的内嵌工作进程。执行 `uv tool install --python 3.12 'mineru==4.2.3'`，并将 `mineru-kit` 加入服务账户的 `PATH`。使用该账户执行 `mineru-kit models download --tier basic` 和 `mineru-kit models verify --tier basic`。自定义 MinerU 模型目录时，在工作进程环境中设置 `MINERU_CONFIG`。[MinerU 命令行文档](https://opendatalab.github.io/MinerU/usage/cli_tools/)
+
+```yaml
+resource:
+  pdf_parser: mineru
+```
+
+使用该运维配置重启 API。每个接收的 PDF 版本记录所选解析器，已有集合中的新上传和新版本也可使用 MinerU。`builtin` 使用原生文本抽取及选定页面的视觉处理。`mineru` 使用本地 Basic 档位提取页面文本、OCR 和表格行，并关闭 MinerU 的大模型后处理。缺少本地模型、超时或输出无效会使索引失败。处理较长的 PDF 时，按负载设置 `resource.pdf_child_timeout_seconds`，并确保 `lease.seconds` 覆盖 PDF 检查和抽取的时间。引用指向 PDF 原件的物理页，并记录 `extraction_method: mineru`。
+
+启用 PDF 页面向量时，MinerU 页面用抽取的页面文本生成文本单元向量，用原件渲染图生成页面图像向量。内置解析器还支持基于原生字形的版面单元向量。
+
+OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时使用自身的栅格化上限。OAM 的像素配置用于 OAM 自身的 PDF 渲染和图像处理。停止工作进程或取消操作时，进行中的抽取可能持续到进程超时。发布仍要求认领有效。
 
 ### `api` 字段
 

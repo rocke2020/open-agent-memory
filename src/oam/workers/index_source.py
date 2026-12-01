@@ -834,12 +834,21 @@ def _resource(store, models):
             for index, chunk in enumerate(chunks)
         )
     elif original.media_type is ResourceMediaType.PDF:
+        parse_started = time.monotonic()
+        pdf_limits = store.config.resource.model_copy(update={"pdf_parser": metadata.pdf_parser})
         pages = inspect_pdf(
             original,
-            store.config.resource,
+            pdf_limits,
             include_layout=pdf_page_embeddings
             and store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX),
         )
+        if metadata.pdf_parser == "mineru":
+            logging.getLogger(__name__).info(
+                "MinerU PDF parsed operation_id=%s pages=%d elapsed_ms=%.0f",
+                store.claim.operation_id,
+                len(pages),
+                (time.monotonic() - parse_started) * 1000,
+            )
         native_blocks_by_page: dict[int, list[ParsedBlock]] = {}
         for page in pages:
             native_blocks: list[ParsedBlock] = []
@@ -847,7 +856,9 @@ def _resource(store, models):
             if page.text:
                 page_span = {
                     "page": page.page_number,
-                    "extraction_method": "native_text",
+                    "extraction_method": "mineru"
+                    if metadata.pdf_parser == "mineru"
+                    else "native_text",
                 }
                 if page.locator in annotated_locators:
                     # Caller quotes address the original flattened whole-page representation.

@@ -43,7 +43,7 @@ from oam.contracts.evidence import EvidenceAppendRequest
 from oam.contracts.memory import MemoryKind, MemoryType
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
-from oam.contracts.resources import EvidenceResourceCreate, ResourceMediaType
+from oam.contracts.resources import ResourceMediaType
 from oam.contracts.retain import (
     RetainFileDocument,
     RetainInteraction,
@@ -65,6 +65,7 @@ from oam.models.runtime import RuntimeModels
 from oam.operations.repository import OperationNotFound, OperationRecord, OperationRepository
 from oam.paths import default_migration_directory
 from oam.profiles.resources import map_profile_data
+from oam.resources.originals import AcceptedEvidenceResource
 from oam.resources.url_fetch import fetch_resource_url, safe_source_url
 from oam.retrieval.pdf_companion import PdfCompanionWork
 
@@ -853,15 +854,23 @@ class DatabaseRuntime:
                     raise ValueError("document exceeds byte limit or is empty")
                 original, stored_media_type = content, media_type
                 stored_filename = filename or body.document_id
-            metadata = EvidenceResourceCreate(
+            accepted_resource = AcceptedEvidenceResource(
                 resource_id=source_id,
                 media_type=stored_media_type,
                 filename=stored_filename,
                 byte_length=len(original),
                 sha256=hashlib.sha256(original).hexdigest(),
                 temporal_annotations=body.temporal_annotations,
+                pdf_parser=(
+                    self.config.resource.pdf_parser
+                    if stored_media_type == ResourceMediaType.PDF
+                    else "builtin"
+                ),
                 **metadata_fields,
-            ).model_dump_json()
+            )
+            metadata = accepted_resource.model_dump_json(
+                exclude={"pdf_parser"} if accepted_resource.pdf_parser == "builtin" else None
+            )
             input_role, resource_type = "evidence_resource", "evidence"
             update_mode, operation_kind = body.update_mode, "index_resource"
             request_bytes = url_request_bytes or (

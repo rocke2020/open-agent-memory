@@ -3,6 +3,8 @@
 resource:
   # Generate optional abstract metadata in each Resource indexing operation.
   generate_abstract: true
+  # Parser for newly accepted PDFs: builtin or local MinerU.
+  pdf_parser: builtin
   # For new index generations, add the original document opening to plain-text embedding inputs.
   plain_text_embedding_opening: false
   # Index derived page vectors. PDF page vectors use an image_embeddings binding.
@@ -22,7 +24,7 @@ resource:
   max_bytes: 104857600
   # Total URL-fetch deadline, including DNS, connection and body transfer.
   url_fetch_timeout_seconds: 30
-  # Kill isolated PDF processing if the child process exceeds this deadline.
+  # Kill each isolated PDF subprocess that exceeds this deadline.
   pdf_child_timeout_seconds: 30
   # Maximum physical pages accepted in one PDF Resource, including native-text pages.
   max_pdf_pages: 100

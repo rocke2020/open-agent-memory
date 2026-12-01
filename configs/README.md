@@ -94,6 +94,7 @@ Fields by group
 | --- | --- | --- | --- |
 | `resource` | object | mapping | Nested settings. Child fields follow. |
 | `resource.generate_abstract` | boolean | `true` | Generate optional abstract metadata in each Resource indexing operation. |
+| `resource.pdf_parser` | `builtin`, `mineru` | `builtin` | Choose how workers extract pages from newly accepted PDF uploads and PDF URLs. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | For new index generations, add the original document opening to plain-text embedding inputs. |
 | `resource.index_page_embeddings` | boolean | `false` | Index derived page vectors. PDF page vectors use an image_embeddings binding. |
 | `resource.pdf_layout_embeddings` | boolean | `false` | Build PDF layout-unit vectors. Requires page embeddings and image_embeddings on a suitable fresh generation. |
@@ -104,12 +105,27 @@ Fields by group
 | `resource.max_output_tokens` | integer > 0 | `4096` | Resource abstracts and vision keep a separate completion budget from learned-memory extraction. |
 | `resource.max_bytes` | integer > 0 | `104857600` | Maximum original file size per Resource: 100 MB, combined when there are multiple images. |
 | `resource.url_fetch_timeout_seconds` | integer > 0 | `30` | Total URL-fetch deadline, including DNS, connection and body transfer. |
-| `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Kill isolated PDF processing if the child process exceeds this deadline. |
+| `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Per-process deadline for isolated PDF inspection, rendering, and MinerU extraction. |
 | `resource.max_pdf_pages` | integer > 0 | `100` | Maximum physical pages accepted in one PDF Resource, including native-text pages. |
 | `resource.max_images` | integer > 0 | `20` | Maximum image originals per Resource. The public image upload currently accepts one image. |
 | `resource.max_input_pixels_per_image` | integer > 0 | `100000000` | Maximum original image: 100 million pixels, e.g., 10000 x 10000. Larger originals are rejected before full decoding. |
 | `resource.max_pixels_per_image` | integer > 0 | `40000000` | Maximum vision copy or rendered PDF page: 40 million pixels, e.g., 8000 x 5000. Larger images are downscaled. |
 | `resource.max_total_pixels` | integer > 0 | `250000000` | Maximum total original-image or rendered-PDF pixels per Resource: 250 million. Exceeding this rejects the Resource. For example, 10 photos at 6000 x 4000 use 240 million pixels. 11 exceed the budget. Image-count and file-size limits also apply. |
+
+#### Use MinerU for PDFs
+
+Before enabling this option, upgrade all OAM API and worker replicas to a version that supports it. Install MinerU 4.2.3 on each Linux or macOS worker, including workers embedded in the API process. Run `uv tool install --python 3.12 'mineru==4.2.3'` and put `mineru-kit` on the service account's `PATH`. Under that account, run `mineru-kit models download --tier basic` and `mineru-kit models verify --tier basic`. Set `MINERU_CONFIG` on the worker if it uses a custom MinerU model directory. [MinerU CLI guide](https://opendatalab.github.io/MinerU/usage/cli_tools/)
+
+```yaml
+resource:
+  pdf_parser: mineru
+```
+
+Restart the API with this operator configuration. Each accepted PDF revision records its parser, so new uploads and revisions can use MinerU in existing collections. `builtin` uses native extraction and selected-page vision. `mineru` uses the local Basic tier for page text, OCR, and table rows, with MinerU's LLM post-processing disabled. Missing local models, timeout, or invalid output fail indexing. For longer PDFs, set `resource.pdf_child_timeout_seconds` to fit the workload and give `lease.seconds` enough time for both PDF inspection and extraction. Citations use the original physical PDF page and show `extraction_method: mineru`.
+
+When PDF page embeddings are enabled, MinerU pages use their extracted page text for text units and the original PDF renders for image vectors. The built-in parser also supports its native glyph-based layout units.
+
+OAM validates the original byte size and physical page count before starting MinerU, whose extraction uses its own raster limits. OAM's pixel settings apply to its own PDF rendering and image processing. On worker shutdown or operation cancellation, an in-flight extraction can run until the process deadline. Publication still requires an active claim.
 
 ### `api` fields
 

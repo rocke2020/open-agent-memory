@@ -974,7 +974,7 @@ class IndexStore:
 
     def resource_metadata(self):
         """Read the accepted upload envelope, not derived document passages."""
-        from oam.contracts.resources import EvidenceResourceCreate
+        from oam.resources.originals import AcceptedEvidenceResource
 
         with self.transaction() as connection:
             self.guard(connection)
@@ -988,7 +988,7 @@ class IndexStore:
             ).fetchall()
         if len(rows) != 1:
             raise ValueError("resource requires one accepted metadata envelope")
-        return EvidenceResourceCreate.model_validate_json(rows[0][0])
+        return AcceptedEvidenceResource.model_validate_json(rows[0][0])
 
     def insert_annotation(
         self, connection, unit_id, annotation, *, origin, ordinal, reference_timezone=None

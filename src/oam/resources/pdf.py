@@ -31,6 +31,7 @@ def parse_pdf(
     limits: ResourceConfig,
     *,
     include_render_metadata: bool = False,
+    include_text: bool = True,
 ) -> PdfParseResult:
     if original.media_type is not ResourceMediaType.PDF:
         raise ResourceParseError("PDF parser requires application/pdf original bytes")
@@ -49,7 +50,7 @@ def parse_pdf(
 
     pages = []
     for page_number, page in enumerate(reader.pages, start=1):
-        text = _normalize_text(page.extract_text() or "")
+        text = _normalize_text(page.extract_text() or "") if include_text else ""
         rendering = None
         if include_render_metadata:
             rendering = PageRenderingMetadata(

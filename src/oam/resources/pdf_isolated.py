@@ -9,7 +9,7 @@ import math
 import subprocess
 import sys
 from contextlib import nullcontext
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 
 from oam.config import ResourceConfig
 from oam.contracts.resources import ResourceMediaType
@@ -92,7 +92,12 @@ def inspect_pdf(
     if include_layout is None:
         include_layout = limits.pdf_layout_embeddings
     try:
-        data = _run_child("inspect", original, limits, include_layout=include_layout)
+        data = _run_child(
+            "inspect",
+            original,
+            limits,
+            include_layout=include_layout and limits.pdf_parser == "builtin",
+        )
         response = json.loads(data)
         parsed = []
         for item in response["pages"]:
@@ -127,6 +132,18 @@ def inspect_pdf(
         or [page.page_number for page in pages] != list(range(1, len(pages) + 1))
     ):
         raise ResourceParseError("PDF child returned invalid page order")
+    if limits.pdf_parser == "mineru":
+        from oam.resources.pdf_mineru import extract_mineru_pages
+
+        page_texts = extract_mineru_pages(
+            original.content,
+            page_count=len(pages),
+            timeout_seconds=limits.pdf_child_timeout_seconds,
+            max_output_bytes=limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER,
+        )
+        pages = tuple(
+            replace(page, text=text) for page, text in zip(pages, page_texts, strict=True)
+        )
     return pages
 
 
@@ -239,7 +256,8 @@ def _main() -> int:
         if arguments.mode == "inspect":
             import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
-            parsed = parse_pdf(original, limits)
+            builtin = limits.pdf_parser == "builtin"
+            parsed = parse_pdf(original, limits, include_text=builtin)
             pages = []
             if arguments.layout:
                 from oam.resources.pdf_layout import extract_pdf_layout
@@ -252,7 +270,7 @@ def _main() -> int:
                         "locator": page.locator,
                         "page_number": page.page_number,
                         "text": page.text if usable else "",
-                        "needs_vision": True,
+                        "needs_vision": builtin,
                     }
                     if usable and document is not None:
                         pdf_page = document[page.page_number - 1]

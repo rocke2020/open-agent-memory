@@ -1,6 +1,8 @@
 import base64
 import hashlib
 import json
+import os
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
@@ -15,11 +17,12 @@ from PIL import Image
 from pypdf import PdfWriter
 
 from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, load_config
-from oam.contracts.resources import EvidenceResourceCreate
 from oam.indexing.identity import index_generation
 from oam.indexing.store import input_digest, stable_id
 from oam.models.embedding_inputs import EmbeddingAdmission
 from oam.models.runtime import EmbeddingResult, ModelOutputError, ModelResult, Usage
+from oam.resources.originals import AcceptedEvidenceResource
+from oam.resources.types import ResourceParseError
 from oam.tokens import TokenCounter
 from oam.workers import index_source
 
@@ -61,6 +64,7 @@ class MemoryStore:
         self.completed_stages = []
         self.finished = False
         self.embedding_receipts = []
+        self.pdf_parser = "builtin"
 
     @contextmanager
     def transaction(self):
@@ -113,12 +117,13 @@ class MemoryStore:
 
     def resource_metadata(self):
         content = self.source["original_bytes"]
-        return EvidenceResourceCreate(
+        return AcceptedEvidenceResource(
             resource_id=self.source["source_id"],
             media_type=self.source["media_type"],
             filename="document.txt",
             byte_length=len(content),
             sha256=hashlib.sha256(content).hexdigest(),
+            pdf_parser=self.pdf_parser,
         )
 
     def summarize_usage(self, connection):
@@ -524,6 +529,77 @@ def test_native_pdf_resource_indexes_page_text_with_page_citation():
     assert store.units[0]["locator"]["page"] == 1
     assert store.units[0]["locator"]["extraction_method"] == "native_text"
     assert models.generated_roles == ["abstract"]
+
+
+@pytest.mark.parametrize("valid_page_index", [True, False])
+def test_mineru_pdf_indexes_ocr_and_tables_by_physical_page(
+    tmp_path, monkeypatch, valid_page_index
+):
+    pdf = PdfWriter()
+    pdf.add_blank_page(width=100, height=100)
+    pdf.append(MEDICAL_FIXTURES / "bilingual/en-scanned.pdf")
+    original = BytesIO()
+    pdf.write(original)
+    output = {
+        "schema": "docvortex.middle",
+        "schema_version": "2.0",
+        "is_full_document": True,
+        "pages": [
+            {"page_idx": 0},
+            {
+                "page_idx": 1 if valid_page_index else 0,
+                "blocks": [
+                    {"type": "text", "content": [{"type": "text", "content": "OCR report"}]},
+                    {
+                        "type": "table",
+                        "content": [
+                            {
+                                "type": "table_body",
+                                "content": (
+                                    "<table><tr><td>Sodium</td><td>140 mmol/L</td></tr></table>"
+                                ),
+                            }
+                        ],
+                    },
+                ],
+            },
+        ],
+    }
+    command = tmp_path / "mineru-kit"
+    command.write_text(
+        f"#!{sys.executable}\n"
+        "import os\nimport sys\nfrom pathlib import Path\n"
+        "assert os.environ.get('MINERU_LLM_AIDED_FEATURES_TITLE_LEVELING') == 'false'\n"
+        "assert os.environ.get('MINERU_LLM_AIDED_FEATURES_CROSS_PAGE_TABLE_CELL_MERGE')"
+        " == 'false'\n"
+        f"Path(sys.argv[sys.argv.index('--output') + 1]).write_text({json.dumps(output)!r})\n"
+    )
+    command.chmod(0o700)
+    monkeypatch.setenv("PATH", str(tmp_path) + os.pathsep + os.defpath)
+    settings = tmp_path / "oam.yaml"
+    settings.write_text("resource:\n  pdf_parser: mineru\n")
+    store = MemoryStore(content=original.getvalue(), media_type="application/pdf")
+    store.pdf_parser = load_config(settings).config.resource.pdf_parser
+    store.config = store.config.model_copy(
+        update={"resource": store.config.resource.model_copy(update={"generate_abstract": False})}
+    )
+    models = LocalModels(fail_vision=True)
+
+    if not valid_page_index:
+        with pytest.raises(ResourceParseError, match="MinerU returned invalid"):
+            index_source._resource(store, models)
+        assert store.units == []
+        assert models.generated_roles == []
+        return
+
+    index_source._resource(store, models)
+
+    assert [unit["text"] for unit in store.units] == ["OCR report\n\nSodium | 140 mmol/L"]
+    assert store.units[0]["locator"]["block"] == "pdf:page:0002"
+    assert store.units[0]["locator"]["page"] == 2
+    assert store.units[0]["locator"]["extraction_method"] == "mineru"
+    assert store.stages["parse_coverage"] == "complete"
+    assert models.generated_roles == []
 
 
 def test_existing_pdf_generation_does_not_inherit_new_layout_setting(monkeypatch):
