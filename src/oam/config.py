@@ -85,7 +85,7 @@ class APIConfig(FrozenModel):
 class IngestionChunkConfig(FrozenModel):
     target_estimated_tokens: PositiveInt
     max_estimated_tokens: PositiveInt
-    extractable_overlap_estimated_tokens: NonNegativeInt
+    extractable_overlap_estimated_tokens: NonNegativeInt = 0
     previous_context_estimated_tokens: PositiveInt
 
     @model_validator(mode="after")
@@ -160,7 +160,7 @@ class SearchConfig(FrozenModel):
     normal_arm_weights: NormalArmWeights
     graph_seed_min_similarity: float = Field(ge=0, le=1)
     graph_seed_max: PositiveInt
-    relation_hops: Literal[2]
+    relation_hops: Literal[2] = 2
     relation_candidates: PositiveInt
     entity_candidates_per_entity: PositiveInt
     entities_per_seed: PositiveInt
@@ -169,7 +169,7 @@ class SearchConfig(FrozenModel):
     temporal_coverage_buckets: PositiveInt
     temporal_neighbors: PositiveInt
     temporal_semantic_floor: float = Field(ge=0, le=1)
-    ann_iterative_scan: Literal["strict_order"]
+    ann_iterative_scan: Literal["strict_order"] = "strict_order"
     ann_scan_max_tuples: PositiveInt
     fast: SearchTier
     normal: NormalSearchTier
@@ -208,7 +208,7 @@ class ProfileConfig(FrozenModel):
 
 
 class PlannerConfig(FrozenModel):
-    max_calls: Literal[1]
+    max_calls: Literal[1] = 1
     max_context_tokens: PositiveInt
 
 
@@ -293,8 +293,9 @@ class ProviderConfig(FrozenModel):
 
 
 class UserConfig(FrozenModel):
-    max_reports: PositiveInt
-    max_chats: PositiveInt
+    # Reserved limits still appear in the capabilities response.
+    max_reports: PositiveInt = 100
+    max_chats: PositiveInt = 1000
     concurrency: PositiveInt
 
 
@@ -318,7 +319,7 @@ class IndexConfig(FrozenModel):
     embedding_dimensions: PositiveInt = Field(le=2000)
     semantic_link_min_similarity: float = Field(ge=0, le=1)
     semantic_link_max_neighbors: PositiveInt
-    semantic_link_ann_iterative_scan: Literal["strict_order"]
+    semantic_link_ann_iterative_scan: Literal["strict_order"] = "strict_order"
     semantic_link_ann_scan_max_tuples: PositiveInt
     temporal_link_max_neighbors: PositiveInt
     temporal_link_horizon_seconds: PositiveFloat
@@ -334,11 +335,11 @@ class TraceConfig(FrozenModel):
 
 
 class EvidenceConfig(FrozenModel):
-    default_retention_days: PositiveInt
+    default_retention_days: PositiveInt = 365
 
 
 class AuditConfig(FrozenModel):
-    retention_days: PositiveInt
+    retention_days: PositiveInt = 90
 
 
 class ExportConfig(FrozenModel):
@@ -346,7 +347,7 @@ class ExportConfig(FrozenModel):
 
 
 class BackupConfig(FrozenModel):
-    retention_days: PositiveInt
+    retention_days: PositiveInt = 30
 
 
 class ModelCapability(StrEnum):
@@ -399,6 +400,7 @@ class VLMModelBinding(ModelBinding):
 
 
 class EmbeddingModelBinding(ModelBinding):
+    protocol: Literal["openai_compatible"] = "openai_compatible"
     query_prefix: str = ""
     tokenizer: TokenizerConfig | Literal["auto", "openai", "qwen"] | None = "auto"
     max_input_tokens: Annotated[int, Field(strict=True, gt=0)] | Literal["auto"] | None = "auto"
@@ -445,6 +447,13 @@ class ModelsConfig(FrozenModel):
     embedding: EmbeddingModelBinding | None = None
     reranker: ModelBinding | None = None
     decision: DecisionModelBinding | None = None
+
+    @field_validator("reranker", mode="before")
+    @classmethod
+    def default_reranker_capabilities(cls, value: object) -> object:
+        if isinstance(value, dict):
+            return {"capabilities": [ModelCapability.RERANK], **value}
+        return value
 
     @model_validator(mode="after")
     def validate_roles(self) -> ModelsConfig:
@@ -507,7 +516,7 @@ class ModelsConfig(FrozenModel):
 
 
 class OAMConfig(FrozenModel):
-    contract_version: Literal["0.0.1"]
+    contract_version: Literal["0.0.1"] = "0.0.1"
     tokenizer: TokenizerConfig
     resource: ResourceConfig
     api: APIConfig
@@ -530,10 +539,11 @@ class OAMConfig(FrozenModel):
     provider: ProviderConfig
     user: UserConfig
     trace: TraceConfig
-    evidence: EvidenceConfig
-    audit: AuditConfig
+    # Preserve existing overrides and the capabilities response for reserved sections.
+    evidence: EvidenceConfig = Field(default_factory=EvidenceConfig)
+    audit: AuditConfig = Field(default_factory=AuditConfig)
     export: ExportConfig
-    backup: BackupConfig
+    backup: BackupConfig = Field(default_factory=BackupConfig)
     models: ModelsConfig = Field(default_factory=ModelsConfig)
 
     @model_validator(mode="after")

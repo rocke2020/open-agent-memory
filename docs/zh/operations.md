@@ -77,7 +77,7 @@ API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL �
 
 必需角色包括抽取、洞察、向量、资源摘要及画像生成。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`：Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址；Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat：`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容失败。Messages 响应报告的缓存和未缓存输入 tokens 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数；未知明细为 null，总输入始终包含这些部分。OAM 不保存价格或计算费用。
 
-`models.embedding` 独立声明模型、端点、可选密钥及 `embeddings` 能力，使用 `protocol: openai_compatible`。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，默认 null，设置后必须具备 `rerank` 能力。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
+用 `models.embedding` 为 OpenAI 兼容向量模型配置模型标识、端点和可选密钥。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 
 旧 `models.roles` 和 `models.bindings` 别名映射已不接受。应将共享生成定义移到 `models.vlm`，角色 effort 移到 `models.reasoning_effort`，向量和重排定义移到对应命名字段，并移除每个绑定下的 `thinking`、`reasoning_effort`。配置的向量维数必须匹配数据库 schema。维数相同不保证不同向量模型兼容；更换模型时，运维方应按需要安排重新生成向量。模型及生成方案变更不会自动重建已完成集合。
 

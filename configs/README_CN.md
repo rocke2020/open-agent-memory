@@ -2,7 +2,7 @@
 
 ## 概述
 
-[oam.yaml](oam.yaml) 是简短的运维起始配置，只填写需要覆盖的值。[defaults.yaml](defaults.yaml) 是随产品打包的完整 YAML 默认基线。本文先列常见任务和全部配置字段，再保留第 1–8 节的检索解释与已发表测试证据。[中文文档](../docs/zh/README.md) · [English](README.md)
+[oam.yaml](oam.yaml) 是简短的运维起始配置，只填写需要覆盖的值。[defaults.yaml](defaults.yaml) 提供随产品打包的默认设置。本文先列常见任务和可调整的配置字段，再保留第 1–8 节的检索解释与已发表测试证据。[中文文档](../docs/zh/README.md) · [English](README.md)
 
 ## 常见任务与加载规则
 
@@ -13,9 +13,9 @@
 | 控制 L1/L2 预算和分组 | `chunk.ingestion`、`extraction`、`index`。输入、分组估算和 completion 上限各有职责。 |
 | 调整 Profile 或 Resource | `profile`、`resource`。它们的 completion 预算独立于 L1/L2。 |
 | 调整吞吐与数据库连接 | `provider`、`worker`、`database`、`api`。区分单进程与跨副本上限。 |
-| 查找任一键、默认值与约束 | [完整字段参考](#完整字段参考)。后续 [图扩展模式](#1-图扩展模式)至[个人证据候选](#8-个人证据候选)解释检索行为。 |
+| 查找可调整的字段、默认值与约束 | [完整字段参考](#完整字段参考)。后续 [图扩展模式](#1-图扩展模式)至[个人证据候选](#8-个人证据候选)解释检索行为。 |
 
-加载顺序为打包的完整默认基线 → 自动发现的默认运维文件 → 单独指定的运维 YAML（若路径不同）递归覆盖 → schema 校验。默认运维文件依次从当前工作目录、源码检出目录、安装包发现。使用 `--config` 或 `OAM_CONFIG` 指向另一文件时仍继承默认运维文件的站点设置。嵌套对象逐键合并，列表与标量替换。显式 null 也会替换默认值，只有可空字段接受它。未知键会报错。`deploy/oam.yaml` 是稀疏部署覆盖文件，不是另一份默认基线。不要通过修改打包默认文件维护部署差异。
+加载顺序为打包默认设置 → 自动发现的默认运维文件 → 单独指定的运维 YAML（若路径不同）递归覆盖 → schema 校验。默认运维文件依次从当前工作目录、源码检出目录、安装包发现。使用 `--config` 或 `OAM_CONFIG` 指向另一文件时仍继承默认运维文件的站点设置。嵌套对象逐键合并，列表与标量替换。显式 null 也会替换默认值，只有可空字段接受它。未知键会报错。`deploy/oam.yaml` 是稀疏部署覆盖文件，不是另一份默认基线。不要通过修改打包默认文件维护部署差异。
 
 使用 `OAM_CONFIG` 选择覆盖文件，或以命令的 `--config` 显式指定。显式 CLI 选择优先。未显式选择时使用仓库/安装包默认运维配置。CLI 加载当前目录 `.env`，但不覆盖已继承的进程环境变量。行为选项由 YAML 管理。环境变量承载密钥、DSN、端点及经 `model_env` 引用的模型标识，不能任意覆盖 YAML 行为字段。路径与完整命令见[运维文档](../docs/zh/operations.md#1-配置)。
 
@@ -28,14 +28,7 @@ oam api --config /etc/oam/operator.yaml
 
 ## 完整字段参考
 
-表中默认值是完整基线合并 schema 默认后的有效值，不是最短运维文件的内容。`整数 > 0`、`数值 > 0` 分别表示正整数、正数。`null` 与省略不同。标记“基线未设”表示可选对象尚未启用，其子键仅在启用对象时适用。`*_bytes` 以字节计，注释中的 KB/MB 按 1024 计算。秒、小时、天分别按字段后缀读取。完整约束以[配置 schema](../src/oam/config.py)为准。
-
-
-### contract_version
-
-| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
-| --- | --- | --- | --- |
-| `contract_version` | `0.0.1` | `"0.0.1"` | 公开 API 合约版本，固定字符串 0.0.1。 |
+表中列出运维人员可调整的字段及其有效默认值，其中包括由 schema 提供的默认值。OAM 使用公开 API 合约版本 `0.0.1`。`整数 > 0`、`数值 > 0` 分别表示正整数、正数。`null` 与省略不同。标记“基线未设”表示可选对象尚未启用，其子键仅在启用对象时适用。`*_bytes` 以字节计，注释中的 KB/MB 按 1024 计算。秒、小时、天分别按字段后缀读取。完整约束以[配置 schema](../src/oam/config.py)为准。
 
 ### tokenizer
 
@@ -80,8 +73,7 @@ oam api --config /etc/oam/operator.yaml
 | 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
 | --- | --- | --- | --- |
 | `chunk.ingestion.target_estimated_tokens` | 整数、> 0 | `2048` | 单段软目标，完整句段可在硬上限内超过目标。不得大于 max_estimated_tokens。 |
-| `chunk.ingestion.max_estimated_tokens` | 整数、> 0 | `4096` | 单段硬上限，使用本地 token 估算。不是提取分组大小。 |
-| `chunk.ingestion.extractable_overlap_estimated_tokens` | 整数、≥ 0 | `0` | schema 接受非负整数，但当前切段实现拒绝非零值。来源段不重叠。 |
+| `chunk.ingestion.max_estimated_tokens` | 整数、> 0 | `4096` | 每个互不重叠的来源段落的硬上限，使用本地 token 估算。 |
 | `chunk.ingestion.previous_context_estimated_tokens` | 整数、> 0 | `128` | 前一段尾部的上下文预算。只能作上下文，不能支持新事实。 |
 
 ### extraction
@@ -110,7 +102,7 @@ oam api --config /etc/oam/operator.yaml
 | `search.partial_match_gate` | `off`、`user_fact_exchange` | `"user_fact_exchange"` | user_fact_exchange 筛除较弱的对话部分匹配。off 关闭。详见第 5.1 节。 |
 | `search.adjacent_user_context` | 布尔值 | `true` | 请求原文时加入合格的相邻用户段落。 |
 | `search.adjacent_user_context_max_chars` | 整数、> 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
-| `search.causal_graph` | 布尔值 | `false` | 所有模式的出向结果到原因遍历开关，也控制时间检索中的因果边。 |
+| `search.causal_graph` | 布尔值 | `false` | 所有模式共用的结果到原因遍历开关，最多遍历两跳，也控制时间检索中的因果边。 |
 | `search.fact_source_bodies` | `required`、`ranked`、`ranked_deduplicated`、`assistant_deduplicated` | `"required"` | 来源正文装配策略。required 为默认，实验去重策略和 ranked 的确切差别见第 6 节。 |
 | `search.lexical_ranker` | `bm25`、`fts` | `"bm25"` | bm25 使用用户内 BM25 加邻近度。fts 仅使用邻近度。 |
 | `search.fts_rank_weights` | 4 项数值数组 | `[0.1, 0.2, 0.4, 1.0]` | 四个有限数值，依次为 PostgreSQL D/C/B/A：正文、图注、标题层级、文档标题，各在 [0,1]。 |
@@ -121,7 +113,6 @@ oam api --config /etc/oam/operator.yaml
 | `search.normal_arm_weights.temporal` | 数值、> 0 | `1.0` | 时间通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
 | `search.graph_seed_min_similarity` | 数值、≥ 0, ≤ 1 | `0.3` | 直接向量事实成为图扩展种子的最低余弦相似度。 |
 | `search.graph_seed_max` | 整数、> 0 | `12` | 图扩展使用的合格向量事实种子数上限。 |
-| `search.relation_hops` | 2 | `2` | 固定为 2。因果扩展最多两跳。 |
 | `search.relation_candidates` | 整数、> 0 | `32` | 实体、语义、因果扩展合并后的图通道候选上限。 |
 | `search.entity_candidates_per_entity` | 整数、> 0 | `200` | 每个共享实体检查的事实候选数。 |
 | `search.entities_per_seed` | 整数、> 0 | `8` | 每个图种子检查的实体键数量。 |
@@ -130,8 +121,7 @@ oam api --config /etc/oam/operator.yaml
 | `search.temporal_coverage_buckets` | 整数、> 0 | `8` | 将时间种子分布到请求时间窗口的桶数。 |
 | `search.temporal_neighbors` | 整数、> 0 | `10` | 每个时间节点访问的邻居数上限。 |
 | `search.temporal_semantic_floor` | 数值、≥ 0, ≤ 1 | `0.1` | 经时间链接找到的事实与查询的最低相似度。 |
-| `search.ann_iterative_scan` | `strict_order` | `"strict_order"` | 固定 strict_order，保持 pgvector 迭代 ANN 距离顺序。 |
-| `search.ann_scan_max_tuples` | 整数、> 0 | `20000` | ANN 迭代扫描访问的 tuple 上限。 |
+| `search.ann_scan_max_tuples` | 整数、> 0 | `20000` | 召回时按距离严格排序的 ANN 迭代扫描所访问的行数上限。 |
 | `search.fast.context_max_tokens` | 整数、> 0 | `8000` | 完整渲染证据的 token 上限，批量/分解共享分配。跳过放不下的完整证据组。 |
 | `search.fast.entity_semantic_graph` | `off`、`light`、`full` | `"off"` | off 关闭实体/语义扩展。light 实体及别名。full 再加已存语义链接。不控制直接向量或因果遍历。 |
 | `search.fast.channel_candidates` | 整数、> 0 | `64` | 每个检索通道的候选上限。 |
@@ -179,8 +169,7 @@ oam api --config /etc/oam/operator.yaml
 | `index.embedding_dimensions` | 整数、≤ 2000, > 0 | `1024` | 向量维度，最多 2000。必须与模型输出及数据库向量 schema 一致，变更不能直接复用旧维度向量。 |
 | `index.semantic_link_min_similarity` | 数值、≥ 0, ≤ 1 | `0.7` | 索引期建立语义链接的最低余弦相似度。 |
 | `index.semantic_link_max_neighbors` | 整数、> 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
-| `index.semantic_link_ann_iterative_scan` | `strict_order` | `"strict_order"` | 索引期语义链接 ANN 模式，固定 strict_order，独立于召回。 |
-| `index.semantic_link_ann_scan_max_tuples` | 整数、> 0 | `20000` | 每次索引期语义链接 ANN 扫描的 tuple 上限。 |
+| `index.semantic_link_ann_scan_max_tuples` | 整数、> 0 | `20000` | 索引期构建语义链接时，每次按距离严格排序的 ANN 扫描所访问的行数上限。 |
 | `index.temporal_link_max_neighbors` | 整数、> 0 | `20` | 每个新事实、每种时间基准选择的时间邻居数上限。 |
 | `index.temporal_link_horizon_seconds` | 数值、> 0 | `86400.0` | 允许建立时间链接的事实时间差秒数上限。 |
 | `index.entity_name_max_bytes` | 整数、> 0 | `1024` | 原始实体名和规范化查找键的 UTF-8 字节上限。 |
@@ -216,8 +205,7 @@ oam api --config /etc/oam/operator.yaml
 
 | 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
 | --- | --- | --- | --- |
-| `planner.max_calls` | 1 | `1` | 固定为 1，仅允许一次生成式分解规划调用。 |
-| `planner.max_context_tokens` | 整数、> 0 | `2048` | 规划输入预算，含指令和问题，不是输出上限。 |
+| `planner.max_context_tokens` | 整数、> 0 | `2048` | 查询分解最多调用一次规划模型。输入预算包括指令和问题。 |
 
 ### request
 
@@ -307,8 +295,6 @@ oam api --config /etc/oam/operator.yaml
 
 | 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
 | --- | --- | --- | --- |
-| `user.max_reports` | 整数、> 0 | `100` | 保留字段，当前未实施的每用户报告数限制。 |
-| `user.max_chats` | 整数、> 0 | `1000` | 保留字段，当前未实施的每用户聊天数限制。 |
 | `user.concurrency` | 整数、> 0 | `2` | 跨副本每用户同时领取的 worker 工作上限。 |
 
 ### trace
@@ -318,75 +304,48 @@ oam api --config /etc/oam/operator.yaml
 | `trace.content_retention_days` | 整数、> 0 | `7` | 记录上下文及 replay 产物可用的天数，不自动清理数据库。 |
 | `trace.metadata_retention_days` | 整数、> 0 | `30` | trace 查询记录可用的天数，不自动删除数据库记录。 |
 
-### evidence
-
-| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
-| --- | --- | --- | --- |
-| `evidence.default_retention_days` | 整数、> 0 | `365` | 保留字段。尚未实现 Evidence 自动过期。 |
-
-### audit
-
-| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
-| --- | --- | --- | --- |
-| `audit.retention_days` | 整数、> 0 | `90` | 保留字段。尚未实现 audit 自动过期。 |
-
 ### export
 
 | 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
 | --- | --- | --- | --- |
 | `export.retention_hours` | 整数、> 0 | `24` | 导出下载/访问有效小时数。过期不清除存储分块。 |
 
-### backup
-
-| 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
-| --- | --- | --- | --- |
-| `backup.retention_days` | 整数、> 0 | `30` | 保留字段。OAM 尚未自动创建或过期备份。 |
-
 ### models
 
 | 字段 | 类型与允许值 | 有效默认值 | 作用及依赖 |
 | --- | --- | --- | --- |
-| `models.vlm.protocol` | `openai_chat`、`openai_responses`、`anthropic_messages` | `"openai_chat"` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
-| `models.vlm.reasoning_split` | 布尔值或 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。 |
-| `models.vlm.reasoning_mode` | `legacy_chat`、`effort`、`provider_default` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。 |
+| `models.vlm.protocol` | `openai_chat`、`openai_responses`、`anthropic_messages` | `"openai_chat"` | 共享 VLM 的生成协议。 |
+| `models.vlm.reasoning_split` | 布尔值或 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。 |
+| `models.vlm.reasoning_mode` | `legacy_chat`、`effort`、`provider_default` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。 |
 | `models.vlm.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。 |
 | `models.vlm.model_env` | 字符串或 null | `"VLM_MODEL"` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。 |
 | `models.vlm.endpoint_env` | 字符串 | `"VLM_BASE_URL"` | 服务基础 URL 所在环境变量名，不能为空。 |
 | `models.vlm.api_key_env` | 字符串或 null | `"VLM_API_KEY"` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。 |
-| `models.vlm.capabilities` | 能力字符串数组 | `["text", "vision"]` | 兼容旧声明，固定使用 `[text, vision]`。旧列表中的多余条目可能改变解析后的配置哈希。 |
 | `models.reasoning_effort.extraction` | `none`、`low`、`high`、`max` 或 null | `"low"` | 来源事实提取角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
 | `models.reasoning_effort.insights` | `none`、`low`、`high`、`max` 或 null | `"low"` | L2 Insight 合成角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
 | `models.reasoning_effort.abstract` | `none`、`low`、`high`、`max` 或 null | `"low"` | Resource 摘要角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
 | `models.reasoning_effort.profile` | `none`、`low`、`high`、`max` 或 null | `"low"` | Profile 刷新角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
 | `models.reasoning_effort.planner` | `none`、`low`、`high`、`max` 或 null | `null` | 查询分解角色：null 禁用角色，none/low/high/max 启用并选择推理设置。wire 语义取决于 reasoning_mode。 |
-| `models.embedding.protocol` | `openai_compatible` | `"openai_compatible"` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
-| `models.embedding.reasoning_split` | 固定 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。 |
-| `models.embedding.reasoning_mode` | 固定 `legacy_chat` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。 |
 | `models.embedding.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。 |
 | `models.embedding.model_env` | 字符串或 null | `"OAM_EMBEDDING_MODEL"` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。 |
 | `models.embedding.endpoint_env` | 字符串 | `"OAM_EMBEDDING_URL"` | 服务基础 URL 所在环境变量名，不能为空。 |
 | `models.embedding.api_key_env` | 字符串或 null | `"OAM_EMBEDDING_KEY"` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。 |
-| `models.embedding.capabilities` | 能力字符串数组 | `["embeddings"]` | 能力列表，允许 text、vision、embeddings、image_embeddings、rerank、decision。须满足该角色要求。 |
+| `models.embedding.capabilities` | 能力字符串数组 | `["embeddings"]` | 用 `[embeddings, image_embeddings]` 启用同一向量空间中的 PNG 输入。向量维度必须符合 `index.embedding_dimensions`。 |
 | `models.embedding.query_prefix` | 字符串 | `""` | 查询专用编码前缀，包含供应商要求的语法和尾部分隔符。文档向量不加此前缀。 |
 | `models.embedding.tokenizer` | 对象、`auto`、`openai`、`qwen` 或 null | `"auto"` | auto 按模型选择。openai/qwen 为标量预设。对象选择本地计数器，null 使用通用计数器。 |
 | `models.embedding.max_input_tokens` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。auto 按标量 tokenizer 预设优先，否则按模型。一般输入可裁剪，页面搜索完整前缀查询不裁剪。 |
 | `models.embedding.max_request_tokens` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。整批 token 上限在 HTTP 前校验，auto 独立按模型识别。null 不加本地整批上限。 |
 | `models.embedding.max_request_items` | 严格正整数、`auto` 或 null | `"auto"` | 严格正整数、auto 或 null。整批条数上限在 HTTP 前校验，auto 独立按模型识别。null 不加本地条数上限。 |
 | `models.reranker` | 对象或 null | `null` | 嵌套配置对象。子键见下表。 |
-| `models.reranker.protocol` | `openai_compatible`、`dashscope_rerank` | `基线未设` | 绑定协议。VLM 为 openai_chat/openai_responses/anthropic_messages，embedding 仅 openai_compatible，reranker 为 openai_compatible/dashscope_rerank。 |
-| `models.reranker.reasoning_split` | 固定 null | `null` | 仅 VLM 的 openai_chat 可设严格布尔值。null 省略，false 与 true 均原样发送。非生成绑定须为 null。父绑定默认 null。 |
-| `models.reranker.reasoning_mode` | 固定 `legacy_chat` | `"legacy_chat"` | VLM 推理控制模式，详见协议表。非生成绑定只接受默认 legacy_chat 且不发送生成参数。父绑定默认 null。 |
+| `models.reranker.protocol` | `openai_compatible`、`dashscope_rerank` | `基线未设` | 重排器的服务协议。PDF 图像输入使用 `dashscope_rerank`。 |
 | `models.reranker.model` | 字符串或 null | `null` | 直接模型标识，非空字符串。与 model_env 必须且只能设置一个。覆盖默认 model_env 时须同时将其设为 null。父绑定默认 null。 |
 | `models.reranker.model_env` | 字符串或 null | `null` | 模型标识所在环境变量名。与 model 二选一，标识原样发送。父绑定默认 null。 |
 | `models.reranker.endpoint_env` | 字符串 | `基线未设` | 服务基础 URL 所在环境变量名，不能为空。 |
 | `models.reranker.api_key_env` | 字符串或 null | `null` | API 密钥所在环境变量名。通用绑定 schema 允许 null，实际服务认证要求仍需满足。父绑定默认 null。 |
-| `models.reranker.capabilities` | 能力字符串数组 | `基线未设` | 能力列表，允许 text、vision、embeddings、image_embeddings、rerank、decision。须满足该角色要求。 |
 | `models.decision.enabled` | 布尔值 | `false` | 严格布尔开关，且 model_env 必须解析为非空模型标识才激活。 |
-| `models.decision.protocol` | `system_one` | `"system_one"` | 固定 system_one，独立于 VLM 生成协议。 |
 | `models.decision.model_env` | 字符串 | `"DECISION_MODEL"` | 决策模型标识所在非空环境变量名，不支持直接 model 字段。 |
 | `models.decision.endpoint_env` | 字符串 | `"DECISION_BASE_URL"` | 决策服务 URL 所在非空环境变量名。 |
 | `models.decision.api_key_env` | 字符串 | `"DECISION_API_KEY"` | 决策服务密钥所在非空环境变量名。 |
-| `models.decision.capabilities` | 能力字符串数组 | `["decision"]` | 允许能力枚举列表。启用绑定需要包含 decision。 |
 
 ### 可选 tokenizer 对象
 
@@ -396,7 +355,7 @@ oam api --config /etc/oam/operator.yaml
 
 ### 生成协议与推理语义
 
-角色的 `null` 禁用调用角色。`none` 仍启用角色。`models.vlm`、`models.embedding` 和 `models.decision` 接受 null。完整基线配置了这三个对象，但 decision 默认禁用。任何非 null 角色 effort 均要求存在 VLM。默认必需角色为 extraction、insights、embedding、abstract、profile。关闭 Insights、摘要、Profile 对应功能可移除相应必需角色。planner 默认 null，启用分解搜索时需显式配置。决策模型使用独立绑定，不会自动开启 L2 或 Profile 策略。
+所有生成角色共享 `models.vlm`，模型端点须支持文本和图像输入。角色的 `null` 禁用调用角色。`none` 仍启用角色。`models.vlm`、`models.embedding` 和 `models.decision` 接受 null。完整基线配置了这三个对象，决策绑定默认禁用。任何非 null 角色 effort 均要求存在 VLM。默认必需角色为 extraction、insights、embedding、abstract、profile。关闭 Insights、摘要、Profile 对应功能可移除相应必需角色。planner 默认 null，启用分解搜索时需显式配置。决策模型使用独立的 `system_one` 绑定。
 
 | `reasoning_mode` | `openai_chat` | `openai_responses` | `anthropic_messages` |
 | --- | --- | --- | --- |
@@ -434,7 +393,7 @@ models:
     reasoning_split: null
 ```
 
-基础 URL 的路径规则：Chat 追加 `/chat/completions`，Responses 追加 `/responses`，Messages 追加 `/v1/messages`。因此典型 OpenAI 基础 URL 带 `/v1`，典型 Messages 基础 URL 不带 `/v1`。embedding 追加 `/embeddings`，OpenAI-compatible 重排追加 `/rerank`。DashScope 使用原生 `/services/rerank/text-rerank/text-rerank`，该路径已在端点末尾时不会重复添加。认证密钥应由环境注入，不要写入 YAML。[运维端点说明](../docs/zh/operations.md)
+基础 URL 的路径规则：Chat 追加 `/chat/completions`，Responses 追加 `/responses`，Messages 追加 `/v1/messages`。因此典型 OpenAI 基础 URL 带 `/v1`，典型 Messages 基础 URL 不带 `/v1`。向量绑定使用 OpenAI 兼容协议，追加 `/embeddings`，OpenAI-compatible 重排追加 `/rerank`。DashScope 使用原生 `/services/rerank/text-rerank/text-rerank`，该路径已在端点末尾时不会重复添加。认证密钥应由环境注入，不要写入 YAML。[运维端点说明](../docs/zh/operations.md)
 
 ## 检索策略详解
 
@@ -487,7 +446,7 @@ models:
 | `index.enable_causal_graph` | 索引 | 提取并存储通过验证的因果链接。 |
 | `search.causal_graph` | Fast、Normal 和 Deep 召回 | 沿现有的出向因果链接查找。 |
 
-召回沿出向因果路径最多遍历两跳。`search.relation_hops` 仅支持 `2`。共用的 `search.causal_graph` 开关也控制时间检索中使用的因果边。关闭它仍会保留普通时间链接和日期处理。
+召回沿出向因果路径最多遍历两跳。共用的 `search.causal_graph` 开关也控制时间检索中使用的因果边。关闭它仍会保留普通时间链接和日期处理。
 
 这些开关相互独立。`entity_semantic_graph: "off"` 配合 `causal_graph: true` 可以只启用因果图扩展。启用因果索引不会自动启用因果召回，启用因果召回也不会创建缺失的链接。即使因果索引当前关闭，召回仍可使用先前已存储的因果链接。仅修改召回开关不需要重新索引；修改索引开关会改变提取配方，且不会为旧事实补建链接。
 
@@ -615,21 +574,23 @@ Normal 和 Deep 可配置具有 `rerank` 能力的 `models.reranker`，在组装
 
 v0.2.1 之后的开发版本将 `search.resource_document_guidance` 默认设为 `false`。开启后，Normal 召回可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求已配置重排模型、请求包含 chunks、请求无时间窗口，且候选均为符合条件的纯文本 Resource 段落。此检索选项可使用现有索引。
 
-`resource.page_decision_enabled` 默认为 `true`，控制决策模型对 Resource 页面排序及 PDF 适用性评分。`resource.page_reranker_enabled` 默认为 `false`，控制是否使用 `models.reranker` 对 Resource 页面排序。`resource.page_reranker_mode` 默认为 `text`，明确选择 `text` 或 `text_image` 输入。`text_image` 要求 `models.reranker.protocol: dashscope_rerank`，并在主排序和辅助排序中随页面文本发送选定的 PDF 渲染页图像。两个排序开关都启用时，决策模型提供主顺序，配置的重排器作为可选辅助步骤。`resource.pdf_visual_rerank_gate` 默认为 `false`；两阶段都启用时，可先将 PDF 图像排序与决策模型顺序比较，再延迟 PDF 辅助请求。
-
 ### Resource 排序流水线选项
 
-流水线对比中的五个选项属于实验方案，并非五种运行时模式。当前开发实现中，Normal 召回请求 `include.chunks: true` 或 `include.ranked_pages: true`，且启用了 Resource 页面向量后，可通过以下配置选择已接入的路径：
+在 v0.2.1 之后的开发版本中，Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。将 `resource.index_page_embeddings` 设为 `true`，并使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。Markdown 页面支持纯文本向量模型。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
 
-| 设计选项 | 运行时配置 | 当前行为 |
-|---|---|---|
-| 1. 决策模型 + VL 向量 | 设置 `page_decision_enabled: true`，`page_reranker_enabled: false` | Jev 为合格 Resource 页面打分。PDF 本地文本单元排序可调整尾部顺序。 |
-| 2. 决策模型 + VL 向量 + VL 重排 | 两个开关都设为 `true` 并配置 `models.reranker`；DashScope 图像输入需设 `page_reranker_mode: text_image` | Jev 为页面排序，配置的重排器作为可选辅助步骤。使用 `text_image` 时，DashScope 原生绑定会收到选定 PDF 页面图像。 |
-| 3. 仅 VL 向量 | 两个开关都设为 `false` | Resource 页面候选使用本地融合顺序，不调用托管页面打分模型。 |
-| 4. VL 向量 + VL 重排器作为主排序器 | 设置 `page_decision_enabled: false`、`page_reranker_enabled: true` 并配置 `models.reranker`；DashScope 图像输入需设 `page_reranker_mode: text_image` | 配置的重排器为 Resource 页面候选排序。`text` 只处理提取的页面文本；`text_image` 通过 DashScope 原生协议同时发送页面文本和选定 PDF 渲染页图像。关闭决策开关后，决策模型也不会执行 PDF 适用性评分。 |
-| 5. VL 向量 + listwise VLM 排序器 | 这些开关不支持 | Resource 页面列表的 listwise VLM 排序尚未接入配置。 |
+所有配置都先融合可用的检索结果，包括词法和向量匹配。将下表中的两个开关都设为 `false`，页面候选就直接使用融合后的顺序。
 
-选项 1–4 要求 `resource.index_page_embeddings: true`，以及按照该方案建立的 Resource 索引代次。已有的页面索引代次可在调整这些查询时排序开关后继续复用。Markdown 页面投影支持纯文本向量绑定；PDF 页面投影要求向量绑定支持 `image_embeddings`。仅修改运行时 YAML 不会为已有索引补建页面向量。启用 Jev 页面打分需同时设置 `models.decision.enabled: true` 和 `page_decision_enabled: true`。规范决策绑定使用 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`。重排阶段使用现有 `models.reranker` 绑定，支持任意已支持的 `rerank` 协议。以下片段展示选项 4 的相关字段，其余必需配置沿用规范配置：
+| 基于模型的页面排序 | `resource.page_decision_enabled` | `resource.page_reranker_enabled` | 页面排序规则 |
+|---|---|---|---|
+| 决策模型 | `true` | `false` | 配置的决策模型为符合条件的页面打分，并判断 PDF 的适用性。本地 PDF 文本单元排序可进一步调整排名较低的结果。 |
+| 决策模型加辅助重排 | `true` | `true` | 决策模型提供主排序并判断 PDF 的适用性。配置的重排器可在第二阶段进一步调整排序。 |
+| 重排器主排序 | `false` | `true` | 配置的重排器为检索得到的页面候选排序。 |
+
+`resource.page_decision_enabled` 默认为 `true`。决策模型为页面打分还需要设置 `models.decision.enabled: true` 并配置决策路由。默认绑定分别从 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY` 读取模型标识、端点和 API 密钥。`resource.page_reranker_enabled` 默认为 `false`。开启此开关时，请配置 `models.reranker`。同一绑定也可用于 Resource 页面搜索之外的普通 Normal 和 Deep 候选重排。
+
+重排器用于主排序或辅助排序时，`resource.page_reranker_mode: text`（默认值）发送提取出的页面文本。`text_image` 同时发送页面文本与选定的 PDF 渲染页图像，要求 `models.reranker.protocol: dashscope_rerank`。在 `text_image` 模式下启用两个排序阶段并设置 `resource.pdf_visual_rerank_gate: true` 后，如果排名靠前的引用页面与仅按图像检索的排序有足够重合，OAM 可跳过 PDF 辅助重排请求。该开关默认为 `false`。
+
+以下示例使用重排器作为页面主排序器，并传入 PDF 页面图像。请使用支持图像输入的向量模型端点，以及已构建 PDF 页面向量的索引代次。
 
 ```yaml
 resource:
@@ -637,29 +598,17 @@ resource:
   page_decision_enabled: false
   page_reranker_enabled: true
   page_reranker_mode: text_image
-  pdf_visual_rerank_gate: false
 models:
+  embedding:
+    capabilities: [embeddings, image_embeddings]
   reranker:
     protocol: dashscope_rerank
     model_env: RESOURCE_RERANKER_MODEL
     endpoint_env: RESOURCE_RERANKER_BASE_URL
     api_key_env: RESOURCE_RERANKER_API_KEY
-    capabilities: [rerank]
 ```
 
-选项 1 需启用 `models.decision.enabled` 和 `page_decision_enabled: true`。选项 2 再将 `page_reranker_enabled` 设为 `true`。使用 `page_reranker_mode: text` 仅发送文本；使用 `text_image` 时，必须选择 `protocol: dashscope_rerank`，主排序及辅助排序会将选定 PDF 渲染页图像与页面文本一并发送。`page_reranker_enabled` 为 `false` 时，Resource 页面搜索跳过该模型；`models.reranker` 仍可用于页面搜索之外的普通 Normal 召回和 Deep 候选重排。选项 5 需要单独实现 listwise VLM 排序路径。
-
-```yaml
-models:
-  reranker:
-    protocol: dashscope_rerank
-    model_env: RERANKER_MODEL
-    endpoint_env: RERANKER_BASE_URL
-    api_key_env: RERANKER_API_KEY
-    capabilities: [rerank]
-```
-
-这些环境变量名称仅为示例。请在运维密钥或环境配置中定义相应变量，并填写该绑定要求的准确供应商模型标识和端点。
+请在部署环境或密钥存储中设置示例引用的环境变量，并填写重排服务商提供的模型标识、基础 URL 和 API 密钥。
 
 独立配置 `resource.plain_text_embedding_opening` 默认为 `false`，控制新建索引是否将原文开头的前 40 个词与各纯文本段落一起送入向量模型。运行配置改变后，已有索引继续使用创建时的方案。升级 API 和处理该索引的全部 worker 后，可在新建索引上开启此配置。返回的段落及引用仍使用原始证据。
 

@@ -1,6 +1,4 @@
-# Public API contract version; only 0.0.1 is supported.
 # Size comments use 1024-based KB and MB; numeric *_bytes values are in bytes.
-contract_version: "0.0.1"
 
 resource:
   # Generate optional abstract metadata in each Resource indexing operation.
@@ -58,8 +56,6 @@ chunk:
     target_estimated_tokens: 2048
     # Maximum passage size measured with the local token estimate.
     max_estimated_tokens: 4096
-    # Source spans never overlap, so each extracted fact has one owning passage.
-    extractable_overlap_estimated_tokens: 0
     # The prior passage's tail is context only; it cannot support a new fact.
     previous_context_estimated_tokens: 128
 
@@ -142,8 +138,6 @@ search:
   graph_seed_min_similarity: 0.3
   # Maximum sufficiently similar dense fact hits used as graph-expansion seeds.
   graph_seed_max: 12
-  # Outgoing causal expansion uses exactly two hops; only 2 is supported.
-  relation_hops: 2
   # Maximum graph-arm results after entity, semantic, and causal expansion.
   relation_candidates: 32
   # Candidate facts examined for each entity shared with a seed.
@@ -160,8 +154,6 @@ search:
   temporal_neighbors: 10
   # Minimum query similarity for a fact reached through temporal links.
   temporal_semantic_floor: 0.1
-  # pgvector HNSW settings for dense search; strict_order preserves distance order.
-  ann_iterative_scan: strict_order
   # Upper bound on tuples visited by iterative ANN scans.
   ann_scan_max_tuples: 20000
   # Per mode: channel_candidates caps each arm; fused_candidates caps rank fusion.
@@ -245,8 +237,6 @@ index:
   semantic_link_min_similarity: 0.7
   # Maximum outgoing semantic neighbors stored per fact, including existing links.
   semantic_link_max_neighbors: 20
-  # Index-time semantic-link ANN scan mode, independent of recall; only strict_order is supported.
-  semantic_link_ann_iterative_scan: strict_order
   # Maximum tuples visited by each index-time semantic-link ANN scan.
   semantic_link_ann_scan_max_tuples: 20000
   # Maximum temporal neighbors selected per new fact for each time basis.
@@ -286,7 +276,6 @@ profile:
 
 planner:
   # Decompose-and-search permits at most one generative planner call; only 1 is supported.
-  max_calls: 1
   # Planner input budget, including instructions and the question; not an output limit.
   max_context_tokens: 2048
 
@@ -378,10 +367,6 @@ provider:
   rerank_concurrency: 4
 
 user:
-  # Reserved per-user report-count limit; not currently enforced.
-  max_reports: 100
-  # Reserved per-user chat-count limit; not currently enforced.
-  max_chats: 1000
   # Concurrent worker claims allowed for one user, across replicas.
   concurrency: 2
 
@@ -391,32 +376,18 @@ trace:
   # Lifetime of the trace record for lookup; no automatic database deletion.
   metadata_retention_days: 30
 
-evidence:
-  # Reserved default Evidence retention policy; automatic expiry is not implemented.
-  default_retention_days: 365
-
-audit:
-  # Reserved audit-record retention policy; automatic expiry is not implemented.
-  retention_days: 90
-
 export:
   # Download/access lifetime of a generated export; expiry does not purge stored parts.
   retention_hours: 24
-
-backup:
-  # Reserved backup retention policy; OAM does not yet create or expire backups automatically.
-  retention_days: 30
 
 models:
   # Active only when enabled AND model_env contains a nonblank model identifier.
   # This binding is independent of the VLM route; no automatic L2/Profile policy is enabled.
   decision:
     enabled: false
-    protocol: system_one
     model_env: DECISION_MODEL
     endpoint_env: DECISION_BASE_URL
     api_key_env: DECISION_API_KEY
-    capabilities: [decision]
   # Every generative role uses this shared VLM binding.
   vlm:
     # Generative protocol: openai_chat, openai_responses or anthropic_messages.
@@ -461,8 +432,6 @@ models:
     max_request_items: auto
     # Optional query-only encoder instruction, including syntax and trailing separator.
     query_prefix: ""
-    # Embedding wire protocol; only OpenAI-compatible embeddings is supported.
-    protocol: openai_compatible
     # Environment variable holding the embedding model identifier.
     model_env: OAM_EMBEDDING_MODEL
     # Environment variable holding the API base URL; /embeddings is appended.

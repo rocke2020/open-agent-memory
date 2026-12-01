@@ -202,7 +202,6 @@ def test_resource_text_image_reranker_mode_requires_dashscope(
                 f"    protocol: {protocol}",
                 "    model: test-reranker",
                 "    endpoint_env: RERANK_URL",
-                "    capabilities: [rerank]",
                 "",
             )
         ),
@@ -210,7 +209,10 @@ def test_resource_text_image_reranker_mode_requires_dashscope(
     )
 
     if protocol == "dashscope_rerank":
-        assert load_config(path).config.resource.page_reranker_mode == "text_image"
+        config = load_config(path).config
+        assert config.resource.page_reranker_mode == "text_image"
+        assert config.models.reranker is not None
+        assert config.models.reranker.capabilities == {"rerank"}
     else:
         with pytest.raises(ConfigurationError, match="text_image requires a DashScope reranker"):
             load_config(path)
@@ -433,6 +435,67 @@ def test_missing_canonical_numeric_limit_is_not_filled_by_python(
 
     with pytest.raises(ConfigurationError, match="resource.max_bytes"):
         load_config(canonical)
+
+
+def test_fixed_and_reserved_settings_can_be_omitted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from oam import paths
+
+    base = yaml.safe_load((REPOSITORY_ROOT / "configs" / "defaults.yaml").read_text())
+    for key in ("contract_version", "evidence", "audit", "backup"):
+        base.pop(key, None)
+    base["chunk"]["ingestion"].pop("extractable_overlap_estimated_tokens", None)
+    for key in ("relation_hops", "ann_iterative_scan"):
+        base["search"].pop(key, None)
+    base["index"].pop("semantic_link_ann_iterative_scan", None)
+    base["planner"].pop("max_calls", None)
+    for key in ("max_reports", "max_chats"):
+        base["user"].pop(key, None)
+    for key in ("protocol", "capabilities"):
+        base["models"]["decision"].pop(key, None)
+    base["models"]["embedding"].pop("protocol", None)
+    base["models"]["vlm"].pop("capabilities", None)
+
+    canonical = tmp_path / "canonical.yaml"
+    canonical.write_text(yaml.safe_dump(base))
+    legacy = tmp_path / "legacy.yaml"
+    legacy.write_text(
+        """\
+contract_version: "0.0.1"
+chunk:
+  ingestion:
+    extractable_overlap_estimated_tokens: 0
+search:
+  relation_hops: 2
+  ann_iterative_scan: strict_order
+index:
+  semantic_link_ann_iterative_scan: strict_order
+planner:
+  max_calls: 1
+user:
+  max_reports: 100
+  max_chats: 1000
+evidence:
+  default_retention_days: 365
+audit:
+  retention_days: 90
+backup:
+  retention_days: 30
+models:
+  decision:
+    protocol: system_one
+    capabilities: [decision]
+  embedding:
+    protocol: openai_compatible
+  vlm:
+    capabilities: [text, vision]
+"""
+    )
+    monkeypatch.setattr(paths, "config_defaults_path", lambda: canonical)
+
+    resolved = load_config(canonical)
+    assert resolved.sha256 == load_config(legacy).sha256
 
 
 def test_canonical_config_enables_l2_and_profile_model_roles() -> None:

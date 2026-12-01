@@ -14,9 +14,13 @@ Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会�
 
 ![ViDoRe V3 Finance English 与其他检索基准：相关性得分、通过率、平均评分及平均上下文 tokens](docs/assets/memory-performance.svg)
 
-**LongMemEval S（LME-500）：在 8,000 tokens 上限下获得 476/500（95.2%）。** OAM 的 Fast 全文搜索（FTS）与 BM25 评测平均使用 **7,990** tokens 的已保存上下文，Hindsight 公布的 **473/500（94.6%）** 对应 **43,125** tokens。OAM 的 18k Normal FTS 评测得分为 **478/500（95.6%）**。8k 评测通过适配器复用已有 L1 索引，平均上下文比 18k 评测**少 29.8%**。[LME-500 方法及结果](docs/zh/benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果)
+### LongMemEval S（LME-500）
 
-**BEAM-10M：召回上下文上限为 12,000 tokens，平均评分 85.24%，通过 179/200 题。** 11 月 27 日的评测覆盖十段千万 token 规模会话的全部 200 道题，使用 OAM Normal 召回，并在评测程序中加入实验性的原文恢复步骤。[BEAM-10M 方法及结果](docs/zh/benchmarks.md#3-beam-10m)
+OAM 在 **8,000 tokens** 上限下获得 **476/500（95.2%）**。OAM 的 Fast 全文搜索（FTS）与 BM25 评测平均使用 **7,990** tokens 的已保存上下文，Hindsight 公布的 **473/500（94.6%）** 对应 **43,125** tokens。OAM 的 18k Normal FTS 评测得分为 **478/500（95.6%）**。8k 评测通过适配器复用已有 L1 索引，平均上下文比 18k 评测**少 29.8%**。[LME-500 方法及结果](docs/zh/benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果)
+
+### BEAM-10M
+
+OAM 在 **12,000 tokens** 的召回上下文上限下获得 **85.24% 的平均评分**，通过 **179/200 题**。11 月 27 日的评测覆盖十段千万 token 规模会话的全部 200 道题，使用 OAM Normal 召回，并在评测程序中加入实验性的原文恢复步骤。[BEAM-10M 方法及结果](docs/zh/benchmarks.md#3-beam-10m)
 
 OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85.03%**，也比 Hindsight 公布的 **64.08%** 高 **21.16 个百分点**，多通过 **32 道题**。OAM 的召回上下文平均为 **11,973** tokens，Hindsight 为 **27,373**，减少 **56.26%**。这些端到端评测采用了不同的评估配置。[Past.dev 成绩表](https://past.dev/benchmarks/beam) · [Hindsight 对比](docs/zh/benchmarks.md#3-beam-10m)
 
@@ -24,9 +28,13 @@ OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85
 
 重新运行回答与评判模型时，评分可能变化。在一个[输入相同的 MiniMax 实例](docs/zh/benchmarks.md#回答和评判的波动)中，一次回答正确，另一次回答错误；这展示了已观察到的波动，而非其发生频率。
 
-**ViDoRe V3 Finance English。** 评测覆盖 **2,942 页**，每种格式均使用全部 **309 条查询**。OAM 在 Markdown 上的 **nDCG@10 / Recall@10 为 72.61% / 75.66%**，在 PDF 上为 **74.77% / 79.10%**。两项指标之和较 Hindsight 公布的结果分别高 **0.609 个百分点**和 **0.526 个百分点**。Markdown 的调用端 p95 延迟为 **2.205 秒对 5.005 秒**，PDF 为 **4.631 秒对 6.206 秒**。OAM 使用原生 Resource 排序召回，返回证据的上限为 **8,000 tokens**。 [ViDoRe V3 Finance English 评测方法与结果](docs/benchmarks/vidore-v3-finance-en-20261129.md)
+### ViDoRe V3 Finance English
 
-**LegalBench-RAG mini 文档检索的字符级 Recall@5 为 88.45%，Hindsight 公布的结果为 87.22%。** 评测覆盖全部 **776 条查询**和 **714 份文档**，按前五条结果平均召回的标注证据字符比例计分。按 Agent Memory Benchmark 的格式统计，OAM 和 Hindsight 的平均上下文分别为 **3,702** 和 **3,821** tokens。OAM 使用文档引导的 Normal 召回，原生上下文上限为 **4,096 tokens**。[LegalBench-RAG mini 方法及结果](docs/zh/benchmarks.md#legalbench-rag-mini)
+评测覆盖 **2,942 页**，每种格式均使用全部 **309 条查询**。OAM 在 Markdown 上的 nDCG@10 / Recall@10 为 **72.61% / 75.66%**，在 PDF 上为 **74.77% / 79.10%**。两项指标之和较 Hindsight 公布的结果分别高 **0.609 个百分点**和 **0.526 个百分点**。Markdown 的调用端 p95 延迟为 **2.205 秒对 5.005 秒**，PDF 为 **4.631 秒对 6.206 秒**。OAM 使用原生 Resource 排序召回，返回证据的上限为 **8,000 tokens**。[ViDoRe V3 Finance English 评测方法与结果](docs/benchmarks/vidore-v3-finance-en-20261129.md)
+
+### LegalBench-RAG mini
+
+OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果为 **87.22%**。评测覆盖全部 **776 条查询**和 **714 份文档**，按前五条结果平均召回的标注证据字符比例计分。按 Agent Memory Benchmark 的格式统计，OAM 和 Hindsight 的平均上下文分别为 **3,702** 和 **3,821** tokens。OAM 使用文档引导的 Normal 召回，原生上下文上限为 **4,096 tokens**。[LegalBench-RAG mini 方法及结果](docs/zh/benchmarks.md#legalbench-rag-mini)
 
 [评测结果与方法](docs/zh/benchmarks.md) · [OAMB 评测结果索引](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
 

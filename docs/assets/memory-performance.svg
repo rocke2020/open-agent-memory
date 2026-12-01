@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="820" height="1014" viewBox="0 0 820 1014" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="940" viewBox="0 0 820 1014" role="img" aria-labelledby="title desc">
   <title id="title">Open Agent Memory benchmark scores and retrieval context</title>
   <desc id="desc">LongMemEval S pass rate and mean context tokens: OAM Fast, 95.2% and 7,990; published Hindsight, 94.6% and 43,125. BEAM-10M mean rubric credit and mean context tokens: OAM experimental Normal, 85.24% and 11,973; published Past.dev, 85.03% and 10,467; published Hindsight, 64.08% and 27,373. LegalBench-RAG mini character Recall@5 and mean AMB-formatted context tokens: OAM document-guided Normal, 88.45% and 3,702; published Hindsight, 87.22% and 3,821. ViDoRe V3 Finance English, 309 queries per format across 2,942 pages: OAM Markdown nDCG@10 72.61% and Recall@10 75.66%; PDF 74.77% and 79.10%. Published Hindsight Markdown 72.46% and 75.20%; PDF 74.78% and 78.56%. The runs use different evaluation setups. Score bars span 0 to 100 percent; context bars span 0 to 50,000 tokens.</desc>
   <style>

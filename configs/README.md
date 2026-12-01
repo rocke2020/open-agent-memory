@@ -4,7 +4,7 @@
 
 ## Overview
 
-Use [oam.yaml](oam.yaml) as a short operator override and [defaults.yaml](defaults.yaml) as the complete packaged baseline. OAM loads packaged defaults, recursively overlays the discovered operator file, then overlays a separately selected `--config`/`OAM_CONFIG` file when different. Operator discovery selects the first existing `configs/oam.yaml` in the current directory, checkout or installed distribution. Alternate files inherit those site choices. [deploy/oam.yaml](../deploy/oam.yaml) is a sparse container override. Keep credentials and endpoint values in the environment.
+Use [oam.yaml](oam.yaml) as a short operator override and [defaults.yaml](defaults.yaml) for packaged settings. OAM loads packaged defaults, recursively overlays the discovered operator file, then overlays a separately selected `--config`/`OAM_CONFIG` file when different. Operator discovery selects the first existing `configs/oam.yaml` in the current directory, checkout or installed distribution. Alternate files inherit those site choices. [deploy/oam.yaml](../deploy/oam.yaml) is a sparse container override. Keep credentials and endpoint values in the environment.
 
 Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#model-protocols-and-reasoning), or the [complete field reference](#complete-field-reference). Sections [1–4](#1-graph-expansion-modes) retain retrieval guidance and measured tuning evidence. Sections [5–8](#5-defaults-and-example) cover packing, reranking and overrides. See [operations](../docs/operations.md#1-configuration) for deployment.
 
@@ -21,7 +21,7 @@ An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar
 
 ### Model protocols and reasoning
 
-The five generative **roles** are extraction, insights, abstract, profile and planner. They share `models.vlm`. A non-null `models.reasoning_effort.<role>` enables each role. `none` keeps the role enabled. Null disables it. Extraction/embedding and enabled Insights, abstract and Profile roles must resolve at startup. Disable the corresponding feature switch when disabling one of those optional required roles. Planner defaults to null.
+The five generative **roles** are extraction, insights, abstract, profile and planner. They share `models.vlm`, which requires an endpoint that accepts both text and images. A non-null `models.reasoning_effort.<role>` enables each role. `none` keeps the role enabled. Null disables it. Extraction/embedding and enabled Insights, abstract and Profile roles must resolve at startup. Disable the corresponding feature switch when disabling one of those optional required roles. Planner defaults to null.
 
 | Protocol | Endpoint environment value | Appended path | Wire format / output ceiling |
 | --- | --- | --- | --- |
@@ -71,19 +71,13 @@ Embedding tokenizer auto selects a recognized Qwen counter, OpenAI cl100k_base, 
 
 ## Complete field reference
 
-Defaults are the effective packaged [defaults.yaml](defaults.yaml), including schema defaults omitted from YAML. Child defaults of absent optional bindings/objects apply only when their parent is configured. Every accepted mapping and leaf is listed. Types show schema bounds. Additional constraints follow the tables. Sizes are bytes and durations use their named units. KB/MB examples use 1,024-based units. Resource switches, tokenizer special tokens, reasoning_split and decision.enabled require actual YAML booleans. Embedding numeric caps and adjacent-user character caps require actual integers.
+The tables list settings operators can tune and their effective defaults, including schema defaults omitted from [defaults.yaml](defaults.yaml). Child defaults of absent optional bindings/objects apply only when their parent is configured. Types show schema bounds. Additional constraints follow the tables. Sizes are bytes and durations use their named units. KB/MB examples use 1,024-based units. Resource switches, tokenizer special tokens, reasoning_split and decision.enabled require actual YAML booleans. Embedding numeric caps and adjacent-user character caps require actual integers. OAM uses public API contract version `0.0.1`.
 
 Restart affected processes after changes. Recall, deadlines, capacities and query-time scoring do not backfill indexes. Chunking, extraction, embedding identity/admission and content-producing index settings can select another generation. Projection switches require a generation containing those projections. Existing evidence is retained. [Generation identity](../src/oam/indexing/identity.py) defines the exact boundary. YAML alone does not populate older generations.
 
 Fields by group
 
-[contract_version](#contract_version-fields) · [tokenizer](#tokenizer-fields) · [resource](#resource-fields) · [api](#api-fields) · [chunk](#chunk-fields) · [extraction](#extraction-fields) · [search](#search-fields) · [index](#index-fields) · [recall](#recall-fields) · [profile](#profile-fields) · [planner](#planner-fields) · [request](#request-fields) · [model](#model-fields) · [retry](#retry-fields) · [worker](#worker-fields) · [lease](#lease-fields) · [database](#database-fields) · [auth](#auth-fields) · [ingest](#ingest-fields) · [queue](#queue-fields) · [provider](#provider-fields) · [user](#user-fields) · [trace](#trace-fields) · [evidence](#evidence-fields) · [audit](#audit-fields) · [export](#export-fields) · [backup](#backup-fields) · [models](#models-fields)
-
-### `contract_version` fields
-
-| Key | Allowed type / values | Effective default | Purpose / dependencies |
-| --- | --- | --- | --- |
-| `contract_version` | "0.0.1" | `"0.0.1"` | Public API contract version. Only 0.0.1 is supported. Size comments use 1024-based KB and MB. Numeric *_bytes values are in bytes. |
+[tokenizer](#tokenizer-fields) · [resource](#resource-fields) · [api](#api-fields) · [chunk](#chunk-fields) · [extraction](#extraction-fields) · [search](#search-fields) · [index](#index-fields) · [recall](#recall-fields) · [profile](#profile-fields) · [planner](#planner-fields) · [request](#request-fields) · [model](#model-fields) · [retry](#retry-fields) · [worker](#worker-fields) · [lease](#lease-fields) · [database](#database-fields) · [auth](#auth-fields) · [ingest](#ingest-fields) · [queue](#queue-fields) · [provider](#provider-fields) · [user](#user-fields) · [trace](#trace-fields) · [export](#export-fields) · [models](#models-fields)
 
 ### `tokenizer` fields
 
@@ -131,10 +125,9 @@ Fields by group
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `chunk` | object | mapping | Nested settings. Child fields follow. |
-| `chunk.ingestion` | object | mapping | Split each message/document into passages before indexing, in either extraction mode. These are per-passage limits using the local token estimate, not batch group sizes. |
+| `chunk.ingestion` | object | mapping | Split each message or document into nonoverlapping passages before indexing. These limits apply to individual passages and use the local token estimate. |
 | `chunk.ingestion.target_estimated_tokens` | integer > 0 | `2048` | Soft packing target. Complete paragraphs/sentences may exceed it within max. |
 | `chunk.ingestion.max_estimated_tokens` | integer > 0 | `4096` | Maximum passage size measured with the local token estimate. |
-| `chunk.ingestion.extractable_overlap_estimated_tokens` | integer ≥ 0 | `0` | Reserved overlap: runtime requires 0, despite schema accepting nonnegative values. Source spans remain exclusive. |
 | `chunk.ingestion.previous_context_estimated_tokens` | integer > 0 | `128` | The prior passage's tail is context only. It cannot support a new fact. |
 
 ### `extraction` fields
@@ -165,7 +158,7 @@ Fields by group
 | `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | Shared by all recall presets. "off" disables the partial-match filter. In a matched 13-question Fast test, filtering weaker conversation matches with user_fact_exchange reduced rendered context tokens by 34.1% versus "off". user_fact_exchange keeps direct dense, strict lexical, lexical user originals, and the leading lexical memory original with a stored user/assistant role. Other memory matches need a dense user fact in their exchange. Indirect assistant replies use only the first source_seed_results dense hits for both a user fact and its exact cited original. |
 | `search.adjacent_user_context` | boolean | `true` | Include eligible neighboring user passages when original chunks are requested. |
 | `search.adjacent_user_context_max_chars` | integer > 0 | `1000` | Per-neighbor character cap. Keep the previous passage's tail or the next passage's head. |
-| `search.causal_graph` | boolean | `false` | Shared outgoing effect-to-cause traversal, including within temporal retrieval. Independent of the selected mode's entity_semantic_graph. |
+| `search.causal_graph` | boolean | `false` | Shared effect-to-cause traversal of up to two hops, including within temporal retrieval. Independent of the selected mode's entity_semantic_graph. |
 | `search.fact_source_bodies` | "required", "ranked", "ranked_deduplicated", "assistant_deduplicated" | `"required"` | Shared context packing policy when original chunks are requested. required packs the complete supporting passages with each admitted fact. |
 | `search.lexical_ranker` | "bm25", "fts" | `"bm25"` | Rank ordinary full-text matches with owner-local BM25 and positional cover density. Use fts to select cover density alone. |
 | `search.fts_rank_weights` | four numbers | `[0.1,0.2,0.4,1.0]` | PostgreSQL ts_rank_cd expects D, C, B, A: content, caption, heading, title. D applies to all indexed units. Current HTML passages may also supply C/B/A. Higher weights favor those structural fields when present. |
@@ -177,7 +170,6 @@ Fields by group
 | `search.normal_arm_weights.temporal` | number > 0 | `1.0` | Normal/Deep temporal fusion weight. Positive only. Fast uses equal weights. |
 | `search.graph_seed_min_similarity` | number ≥ 0 ≤ 1 | `0.3` | Only sufficiently similar dense fact hits become graph expansion seeds. |
 | `search.graph_seed_max` | integer > 0 | `12` | Maximum sufficiently similar dense fact hits used as graph-expansion seeds. |
-| `search.relation_hops` | 2 | `2` | Outgoing causal expansion uses exactly two hops. Only 2 is supported. |
 | `search.relation_candidates` | integer > 0 | `32` | Maximum graph-arm results after entity, semantic, and causal expansion. |
 | `search.entity_candidates_per_entity` | integer > 0 | `200` | Candidate facts examined for each entity shared with a seed. |
 | `search.entities_per_seed` | integer > 0 | `8` | Entity keys examined per graph seed. |
@@ -186,8 +178,7 @@ Fields by group
 | `search.temporal_coverage_buckets` | integer > 0 | `8` | Spread temporal seeds across the requested time window. |
 | `search.temporal_neighbors` | integer > 0 | `10` | Maximum neighbors visited from each temporal node. |
 | `search.temporal_semantic_floor` | number ≥ 0 ≤ 1 | `0.1` | Minimum query similarity for a fact reached through temporal links. |
-| `search.ann_iterative_scan` | "strict_order" | `"strict_order"` | pgvector HNSW settings for dense search. Strict_order preserves distance order. |
-| `search.ann_scan_max_tuples` | integer > 0 | `20000` | Upper bound on tuples visited by iterative ANN scans. |
+| `search.ann_scan_max_tuples` | integer > 0 | `20000` | Upper bound on tuples visited by strict-order iterative ANN scans at recall time. |
 | `search.fast` | object | mapping | Fast retrieval preset. Direct retrieval, equal fusion weights and no model reranking. |
 | `search.fast.context_max_tokens` | integer > 0 | `8000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.fast.entity_semantic_graph` | "off", "light", "full" | `"off"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Direct dense retrieval remains enabled. |
@@ -239,8 +230,7 @@ Fields by group
 | `index.embedding_dimensions` | integer > 0 ≤ 2000 | `1024` | Vector length required from the embedding model. Must match the database schema. |
 | `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Create index-time semantic links only above this cosine similarity. |
 | `index.semantic_link_max_neighbors` | integer > 0 | `20` | Maximum outgoing semantic neighbors stored per fact, including existing links. |
-| `index.semantic_link_ann_iterative_scan` | "strict_order" | `"strict_order"` | Index-time semantic-link ANN scan mode, independent of recall. Only strict_order is supported. |
-| `index.semantic_link_ann_scan_max_tuples` | integer > 0 | `20000` | Maximum tuples visited by each index-time semantic-link ANN scan. |
+| `index.semantic_link_ann_scan_max_tuples` | integer > 0 | `20000` | Maximum tuples visited by each strict-order ANN scan for index-time semantic links. |
 | `index.temporal_link_max_neighbors` | integer > 0 | `20` | Maximum temporal neighbors selected per new fact for each time basis. |
 | `index.temporal_link_horizon_seconds` | number > 0 | `86400.0` | Only facts within this many seconds can receive temporal links at indexing. |
 | `index.entity_name_max_bytes` | integer > 0 | `1024` | Maximum UTF-8 bytes for both the original entity name and its normalized lookup key. |
@@ -278,8 +268,7 @@ Fields by group
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
-| `planner` | object | mapping | Nested settings. Child fields follow. |
-| `planner.max_calls` | 1 | `1` | Decompose-and-search permits at most one generative planner call. Only 1 is supported. |
+| `planner` | object | mapping | Query decomposition uses up to one generative planner call. |
 | `planner.max_context_tokens` | integer > 0 | `2048` | Planner input budget, including instructions and the question. Not an output limit. |
 
 ### `request` fields
@@ -381,8 +370,6 @@ Fields by group
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `user` | object | mapping | Nested settings. Child fields follow. |
-| `user.max_reports` | integer > 0 | `100` | Reserved per-user report-count limit. Not currently enforced. |
-| `user.max_chats` | integer > 0 | `1000` | Reserved per-user chat-count limit. Not currently enforced. |
 | `user.concurrency` | integer > 0 | `2` | Concurrent worker claims allowed for one user, across replicas. |
 
 ### `trace` fields
@@ -393,33 +380,12 @@ Fields by group
 | `trace.content_retention_days` | integer > 0 | `7` | Age after which recorded context and replay artifacts are unavailable. No automatic purge. |
 | `trace.metadata_retention_days` | integer > 0 | `30` | Lifetime of the trace record for lookup. No automatic database deletion. |
 
-### `evidence` fields
-
-| Key | Allowed type / values | Effective default | Purpose / dependencies |
-| --- | --- | --- | --- |
-| `evidence` | object | mapping | Nested settings. Child fields follow. |
-| `evidence.default_retention_days` | integer > 0 | `365` | Reserved default Evidence retention policy. Automatic expiry is not implemented. |
-
-### `audit` fields
-
-| Key | Allowed type / values | Effective default | Purpose / dependencies |
-| --- | --- | --- | --- |
-| `audit` | object | mapping | Nested settings. Child fields follow. |
-| `audit.retention_days` | integer > 0 | `90` | Reserved audit-record retention policy. Automatic expiry is not implemented. |
-
 ### `export` fields
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `export` | object | mapping | Nested settings. Child fields follow. |
 | `export.retention_hours` | integer > 0 | `24` | Download/access lifetime of a generated export. Expiry does not purge stored parts. |
-
-### `backup` fields
-
-| Key | Allowed type / values | Effective default | Purpose / dependencies |
-| --- | --- | --- | --- |
-| `backup` | object | mapping | Nested settings. Child fields follow. |
-| `backup.retention_days` | integer > 0 | `30` | Reserved backup retention policy. OAM does not yet create or expire backups automatically. |
 
 ### `models` fields
 
@@ -434,22 +400,18 @@ Fields by group
 | `models.vlm.model_env` | string length ≥ 1 or null | `"VLM_MODEL"` | Environment variable holding the shared generative model identifier. |
 | `models.vlm.endpoint_env` | string length ≥ 1 | `"VLM_BASE_URL"` | Environment variable holding the protocol base URL. See docs/operations.md for path rules. |
 | `models.vlm.api_key_env` | string length ≥ 1 or null | `"VLM_API_KEY"` | Environment variable holding the API credential. |
-| `models.vlm.capabilities` | list of "text", "vision", "embeddings", "image_embeddings", "rerank", "decision" | `["text","vision"]` | Fixed effective text and vision. Supplied valid declarations are normalized to both. A legacy list with extra entries can change the resolved configuration hash. |
 | `models.reasoning_effort` | object | mapping | Role effort. Null disables the role. Its wire meaning depends on reasoning_mode. |
 | `models.reasoning_effort.extraction` | "none", "low", "high", "max" or null | `"low"` | Enable extraction with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.insights` | "none", "low", "high", "max" or null | `"low"` | Enable insights with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.abstract` | "none", "low", "high", "max" or null | `"low"` | Enable abstract with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.profile` | "none", "low", "high", "max" or null | `"low"` | Enable profile with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" or null | `null` | Enable planner with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
-| `models.embedding` | object or null | mapping | Nested settings. Child fields follow. |
-| `models.embedding.protocol` | "openai_compatible" | `"openai_compatible"` | Only openai_compatible. Appends /embeddings. |
-| `models.embedding.reasoning_split` | null | `null` | Inherited schema field: must remain null. |
-| `models.embedding.reasoning_mode` | "legacy_chat" | `"legacy_chat"` | Inherited schema field: must remain legacy_chat. No generation reasoning controls. |
+| `models.embedding` | object or null | mapping | OpenAI-compatible embedding binding. OAM appends `/embeddings` to the base URL. |
 | `models.embedding.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
 | `models.embedding.model_env` | string length ≥ 1 or null | `"OAM_EMBEDDING_MODEL"` | Environment-variable name holding provider model identifier. Mutually exclusive with model. |
 | `models.embedding.endpoint_env` | string length ≥ 1 | `"OAM_EMBEDDING_URL"` | Environment-variable name holding HTTP(S) base URL. Protocol paths are appended as described above. |
 | `models.embedding.api_key_env` | string length ≥ 1 or null | `"OAM_EMBEDDING_KEY"` | Credential variable name. Null omits credentials, otherwise value must resolve nonblank. |
-| `models.embedding.capabilities` | list of "text", "vision", "embeddings", "image_embeddings", "rerank", "decision" | `["embeddings"]` | Requires embeddings. Add image_embeddings for PNG inputs in the same vector space. Dimensions must match index.embedding_dimensions. |
+| `models.embedding.capabilities` | capability list | `["embeddings"]` | Use `[embeddings, image_embeddings]` to enable PNG inputs in the same vector space. Dimensions must match `index.embedding_dimensions`. |
 | `models.embedding.query_prefix` | string | `""` | Optional query-only encoder instruction, including syntax and trailing separator. |
 | `models.embedding.tokenizer` | object or "auto", "openai", "qwen" or null | `"auto"` | auto selects the model profile. Scalar presets are openai (8192) and qwen (32768). A tokenizer object selects a local counter. Null retains the general counter. |
 | `models.embedding.tokenizer.type` | "oam-unicode-quarter-v1", "o200k_base", "cl100k_base", "tokenizer_json" | required when parent is configured | Local counter: named vocabulary, Unicode-quarter estimate, or local tokenizer_json asset. |
@@ -460,28 +422,23 @@ Fields by group
 | `models.embedding.max_request_items` | integer > 0 or "auto" or null | `"auto"` | auto: OpenAI 2048. Tencent KinFRA text 128. All others have no additional local item cap. |
 | `models.reranker` | object or null | `null` | Optional reranker for normal and deep recall. |
 | `models.reranker.protocol` | "openai_compatible", "dashscope_rerank" | required when parent is configured | openai_compatible appends /rerank. Dashscope_rerank uses native DashScope path. Resource text_image requires DashScope. |
-| `models.reranker.reasoning_split` | null | `null` (when parent is configured) | Inherited schema field: must remain null. |
-| `models.reranker.reasoning_mode` | "legacy_chat" | `"legacy_chat"` (when parent is configured) | Inherited schema field: must remain legacy_chat. No generation reasoning controls. |
 | `models.reranker.model` | string length ≥ 1 or null | `null` (when parent is configured) | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
 | `models.reranker.model_env` | string length ≥ 1 or null | `null` (when parent is configured) | Environment-variable name holding provider model identifier. Mutually exclusive with model. |
 | `models.reranker.endpoint_env` | string length ≥ 1 | required when parent is configured | Environment-variable name holding HTTP(S) base URL. Protocol paths are appended as described above. |
 | `models.reranker.api_key_env` | string length ≥ 1 or null | `null` (when parent is configured) | Credential variable name. Null omits credentials, otherwise value must resolve nonblank. |
-| `models.reranker.capabilities` | list of "text", "vision", "embeddings", "image_embeddings", "rerank", "decision" | required when parent is configured | Must include rerank. |
 | `models.decision` | object or null | mapping | Active only when enabled AND model_env contains a nonblank model identifier. This binding is independent of the VLM route. No automatic L2/Profile policy is enabled. |
 | `models.decision.enabled` | boolean | `false` | Enable separate decision route. Blank model variable still disables resolution. Page scoring also requires page_decision_enabled. |
-| `models.decision.protocol` | "system_one" | `"system_one"` | Fixed system_one protocol. |
 | `models.decision.model_env` | string length ≥ 1 | `"DECISION_MODEL"` | Variable holding model ID. Blank disables the resolved route. |
 | `models.decision.endpoint_env` | string length ≥ 1 | `"DECISION_BASE_URL"` | Variable holding decision-service HTTP(S) base URL. |
 | `models.decision.api_key_env` | string length ≥ 1 | `"DECISION_API_KEY"` | Required credential variable. Must resolve nonblank for an active route. |
-| `models.decision.capabilities` | list of "text", "vision", "embeddings", "image_embeddings", "rerank", "decision" | `["decision"]` | Must include decision when active. |
 
 ### Cross-field and operational constraints
 
 Write capacity must be below request capacity. Writes consume request slots. Embedding search reservation must be below total embedding concurrency. Pool minimum must not exceed either API/worker maximum. Acquire timeout must be finite. Pool sizes are per process. Request/indexing admission and LLM/embedding permits are shared across replicas. Rerank concurrency is per client.
 
-Chunk target must not exceed maximum. Runtime overlap must be zero. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches. relation_hops: 2, ANN strict_order, planner.max_calls: 1 and contract_version: "0.0.1" are fixed accepted values.
+Chunk target must not exceed maximum. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches.
 
-The capability enum accepts text, vision, embeddings, image_embeddings, rerank and decision. VLM always resolves text/vision. Embedding requires embeddings, reranker requires rerank, and an active decision binding requires decision. Declaring capabilities does not implement provider support. Resource text_image requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search remains available without them.
+Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
 Bounded generation budgeting requires an enforceable output ceiling and rejects Responses generation, whose current wire path omits that ceiling. The source operation pins its limit. Changing YAML does not redefine existing source-operation budgets. Budget refusals preserve completed checkpoints.
 
@@ -489,7 +446,7 @@ Authentication dev mode is for loopback-only development. Api_key validates data
 
 A zero Profile refresh interval does not enable per-user automatic refresh. User policy owns triggers. retry.max_attempts counts durable attempts including the first, rather than per-call HTTP retries. Source-batch overrides require all three child fields when non-null and apply only to source-policy L2 packing, preserving L1 limits. Disabling Insights preserves L1 evidence.
 
-Reserved user.max_reports, user.max_chats, evidence.default_retention_days, audit.retention_days and backup.retention_days do not enforce limits or automatic expiry. Trace retention limits lookup/replay availability without automatic database purge. Export expiry limits access without purging stored parts. Backup/retention operations remain operator responsibilities.
+Operators manage backups and stored-data retention. Trace retention sets lookup and replay availability. Export retention sets download access.
 
 Source authority: [schema and merge](../src/oam/config.py), [CLI selection](../src/oam/cli.py), [model resolution](../src/oam/models/bindings.py), [wire formats](../src/oam/models/protocols.py), [embedding admission](../src/oam/models/embedding_inputs.py), [source ownership](../src/oam/indexing/chunker.py) and [generation identity](../src/oam/indexing/identity.py).
 
@@ -540,7 +497,7 @@ The causal switches separate link creation from link consumption:
 | `index.enable_causal_graph` | Indexing | Extract and store validated causal links. |
 | `search.causal_graph` | Fast, Normal and Deep recall | Follow existing outgoing causal links. |
 
-Recall follows outgoing causal paths for up to two hops. `search.relation_hops` supports only `2`. The shared `search.causal_graph` switch also controls causal edges used in temporal retrieval. Disabling it preserves ordinary temporal links and date handling.
+Recall follows outgoing causal paths for up to two hops. The shared `search.causal_graph` switch also controls causal edges used in temporal retrieval. Disabling it preserves ordinary temporal links and date handling.
 
 These switches are independent. `entity_semantic_graph: "off"` with `causal_graph: true` enables causal-only graph expansion. Enabling causal indexing does not enable causal recall, and enabling causal recall does not create missing links. Recall can consume previously stored causal links even while causal indexing is disabled. Changing only recall switches requires no reindexing; changing the indexing switch changes the extraction recipe and does not retroactively populate old facts.
 
@@ -672,21 +629,23 @@ Page search embeds the complete query, including the configured embedding prefix
 
 In development after v0.2.1, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
 
-`resource.page_decision_enabled` defaults to `true` and controls decision-model Resource page ranking and its PDF applicability grading. `resource.page_reranker_enabled` defaults to `false` and controls use of `models.reranker` for Resource pages. `resource.page_reranker_mode` defaults to `text` and explicitly selects `text` or `text_image` inputs. The `text_image` mode requires `models.reranker.protocol: dashscope_rerank` and sends selected rendered PDF page images with their text in both primary and companion Resource ranking. With both decision and reranker switches enabled, the decision model supplies the primary order and the configured reranker is an optional companion. `resource.pdf_visual_rerank_gate` defaults to `false`; with both stages active, it can defer the PDF companion call until OAM compares its image ranking with the decision-model order.
-
 ### Resource ranking pipeline choices
 
-The five options in the pipeline comparison are experiments, not five runtime modes. In the current development implementation, Normal recall with `include.chunks: true` or `include.ranked_pages: true` supports these configurations when Resource page embeddings are enabled:
+In the development version after v0.2.1, these settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Set `resource.index_page_embeddings: true` and use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Markdown pages support text-only embeddings. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
 
-| Plan option | Runtime configuration | Current behavior |
-|---|---|---|
-| 1. Decision model + VL embedding | Set `page_decision_enabled: true`; leave `page_reranker_enabled: false` | Jev scores eligible Resource pages. Local PDF text-unit ranking can refine the tail. |
-| 2. Decision model + VL embedding + VL rerank | Set both switches to `true`; configure `models.reranker`; set `page_reranker_mode: text_image` for DashScope images | Jev ranks pages and the configured reranker acts as an optional companion. In `text_image` mode, DashScope-native bindings receive selected PDF page images. |
-| 3. VL embedding only | Set both switches to `false` | Resource page candidates use local fused retrieval order without hosted page scoring. |
-| 4. VL embedding + VL rerank as primary | Set `page_decision_enabled: false` and `page_reranker_enabled: true`; configure `models.reranker`; set `page_reranker_mode: text_image` for DashScope images | The configured reranker orders the Resource page slate. `text` scores extracted page text; `text_image` sends page text and selected rendered PDF images to DashScope-native reranking. Decision-model PDF applicability grading is disabled with the decision switch. |
-| 5. VL embedding + listwise VLM ranker | Not supported by these switches | No Resource page-listwise VLM ranking stage is wired to configuration. |
+All configurations start by fusing the available retrieval results, including lexical and vector matches. Set both switches below to `false` to use the fused order directly for page candidates.
 
-Options 1–4 require `resource.index_page_embeddings: true` and a Resource index generation built with that recipe. An existing page-enabled generation can be reused when changing these query-time ranking switches. Markdown page projections support text-only embedding bindings; PDF page projections require `image_embeddings` on the embedding binding. Existing indexes do not gain page vectors from changing runtime YAML alone. Set `models.decision.enabled: true` as well as `page_decision_enabled: true` to activate Jev page scoring. The canonical decision binding uses `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY`. The reranker stage uses the existing `models.reranker` binding and accepts any supported `rerank` protocol. These snippets show the relevant settings; retain the other required settings from the canonical configuration:
+| Model-based page ranking | `resource.page_decision_enabled` | `resource.page_reranker_enabled` | What orders the pages |
+|---|---|---|---|
+| Decision model | `true` | `false` | The configured decision model scores eligible pages and checks PDF applicability. Local PDF text-unit ranking can refine lower-ranked results. |
+| Decision model with companion reranker | `true` | `true` | The decision model supplies the primary order and checks PDF applicability. The configured reranker can refine the ordering in a second stage. |
+| Reranker as primary | `false` | `true` | The configured reranker orders the retrieved page candidates. |
+
+`resource.page_decision_enabled` defaults to `true`. Decision-model page scoring also needs `models.decision.enabled: true` and a configured decision route. The default binding reads the model ID, endpoint and API key from `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY`. `resource.page_reranker_enabled` defaults to `false`. To enable it, configure `models.reranker`. The same binding is available for ordinary Normal and Deep candidate reranking outside Resource page search.
+
+For either reranker role, `resource.page_reranker_mode: text` (the default) sends extracted page text. `text_image` sends page text and selected rendered PDF page images and requires `models.reranker.protocol: dashscope_rerank`. With both ranking stages active in `text_image` mode, `resource.pdf_visual_rerank_gate: true` can skip the companion PDF request when the top cited pages sufficiently agree with the image-only ranking. The gate defaults to `false`.
+
+This example configures the reranker as the primary page ranker with PDF image inputs. Use an image-capable embedding endpoint and an index generation built with PDF page embeddings.
 
 ```yaml
 resource:
@@ -694,29 +653,17 @@ resource:
   page_decision_enabled: false
   page_reranker_enabled: true
   page_reranker_mode: text_image
-  pdf_visual_rerank_gate: false
 models:
+  embedding:
+    capabilities: [embeddings, image_embeddings]
   reranker:
     protocol: dashscope_rerank
     model_env: RESOURCE_RERANKER_MODEL
     endpoint_env: RESOURCE_RERANKER_BASE_URL
     api_key_env: RESOURCE_RERANKER_API_KEY
-    capabilities: [rerank]
 ```
 
-For option 1, enable `models.decision.enabled` and set `page_decision_enabled: true`. Option 2 adds `page_reranker_enabled: true` and the reranker binding. Choose `page_reranker_mode: text` for text inputs or `text_image` for multimodal PDF inputs. The latter requires `protocol: dashscope_rerank`. When `page_reranker_enabled` is false, Resource page search skips that model; `models.reranker` remains available for ordinary Normal recall outside page search and for Deep candidate reranking. Option 5 requires a separate listwise VLM implementation.
-
-```yaml
-models:
-  reranker:
-    protocol: dashscope_rerank
-    model_env: RERANKER_MODEL
-    endpoint_env: RERANKER_BASE_URL
-    api_key_env: RERANKER_API_KEY
-    capabilities: [rerank]
-```
-
-The environment-variable names above are examples. Define the referenced variables in the operator's secret/environment configuration and use the exact provider model identifier and endpoint expected by that binding.
+Set the example environment variables in your deployment environment or secret store. Use the model ID, base URL and API key for your reranker provider.
 
 The independent `resource.plain_text_embedding_opening` setting defaults to `false`. It selects whether a newly initialized index embeds each plain-text passage with the first 40 words of its document. Existing indexes retain their admitted recipe when the runtime setting changes. Enable the setting on a fresh index after upgrading the API and every worker that processes its sources. Returned passage text and citations continue to use original evidence.
 

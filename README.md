@@ -16,9 +16,13 @@ Keep your conversations and documents in your own PostgreSQL database, choose yo
 
 ![ViDoRe V3 Finance English and retrieval benchmarks: relevance scores, pass rate, rubric credit, and mean context tokens](docs/assets/memory-performance.svg)
 
-**LongMemEval S (LME-500): 476/500 (95.2%) at an 8,000-token cap.** OAM's Fast full-text search (FTS) and BM25 run averaged **7,990** saved context tokens versus Hindsight's published **43,125** at **473/500 (94.6%)**. OAM's 18k Normal FTS run scored **478/500 (95.6%)**. The 8k run used a benchmark adapter over retained L1 indexes and **29.8% less context** than the 18k run on average. [LME-500 method and results](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
+### LongMemEval S (LME-500)
 
-**BEAM-10M: 85.24% mean rubric credit and 179/200 passes with a 12,000-token retrieval context cap.** The November 27 evaluation covers all 200 questions across ten histories at the 10-million-token scale. It used OAM Normal recall with an experimental source recovery step in the evaluation harness. [BEAM-10M method and results](docs/benchmarks.md#3-beam-10m)
+OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text search (FTS) and BM25 run averaged **7,990** saved context tokens versus Hindsight's published **43,125** at **473/500 (94.6%)**. OAM's 18k Normal FTS run scored **478/500 (95.6%)**. The 8k run used a benchmark adapter over retained L1 indexes and **29.8% less context** than the 18k run on average. [LME-500 method and results](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
+
+### BEAM-10M
+
+OAM earned **85.24% mean rubric credit** and **179/200 passes** with a **12,000-token retrieval context cap**. The November 27 evaluation covers all 200 questions across ten histories at the 10-million-token scale. It used OAM Normal recall with an experimental source recovery step in the evaluation harness. [BEAM-10M method and results](docs/benchmarks.md#3-beam-10m)
 
 OAM exceeded Past.dev's published **85.03%**, the highest score in its public BEAM-10M comparison, and led Hindsight's published **64.08%** by **21.16 percentage points and 32 passes**. OAM averaged **11,973** retrieved tokens versus Hindsight's **27,373**, or **56.26% fewer**. These end-to-end runs used different evaluator setups. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [Hindsight comparison](docs/benchmarks.md#3-beam-10m)
 
@@ -26,9 +30,13 @@ OAM exceeded Past.dev's published **85.03%**, the highest score in its public BE
 
 Scores can vary when answer and judge models are rerun. In a [same-input MiniMax example](docs/benchmarks.md#answer-and-judge-variability), one answer was correct and another was incorrect; this illustrates observed variability, not its frequency.
 
-**ViDoRe V3 Finance English.** On all **309 queries per format** across **2,942 pages**, OAM scored **72.61% nDCG@10 / 75.66% Recall@10** on Markdown and **74.77% / 79.10%** on PDF. The sum of the two scores led the published Hindsight result by **0.609 percentage points** on Markdown and **0.526** on PDF. Caller p95 was **2.205 vs 5.005 s** on Markdown and **4.631 vs 6.206 s** on PDF. OAM used native ranked Resource recall with an **8,000-token evidence cap**. [ViDoRe V3 Finance English method and results](docs/benchmarks/vidore-v3-finance-en-20261129.md)
+### ViDoRe V3 Finance English
 
-**LegalBench-RAG mini document retrieval reached 88.45% character Recall@5, versus Hindsight's published 87.22%.** The score averages the share of annotated evidence characters recovered in the top five hits across **776 queries** over **714 documents**. The Agent Memory Benchmark formatter counted **3,702** mean context tokens for OAM and **3,821** for Hindsight. OAM used document-guided Normal recall with a **4,096-token** native cap. [LegalBench-RAG mini method and results](docs/benchmarks.md#legalbench-rag-mini)
+On all **309 queries per format** across **2,942 pages**, OAM scored **72.61% nDCG@10 / 75.66% Recall@10** on Markdown and **74.77% / 79.10%** on PDF. The sum of the two scores led the published Hindsight result by **0.609 percentage points** on Markdown and **0.526** on PDF. Caller p95 was **2.205 vs 5.005 s** on Markdown and **4.631 vs 6.206 s** on PDF. OAM used native ranked Resource recall with an **8,000-token evidence cap**. [ViDoRe V3 Finance English method and results](docs/benchmarks/vidore-v3-finance-en-20261129.md)
+
+### LegalBench-RAG mini
+
+OAM's document retrieval reached **88.45% character Recall@5**, compared with Hindsight's published **87.22%**. The score averages the share of annotated evidence characters recovered in the top five hits across **776 queries** over **714 documents**. The Agent Memory Benchmark formatter counted **3,702** mean context tokens for OAM and **3,821** for Hindsight. OAM used document-guided Normal recall with a **4,096-token native cap**. [LegalBench-RAG mini method and results](docs/benchmarks.md#legalbench-rag-mini)
 
 [Benchmark results and methodology](docs/benchmarks.md) · [OAMB results index](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
 
