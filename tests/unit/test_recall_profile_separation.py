@@ -9,6 +9,7 @@ from oam.api.runtime import DatabaseRuntime
 from oam.config import ModelsConfig, load_config
 from oam.contracts.retain import RecallRequest
 from oam.contracts.search import RecallLevel
+from oam.db.memory_settings import MemorySettings
 from oam.profiles.service import ProfileService
 from oam.retrieval.service import RecallService
 
@@ -44,6 +45,9 @@ def test_recall_dispatch_uses_full_budget_without_profile_access(
 
     monkeypatch.setattr(ProfileService, "get", no_profile_read)
     monkeypatch.setattr(DatabaseRuntime, "_authorize", authorize)
+    monkeypatch.setattr(
+        "oam.api.runtime.read_memory_settings", lambda connection: MemorySettings(0, {})
+    )
     monkeypatch.setattr(RecallService, "search", search)
     runtime = DatabaseRuntime(config, cast(ConnectionPool, Pool()), models=object())
     try:

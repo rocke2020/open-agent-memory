@@ -276,10 +276,46 @@ main {
   margin: 0;
 }
 
-#connect-form, .resource-form, .resource-inputs {
+#connect-form, #operator-connect-form, #operator-settings-form, #operator-settings-fields, .resource-form, .resource-inputs {
   display: grid;
   gap: 0.9rem;
   margin-top: 1.25rem;
+}
+
+.connection-switch {
+  margin-top: 0.9rem;
+}
+
+#operator-workspace {
+  width: min(42rem, 100%);
+  margin: 1.25rem auto;
+}
+
+#operator-settings-fields {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.config-setting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 0.35rem 0.65rem;
+}
+
+.config-setting .form-note {
+  grid-column: 1 / -1;
+}
+
+.config-input {
+  display: grid;
+  gap: 0.3rem;
+}
+
+#save-operator-settings {
+  justify-self: start;
 }
 
 label {
@@ -365,7 +401,7 @@ label {
   align-items: start;
 }
 
-.workspace-grid.profile-view {
+.workspace-grid.profile-view, .workspace-grid.configs-view {
   grid-template-columns: minmax(0, 1fr);
 }
 

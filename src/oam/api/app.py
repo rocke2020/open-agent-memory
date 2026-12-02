@@ -4,6 +4,7 @@ import logging
 import os
 from collections.abc import Callable
 from contextlib import asynccontextmanager
+from hmac import compare_digest
 from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path
@@ -22,6 +23,7 @@ from fastapi import (
     status,
 )
 from fastapi.responses import HTMLResponse, JSONResponse
+from starlette._utils import get_route_path
 from starlette.background import BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -33,6 +35,7 @@ from oam.api.runtime import (
     AuthenticationFailed,
     AuthorizationFailed,
     DatabaseRuntime,
+    RecallInputLimitExceeded,
 )
 from oam.auth.administration import (
     CredentialAdministrationDenied,
@@ -55,6 +58,7 @@ from oam.contracts.memory import (
     MEMORY_KIND_BY_TYPE,
     MemoryType,
 )
+from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import (
     OperationReadiness,
     OperationResponse,
@@ -86,6 +90,7 @@ from oam.contracts.users import (
     UserListResponse,
 )
 from oam.db.inspection import MemoryNotFound, SourcePolicyChanged
+from oam.db.memory_settings import MemorySettingsConflict
 from oam.db.queue_admission import QueueAdmissionFull
 from oam.db.sources import IdempotencyConflict, SourceNotFound, SourceVersionConflict
 from oam.debug.traces import TraceNotFound
@@ -156,6 +161,9 @@ PUBLIC_LIMIT_SECTIONS = (
 )
 
 
+OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
+
+
 def _unavailable() -> None:
     raise HTTPException(
         status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -184,6 +192,11 @@ def create_app(
         if dsn:
             owned_runtime = DatabaseRuntime.from_dsn(resolved.config, dsn)
             runtime = owned_runtime
+    settings_runtime = runtime if isinstance(runtime, DatabaseRuntime) else None
+    operator_key = os.environ.get("OAM_OPERATOR_API_KEY", "").strip().encode()
+    if operator_key and len(operator_key) < 32:
+        raise ConfigurationError("OAM_OPERATOR_API_KEY must be at least 32 bytes")
+    operator_enabled = bool(operator_key and settings_runtime is not None)
     if resolved.config.auth.mode == "trusted" and not loopback and owned_runtime is None:
         raise ConfigurationError("nonlocal trusted authentication requires an active root key")
 
@@ -233,12 +246,35 @@ def create_app(
         request.state.request_id = f"req_{uuid4().hex}"
         bearer_secret = _bearer_secret(request.headers.get("authorization"))
         mode = app.state.auth_mode
-        needs_key = _requires_bearer(request.url.path) and (
-            mode == "api_key"
-            or _is_admin_route(request.url.path)
-            or (mode == "trusted" and not loopback)
+        path = get_route_path(request.scope)
+        requires_bearer = _requires_bearer(path)
+        admin_route = _is_admin_route(path)
+        needs_key = requires_bearer and (
+            mode == "api_key" or admin_route or (mode == "trusted" and not loopback)
         )
-        if mode == "dev" and _is_admin_route(request.url.path):
+        operator_authenticated = bool(
+            operator_key and bearer_secret and compare_digest(operator_key, bearer_secret.encode())
+        )
+        if path.rstrip("/") == OPERATOR_MEMORY_SETTINGS:
+            if not operator_enabled:
+                response = JSONResponse(
+                    {"detail": {"code": "CapabilityUnavailable", "retryable": False}},
+                    status_code=503,
+                )
+            elif not operator_authenticated:
+                response = JSONResponse(
+                    {"detail": {"code": "AuthenticationFailed", "retryable": False}},
+                    status_code=401,
+                )
+            else:
+                response = await call_next(request)
+            response.headers["Cache-Control"] = "no-store"
+        elif operator_authenticated and requires_bearer:
+            response = JSONResponse(
+                {"detail": {"code": "AuthenticationFailed", "retryable": False}},
+                status_code=401,
+            )
+        elif mode == "dev" and admin_route:
             response = JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": {"code": "CapabilityUnavailable", "retryable": False}},
@@ -255,7 +291,7 @@ def create_app(
             )
         else:
             actor: str | AssertedIdentity | None = bearer_secret
-            if _requires_bearer(request.url.path) and not _is_admin_route(request.url.path):
+            if requires_bearer and not admin_route:
                 if mode == "trusted":
                     tenant = request.headers.get("x-oam-tenant", "").strip()
                     user = request.headers.get("x-oam-user", "").strip()
@@ -479,8 +515,9 @@ def create_app(
         return payload
 
     @app.get("/v1/capabilities", tags=["Capabilities"])
-    async def capabilities() -> dict[str, Any]:
-        config = resolved.config
+    def capabilities(response: Response) -> dict[str, Any]:
+        response.headers["Cache-Control"] = "no-store"
+        config = settings_runtime.effective_recall_config() if settings_runtime else resolved.config
         limits = {
             section: getattr(config, section).model_dump(mode="json")
             for section in PUBLIC_LIMIT_SECTIONS
@@ -493,7 +530,7 @@ def create_app(
         return {
             "contract_version": config.contract_version,
             "config_sha256": resolved.sha256,
-            "index_generation_id": index_generation(config, os.environ),
+            "index_generation_id": index_generation(resolved.config, os.environ),
             "limits": limits,
             "export_format_versions": [1],
             "features": {
@@ -505,11 +542,34 @@ def create_app(
                 "planner": config.models.binding_for("planner") is not None,
                 "profiles": runtime is not None and config.profile.enabled,
                 "inspector": True,
+                "operator_memory_settings": operator_enabled,
                 "source_lifecycle": True,
                 "recorded_debug": True,
                 "portable_export": True,
             },
         }
+
+    @app.get(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
+    def get_memory_settings() -> dict:
+        assert settings_runtime is not None
+        return settings_runtime.get_memory_settings()
+
+    @app.patch(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
+    def update_memory_settings(request: Request, body: MemorySettingsPatch) -> dict:
+        assert settings_runtime is not None
+        started = monotonic()
+        try:
+            result = settings_runtime.update_memory_settings(body)
+        except MemorySettingsConflict as exc:
+            raise HTTPException(409, detail={"code": "MemorySettingsConflict"}) from exc
+        logging.getLogger("uvicorn.error").info(
+            "memory_settings_saved request_id=%s revision=%d fields=%s duration_ms=%.1f",
+            request.state.request_id,
+            result["revision"],
+            ",".join(sorted(body.model_fields_set - {"expected_revision"})),
+            (monotonic() - started) * 1000,
+        )
+        return result
 
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
     async def inspector() -> HTMLResponse:
@@ -1101,18 +1161,23 @@ def _register_reserved_routes(
             )
         )
 
-    @app.post("/v1/recall", tags=["Recall"])
-    def search(request: Request, body: RecallRequest) -> dict:
+    def recall_input[T: (SearchRequest, SearchManyRequest)](body: T) -> T:
+        if isinstance(runtime, DatabaseRuntime):
+            return body
         body = body.resolve_defaults(config)
         _validate_limits(body, config)
+        return body
+
+    @app.post("/v1/recall", tags=["Recall"])
+    def search(request: Request, body: RecallRequest) -> dict:
+        body = recall_input(body)
         return _content_call(
             lambda: _require_runtime(runtime).search(request.state.actor, body.user_id, body)
         )
 
     @app.post("/v1/users/{user_id}/search-many", tags=["Recall"])
     async def search_many(request: Request, user_id: str, body: SearchManyRequest) -> dict:
-        body = body.resolve_defaults(config)
-        _validate_limits(body, config)
+        body = recall_input(body)
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).search_many(request.state.actor, user_id, body)
@@ -1121,8 +1186,7 @@ def _register_reserved_routes(
 
     @app.post("/v1/users/{user_id}/decompose-and-search", tags=["Recall"])
     async def decompose_and_search(request: Request, user_id: str, body: SearchRequest) -> dict:
-        body = body.resolve_defaults(config)
-        _validate_limits(body, config)
+        body = recall_input(body)
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).decompose_and_search(
@@ -1547,6 +1611,8 @@ def _content_call_inner(call):
         raise HTTPException(503, detail={"code": "CapabilityUnavailable"}) from exc
     except RecallUnavailable as exc:
         raise HTTPException(503, detail={"code": "RecallUnavailable"}) from exc
+    except RecallInputLimitExceeded as exc:
+        raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
     except SourcePolicyChanged as exc:
         raise HTTPException(503, detail={"code": "SourcePolicyChanged"}) from exc
     except ResourceFetchUnavailable as exc:

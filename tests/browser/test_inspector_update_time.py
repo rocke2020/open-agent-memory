@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import pytest
-from test_inspector_ui import WEB, QuietHandler
+from test_inspector_ui import WEB, QuietHandler, stub_operator_discovery
 
 playwright = pytest.importorskip("playwright.sync_api")
 
@@ -61,6 +61,7 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")

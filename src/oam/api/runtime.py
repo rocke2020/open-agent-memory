@@ -24,6 +24,7 @@ from psycopg_pool import ConnectionPool
 from oam.auth.administration import CredentialAdministration
 from oam.auth.credentials import (
     AuthenticatedPrincipal,
+    AuthorizedUser,
     PositiveCredentialCache,
     digest_secret,
     issue_credential,
@@ -41,6 +42,7 @@ from oam.contracts.credentials import (
 from oam.contracts.debug import ReplayRequest
 from oam.contracts.evidence import EvidenceAppendRequest
 from oam.contracts.memory import MemoryKind, MemoryType
+from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
 from oam.contracts.resources import ResourceMediaType
@@ -54,6 +56,7 @@ from oam.contracts.search import SearchManyRequest, SearchRequest
 from oam.contracts.users import UserListResponse
 from oam.db.context import bind_user
 from oam.db.inspection import MemoryNotFound, SourceInspector
+from oam.db.memory_settings import patch_memory_settings, read_memory_settings
 from oam.db.migrations import load_migrations
 from oam.db.readiness import DATABASE_READINESS_TIMEOUT_SECONDS
 from oam.db.sources import AcceptanceReceipt, AcceptSource, SourceNotFound, SourceRepository
@@ -76,6 +79,10 @@ class AuthenticationFailed(PermissionError):
 
 class AuthorizationFailed(PermissionError):
     """The caller cannot use the requested operation capability for this user."""
+
+
+class RecallInputLimitExceeded(ValueError):
+    """The recall request is incompatible with its effective settings."""
 
 
 class APIRuntime(Protocol):
@@ -423,12 +430,35 @@ class DatabaseRuntime:
             )
 
     def search(self, actor: RequestActor, user_id: str, request: SearchRequest) -> dict:
+        authority, request, config = self._prepare_recall(actor, user_id, request)
+        return self._recall_service(config).search(
+            authority, request, deadline_at=request.deadline_at
+        )
+
+    def _prepare_recall[T: (SearchRequest, SearchManyRequest)](
+        self, actor: RequestActor, user_id: str, request: T
+    ) -> tuple[AuthorizedUser, T, OAMConfig]:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-        return self._search_authorized(authority, request, deadline_at=request.deadline_at)
+            config = read_memory_settings(connection).apply(self.config)
+        request = request.resolve_defaults(config)
+        try:
+            request.validate_limits(config)
+        except ValueError as exc:
+            raise RecallInputLimitExceeded from exc
+        return authority, request, config
 
-    def _search_authorized(self, authority, request, *, deadline_at=None) -> dict:
-        return self._recall_service().search(authority, request, deadline_at=deadline_at)
+    def effective_recall_config(self) -> OAMConfig:
+        with self.pool.connection() as connection:
+            return read_memory_settings(connection).apply(self.config)
+
+    def get_memory_settings(self) -> dict:
+        with self.pool.connection() as connection:
+            return read_memory_settings(connection).response(self.config)
+
+    def update_memory_settings(self, patch: MemorySettingsPatch) -> dict:
+        with self.pool.connection() as connection, connection.transaction():
+            return patch_memory_settings(connection, patch).response(self.config)
 
     def get_profile(
         self, actor: RequestActor, user_id: str, max_tokens: int, profile_id: str = "user"
@@ -735,12 +765,12 @@ class DatabaseRuntime:
     def search_many(self, actor: RequestActor, user_id: str, request: SearchManyRequest) -> dict:
         from oam.api.search import search_many
 
-        with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:read")
+        authority, request, config = self._prepare_recall(actor, user_id, request)
+        recall = self._recall_service(config)
         return search_many(
-            self.config,
+            config,
             request,
-            lambda child, deadline: self._search_authorized(authority, child, deadline_at=deadline),
+            lambda child, deadline: recall.search(authority, child, deadline_at=deadline),
         )
 
     def decompose_and_search(
@@ -748,20 +778,20 @@ class DatabaseRuntime:
     ) -> dict:
         from oam.api.search import decompose_and_search
 
-        with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:read")
+        authority, request, config = self._prepare_recall(actor, user_id, request)
+        recall = self._recall_service(config)
         return decompose_and_search(
-            self.config,
+            config,
             request,
-            lambda child, deadline: self._search_authorized(authority, child, deadline_at=deadline),
+            lambda child, deadline: recall.search(authority, child, deadline_at=deadline),
             self.models,
         )
 
-    def _recall_service(self):
+    def _recall_service(self, config: OAMConfig):
         from oam.retrieval.service import RecallService
 
         return RecallService(
-            self.config,
+            config,
             self.pool,
             self.models,
             generation_id=index_generation(self.config, os.environ),

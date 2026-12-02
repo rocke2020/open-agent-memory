@@ -4,7 +4,7 @@
 
 ## Overview
 
-HTTP/OpenAPI is the core integration contract; MCP and host plugins are optional clients. The implemented authentication modes are `dev`, `api_key` and `trusted`; OIDC and LDAP are not available. In `api_key` mode, a user key binds the tenant and `user_id`, and an administrator key cannot select personal content. Retain accepts interactions, the Resource collection accepts documents and the Profile Data collection accepts structured user information, and recall returns cited context without generating an answer. No independent collection selector, browser-only policy or Python SDK is required. This reference describes v0.2.1. HTTP requests that omit `recall_level` use `search.default_recall_level`, which defaults to Fast. The core routes below have PostgreSQL-backed functional coverage; the [release record](releases/0.2.1.md) states the current verification scope and limitations.
+HTTP/OpenAPI is the core integration contract; MCP and host plugins are optional clients. The implemented authentication modes are `dev`, `api_key` and `trusted`; OIDC and LDAP are not available. In `api_key` mode, a user key binds the tenant and `user_id`, and an administrator key cannot select personal content. Retain accepts interactions, the Resource collection accepts documents and the Profile Data collection accepts structured user information, and recall returns cited context without generating an answer. No independent collection selector, browser-only policy or Python SDK is required. This reference describes the API in this checkout. HTTP requests that omit `recall_level` use `search.default_recall_level`, which defaults to Fast. The core routes below have PostgreSQL-backed functional coverage; the [release record](releases/0.2.1.md) states the current verification scope and limitations.
 
 ## 1. Global Routes
 
@@ -32,6 +32,14 @@ Credential administration issues additional opaque credentials, lists credential
 Direct root-key denial is not secrecy from the root operator: an operator who issues and receives a user key can authenticate with that user key.
 
 The implemented credential routes are `GET /v1/credentials`, `POST /v1/credentials`, and `DELETE /v1/credentials/{credential_id}`. Issuance accepts exactly one of a same-tenant `principal_id` or `user_id`, plus optional timezone-aware `expires_at`; `user_id` issues a sibling key for that existing user. It returns the new secret only after commit. Listing accepts `after` and a positive `limit` up to the configured `auth.credential_page_size`, returning metadata and `next_after`. Revocation is idempotent, returns `revocation_effective_by`, and evicts the local cache after commit; unknown and foreign credential IDs have the same response. Every administration request verifies the current credential directly in PostgreSQL.
+
+### Deployment memory settings
+
+`GET /v1/operator/memory-settings` returns `revision`, `baseline`, `overrides` and `effective`. `baseline` contains the YAML values for `default_recall_level`, `fast_context_max_tokens`, `normal_context_max_tokens` and `deep_context_max_tokens`. `overrides` contains saved fields. `effective` shows the four values used by new requests. `GET /v1/capabilities` publishes the effective values under `limits.search`, including when operator sign-in is disabled. Its `config_sha256` identifies the startup configuration.
+
+`PATCH /v1/operator/memory-settings` saves changed fields with `expected_revision` from the latest read. A budget must be a positive integer at most 9,007,199,254,740,991. A mode must be `fast`, `normal` or `deep`. For example, `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` sets the default mode and restores the Fast budget from YAML. Omitted fields keep their saved values. A stale revision returns `409 MemorySettingsConflict`. Invalid fields return `422`.
+
+Both routes require `Authorization: Bearer <operator-key>` from the deployment's `OAM_OPERATOR_API_KEY`. A missing or invalid operator credential returns `401`. With operator sign-in disabled, both routes return `503` and `features.operator_memory_settings` is false. [Inspector setup](memory-web-ui.md#4-manage-retrieval-defaults)
 
 ## 3. Retain and Recall
 

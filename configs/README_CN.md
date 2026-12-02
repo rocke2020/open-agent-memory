@@ -11,7 +11,7 @@
 ### 常见运维任务
 
 1. 使用 `oam api --config /path/to/operator.yaml` 或 `OAM_CONFIG=/path/to/operator.yaml oam api` 选择配置。显式的 `--config` 优先。API、独立 worker 和维护命令应选择同一文件。CLI 加载当前目录的 `.env`，保留已继承的进程环境变量。
-2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。仅修改召回配置可复用现有索引。请求中受支持的 `overrides` 对该请求优先。
+2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
 4. 通过 `resource.index_page_embeddings` 启用 Resource 页面向量。PDF 页面向量还要求 `image_embeddings`。页面和版面单元的投影，以及将文档开头纳入纯文本向量的方案，都需要新建符合条件的索引代次。查询时的页面排序可复用符合条件的现有代次。
 5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。

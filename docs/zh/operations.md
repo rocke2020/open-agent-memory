@@ -39,7 +39,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 ## 1. 配置
 
-在运维 YAML 中将 `search.default_recall_level` 设为 `fast`、`normal` 或 `deep`，供省略 `recall_level` 的直接、批量和规划请求使用。默认是 `fast`，显式指定的模式优先。修改后重启 API 进程以加载配置，既有索引代次可继续使用。[召回配置](../../configs/README_CN.md#5-默认值与示例)
+在运维 YAML 中设置 `search.default_recall_level` 及三种模式的 `search.<mode>.context_max_tokens`，作为启动默认值。**OAM 配置**可覆盖这四个字段，对所有 API 副本的新直接、批量和规划召回请求生效。显式请求选项优先。YAML 变更需重启 API。界面保存的覆盖即时生效并复用现有索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ### 向量索引策略
 
@@ -71,7 +71,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 既有事实上下文和消息分组默认同时启用：`extraction.reference_max_facts: 10` 最多允许十条事实，`reference_max_input_tokens: 2048` 是可配置的估算 token 软目标。工作进程固定完整合格候选，为抽取请求派生同比例文本预览。计入序列化元数据后，所有长度的文本使用相同比例，不预留短文本或重新分配额度。预览在附近句子或逗号边界结束，因此总量可能超过目标。缩短的预览带 `text_truncated: true`，保留 ID、发言角色及时间元数据，其缺失限定条件仍未知。存储事实和完整新来源不变。`max_input_tokens` 仍对完整序列化模型输入施加硬上限；引用接收保留相关性顺序的前缀，不跳过较大的高排名记录填入低排名记录。将事实条数设为 0 可关闭引用上下文。选择复用段落向量，不增加生成调用。更改引用设置或索引方案不要求重建已经完成的集合。质量提升和第一阶段耗时需同条件真实评测，向量 tokens 应单独报告。
 
-OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、运维方提供的私有 `OAM_ROOT_API_KEY`、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。环境变量不会隐式覆盖行为默认值。[配置参考](../../configs/README_CN.md)
+OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、`OAM_ROOT_API_KEY` 和 `OAM_OPERATOR_API_KEY` 等部署凭据、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。环境变量不会隐式覆盖行为默认值。[配置参考](../../configs/README_CN.md)
 
 API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型。可选的 `oam preflight` 解析 VLM 配置，并探测已配置的向量、重排和决策模型端点。
 

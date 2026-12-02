@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务实现了 `dev`、`api_key`、`trusted` 三种认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考适用于 v0.2.1。HTTP 请求省略 `recall_level` 时采用 `search.default_recall_level`，默认使用 Fast。对应验证范围见[发布记录（英文）](../releases/0.2.1.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务实现了 `dev`、`api_key`、`trusted` 三种认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用 `search.default_recall_level`，默认使用 Fast。对应验证范围见[发布记录（英文）](../releases/0.2.1.md)。
 
 ## 1. 全局路由
 
@@ -32,6 +32,14 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 | `POST /v1/credentials` | 签发时提供同一租户的 `principal_id` 或 `user_id`，恰选一个，可附带有时区的 `expires_at`。使用 `user_id` 可为现有用户追加密钥。提交后只返回一次密钥 |
 | `GET /v1/credentials` | 接受 `after` 和正整数 `limit`，上限为 `auth.credential_page_size`。返回凭据元数据和 `next_after` |
 | `DELETE /v1/credentials/{credential_id}` | 幂等撤销，返回 `revocation_effective_by`，提交后清除本地缓存。不存在和外租户 ID 返回相同结果 |
+
+### 部署级记忆设置
+
+`GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。`baseline` 包含四个 YAML 值：`default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`。`overrides` 包含已保存的字段，`effective` 是新请求使用的四个生效值。`GET /v1/capabilities` 始终在 `limits.search` 下公开生效值，其中 `config_sha256` 标识启动配置。
+
+`PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。预算须为不超过 9,007,199,254,740,991 的正整数，模式须为 `fast`、`normal` 或 `deep`。例如 `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` 设置默认模式，并恢复 YAML 中的 Fast 预算。省略的字段保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效字段返回 `422`。
+
+两条路由均要求 `Authorization: Bearer <operator-key>`，凭据由部署的 `OAM_OPERATOR_API_KEY` 提供。缺少凭据或凭据无效返回 `401`。未启用运维登录时，两条路由返回 `503`，且 `features.operator_memory_settings` 为 false。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ## 3. 保存与召回
 
