@@ -55,7 +55,9 @@ The site header shows the connected scope and the active collection's latest rec
 
 Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in**, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a trusted gateway that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
 
-In **OAM Configs**, change the default recall mode or the Fast, Normal and Deep context token budgets. Save to apply the edits to new requests across replicas. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings and reapply the intended edits. [Operator API](api.md#deployment-memory-settings)
+Choose **Configuration** to change the default recall mode, the Fast, Normal and Deep context token budgets, or the indexing chunk limits and generation budget. Recall edits apply to new recall requests. Indexing edits apply to source versions accepted after the save. Previously queued jobs and retries keep their original settings, and completed indexes remain searchable. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings before editing. [Operator API](api.md#deployment-memory-settings)
+
+Choose **Monitoring** for readiness, model capacity, and queue activity. **Model usage** shows recorded generation and embedding token totals for recent operations. The admin view uses deployment-wide status and usage summaries.
 
 ## 5. If the page or connection fails
 

@@ -8,7 +8,10 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
 
+from psycopg.types.json import Jsonb
+
 from oam.auth.credentials import AuthorizedUser
+from oam.config import OAMConfig
 from oam.db.context import bind_user
 from oam.db.queue_admission import require_queue_capacity
 
@@ -357,6 +360,7 @@ class SourceRepository:
         command: AcceptSource,
         *,
         max_pending_per_user: int | None = None,
+        indexing_config: OAMConfig | None = None,
     ) -> AcceptanceReceipt:
         capability = (
             "resource:write"
@@ -393,6 +397,13 @@ class SourceRepository:
                     accepted_seq=int(existing[2]),
                     reused=True,
                 )
+
+            stage_state = {}
+            if indexing_config is not None:
+                from oam.db.memory_settings import read_memory_settings
+
+                settings = read_memory_settings(connection, for_share=True)
+                stage_state["indexing_settings"] = settings.indexing_snapshot(indexing_config)
 
             if max_pending_per_user is not None:
                 require_queue_capacity(cursor, authority, max_pending_per_user)
@@ -501,8 +512,9 @@ class SourceRepository:
             cursor.execute(
                 "INSERT INTO operations "
                 "(tenant_id, user_id, operation_id, principal_id, source_id, source_version, "
-                "accepted_seq, kind, schema_version, status, dedup_key, request_hash, plan_sealed) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted', %s, %s, true)",
+                "accepted_seq, kind, schema_version, status, dedup_key, request_hash, "
+                "plan_sealed, stage_state) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'accepted', %s, %s, true, %s)",
                 (
                     authority.tenant_id,
                     authority.user_id,
@@ -515,6 +527,7 @@ class SourceRepository:
                     command.schema_version,
                     command.idempotency_key,
                     command.request_hash,
+                    Jsonb(stage_state),
                 ),
             )
             cursor.execute(

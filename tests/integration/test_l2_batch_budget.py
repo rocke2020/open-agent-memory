@@ -177,6 +177,37 @@ REQUEST = {"system": "s", "user": "u", "max_output_tokens": 1024, "timeout_secon
 # The configured OpenAI chat request serializes to 234 bytes, plus its 1024 output allowance.
 
 
+def legacy_source_settings(fixture):
+    """Exercise older accepted sources that predate saved indexing settings."""
+    with psycopg.connect(fixture.dsn) as connection:
+        connection.execute(
+            "UPDATE operations SET stage_state=stage_state-'indexing_settings' "
+            "WHERE operation_id=ANY(%s)",
+            (fixture.operations,),
+        )
+
+
+async def test_batch_uses_each_accepted_source_budget_over_worker_default(batch_budget):
+    fixture = batch_budget
+    fixture.states(None, None)
+    with psycopg.connect(fixture.dsn) as connection:
+        connection.execute(
+            "UPDATE operations SET stage_state=jsonb_set(stage_state, "
+            "'{indexing_settings,index_generation_token_budget}', '10000'::jsonb) "
+            "WHERE operation_id=%s",
+            (fixture.operations[1],),
+        )
+    fixture.store.config = fixture.store.config.model_copy(
+        update={
+            "index": fixture.store.config.index.model_copy(update={"generation_token_budget": 1})
+        }
+    )
+    models = RecordingModels()
+    budget.BatchBudgetModels(fixture.store, models, fixture.inputs).generate("insights", **REQUEST)
+    assert fixture.states() == [None, {"limit": 10000, "reserved_upper_tokens": 924}]
+    assert len(models.calls) == 1
+
+
 async def test_shared_allowance_is_weighted_by_public_new_seed_bytes(batch_budget):
     fixture = batch_budget
     fixture.states(
@@ -374,6 +405,7 @@ async def test_new_budget_includes_paid_invalidated_groups_and_known_failures(
     batch_budget, failed_call
 ):
     fixture = batch_budget
+    legacy_source_settings(fixture)
     fixture.states(None, None)
     add_batch_history(
         fixture, disposition="failed" if failed_call else "succeeded", output=not failed_call
@@ -397,6 +429,7 @@ async def test_new_budget_includes_paid_invalidated_groups_and_known_failures(
 
 async def test_new_budget_rejects_unknown_historical_batch_usage_atomically(batch_budget):
     fixture = batch_budget
+    legacy_source_settings(fixture)
     fixture.states(None, None)
     add_batch_history(fixture, disposition="unknown_external_outcome", output=False)
     fixture.store.config = fixture.store.config.model_copy(
@@ -519,6 +552,7 @@ async def test_worker_rejects_exhausted_member_and_completes_healthy_source(batc
 @pytest.mark.parametrize("outcome", ["completed", "failed", "unknown"])
 async def test_source_repair_budget_includes_prior_shared_generation(batch_budget, outcome):
     fixture = batch_budget
+    legacy_source_settings(fixture)
     fixture.states(None, None)
     add_batch_history(
         fixture,
@@ -554,6 +588,7 @@ async def test_source_budget_ignores_usage_from_other_members_only_group(
     batch_budget, unrelated_outcome
 ):
     fixture = batch_budget
+    legacy_source_settings(fixture)
     fixture.states(None, None)
     fixture.inputs["envelope"]["seed_ids"] = ["m1"]
     add_batch_history(

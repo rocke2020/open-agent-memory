@@ -92,7 +92,7 @@ from oam.contracts.users import (
     UserListResponse,
 )
 from oam.db.inspection import MemoryNotFound, SourcePolicyChanged
-from oam.db.memory_settings import MemorySettingsConflict
+from oam.db.memory_settings import MemorySettingsConflict, MemorySettingsInvalid
 from oam.db.queue_admission import QueueAdmissionFull
 from oam.db.sources import IdempotencyConflict, SourceNotFound, SourceVersionConflict
 from oam.debug.traces import TraceNotFound
@@ -164,6 +164,8 @@ PUBLIC_LIMIT_SECTIONS = (
 
 
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
+OPERATOR_MONITORING = "/v1/operator/monitoring"
+OPERATOR_ROUTES = {OPERATOR_MEMORY_SETTINGS, OPERATOR_MONITORING}
 
 
 def _unavailable() -> None:
@@ -260,7 +262,7 @@ def create_app(
             mode == "api_key" or admin_route or (mode == "trusted" and not loopback)
         )
         operator_authenticated = matches_operator_key(bearer_secret)
-        if path.rstrip("/") == OPERATOR_MEMORY_SETTINGS:
+        if path.rstrip("/") in OPERATOR_ROUTES:
             if not operator_enabled:
                 response = JSONResponse(
                     {"detail": {"code": "CapabilityUnavailable", "retryable": False}},
@@ -567,7 +569,7 @@ def create_app(
             async def authorize(request: Request) -> Response:
                 # Apply the HTTP admission limit before a database lookup, and verify the
                 # administrator before FastAPI receives and parses the request body.
-                if get_route_path(request.scope) != OPERATOR_MEMORY_SETTINGS:
+                if get_route_path(request.scope) not in OPERATOR_ROUTES:
                     raise HTTPException(404, headers={"Cache-Control": "no-store"})
                 if not operator_enabled:
                     _unavailable()
@@ -603,6 +605,23 @@ def create_app(
 
     settings_router = APIRouter(route_class=MemorySettingsRoute)
 
+    @settings_router.get(OPERATOR_MONITORING, tags=["Operator"])
+    def get_operator_monitoring() -> dict:
+        assert settings_runtime is not None
+        try:
+            with settings_runtime.pool.connection() as connection, connection.transaction():
+                connection.execute("SET LOCAL statement_timeout = '3000ms'")
+                row = connection.execute("SELECT oam_operator_monitoring()").fetchone()
+                if row is None:
+                    raise RuntimeError("Deployment monitoring row is missing")
+                return row[0]
+        except psycopg.Error as exc:
+            raise HTTPException(
+                503,
+                detail={"code": "MonitoringUnavailable", "retryable": True},
+                headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+            ) from exc
+
     @settings_router.get(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
     def get_memory_settings() -> dict:
         assert settings_runtime is not None
@@ -616,6 +635,11 @@ def create_app(
             result = settings_runtime.update_memory_settings(body)
         except MemorySettingsConflict as exc:
             raise HTTPException(409, detail={"code": "MemorySettingsConflict"}) from exc
+        except MemorySettingsInvalid as exc:
+            raise HTTPException(
+                422,
+                detail={"code": "InvalidRequest", "reason": "Chunk target must not exceed maximum"},
+            ) from exc
         logging.getLogger("uvicorn.error").info(
             "memory_settings_saved request_id=%s revision=%d fields=%s duration_ms=%.1f",
             request.state.request_id,

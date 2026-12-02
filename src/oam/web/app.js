@@ -39,9 +39,16 @@
     normal_context_max_tokens: "Normal context budget (tokens)",
     deep_context_max_tokens: "Deep context budget (tokens)",
   };
+  const indexingFields = {
+    chunk_ingestion_target_estimated_tokens: "Chunk target (estimated tokens)",
+    chunk_ingestion_max_estimated_tokens: "Chunk maximum (estimated tokens)",
+    index_generation_token_budget: "Indexing generation budget (tokens)",
+  };
   const configValue = (key, value) => key === "default_recall_level" && Object.hasOwn(recallLabels, value)
-    ? msg(recallLabels[value]) : value;
+    ? msg(recallLabels[value]) : value ?? msg("No limit");
   const operatorSettingsPath = "/v1/operator/memory-settings";
+  const operatorMonitoringPath = "/v1/operator/monitoring";
+  const operatorFailureLabels = { failed_terminal: "failed", partial_failed: "partial" };
 
   function insightTitle(item) {
     const title = item.kind === "insight" ? item.title || item.locator?.title || item.locator?.retrieval_text : null;
@@ -102,6 +109,7 @@
     operatorSettings: null,
     operatorResets: new Set(),
     operatorConflict: false,
+    operatorMonitoringPending: false,
     tenant: "",
     user: "",
     view: "memories",
@@ -297,7 +305,11 @@
     state.operatorSettings = null;
     state.operatorResets.clear();
     state.operatorConflict = false;
-    byId("operator-settings-fields").replaceChildren();
+    state.operatorMonitoringPending = false;
+    for (const id of ["operator-recall-fields", "operator-index-fields", "operator-monitoring-data", "operator-usage-data", "operator-monitoring-status", "operator-model-status", "operator-service"]) {
+      byId(id).replaceChildren();
+    }
+    setOperatorView("configuration");
     byId("operator-workspace").hidden = true;
     byId("connect-form").reset();
     setCredentialVisibility(byId("show-credential"), false);
@@ -314,13 +326,13 @@
     state.operatorSettings = settings;
     state.operatorResets.clear();
     state.operatorConflict = false;
-    const rows = Object.entries(configFields).map(([key, name]) => {
+    const renderField = ([key, name]) => {
       const label = element("label", msg(name));
       const control = document.createElement(key === "default_recall_level" ? "select" : "input");
       control.id = `operator-${key}`;
       control.name = key;
       label.htmlFor = control.id;
-      control.required = true;
+      control.required = key !== "index_generation_token_budget";
       if (key === "default_recall_level") {
         for (const [value, title] of Object.entries(recallLabels)) {
           const option = element("option", msg(title));
@@ -332,11 +344,13 @@
         control.min = "1";
         control.step = "1";
       }
-      control.value = settings.effective[key];
+      const baselineValue = settings.baseline[key] ?? "";
+      control.value = settings.effective[key] ?? "";
+      if (!control.required) setAttribute(control, "placeholder", msg("Inherit YAML default"));
       const field = element("div", undefined, "config-input");
       field.append(label, control);
       const reset = button(msg("Reset"), () => {
-        control.value = settings.baseline[key];
+        control.value = baselineValue;
         state.operatorResets.add(key);
         reset.disabled = true;
       });
@@ -344,14 +358,111 @@
       reset.disabled = !Object.hasOwn(settings.overrides, key);
       control.addEventListener("input", () => {
         state.operatorResets.delete(key);
-        reset.disabled = !Object.hasOwn(settings.overrides, key) && control.value === String(settings.baseline[key]);
+        reset.disabled = !Object.hasOwn(settings.overrides, key) && control.value === String(baselineValue);
       });
-      const baseline = element("p", msg("YAML default is {value}", { value: configValue(key, settings.baseline[key]) }), "form-note");
+      const source = Object.hasOwn(settings.overrides, key) ? "Override active. YAML default is {value}" : "YAML default is {value}";
+      const baseline = element("p", msg(source, { value: configValue(key, settings.baseline[key]) }), "form-note");
       const row = element("div", undefined, "config-setting");
       row.append(field, reset, baseline);
       return row;
-    });
-    byId("operator-settings-fields").replaceChildren(...rows);
+    };
+    byId("operator-recall-fields").replaceChildren(...Object.entries(configFields).map(renderField));
+    const index = Object.entries(indexingFields).filter(([key]) => Object.hasOwn(settings.effective, key));
+    byId("operator-index-fields").replaceChildren(...index.map(renderField));
+    byId("operator-index-settings").hidden = !index.length;
+  }
+
+  function setOperatorView(view) {
+    for (const tab of document.querySelectorAll("[data-operator-view]")) {
+      const selected = tab.dataset.operatorView === view;
+      tab.setAttribute("aria-pressed", String(selected));
+      byId(`operator-${tab.dataset.operatorView}`).hidden = !selected;
+    }
+    if (view !== "configuration") loadOperatorMonitoring();
+  }
+
+  function operatorStatusCard(title, entries) {
+    const card = element("div", undefined, "operator-status-card");
+    card.append(element("h3", msg(title)), ...entries.map(([label, value]) => labelValue(msg(label), value)));
+    return card;
+  }
+
+  function renderOperatorMonitoring(health, snapshot) {
+    const capacity = health?.capacity;
+    const queue = snapshot?.queue;
+    const worker = health?.embedded_worker_running;
+    const operations = snapshot?.recent_operations || [];
+    byId("operator-monitoring-data").replaceChildren(
+      operatorStatusCard("Service readiness", [
+        ["Readiness", health && msg(health.ready ? "Ready" : "Not ready")],
+        ["Database", health && msg(health.database === "connected" ? "Connected" : "Unavailable")],
+        ["Schema", health && msg(health.schema === "current" ? "Current" : "Unavailable")],
+        ...(health?.reason ? [["Reason", health.reason.replaceAll("_", " ")]] : []),
+      ]),
+      operatorStatusCard("Workers and queue", [
+        ["Embedded worker", health && msg(worker == null ? "Disabled" : worker ? "Running" : "Unavailable")],
+        ["Due now", queue?.ready], ["Scheduled", queue?.scheduled], ["Running", queue?.running],
+        ["Expired leases", queue?.expired_leases],
+        ["Oldest due work", queue?.oldest_ready_seconds != null ? msg("{seconds} s", { seconds: Math.floor(queue.oldest_ready_seconds) }) : msg(queue ? "None" : "Unavailable")],
+        ["Recent failures", snapshot && operations.filter(row => Object.hasOwn(operatorFailureLabels, row.status)).length],
+      ]),
+      operatorStatusCard("Model capacity", [
+        ["Generation slots occupied", capacity?.llm_occupied],
+        ["Embedding slots occupied", capacity?.embedding_occupied],
+        ["Generation outcomes unknown", capacity?.llm_unknown],
+        ["Embedding outcomes unknown", capacity?.embedding_unknown],
+      ]),
+    );
+    const updated = snapshot?.observed_at ? msg("Updated {time}", { time: () => displayTime(snapshot.observed_at) }) : msg("Queue and operation activity are unavailable.");
+    setText(byId("operator-monitoring-status"), queue?.has_more ? msg("Queue counts are sampled. {status}", { status: updated }) : updated);
+    setText(byId("operator-model-status"), updated);
+    const data = byId("operator-usage-data");
+    if (!operations.length) {
+      data.replaceChildren(element("p", msg(snapshot ? "No recent operations." : "Model usage is unavailable.")));
+      return;
+    }
+    const table = element("table", undefined, "inspection-table");
+    const head = table.createTHead().insertRow();
+    for (const label of ["Time", "Operation", "Status", "Generation input", "Generation output", "Cached input", "Reasoning tokens", "Embedding input"]) {
+      const cell = element("th", msg(label));
+      cell.scope = "col";
+      head.append(cell);
+    }
+    const body = table.createTBody();
+    for (const row of operations) {
+      const { usage, embedding_usage: embedding } = row;
+      const values = [
+        () => displayTime(row.updated_at), row.kind.replaceAll("_", " "), enumLabel(operatorFailureLabels[row.status] || row.status),
+        usage.input_tokens, usage.output_tokens, usage.cached_input_tokens, usage.reasoning_tokens, embedding.input_tokens,
+      ];
+      body.insertRow().append(...values.map(value => element("td", value ?? "—")));
+    }
+    data.replaceChildren(table);
+  }
+
+  async function loadOperatorMonitoring() {
+    if (state.operatorMonitoringPending || !state.operatorCredential) return;
+    const generation = state.generation;
+    state.operatorMonitoringPending = true;
+    const refresh = [...document.querySelectorAll("[data-refresh-operator]")];
+    for (const control of refresh) control.disabled = true;
+    for (const id of ["operator-monitoring-status", "operator-model-status"]) setText(byId(id), msg("Loading…"));
+    try {
+      const [health, snapshot] = await Promise.allSettled([
+        fetch("/health/ready", { cache: "no-store" }).then(response => {
+          if (response.ok || response.status === 503) return response.json();
+          return null;
+        }),
+        apiRequest(operatorMonitoringPath, { headers: { Authorization: `Bearer ${state.operatorCredential}` } }).then(response => response.json()),
+      ]);
+      if (!current(generation)) return;
+      renderOperatorMonitoring(health.value, snapshot.value);
+    } finally {
+      if (current(generation)) {
+        state.operatorMonitoringPending = false;
+        for (const control of refresh) control.disabled = false;
+      }
+    }
   }
 
   async function loadOperatorSettings(patch) {
@@ -377,6 +488,7 @@
         byId("operator-workspace").hidden = false;
         byId("account").hidden = false;
         setText(byId("scope-label"), msg("Operator"));
+        setText(byId("operator-service"), msg("Admin access verified on {service}", { service: window.location.origin }));
         byId("operator-settings-title").focus();
       }
       status(msg(patch ? "Settings saved." : "Settings loaded."));
@@ -410,13 +522,19 @@
     event.preventDefault();
     const settings = state.operatorSettings;
     if (!settings || state.operatorConflict || byId("save-operator-settings").disabled) return;
+    const fields = event.currentTarget.elements;
+    if (fields.namedItem("chunk_ingestion_target_estimated_tokens")?.valueAsNumber > fields.namedItem("chunk_ingestion_max_estimated_tokens")?.valueAsNumber) {
+      status(msg("Chunk target cannot exceed the maximum."), true);
+      return;
+    }
     const patch = { expected_revision: settings.revision };
-    for (const key of Object.keys(configFields)) {
-      const control = event.currentTarget.elements.namedItem(key);
+    for (const key of Object.keys({ ...configFields, ...indexingFields })) {
+      const control = fields.namedItem(key);
+      if (!control) continue;
       if (state.operatorResets.has(key)) {
         if (Object.hasOwn(settings.overrides, key)) patch[key] = null;
-      } else if (control.value !== String(settings.effective[key])) {
-        patch[key] = control.type === "number" ? control.valueAsNumber : control.value;
+      } else if (control.value !== String(settings.effective[key] ?? "")) {
+        patch[key] = control.type === "number" ? (control.value ? control.valueAsNumber : null) : control.value;
       }
     }
     if (Object.keys(patch).length > 1) loadOperatorSettings(patch);
@@ -976,8 +1094,12 @@
 
   function closeEntity() {
     const drawer = byId("entity-drawer");
+    if (drawer.matches(":popover-open")) drawer.hidePopover();
+  }
+
+  function clearEntityDetails(event) {
+    if (event.newState !== "closed") return;
     state.detailRequest += 1;
-    if (drawer.open) drawer.close();
     byId("entity-drawer-content").replaceChildren();
     setText(byId("entity-drawer-title"), "");
   }
@@ -1092,9 +1214,10 @@
   async function openEntity(item) {
     const generation = state.generation, requestId = ++state.detailRequest, view = state.view;
     const drawer = byId("entity-drawer"), content = byId("entity-drawer-content");
+    const isCurrent = () => currentDetail(generation, view, requestId) && drawer.matches(":popover-open");
     setText(byId("entity-drawer-title"), item.name);
     content.replaceChildren(element("p", msg("Loading details…")));
-    if (!drawer.open) drawer.showModal();
+    if (!drawer.matches(":popover-open")) drawer.showPopover();
     const memories = element("div", undefined, "entity-timeline");
     const displayedChunks = new Map();
     const originalNames = element("p"), aliases = element("p");
@@ -1110,8 +1233,8 @@
       moreNames.disabled = true;
       try {
         const data = await json(route(`entities/${encodeURIComponent(item.entity_id)}/memories?${new URLSearchParams({ names_after: namesAfter })}`));
-        if (currentDetail(generation, view, requestId) && drawer.open) appendNames(data);
-      } catch (error) { if (currentDetail(generation, view, requestId) && drawer.open) showError(error); }
+        if (isCurrent()) appendNames(data);
+      } catch (error) { if (isCurrent()) showError(error); }
       finally { moreNames.disabled = false; }
     }
     const more = button(msg("Load more"), () => loadPage(more.dataset.after));
@@ -1120,7 +1243,7 @@
       try {
         const suffix = after ? `?${new URLSearchParams({ after })}` : "";
         const data = await json(route(`entities/${encodeURIComponent(item.entity_id)}/memories${suffix}`));
-        if (!currentDetail(generation, view, requestId) || !drawer.open) return;
+        if (!isCurrent()) return;
         if (!after) {
           const info = element("div", undefined, "entity-info-grid");
           info.append(labelValue(msg("Linked memories"), String(data.memory_count ?? item.memory_count)), labelValue(msg("First seen"), () => displayTime(data.first_mentioned_at || item.first_mentioned_at)));
@@ -1153,7 +1276,7 @@
         if (!displayedChunks.size && !data.next_after) memories.replaceChildren(element("p", msg("No original chunks are currently available."), "form-note"));
         more.hidden = !data.next_after; more.dataset.after = data.next_after || "";
       } catch (error) {
-        if (currentDetail(generation, view, requestId) && drawer.open) { content.replaceChildren(element("p", errorMessage(error))); showError(error); }
+        if (isCurrent()) { content.replaceChildren(element("p", errorMessage(error))); showError(error); }
       } finally { more.disabled = false; }
     }
     await loadPage(null);
@@ -1898,6 +2021,12 @@
   byId("operator-sign-in").addEventListener("click", () => { showConnection(true); status(""); });
   byId("personal-sign-in").addEventListener("click", () => { showConnection(); status(""); });
   byId("operator-connect-form").addEventListener("submit", connectOperator);
+  for (const control of document.querySelectorAll("[data-operator-view]")) {
+    control.addEventListener("click", () => setOperatorView(control.dataset.operatorView));
+  }
+  for (const control of document.querySelectorAll("[data-refresh-operator]")) {
+    control.addEventListener("click", loadOperatorMonitoring);
+  }
   byId("reload-operator-settings").addEventListener("click", () => loadOperatorSettings());
   byId("operator-settings-form").addEventListener("submit", saveOperatorSettings);
   byId("sign-out").addEventListener("click", signOut);
@@ -1926,7 +2055,7 @@
     });
   }
   byId("close-entity").addEventListener("click", closeEntity);
-  byId("entity-drawer").addEventListener("cancel", () => { state.detailRequest += 1; });
+  byId("entity-drawer").addEventListener("beforetoggle", clearEntityDetails);
   for (const [id, layout] of [["entity-relations", "relationships"], ["entity-list", "list"]]) {
     byId(id).addEventListener("click", () => {
       state.entityLayout = layout;

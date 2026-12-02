@@ -136,7 +136,8 @@ class IndexStore:
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     "SELECT o.source_id,o.source_version,o.accepted_seq,w.input_digest,"
-                    "w.generation_id,s.input_role,sv.original_bytes,sv.media_type,q.policy_epoch "
+                    "w.generation_id,s.input_role,sv.original_bytes,sv.media_type,q.policy_epoch,"
+                    "o.stage_state "
                     "FROM work_units w JOIN operations o USING(tenant_id,user_id,operation_id) "
                     "JOIN users q USING(tenant_id,user_id) "
                     "JOIN sources s ON (s.tenant_id,s.user_id,s.source_id)="
@@ -151,6 +152,9 @@ class IndexStore:
             if self.source is None:
                 raise StaleIndexWork("index work is unavailable")
             self.generation_id = self.source["generation_id"]
+            from oam.db.memory_settings import apply_indexing_snapshot
+
+            self.config = apply_indexing_snapshot(self.config, self.source["stage_state"])
             connection.execute(
                 "UPDATE users SET index_generation_id=%s WHERE tenant_id=%s AND user_id=%s "
                 "AND index_generation_id IS NULL",

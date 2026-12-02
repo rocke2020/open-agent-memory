@@ -5,15 +5,19 @@ from urllib.parse import urlparse
 from test_inspector_languages import inspector_browser as inspector_browser
 
 
-def test_administrator_can_save_default_recall_settings(inspector_browser):
+def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
     browser, url = inspector_browser
     baseline = {
         "default_recall_level": "deep",
         "fast_context_max_tokens": 1800,
         "normal_context_max_tokens": 2700,
         "deep_context_max_tokens": 3600,
+        "chunk_ingestion_target_estimated_tokens": 2048,
+        "chunk_ingestion_max_estimated_tokens": 4096,
+        "index_generation_token_budget": None,
     }
     patches = []
+    overrides = {}
 
     def respond(route):
         request = route.request
@@ -29,12 +33,50 @@ def test_administrator_can_save_default_recall_settings(inspector_browser):
                 }
             )
             return
-        assert path == "/v1/operator/memory-settings"
         assert request.headers.get("authorization") == "Bearer synthetic-admin-key"
-        overrides = {}
+        if path == "/v1/operator/monitoring":
+            route.fulfill(
+                json={
+                    "observed_at": "2026-11-03T10:00:00Z",
+                    "queue": {
+                        "ready": 3,
+                        "scheduled": 5,
+                        "running": 2,
+                        "expired_leases": 1,
+                        "oldest_ready_seconds": 42,
+                        "has_more": False,
+                    },
+                    "recent_operations": [
+                        {
+                            "kind": "index_interaction",
+                            "status": "succeeded",
+                            "created_at": "2026-11-03T09:00:00Z",
+                            "updated_at": "2026-11-03T09:01:00Z",
+                            "usage": {"input_tokens": 180, "output_tokens": 42},
+                            "embedding_usage": {"input_tokens": 91},
+                        },
+                        {
+                            "kind": "consolidate",
+                            "status": "failed_terminal",
+                            "updated_at": "2026-11-03T09:00:00Z",
+                            "usage": {},
+                            "embedding_usage": {},
+                        },
+                    ],
+                }
+            )
+            return
+        assert path == "/v1/operator/memory-settings"
         if request.method == "PATCH":
-            patches.append(request.post_data_json)
-            overrides = {"default_recall_level": "normal"}
+            patch = request.post_data_json
+            patches.append(patch)
+            for key, value in patch.items():
+                if key == "expected_revision":
+                    continue
+                if value is None:
+                    overrides.pop(key, None)
+                else:
+                    overrides[key] = value
         route.fulfill(
             json={
                 "revision": 1 + len(patches),
@@ -49,6 +91,18 @@ def test_administrator_can_save_default_recall_settings(inspector_browser):
         page = context.new_page()
         page.set_default_timeout(5000)
         page.route("**/v1/**", respond)
+        page.route(
+            "**/health/ready",
+            lambda route: route.fulfill(
+                json={
+                    "ready": True,
+                    "database": "connected",
+                    "schema": "current",
+                    "embedded_worker_running": True,
+                    "capacity": {"llm_occupied": 2, "embedding_occupied": 1},
+                }
+            ),
+        )
         page.goto(url)
         entry = page.get_by_role("button", name="Administrator sign-in", exact=True)
         entry.wait_for(timeout=1500)
@@ -61,11 +115,46 @@ def test_administrator_can_save_default_recall_settings(inspector_browser):
         mode = settings.get_by_label("Default recall mode", exact=True)
         mode.wait_for()
         assert mode.input_value() == "deep"
+        target = settings.get_by_label("Chunk target (estimated tokens)", exact=True)
+        budget = settings.get_by_label("Indexing generation budget (tokens)", exact=True)
+        assert target.input_value() == "2048"
+        assert budget.input_value() == ""
         mode.select_option("normal")
+        target.fill("1600")
+        budget.fill("250000")
         settings.get_by_role("button", name="Save changes", exact=True).click()
         page.get_by_text("Settings saved.", exact=True).wait_for()
-        assert patches == [{"expected_revision": 1, "default_recall_level": "normal"}]
+        assert patches == [
+            {
+                "expected_revision": 1,
+                "default_recall_level": "normal",
+                "chunk_ingestion_target_estimated_tokens": 1600,
+                "index_generation_token_budget": 250000,
+            }
+        ]
         assert mode.input_value() == "normal"
+        page.get_by_role("button", name="Monitoring", exact=True).click()
+        monitoring = page.get_by_role("region", name="Monitoring", exact=True)
+        monitoring.get_by_text("Due now", exact=True).wait_for()
+        assert monitoring.get_by_text("Connected", exact=True).is_visible()
+        assert monitoring.get_by_text("42 s", exact=True).is_visible()
+        failure = monitoring.locator(".detail-row", has_text="Recent failures")
+        assert failure.get_by_text("1", exact=True).is_visible()
+        assert not settings.is_visible()
+
+        page.get_by_role("button", name="Model usage", exact=True).click()
+        activity = page.get_by_role("region", name="Model usage", exact=True)
+        activity.get_by_text("180", exact=True).wait_for()
+        assert activity.get_by_text("91", exact=True).is_visible()
+        page.get_by_role("button", name="Configuration", exact=True).click()
+        assert budget.input_value() == "250000"
+        settings.get_by_role(
+            "button", name="Reset Indexing generation budget (tokens) to YAML default"
+        ).click()
+        settings.get_by_role("button", name="Save changes", exact=True).click()
+        page.get_by_text("Settings saved.", exact=True).wait_for()
+        assert patches[-1] == {"expected_revision": 2, "index_generation_token_budget": None}
+        assert budget.input_value() == ""
 
         page.get_by_role("button", name="Sign out", exact=True).click()
         assert not settings.is_visible()

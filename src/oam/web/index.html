@@ -58,16 +58,51 @@
       </form>
     </section>
 
-    <section id="operator-workspace" class="card" aria-labelledby="operator-settings-title" hidden>
-      <div class="panel-heading">
-        <h2 id="operator-settings-title" tabindex="-1" data-i18n="OAM Configs">OAM Configs</h2>
-        <button id="reload-operator-settings" class="secondary" type="button" data-i18n="Reload settings">Reload settings</button>
-      </div>
-      <p data-i18n="These retrieval defaults apply to all users on this deployment.">These retrieval defaults apply to all users on this deployment.</p>
-      <form id="operator-settings-form">
-        <fieldset id="operator-settings-fields" aria-label="Server defaults" data-i18n-aria-label="Server defaults"></fieldset>
-        <button id="save-operator-settings" type="submit" data-i18n="Save changes">Save changes</button>
-      </form>
+    <section id="operator-workspace" aria-label="Administration" data-i18n-aria-label="Administration" hidden>
+      <nav class="operator-nav" aria-label="Administration" data-i18n-aria-label="Administration">
+        <button type="button" class="secondary" data-operator-view="configuration" aria-pressed="true" data-i18n="Configuration">Configuration</button>
+        <button type="button" class="secondary" data-operator-view="monitoring" aria-pressed="false" data-i18n="Monitoring">Monitoring</button>
+        <button type="button" class="secondary" data-operator-view="model-usage" aria-pressed="false" data-i18n="Model usage">Model usage</button>
+      </nav>
+      <section id="operator-configuration" class="card" aria-labelledby="operator-settings-title">
+        <div class="panel-heading">
+          <h2 id="operator-settings-title" tabindex="-1" data-i18n="OAM Configs">OAM Configs</h2>
+          <button id="reload-operator-settings" class="secondary" type="button" data-i18n="Reload settings">Reload settings</button>
+        </div>
+        <form id="operator-settings-form">
+          <fieldset id="operator-settings-fields" aria-label="Server defaults" data-i18n-aria-label="Server defaults">
+            <div>
+              <h3 data-i18n="Retrieval">Retrieval</h3>
+              <p class="form-note" data-i18n="These retrieval defaults apply to new requests across this deployment.">These retrieval defaults apply to new requests across this deployment.</p>
+              <div id="operator-recall-fields" class="operator-config-fields"></div>
+            </div>
+            <div id="operator-index-settings" hidden>
+              <h3 data-i18n="Indexing">Indexing</h3>
+              <p class="form-note" data-i18n="Applies to newly accepted sources and revisions. In-progress work keeps its settings, and completed indexes stay searchable.">Applies to newly accepted sources and revisions. In-progress work keeps its settings, and completed indexes stay searchable.</p>
+              <div id="operator-index-fields" class="operator-config-fields"></div>
+            </div>
+          </fieldset>
+          <button id="save-operator-settings" type="submit" data-i18n="Save changes">Save changes</button>
+        </form>
+      </section>
+      <section id="operator-monitoring" class="card" aria-labelledby="operator-monitoring-title" hidden>
+        <div class="panel-heading">
+          <h2 id="operator-monitoring-title" data-i18n="Monitoring">Monitoring</h2>
+          <button type="button" class="secondary" data-refresh-operator data-i18n="Refresh">Refresh</button>
+        </div>
+        <p class="form-note" id="operator-service"></p>
+        <p class="form-note" id="operator-monitoring-status" role="status"></p>
+        <div id="operator-monitoring-data" class="operator-monitor-grid"></div>
+      </section>
+      <section id="operator-model-usage" class="card" aria-labelledby="operator-model-usage-title" hidden>
+        <div class="panel-heading">
+          <h2 id="operator-model-usage-title" data-i18n="Model usage">Model usage</h2>
+          <button type="button" class="secondary" data-refresh-operator data-i18n="Refresh">Refresh</button>
+        </div>
+        <p class="form-note" data-i18n="Token totals for recent operations.">Token totals for recent operations.</p>
+        <p class="form-note" id="operator-model-status" role="status"></p>
+        <div id="operator-usage-data" class="table-scroll"></div>
+      </section>
     </section>
 
     <section id="workspace" hidden aria-label="Memory workspace" data-i18n-aria-label="Memory workspace">
@@ -219,9 +254,9 @@
       </div>
     </form>
   </dialog>
-  <dialog id="entity-drawer" class="entity-drawer" aria-label="Entity details" data-i18n-aria-label="Entity details">
-    <div class="drawer-heading"><div><h3 id="entity-drawer-title"></h3><p class="form-note" data-i18n="Entity details">Entity details</p></div><button id="close-entity" type="button" class="secondary" aria-label="Close" data-i18n-aria-label="Close">×</button></div>
+  <div id="entity-drawer" class="entity-drawer" role="dialog" popover="auto" aria-label="Entity details" data-i18n-aria-label="Entity details">
+    <div class="drawer-heading"><div><h3 id="entity-drawer-title"></h3><p class="form-note" data-i18n="Entity details">Entity details</p></div><button id="close-entity" type="button" class="secondary" aria-label="Close" data-i18n-aria-label="Close" autofocus>×</button></div>
     <div id="entity-drawer-content"></div>
-  </dialog>
+  </div>
 </body>
 </html>

@@ -183,6 +183,7 @@ def process_one(
         index_generation(config, os.environ),
         pool=content_pool,
     )
+    config = store.config
     if store.source["input_role"] == "interaction":
         from oam.indexing.budget import SourceBudgetModels
 

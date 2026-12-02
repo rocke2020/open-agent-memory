@@ -35,11 +35,13 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 ### 部署级记忆设置
 
-`GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。`baseline` 包含四个 YAML 值：`default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`。`overrides` 包含已保存的字段，`effective` 是新请求使用的四个生效值。`GET /v1/capabilities` 始终在 `limits.search` 下公开生效值，其中 `config_sha256` 标识启动配置。
+`GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。三个映射分别给出 `default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`、`chunk_ingestion_target_estimated_tokens`、`chunk_ingestion_max_estimated_tokens` 和 `index_generation_token_budget` 的 YAML 默认值、已保存覆盖值与生效值。`GET /v1/capabilities` 在 `limits.search` 下公开生效的召回设置，其中 `config_sha256` 标识启动配置。
 
-`PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。预算须为不超过 9,007,199,254,740,991 的正整数，模式须为 `fast`、`normal` 或 `deep`。例如 `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` 设置默认模式，并恢复 YAML 中的 Fast 预算。省略的字段保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效字段返回 `422`。
+`PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。Token 数值须为不超过 9,007,199,254,740,991 的正整数，生效的切块目标不能超过生效上限。模式须为 `fast`、`normal` 或 `deep`。值为 `null` 时恢复 YAML 默认值，省略字段时保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效值返回 `422`。召回覆盖对新请求生效。新接收的来源版本会记录索引设置，供工作进程及重试使用。已完成的索引仍可搜索，先前任务沿用已记录的设置，旧版任务沿用启动默认值。
 
-两条路由均接受 `Authorization: Bearer <key>`。凭据可以是部署专用的 `OAM_OPERATOR_API_KEY`，也可以是通过 `auth.memory_settings_administrator` 的 `tenant_id` 和 `credential_id` 指定的有效管理员密钥。请求通过 HTTP 准入后，PostgreSQL 核对指定管理员的当前角色及凭据有效性。凭据无效或未获授权时返回 `401`。角色查询无法访问 PostgreSQL 时返回 `503 CapacityUnavailable`。两种授权方式均未配置时，路由返回 `503`，且 `features.operator_memory_settings` 为 false。`features.administrator_memory_settings` 表示是否已配置管理员授权。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
+`GET /v1/operator/monitoring` 返回观测时间、部署级队列计数、最早到期任务的等待时间及最近接收的 20 项操作。队列计数最多采样 10,000 项活跃任务，`has_more` 表示采样已截断。到期任务已达到计划时间，仍须满足准入限制。最近操作只显示类型、状态、时间戳及已记录的生成和嵌入用量总计。响应不包含用户、租户或操作标识及请求内容。
+
+这些路由均接受 `Authorization: Bearer <key>`。凭据可以是部署专用的 `OAM_OPERATOR_API_KEY`，也可以是通过 `auth.memory_settings_administrator` 的 `tenant_id` 和 `credential_id` 指定的有效管理员密钥。请求通过 HTTP 准入后，PostgreSQL 核对指定管理员的当前角色及凭据有效性。凭据无效或未获授权时返回 `401`。角色查询无法访问 PostgreSQL 时返回 `503 CapacityUnavailable`。两种授权方式均未配置时，路由返回 `503`，且 `features.operator_memory_settings` 为 false。`features.administrator_memory_settings` 表示是否已配置管理员授权。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ## 3. 保存与召回
 

@@ -287,6 +287,8 @@ class OperationRepository:
                 "THEN (SELECT root.stage_state FROM operations root WHERE "
                 "(root.tenant_id,root.user_id,root.operation_id)="
                 "(operations.tenant_id,operations.user_id,operations.stage_state->>'l2_batch_id')) "
+                "WHEN stage_state ? 'indexing_settings' THEN "
+                "jsonb_build_object('indexing_settings',stage_state->'indexing_settings') "
                 "ELSE '{}'::jsonb END "
                 "FROM operations WHERE tenant_id = %s AND user_id = %s AND operation_id = %s "
                 f"RETURNING {_FIELDS}",

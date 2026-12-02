@@ -474,7 +474,7 @@ class DatabaseRuntime:
 
     def update_memory_settings(self, patch: MemorySettingsPatch) -> dict:
         with self.pool.connection() as connection, connection.transaction():
-            return patch_memory_settings(connection, patch).response(self.config)
+            return patch_memory_settings(connection, patch, self.config).response(self.config)
 
     def get_profile(
         self, actor: RequestActor, user_id: str, max_tokens: int, profile_id: str = "user"
@@ -1014,6 +1014,7 @@ class DatabaseRuntime:
                     max_bytes=max_bytes,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
+                indexing_config=self.config,
             )
             return self._retain_response(connection, authority, receipt)
 

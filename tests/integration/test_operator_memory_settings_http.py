@@ -24,6 +24,111 @@ from oam.capacity import PostgresCapacity
 from oam.db.migrations import migrate_from_environment
 from oam.models.runtime import ModelResult, Usage
 
+
+async def test_indexing_edits_preserve_completed_and_queued_sources(
+    core_database, operator_settings
+):
+    from psycopg.conninfo import make_conninfo
+
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, tenant, administrator = core_database
+    operator, config_path = operator_settings
+    config = load_config(config_path).config
+    models = SyntheticIndexModels()
+    text = "The original report describes a durable indexing setting. " * 40
+    receipts = {}
+    async with _client(config_path, models=models) as client:
+        created = await client.post("/v1/users", headers=administrator, json={"user_id": "scope"})
+        assert created.status_code == 201, created.text
+        user = {"Authorization": f"Bearer {created.json()['secret']}"}
+
+        async def retain(name):
+            result = await client.post(
+                "/v1/users/scope/resources",
+                headers={**user, "Idempotency-Key": name},
+                json={
+                    "input_type": "document",
+                    "document_id": name,
+                    "update_mode": "replace",
+                    "text": text,
+                },
+            )
+            assert result.status_code == 202, result.text
+            receipts[name] = result.json()["operation_id"]
+
+        def work():
+            assert process_one(
+                config,
+                make_conninfo(dsn, options="-c role=oam_queue"),
+                make_conninfo(dsn, options="-c role=oam_content"),
+                models=models,
+                worker_id="settings-worker",
+            )
+
+        await retain("completed")
+        work()
+        await retain("queued")
+        await retain("retry")
+        cancelled = await client.post(
+            f"/v1/users/scope/operations/{receipts['retry']}/cancel", headers=user
+        )
+        assert cancelled.status_code == 200, cancelled.text
+        saved = await client.patch(
+            SETTINGS,
+            headers=operator,
+            json={
+                "expected_revision": 0,
+                "chunk_ingestion_target_estimated_tokens": 80,
+                "chunk_ingestion_max_estimated_tokens": 100,
+                "index_generation_token_budget": 200000,
+            },
+        )
+        assert saved.status_code == 200, saved.text
+        retried = await client.post(
+            f"/v1/users/scope/operations/{receipts['retry']}/retry",
+            headers={**user, "Idempotency-Key": "retry-with-accepted-settings"},
+        )
+        assert retried.status_code == 201, retried.text
+        receipts["retry"] = retried.json()["operation_id"]
+        await retain("new")
+        work()
+        work()
+        work()
+        with psycopg.connect(dsn) as connection:
+            snapshots = dict(
+                connection.execute(
+                    "SELECT source_id,stage_state->'indexing_settings' FROM operations "
+                    "WHERE tenant_id=%s AND user_id='scope' AND source_id IS NOT NULL "
+                    "ORDER BY accepted_seq,created_at",
+                    (tenant,),
+                ).fetchall()
+            )
+            assert snapshots["completed"]["revision"] == 0
+            assert snapshots["queued"]["chunk_ingestion_max_estimated_tokens"] == 4096
+            assert snapshots["queued"]["index_generation_token_budget"] is None
+            assert snapshots["retry"]["revision"] == 0
+            assert snapshots["retry"]["index_generation_token_budget"] is None
+            assert snapshots["new"]["revision"] == 1
+            assert snapshots["new"]["index_generation_token_budget"] == 200000
+            counts = dict(
+                connection.execute(
+                    "SELECT e.source_id,count(*) FROM passages p JOIN evidence e "
+                    "USING(tenant_id,user_id,evidence_id) WHERE p.tenant_id=%s "
+                    "AND p.user_id='scope' GROUP BY e.source_id",
+                    (tenant,),
+                ).fetchall()
+            )
+            assert counts["completed"] == counts["queued"] == counts["retry"] == 1
+            assert counts["new"] > counts["queued"]
+        for name in receipts:
+            document = await client.get(f"/v1/users/scope/resources/{name}", headers=user)
+            assert document.status_code == 200, document.text
+            assert document.json()["operation_status"] == "succeeded"
+            assert document.json()["source_searchable"] is True
+
+
 pytestmark = pytest.mark.integration
 SETTINGS = "/v1/operator/memory-settings"
 QUERY = f"Synthetic claim {SURVIVING_MEMORY}"
@@ -32,6 +137,9 @@ BASELINE = {
     "fast_context_max_tokens": 512,
     "normal_context_max_tokens": 1000,
     "deep_context_max_tokens": 1500,
+    "chunk_ingestion_target_estimated_tokens": 2048,
+    "chunk_ingestion_max_estimated_tokens": 4096,
+    "index_generation_token_budget": None,
 }
 
 
@@ -358,7 +466,7 @@ async def test_operator_updates_reach_another_api_and_preserve_inflight_recall(
             "revision": 1,
             "baseline": BASELINE,
             "overrides": initial_overrides,
-            "effective": initial_overrides,
+            "effective": BASELINE | initial_overrides,
         }
         stale = await reader.patch(
             SETTINGS,

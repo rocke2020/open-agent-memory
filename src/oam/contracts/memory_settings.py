@@ -1,4 +1,4 @@
-"""The deployment-wide recall defaults that operators can edit live."""
+"""The deployment defaults operators can edit for future work."""
 
 from typing import Annotated
 
@@ -18,3 +18,6 @@ class MemorySettingsPatch(BaseModel):
     fast_context_max_tokens: ContextTokens | None = None
     normal_context_max_tokens: ContextTokens | None = None
     deep_context_max_tokens: ContextTokens | None = None
+    chunk_ingestion_target_estimated_tokens: ContextTokens | None = None
+    chunk_ingestion_max_estimated_tokens: ContextTokens | None = None
+    index_generation_token_budget: ContextTokens | None = None

@@ -102,8 +102,10 @@ def test_entities_and_request_overview(tmp_path):
                 "items": [] if q.get("names_after") else [fact],
                 "next_after": None,
             }
+        elif parsed.path.endswith("/entities/alice/memories"):
+            data = {**peer, "original_names": ["Alice"], "aliases": [], "items": []}
         elif parsed.path.endswith("/entities"):
-            data = {"items": [entity], "next_after": None, "total": 1}
+            data = {"items": [entity, peer], "next_after": None, "total": 2}
         elif parsed.path.endswith("/request-logs"):
             failed = q.get("errors_only") == ["true"]
             data = {
@@ -210,10 +212,31 @@ def test_entities_and_request_overview(tmp_path):
                         ".entity-timeline-entry > small:first-child"
                     ).first.inner_text()
                 )
-                drawer.get_by_role("button", name="Close", exact=True).click()
+                graph.get_by_role("button", name="Alice", exact=True).click()
+                drawer.get_by_text("No original chunks are currently available.").wait_for()
+                assert drawer.get_by_role("heading", name="Alice", exact=True).is_visible()
+                page.get_by_role("heading", name="Entities", exact=True).click()
+                drawer.wait_for(state="hidden")
+                page.set_viewport_size({"width": 840, "height": 870})
+                graph.get_by_role("button", name="Atlas", exact=True).click()
                 page.get_by_role("button", name="List", exact=True).click()
+                drawer.wait_for(state="hidden")
+                page.set_viewport_size({"width": 1280, "height": 720})
                 page.get_by_role("columnheader", name="Linked memories", exact=True).wait_for()
                 assert page.get_by_role("columnheader", name="First seen", exact=True).is_visible()
+                page.get_by_role("button", name="Atlas", exact=True).click()
+                page.get_by_role("button", name="Alice", exact=True).click()
+                drawer.get_by_role("heading", name="Alice", exact=True).wait_for()
+                page.keyboard.press("Escape")
+                drawer.wait_for(state="hidden")
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.get_by_role("button", name="Atlas", exact=True).click()
+                page.get_by_role("heading", name="Entities", exact=True).click()
+                drawer.wait_for(state="hidden")
+                page.set_viewport_size({"width": 1280, "height": 720})
+                page.get_by_role("button", name="Atlas", exact=True).click()
+                drawer.get_by_role("button", name="Close", exact=True).click()
+                drawer.wait_for(state="hidden")
                 page.get_by_role("button", name="Atlas", exact=True).click()
                 drawer.get_by_role("button", name="Open learned memory", exact=True).first.click()
                 page.locator("#detail .source-text").get_by_text(

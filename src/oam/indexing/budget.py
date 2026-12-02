@@ -116,7 +116,11 @@ class SourceBudgetModels:
                 raise GenerationBudgetUnavailable("source generation budget owner is unavailable")
             state = owner[1].get("index_generation_budget")
             if state is None:
-                limit = store.config.index.generation_token_budget
+                from oam.db.memory_settings import apply_indexing_snapshot
+
+                limit = apply_indexing_snapshot(
+                    store.config, owner[1]
+                ).index.generation_token_budget
                 if limit is None:
                     return None
                 history = connection.execute(
@@ -348,9 +352,13 @@ class BatchBudgetModels:
         self._reserve(role, kwargs)
         return cast(ModelResult, self._models.generate(role, **kwargs))
 
-    def _initial_state(self, connection: Any, member: tuple[str, int]) -> dict[str, Any] | None:
+    def _initial_state(
+        self, connection: Any, member: tuple[str, int], owner_state: dict[str, Any]
+    ) -> dict[str, Any] | None:
         store = self._store
-        limit = store.config.index.generation_token_budget
+        from oam.db.memory_settings import apply_indexing_snapshot
+
+        limit = apply_indexing_snapshot(store.config, owner_state).index.generation_token_budget
         if limit is None:
             return None
         history = connection.execute(
@@ -411,7 +419,7 @@ class BatchBudgetModels:
                 try:
                     state = owner[1].get("index_generation_budget")
                     if state is None:
-                        state = self._initial_state(connection, member)
+                        state = self._initial_state(connection, member, owner[1])
                     if state is not None:
                         state = dict(state)
                         limit, reserved = state.get("limit"), state.get("reserved_upper_tokens")
