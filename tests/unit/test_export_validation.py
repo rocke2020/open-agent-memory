@@ -276,3 +276,40 @@ def test_validator_accepts_document_reference_through_a_supported_fact(tmp_path)
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
     assert validate_directory(tmp_path)["profile"] == 1
+
+
+@pytest.mark.parametrize("identifiers", [["user", "work"], [None], ["work", "work"], [""]])
+def test_validator_matches_distinct_profile_identities_and_legacy_default(tmp_path, identifiers):
+    records = [
+        {
+            "kind": "profile",
+            "profile_revision": 1,
+            "freshness": "current",
+            "policy_epoch": 1,
+            "content": "No supported details yet.",
+            "references": [],
+            "support_ids": [],
+            **({"profile_id": value} if value is not None else {}),
+        }
+        for value in identifiers
+    ]
+    _write_records(tmp_path, records)
+    manifest_path = tmp_path / "manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest.update(
+        policy_epoch=1,
+        profiles=[
+            {
+                "profile_id": value if value is not None else "user",
+                "profile_revision": 1,
+                "freshness": "current",
+            }
+            for value in identifiers
+        ],
+    )
+    manifest_path.write_text(json.dumps(manifest))
+    if len(set(identifiers)) != len(identifiers) or "" in identifiers:
+        with pytest.raises(ExportValidationError, match="Profile"):
+            validate_directory(tmp_path)
+    else:
+        assert validate_directory(tmp_path)["profile"] == len(identifiers)

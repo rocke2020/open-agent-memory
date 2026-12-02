@@ -23,7 +23,11 @@ from oam.db.entity_eligibility import (
 )
 from oam.indexing.identity import index_generation
 from oam.profiles.inputs import load_profile_inputs
-from oam.profiles.service import _current_snapshot, _view, stored_profile_support_ids
+from oam.profiles.service import (
+    _current_snapshot,
+    registered_profile_view,
+    stored_profile_support_ids,
+)
 
 EXPORT_PART_BYTES = 1024 * 1024
 EXPORT_FORMAT_VERSION = 1
@@ -112,9 +116,27 @@ class ExportRepository:
                     }
                 )
             records.extend(self._projection_records(connection, key))
-            profile_record = self._profile_record(connection, authority, owner[3])
-            if profile_record is not None:
-                records.append(profile_record)
+            profile_ids = {"user"}
+            profile_ids.update(
+                row[0]
+                for row in connection.execute(
+                    "SELECT DISTINCT profile_id FROM profiles WHERE tenant_id=%s AND user_id=%s "
+                    "AND visible_to IS NULL UNION SELECT profile_id FROM profile_refresh_policies "
+                    "WHERE tenant_id=%s AND user_id=%s AND profile_id<>'user' ORDER BY profile_id",
+                    key + key,
+                ).fetchall()
+            )
+            profile_records = [
+                record
+                for profile_id in sorted(profile_ids)
+                if (
+                    record := self._profile_record(
+                        connection, authority, owner[3], profile_id=profile_id
+                    )
+                )
+                is not None
+            ]
+            records.extend(profile_records)
             pending_sources = [
                 row[0]
                 for row in connection.execute(
@@ -154,13 +176,12 @@ class ExportRepository:
                 "originals": originals,
                 "profiles": [
                     {
-                        "profile_id": "user",
-                        "profile_revision": profile_record["profile_revision"],
-                        "freshness": profile_record["freshness"],
+                        "profile_id": record.get("profile_id", "user"),
+                        "profile_revision": record["profile_revision"],
+                        "freshness": record["freshness"],
                     }
-                ]
-                if profile_record is not None
-                else [],
+                    for record in profile_records
+                ],
             }
             connection.execute(
                 "INSERT INTO exports(tenant_id,user_id,export_id,policy_epoch,state,manifest,"
@@ -196,22 +217,40 @@ class ExportRepository:
             return {"export_id": export_id, "operation_id": export_id, "state": "ready"}
 
     def _profile_record(
-        self, connection, authority: AuthorizedUser, generation_id: str | None
+        self,
+        connection,
+        authority: AuthorizedUser,
+        generation_id: str | None,
+        profile_id: str = "user",
     ) -> dict | None:
         has_profile = connection.execute(
             "SELECT EXISTS(SELECT 1 FROM profiles WHERE tenant_id=%s AND user_id=%s "
-            "AND profile_id='user' AND visible_to IS NULL) OR "
+            "AND profile_id=%s AND visible_to IS NULL) OR "
             "EXISTS(SELECT 1 FROM sources WHERE tenant_id=%s AND user_id=%s "
-            "AND input_role='profile_resource' AND status='active')",
-            (authority.tenant_id, authority.user_id) * 2,
+            "AND input_role='profile_resource' AND status='active' AND %s='user')",
+            (
+                authority.tenant_id,
+                authority.user_id,
+                profile_id,
+                authority.tenant_id,
+                authority.user_id,
+                profile_id,
+            ),
         ).fetchone()[0]
-        if not has_profile:
+        registration = connection.execute(
+            "SELECT instruction FROM profile_refresh_policies "
+            "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+            (authority.tenant_id, authority.user_id, profile_id),
+        ).fetchone()
+        if not has_profile and (
+            registration is None or profile_id == "user" and registration[0] is None
+        ):
             return None
         generation = generation_id or index_generation(self.config, os.environ)
         profile_authority = replace(
             authority, capabilities=authority.capabilities | {"memory:read"}
         )
-        snapshot = _current_snapshot(connection, authority)
+        snapshot = _current_snapshot(connection, authority, profile_id)
         inputs = load_profile_inputs(
             connection,
             profile_authority,
@@ -219,9 +258,10 @@ class ExportRepository:
             insights_enabled=self.config.index.insights_enabled,
             stored_support_ids=stored_profile_support_ids(snapshot),
         )
-        view = _view(self.config, inputs, snapshot, sys.maxsize)
+        view = registered_profile_view(self.config, inputs, snapshot, registration, sys.maxsize)
         return {
             "kind": "profile",
+            **({"profile_id": profile_id} if profile_id != "user" else {}),
             "profile_revision": view["profile_revision"],
             "input_identity": view["input_identity"],
             "policy_epoch": view["policy_epoch"],

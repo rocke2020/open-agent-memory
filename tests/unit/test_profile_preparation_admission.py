@@ -13,6 +13,129 @@ from oam.profiles import service
 from oam.profiles.inputs import ProfileInputs
 
 
+@pytest.mark.parametrize("profile_id,registered", [("work", True), ("missing", False)])
+def test_named_refresh_uses_registry_instruction_and_scoped_operations(
+    monkeypatch, profile_id, registered
+):
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    inputs = ProfileInputs(b"i" * 32, b"s" * 32, {}, (), 0, 0, 0, (), 1, [], set(), 0)
+    calls = []
+
+    class Connection:
+        def transaction(self):
+            return nullcontext()
+
+        def cursor(self, **kwargs):
+            return nullcontext(self)
+
+        def execute(self, query, params=()):
+            calls.append((query, params))
+            self.row = None
+            if "SELECT index_generation_id" in query:
+                self.row = ("gen",)
+            elif "SELECT instruction FROM profile_refresh_policies" in query:
+                assert params[:2] == ("t", "u") and params[2] in {profile_id, "home"}
+                self.row = ("Focus on work",) if registered else None
+            return self
+
+        def fetchone(self):
+            return self.row
+
+        def fetchall(self):
+            return []
+
+    connection = Connection()
+    authority = AuthorizedUser(
+        "key", "t", "principal", "u", frozenset({"memory:read", "memory:append"})
+    )
+    pool = SimpleNamespace(connection=lambda: nullcontext(connection))
+    monkeypatch.setattr(service, "bind_user", lambda *a: None)
+    monkeypatch.setattr(service, "load_profile_inputs", lambda *a, **k: inputs)
+    monkeypatch.setattr(service, "_current_snapshot", lambda *a: None)
+    monkeypatch.setattr(service, "_latest_profile_instruction", lambda *a: None)
+    monkeypatch.setattr(service, "require_queue_capacity", lambda *a: None)
+    if not registered:
+        with pytest.raises(service.ProfileNotFound):
+            service.ProfileService(config, pool).refresh(authority, profile_id=profile_id)
+        with pytest.raises(service.ProfileNotFound):
+            service.ProfileService(config, pool).get(authority, 100, profile_id=profile_id)
+        assert not any(query.startswith("INSERT INTO") for query, _ in calls)
+        return
+    result = service.ProfileService(config, pool).refresh(authority, profile_id=profile_id)
+    operation = next(
+        params for query, params in calls if query.startswith("INSERT INTO operations")
+    )
+    work = next(params for query, params in calls if query.startswith("INSERT INTO work_units"))
+    assert operation[2] == result["operation_id"] == work[3]
+    assert operation[-1].obj["profile_id"] == "work"
+    assert operation[-1].obj["instruction"] == "Focus on work"
+    for query, params in calls:
+        if "o.kind='refresh_profile'" in query:
+            assert "COALESCE(o.stage_state->>'profile_id','user')=%s" in query
+            assert "work" in params
+    second = service.ProfileService(config, pool).refresh(authority, profile_id="home")
+    operations = [params for query, params in calls if query.startswith("INSERT INTO operations")]
+    work_units = [params for query, params in calls if query.startswith("INSERT INTO work_units")]
+    assert second["operation_id"] != result["operation_id"]
+    assert operations[0][4] == operations[1][4]  # Same evidence/instruction content identity.
+    assert operations[1][-1].obj["profile_id"] == "home"
+    assert work_units[0][2] != work_units[1][2]
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_named_registry_instruction_survives_retraction_and_explicit_reset(monkeypatch, reset):
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    inputs = ProfileInputs(b"i" * 32, b"s" * 32, {}, (), 0, 0, 0, (), 1, [], set(), 0)
+    stored = {"instruction": "Focus on work"}
+    operations = []
+
+    class Connection:
+        def transaction(self):
+            return nullcontext()
+
+        def cursor(self, **kwargs):
+            return nullcontext(self)
+
+        def execute(self, query, params=()):
+            self.row = None
+            if "SELECT index_generation_id" in query:
+                self.row = ("gen",)
+            elif "SELECT instruction FROM profile_refresh_policies" in query:
+                self.row = (stored["instruction"],)
+            elif query.startswith("UPDATE profile_refresh_policies SET instruction"):
+                assert params[1:] == ("t", "u", "work")
+                stored["instruction"] = params[0]
+            elif query.startswith("INSERT INTO operations"):
+                operations.append(params[-1].obj)
+            return self
+
+        def fetchone(self):
+            return self.row
+
+        def fetchall(self):
+            return []
+
+    connection = Connection()
+    authority = AuthorizedUser(
+        "key", "t", "principal", "u", frozenset({"memory:read", "memory:append"})
+    )
+    pool = SimpleNamespace(connection=lambda: nullcontext(connection))
+    monkeypatch.setattr(service, "bind_user", lambda *a: None)
+    monkeypatch.setattr(service, "load_profile_inputs", lambda *a, **k: inputs)
+    monkeypatch.setattr(service, "_current_snapshot", lambda *a: None)
+    monkeypatch.setattr(service, "_latest_profile_instruction", lambda *a: "Obsolete instruction")
+    monkeypatch.setattr(service, "require_queue_capacity", lambda *a: None)
+    monkeypatch.setattr(service.SourceInspector, "_check_policy", lambda *a: None)
+    profiles = service.ProfileService(config, pool)
+    view = profiles.get(authority, 100, profile_id="work")
+    assert view["instruction"] == "Focus on work" and view["freshness"] == "missing"
+    profiles.refresh(authority, reset_instruction=reset, profile_id="work")
+    profiles.refresh(authority, profile_id="work")
+    assert [operation["instruction"] for operation in operations] == (
+        [None, None] if reset else ["Focus on work", "Focus on work"]
+    )
+
+
 @pytest.mark.parametrize("existing_profile", [False, True])
 def test_refresh_enqueues_profile_after_preparing_failed_and_pending_inputs(
     monkeypatch, existing_profile

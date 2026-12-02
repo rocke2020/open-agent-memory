@@ -257,13 +257,20 @@ def validate_directory(path: str | Path) -> dict[str, int]:
         }
         profiles = [record for record in all_records if record["kind"] == "profile"]
         profile_manifest = manifest.get("profiles", [])
-        if len(profiles) != len(profile_manifest) or len(profiles) > 1:
-            raise ExportValidationError("Profile manifest does not match records")
-        if profiles and profile_manifest[0] != {
-            "profile_id": "user",
-            "profile_revision": profiles[0]["profile_revision"],
-            "freshness": profiles[0]["freshness"],
-        }:
+        profile_ids = [record.get("profile_id", "user") for record in profiles]
+        if (
+            any(not isinstance(value, str) or not value.strip() for value in profile_ids)
+            or len(set(profile_ids)) != len(profile_ids)
+            or profile_manifest
+            != [
+                {
+                    "profile_id": profile_id,
+                    "profile_revision": record["profile_revision"],
+                    "freshness": record["freshness"],
+                }
+                for profile_id, record in zip(profile_ids, profiles, strict=True)
+            ]
+        ):
             raise ExportValidationError("Profile manifest does not match records")
         memory_support: Counter[str] = Counter()
         insight_support: dict[tuple[str, int], set[str]] = {}

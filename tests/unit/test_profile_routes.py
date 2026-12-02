@@ -55,8 +55,8 @@ async def test_transient_profile_and_policy_routes_do_not_call_refresh() -> None
         def get_profile_policy(self, actor, user_id):
             return {"policy": {"refresh_cron": None}, "paused": False}
 
-        def patch_profile_policy(self, actor, user_id, patch):
-            return {"policy": patch}
+        def patch_profile_policy(self, actor, user_id, patch, profile_id=None):
+            return {"overrides": patch}
 
         def refresh_profile(self, *args):
             raise AssertionError("transient generation must not refresh the personal Profile")
@@ -81,10 +81,8 @@ async def test_transient_profile_and_policy_routes_do_not_call_refresh() -> None
             "/v1/users/alice/profile/policy", json={"refresh_cron": "0 3 * * *"}
         )
         assert patched.status_code == 200
-        assert patched.json()["policy"] == {"refresh_cron": "0 3 * * *"}
-        assert (
-            await client.patch("/v1/users/alice/profile/policy", json={"mode": None})
-        ).status_code == 422
+        assert patched.json()["overrides"] == {"refresh_cron": "0 3 * * *"}
+        assert "patch" in app.openapi()["paths"]["/v1/users/{user_id}/profile/policy"]
 
 
 async def test_profile_read_and_refresh_http_status_contract() -> None:

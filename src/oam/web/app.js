@@ -97,6 +97,8 @@
     generation: 0,
     draftKey: null,
     profileRequest: 0,
+    profileId: "user",
+    profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
     logErrorsOnly: false,
@@ -131,6 +133,9 @@
     state.nextAfter = null;
     state.draftKey = null;
     state.profileRequest += 1;
+    state.profilePolicyRequest += 1;
+    state.profileId = "user";
+    byId("saved-profile").replaceChildren(new Option("user", "user"));
     state.detailRequest += 1;
     state.listRequest += 1;
     byId("recall-level").value = "fast";
@@ -150,6 +155,13 @@
     state.collectionUpdatedAt = {};
     state.profileUpdatedAt = null;
     state.profileRevision = null;
+    byId("new-profile-id").value = "";
+    byId("new-profile-instruction").value = "";
+    byId("saved-profile-settings").open = false;
+    byId("profile-policy-settings").open = false;
+    byId("profile-policy-scope").value = "profile";
+    byId("profile-policy-effective").replaceChildren();
+    byId("profile-policy-patch").value = "{}";
     byId("profile-instruction").value = "";
     setText(byId("profile-instruction-status"), "");
     setText(byId("profile-default-prompt"), "");
@@ -328,12 +340,79 @@
     }
   }
 
+  function selectedProfileRoute() {
+    return state.profileId === "user" ? "profile" : `profiles/${encodeURIComponent(state.profileId)}`;
+  }
+
+  async function listSavedProfiles() {
+    const generation = state.generation;
+    const requestId = ++state.profilePolicyRequest;
+    try {
+      const result = await json(route("profiles"));
+      if (!current(generation) || state.view !== "profiles" || requestId !== state.profilePolicyRequest) return;
+      const ids = [...new Set(["user", ...(result.items || []).map(item => item.profile_id)])];
+      if (!ids.includes(state.profileId)) ids.push(state.profileId);
+      byId("saved-profile").replaceChildren(...ids.map(id => new Option(id, id)));
+      byId("saved-profile").value = state.profileId;
+    } catch (error) { if (current(generation) && requestId === state.profilePolicyRequest) showError(error); }
+  }
+
+  function selectSavedProfile(profileId) {
+    state.profileId = profileId;
+    state.savedProfileInstruction = "";
+    byId("profile-instruction").value = "";
+    setText(byId("profile-instruction-status"), "");
+    byId("profile-use-default").hidden = true;
+    byId("detail").replaceChildren();
+    state.profileUpdatedAt = null;
+    state.profileRevision = null;
+    renderCollectionUpdated();
+    state.profilePolicyRequest += 1;
+    byId("profile-policy-effective").replaceChildren();
+    byId("profile-policy-patch").value = "{}";
+    loadProfile();
+  }
+
+  async function createSavedProfile() {
+    const generation = state.generation;
+    const requestId = ++state.profileRequest;
+    const profile_id = byId("new-profile-id").value.trim();
+    const instruction = byId("new-profile-instruction").value.trim();
+    if (!profile_id) return;
+    try {
+      await json(route("profiles"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile_id, ...(instruction ? { instruction } : {}) }) });
+      if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return;
+      selectSavedProfile(profile_id);
+      await listSavedProfiles();
+    } catch (error) { if (current(generation) && requestId === state.profileRequest) showError(error); }
+  }
+
+  async function profilePolicy(save = false) {
+    const generation = state.generation;
+    const profileId = state.profileId;
+    const scope = byId("profile-policy-scope").value;
+    const requestId = ++state.profilePolicyRequest;
+    const path = scope === "user" ? "profile/policy" : `profiles/${encodeURIComponent(profileId)}/policy`;
+    try {
+      if (save) {
+        const patch = JSON.parse(byId("profile-policy-patch").value);
+        if (!patch || Array.isArray(patch) || typeof patch !== "object") throw new Error("Policy overrides must be a JSON object");
+        await json(route(path), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      }
+      if (!current(generation) || state.view !== "profiles" || profileId !== state.profileId || scope !== byId("profile-policy-scope").value || requestId !== state.profilePolicyRequest) return;
+      const result = await json(route(path));
+      if (!current(generation) || state.view !== "profiles" || profileId !== state.profileId || scope !== byId("profile-policy-scope").value || requestId !== state.profilePolicyRequest) return;
+      setText(byId("profile-policy-effective"), JSON.stringify(result, null, 2));
+      byId("profile-policy-patch").value = JSON.stringify(result.overrides || {}, null, 2);
+    } catch (error) { if (current(generation) && requestId === state.profilePolicyRequest) showError(error); }
+  }
+
   async function loadProfile() {
     const generation = state.generation;
     const requestId = ++state.profileRequest;
     try {
       status(msg("Loading User Profile…"));
-      const profile = await json(route("profile"));
+      const profile = await json(route(selectedProfileRoute()));
       if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return false;
       const message = showProfile(profile);
       status(message || msg("User Profile loaded."));
@@ -507,7 +586,7 @@
     const requestId = ++state.profileRequest;
     try {
       status(msg("Checking User Profile inputs…"));
-      const outcome = await json(route("profile/refresh"), {
+      const outcome = await json(route(`${selectedProfileRoute()}/refresh`), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
@@ -1591,7 +1670,7 @@
     byId("log-filter-form").reset(); setLogScope(false); state.logOffset = 0; loadList(false).catch(showError);
   });
   byId("refresh-logs").addEventListener("click", () => loadList(false).catch(showError));
-  byId("profile-form").addEventListener("submit", (event) => {
+  byId("profile-instruction-form").addEventListener("submit", (event) => {
     event.preventDefault();
     const instruction = byId("profile-instruction").value.trim();
     if (!instruction) {
@@ -1599,6 +1678,16 @@
       return;
     }
     refreshProfile({ instruction });
+  });
+  byId("list-profiles").addEventListener("click", listSavedProfiles);
+  byId("saved-profile").addEventListener("change", () => selectSavedProfile(byId("saved-profile").value));
+  byId("create-profile-form").addEventListener("submit", event => { event.preventDefault(); createSavedProfile(); });
+  byId("load-profile-policy").addEventListener("click", () => profilePolicy());
+  byId("save-profile-policy").addEventListener("click", () => profilePolicy(true));
+  byId("profile-policy-scope").addEventListener("change", () => {
+    state.profilePolicyRequest += 1;
+    byId("profile-policy-effective").replaceChildren();
+    byId("profile-policy-patch").value = "{}";
   });
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
   byId("profile-use-default").addEventListener("click", () => refreshProfile({ reset_instruction: true }));

@@ -62,6 +62,7 @@ from oam.contracts.operations import (
     ReconcileAttemptRequest,
 )
 from oam.contracts.profile import (
+    ProfileCreate,
     ProfileDataRequest,
     ProfileGenerateRequest,
     ProfilePolicyPatch,
@@ -108,7 +109,8 @@ from oam.profiles.generation import (
     ProfileGenerationDeadlineExceeded,
     ProfileGenerationUnavailable,
 )
-from oam.profiles.service import ProfileInputsNotReady, ProfileRefreshUnresolved
+from oam.profiles.scheduling import ProfileAlreadyExists
+from oam.profiles.service import ProfileInputsNotReady, ProfileNotFound, ProfileRefreshUnresolved
 from oam.resources.url_fetch import ResourceFetchUnavailable
 from oam.retrieval.service import RecallUnavailable
 from oam.startup import validate_model_environment
@@ -1144,6 +1146,84 @@ def _register_reserved_routes(
             )
         )
 
+    @app.get("/v1/users/{user_id}/profiles", tags=["User Profile"])
+    def list_profiles(request: Request, user_id: str) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).list_profiles(request.state.actor, user_id)
+        )
+
+    @app.post("/v1/users/{user_id}/profiles", tags=["User Profile"], status_code=201)
+    def create_profile(request: Request, user_id: str, body: ProfileCreate) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).create_profile(
+                request.state.actor, user_id, body.profile_id, body.instruction
+            )
+        )
+
+    @app.get("/v1/users/{user_id}/profiles/{profile_id}", tags=["User Profile"])
+    def get_named_profile(
+        request: Request,
+        user_id: str,
+        profile_id: str,
+        max_tokens: int | None = Query(default=None, ge=0),
+    ) -> dict:
+        budget = max_tokens if max_tokens is not None else config.profile.max_response_tokens
+        if budget > config.profile.max_response_tokens:
+            raise HTTPException(422, detail={"code": "InputLimitExceeded"})
+        return _content_call(
+            lambda: _require_runtime(runtime).get_profile(
+                request.state.actor, user_id, budget, profile_id
+            )
+        )
+
+    @app.patch("/v1/users/{user_id}/profile/policy", tags=["User Profile"])
+    def patch_user_profile_policy(request: Request, user_id: str, body: ProfilePolicyPatch) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).patch_profile_policy(
+                request.state.actor, user_id, body.model_dump(exclude_unset=True)
+            )
+        )
+
+    @app.get("/v1/users/{user_id}/profiles/{profile_id}/policy", tags=["User Profile"])
+    def get_named_profile_policy(request: Request, user_id: str, profile_id: str) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).get_profile_policy(
+                request.state.actor, user_id, profile_id
+            )
+        )
+
+    @app.patch("/v1/users/{user_id}/profiles/{profile_id}/policy", tags=["User Profile"])
+    def patch_named_profile_policy(
+        request: Request, user_id: str, profile_id: str, body: ProfilePolicyPatch
+    ) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).patch_profile_policy(
+                request.state.actor, user_id, body.model_dump(exclude_unset=True), profile_id
+            )
+        )
+
+    @app.post("/v1/users/{user_id}/profiles/{profile_id}/refresh", tags=["User Profile"])
+    def refresh_named_profile(
+        request: Request,
+        user_id: str,
+        profile_id: str,
+        body: ProfileRefreshRequest,
+        response: Response,
+    ) -> dict:
+        outcome = _content_call(
+            lambda: _require_runtime(runtime).refresh_profile(
+                request.state.actor,
+                user_id,
+                body.instruction,
+                body.reset_instruction,
+                body.mode,
+                profile_id,
+            )
+        )
+        if outcome["status"] == "accepted":
+            response.status_code = status.HTTP_202_ACCEPTED
+        return outcome
+
     @app.post("/v1/users/{user_id}/profile/generate", tags=["User Profile"])
     async def generate_profile(
         request: Request, user_id: str, body: ProfileGenerateRequest, response: Response
@@ -1161,14 +1241,6 @@ def _register_reserved_routes(
     def get_profile_policy(request: Request, user_id: str) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).get_profile_policy(request.state.actor, user_id)
-        )
-
-    @app.patch("/v1/users/{user_id}/profile/policy", tags=["User Profile"])
-    def patch_profile_policy(request: Request, user_id: str, body: ProfilePolicyPatch) -> dict:
-        return _content_call(
-            lambda: _require_runtime(runtime).patch_profile_policy(
-                request.state.actor, user_id, body.model_dump(exclude_unset=True)
-            )
         )
 
     @app.post("/v1/users/{user_id}/profile/refresh", tags=["User Profile"])
@@ -1499,6 +1571,10 @@ def _content_call_inner(call):
         raise HTTPException(404, detail={"code": "ExportUnavailable"}) from exc
     except ExportPolicyChanged as exc:
         raise HTTPException(409, detail={"code": "ExportPolicyChanged"}) from exc
+    except ProfileAlreadyExists as exc:
+        raise HTTPException(409, detail={"code": "ProfileAlreadyExists"}) from exc
+    except ProfileNotFound as exc:
+        raise HTTPException(404, detail={"code": "ProfileNotFound"}) from exc
     except ProfileRefreshUnresolved as exc:
         raise HTTPException(409, detail={"code": "ProfileRefreshUnresolved"}) from exc
     except ProfileInputsNotReady as exc:

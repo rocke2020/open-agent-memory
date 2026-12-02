@@ -270,15 +270,21 @@ OAM validates the original byte size and physical page count before starting Min
 | --- | --- | --- | --- |
 | `profile` | object | mapping | Nested settings. Child fields follow. |
 | `profile.enabled` | boolean | `true` | Enable Profile generation and its required role. |
-| `profile.min_refresh_interval_seconds` | integer ≥ 0 | `0` | Default automatic refresh interval. Per-user null inherits this value. |
-| `profile.schedule_poll_seconds` | integer ≥ 1 ≤ 3600 | `30` | Worker policy-discovery cadence. Per-user automatic triggers default off. |
-| `profile.schedule_batch_size` | integer ≥ 1 ≤ 1000 | `100` | Maximum user policies discovered per scheduler batch. |
+| `profile.refresh_mode` | `incremental` or `full` | `incremental` | Ordinary automatic refresh mode for all users. |
+| `profile.refresh_after_consolidation` | boolean | `true` | Refresh changed eligible inputs after required indexing/Insights settle; mutually exclusive with `refresh_cron`. |
+| `profile.refresh_cron` | five-field UTC cron string or null | `null` | Ordinary automatic schedule; unchanged or blank inputs cause no generation. |
+| `profile.full_refresh_cron` | five-field UTC cron string or null | `null` | Independent full schedule using successful full-publication time; can accompany either ordinary trigger. |
+| `profile.min_refresh_interval_seconds` | integer ≥ 0 | `86400` | Global minimum automatic interval; explicit refresh bypasses it. Zero removes the interval without disabling an enabled trigger. |
+| `profile.schedule_poll_seconds` | integer ≥ 1 ≤ 3600 | `30` | Worker discovery cadence for all existing and new users; settled indexing triggers incremental refresh by default. |
+| `profile.schedule_batch_size` | integer ≥ 1 ≤ 1000 | `100` | Maximum unpaused Profiles of active users discovered per batch. |
 | `profile.max_input_tokens` | integer > 0 | `49152` | Complete input budget counted with the configured tokenizer. |
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
 | `profile.max_response_tokens` | integer > 0 | `18000` | Stored Profile content budget for read/unchanged responses, using the local token estimate. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |
 | `profile.max_output_tokens` | integer > 0 | `4096` | Completion-token cap for Profile refresh generation. |
 | `profile.attempt_timeout_seconds` | number > 0 | `180.0` | Per-call generation timeout for Profile refresh, overriding model.attempt_timeout_seconds. |
+
+Global `profile` settings provide automatic-policy defaults. User `/profile/policy` and saved-Profile `/profiles/{profile_id}/policy` overrides inherit in that order; responses distinguish effective `policy` from explicit `overrides`. PATCH omission retains a field, `null` clears its override, and `false` and `0` remain explicit; an empty cron string disables an inherited schedule. Activating ordinary cron or consolidation refresh at a narrower level takes precedence over the inherited alternative. The default saved Profile ID is `user`; other named Profiles have separate instructions and refresh state. See the [Profile guide](../docs/profiles.md).
 
 ### `planner` fields
 
@@ -460,7 +466,7 @@ Bounded generation budgeting requires an enforceable output ceiling and rejects 
 
 Authentication dev mode is for loopback-only development. Api_key validates database-backed credentials. Trusted accepts gateway identity headers. Null chooses from root-key/bootstrap/database state and does not silently downgrade an existing keyed database. Rootless trusted mode is local. Nonlocal trusted startup requires an active root key. See [bootstrap and authentication](../docs/operations.md#3-bootstrap-and-credentials) for administrative setup.
 
-A zero Profile refresh interval does not enable per-user automatic refresh. User policy owns triggers. retry.max_attempts counts durable attempts including the first, rather than per-call HTTP retries. Source-batch overrides require all three child fields when non-null and apply only to source-policy L2 packing, preserving L1 limits. Disabling Insights preserves L1 evidence.
+A zero Profile refresh interval removes the interval without disabling automatic refresh. Effective global/user/Profile policy owns triggers. retry.max_attempts counts durable attempts including the first, rather than per-call HTTP retries. Source-batch overrides require all three child fields when non-null and apply only to source-policy L2 packing, preserving L1 limits. Disabling Insights preserves L1 evidence.
 
 Operators manage backups and stored-data retention. Trace retention sets lookup and replay availability. Export retention sets download access.
 

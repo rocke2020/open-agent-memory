@@ -4,38 +4,49 @@
 
 ## 概述
 
-OAM 为每个用户保存一份个人画像，可以显式刷新，也可以配置自动刷新。独立的 API 可按特定任务生成自定义画像，例如工作画像，并直接返回结果。普通召回不调用生成模型，与画像流程分别运行。
+OAM 为每个用户保存默认个人画像及可选的具名持久化画像，可显式刷新，也可使用继承的自动刷新设置。独立的 API 可按特定任务生成自定义画像，例如工作画像，并直接返回结果。普通召回不调用生成模型，与画像流程分别运行。
 
 ## 1. 已保存的个人画像
 
 `GET /v1/users/{user_id}/profile` 读取已保存并有来源支撑的画像。`POST /v1/users/{user_id}/profile/refresh` 接受可选指令和 `mode`，模式为 `incremental`（默认）或 `full`。输入未变化的增量请求返回 `200`，生成调用为零。已接收的处理返回 `202` 及操作 ID。跟踪操作，成功发布后再读取画像。
 
-用 `GET` 或 `PATCH /v1/users/{user_id}/profile/policy` 读取或部分更新自动刷新设置。读取需要 `memory:read`，更新同时需要 `memory:read` 和 `memory:append`。响应包含 `policy`、`paused`、`pending_mode`、`last_success_at` 和 `last_full_at`。所有自动触发条件默认关闭。
+每个用户拥有名为 `user` 的默认持久化画像，也可注册具有不同 ID 和独立指令的其他持久化画像。同一用户的画像使用相同的合格证据；指令控制生成视角，不授予读取其他用户数据的权限。单数 `/profile` 和 `/profile/refresh` 路由仍指向持久化 `user` 画像。临时 `/profile/generate` 保持独立，不保存画像。
 
-| 设置 | 行为 |
+| `/v1/users/{user_id}` 下的 HTTP 路由 | 用途 |
 | --- | --- |
-| `mode` | 默认 `incremental`，也可用 `full`，用于普通自动刷新 |
-| `refresh_cron` | 使用五字段 UTC cron 表达式。合格输入未变时复用已有内容 |
-| `full_refresh_cron` | 独立的完整重建计划，与普通刷新模式无关 |
-| `refresh_after_consolidation` | 所需索引和洞察完成后刷新变化的输入 |
-| `min_refresh_interval_seconds` | 非负的自动刷新最短间隔。null 继承 `profile.min_refresh_interval_seconds`，默认 0 |
+| `POST /profiles` | 使用 `profile_id` 和可选 `instruction` 注册持久化画像 |
+| `GET /profiles` | 列出该用户的持久化画像 |
+| `GET /profiles/{profile_id}` | 读取指定画像，不生成 |
+| `POST /profiles/{profile_id}/refresh` | 按既有显式刷新行为刷新指定画像 |
+| `GET /profile/policy` | 读取用户级策略和生效设置 |
+| `PATCH /profile/policy` | 部分更新用户级覆盖项 |
+| `GET /profiles/{profile_id}/policy` | 读取生效设置、显式覆盖项及该画像状态 |
+| `PATCH /profiles/{profile_id}/policy` | 部分更新画像级覆盖项 |
 
-PATCH 未指定的字段保留当前值。将 cron 字段设为 null 即可清除该计划。`refresh_cron` 和 `refresh_after_consolidation` 互斥。单独启用其中一项会清除另一项，同时显式启用会被拒绝。完整重建计划可与任一个共存。例如每日 UTC 03:00 刷新，并在周日 UTC 04:00 完整重建。
+自动设置依次从全局 `profile` 配置继承到用户级覆盖，再到画像级覆盖。全局普通刷新模式为 `profile.refresh_mode`，默认 `incremental`；策略 API 使用 `mode`。打包默认配置启用索引稳定后刷新：`refresh_after_consolidation: true`、`refresh_mode: incremental`、`min_refresh_interval_seconds: 86400`（24 小时）。用户级和画像级策略在没有显式覆盖时继承这些设置。两个 cron 计划默认均为 `null`。策略响应包含生效的 `policy`、显式 `overrides` 及适用的刷新状态。读取需要 `memory:read`；更新需要读取和追加权限。
 
-```json
-{
-  "mode": "incremental",
-  "refresh_cron": "0 3 * * *",
-  "full_refresh_cron": "0 4 * * 0",
-  "min_refresh_interval_seconds": 3600
-}
+PATCH 未指定的字段保留显式值；`null` 清除覆盖并恢复继承。`false` 和 `0` 是显式值。空 cron 字符串关闭继承的计划。普通 `refresh_cron` 和 `refresh_after_consolidation` 互斥：较窄层级启用其中一项时，优先于继承的另一项。独立的 `full_refresh_cron` 可与任一普通触发共存。
+
+打包配置对变化且已就绪的输入执行增量刷新，继承该配置的画像自动刷新最短间隔为 24 小时：
+
+```yaml
+profile:
+  refresh_mode: incremental
+  refresh_after_consolidation: true
+  refresh_cron: null
+  full_refresh_cron: null
+  min_refresh_interval_seconds: 86400
 ```
+
+若要为用户或单个画像关闭默认的整合后刷新，向对应策略 PATCH `{"refresh_after_consolidation":false}`。`min_refresh_interval_seconds: 0` 仅移除自动刷新最短间隔，不会关闭已启用的触发。显式刷新跳过自动刷新最短间隔。
+
+用 `POST /profiles` 和 `{"profile_id":"work","instruction":"Summarize professional background and current projects."}` 注册工作画像。若只为该画像改用每日 UTC 计划，可向 `/profiles/work/policy` PATCH `{"refresh_cron":"0 3 * * *"}`；将该字段 PATCH 为 `null` 即可恢复继承。
 
 完整计划以最近一次成功完整发布为准。如果最近一次完整重建后没有发生刷新，则跳过。两个计划同时到期时，一次完整重建同时满足二者。对于既有画像，若没有以往完整重建的时间记录，首个完整计划可以重建。
 
-工作进程按 `profile.schedule_poll_seconds` 检查策略，默认 30 秒。每批最多发现 `profile.schedule_batch_size` 个用户，默认 100。计划时间意味着有资格开始。延后的触发可合并，完整模式优先。计时器不取消已经提出且运行中的显式任务。成功完整发布满足待处理的完整请求。策略变更时只要仍有触发项启用，待处理项便保留。全部关闭会清除未接收的待处理项，已接收操作继续运行。
+工作进程按 `profile.schedule_poll_seconds` 轮询，默认 30 秒；每批最多发现 `profile.schedule_batch_size` 份画像，默认 100。调度器按批次公平处理活跃用户的画像，跳过已暂停的画像。首次自动创建画像需要合格的记忆或画像数据。计划时间表示有资格开始，并非完成期限。计时器不取消运行中的显式任务。`pending_mode` 仅供展示：接收任务时会根据当前生效策略和输入重新计算应执行的工作，旧待处理状态不能覆盖已修改或关闭的策略。
 
-自动刷新间隔以最近一次接收或成功发布为基准，显式刷新可跳过该间隔。画像终止失败会暂停自动刷新，成功显式刷新后恢复。一般策略更新不会清除暂停状态或未解决的服务商结果。仍有未就绪或失败输入时，状态会继续显示，自动生成等输入就绪后才开始。显式创建和刷新沿用有限的前置输入恢复流程。刷新失败时，只要旧画像的支持仍然合格，即可继续读取旧内容。关闭画像功能会停止策略扫描并拒绝画像 API 操作。
+自动刷新间隔以最近一次接收或成功发布为基准，显式刷新可跳过该间隔。画像终止失败会暂停自动刷新，成功显式刷新后恢复。配置修改不会清除暂停状态或未解决的服务商结果。仍有未就绪或失败输入时，状态会继续显示，自动生成等输入就绪后才开始。显式创建和刷新沿用有限的前置输入恢复流程。刷新失败时，只要旧画像的支持仍然合格，即可继续读取旧内容。关闭画像功能会停止自动扫描并拒绝画像 API 操作。
 
 ## 2. 临时生成自定义画像
 
@@ -55,6 +66,6 @@ OAM 不持久化自定义画像、指令、生成正文、操作结果或内容�
 
 ## 3. 部署
 
-升级时先应用待处理迁移，包括从 v0.1.0 升级需要的 0038 和 0039，再启动新 API 和工作进程。`0039_profile_refresh_policy.sql` 增加用户级策略元数据并启用强制行级安全，通过仅队列角色可用的受限例程发现策略。多个工作进程共用数据库接收条件及现有用户锁来避免重复画像工作。调度随工作进程运行。
+启动升级后的 API 和工作进程前，先应用全部待处理迁移。迁移 0045 为每份持久化画像分别记录调度状态与发布时间。直接从 v0.2.1 升级时，迁移 0046 将用户已配置的策略转为用户级覆盖，包括关闭自动刷新与 cron 计划。没有保存策略的用户继承服务器默认值。已应用迁移 0044 或更高版本的实例保留现有设置。多个工作进程共用数据库接收流程和用户锁。
 
 [API 参考](api.md) · [索引与检索](indexing-retrieval.md) · [策略接收](../../src/oam/profiles/scheduling.py) · [自定义生成](../../src/oam/profiles/generation.py) · [画像发布](../../src/oam/profiles/worker.py)

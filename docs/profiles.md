@@ -4,38 +4,49 @@
 
 ## Overview
 
-OAM stores one personal Profile per user. It can be refreshed explicitly or through an optional automatic-refresh policy. A separate API generates a custom view, such as a work profile, and returns it without saving its instruction or generated content. Ordinary recall remains non-generative and separate from both Profile APIs.
+OAM stores a default personal Profile and optional named saved Profiles per user. It can be refreshed explicitly or through inherited automatic-refresh settings. A separate API generates a custom view, such as a work profile, and returns it without saving its instruction or generated content. Ordinary recall remains non-generative and separate from both Profile APIs.
 
 ## 1. Stored personal Profile
 
 `GET /v1/users/{user_id}/profile` reads the stored supported document without generating. `POST /v1/users/{user_id}/profile/refresh` accepts the existing optional instruction and `mode` (`incremental`, the default, or `full`). An unchanged incremental request returns `200` with zero generation calls; accepted work returns `202` with an operation ID. Follow that operation and read the Profile after successful publication.
 
-Read and partially update automatic settings through `GET` and `PATCH /v1/users/{user_id}/profile/policy`. Reading requires `memory:read`; updating requires both `memory:read` and `memory:append`. The response contains `policy`, `paused`, `pending_mode`, `last_success_at`, and `last_full_at`. All automatic triggers default off.
+Each user owns a saved default Profile named `user` and can register additional saved Profiles with distinct IDs and their own instructions. All Profiles use the same eligible user evidence; an instruction controls the generated view, and does not grant access to another user's data. The singular `/profile` and `/profile/refresh` routes continue to address the saved `user` Profile. Transient `/profile/generate` remains separate and saves no Profile.
 
-| Policy option | Behavior |
+| HTTP route under `/v1/users/{user_id}` | Purpose |
 | --- | --- |
-| `mode` | `incremental` by default or `full`; controls ordinary automatic refreshes |
-| `refresh_cron` | Five-field UTC cron expression; unchanged eligible inputs need no generation |
-| `full_refresh_cron` | Independent full-rebuild schedule, regardless of ordinary mode |
-| `refresh_after_consolidation` | Refresh changed inputs once required indexing/Insight work has settled |
-| `min_refresh_interval_seconds` | Non-negative automatic interval; null inherits `profile.min_refresh_interval_seconds`, whose default is zero |
+| `POST /profiles` | Register a saved Profile with `profile_id` and optional `instruction` |
+| `GET /profiles` | List this user's saved Profiles |
+| `GET /profiles/{profile_id}` | Read one saved Profile without generation |
+| `POST /profiles/{profile_id}/refresh` | Refresh that Profile, with the existing explicit refresh behavior |
+| `GET /profile/policy` | Read user-level policy and effective settings |
+| `PATCH /profile/policy` | Partially update user-level overrides |
+| `GET /profiles/{profile_id}/policy` | Read effective settings, explicit overrides and that Profile's status |
+| `PATCH /profiles/{profile_id}/policy` | Partially update Profile-level overrides |
 
-Omitted patch fields retain their values. Null clears a cron schedule. `refresh_cron` and `refresh_after_consolidation` are mutually exclusive: enabling one alone clears the other; explicitly enabling both is rejected. A full-rebuild schedule can accompany either. For example, daily refresh at 03:00 UTC and a Sunday full rebuild at 04:00 UTC:
+Automatic settings inherit from global `profile` configuration to user-level overrides to Profile-level overrides. Global ordinary mode is `profile.refresh_mode`, default `incremental`; the policy API uses `mode`. The packaged defaults enable settled-indexing refresh with `refresh_after_consolidation: true`, `refresh_mode: incremental` and `min_refresh_interval_seconds: 86400` (24 hours). User and Profile policies inherit these settings unless explicitly overridden. Both cron schedules default to `null`. Policy responses include effective `policy` and explicit `overrides`, plus applicable refresh status. Reading requires `memory:read`; updates require read and append authority.
 
-```json
-{
-  "mode": "incremental",
-  "refresh_cron": "0 3 * * *",
-  "full_refresh_cron": "0 4 * * 0",
-  "min_refresh_interval_seconds": 3600
-}
+PATCH fields omitted from the request retain their explicit values; `null` clears an override and resumes inheritance. `false` and `0` are explicit values. An empty cron string disables an inherited schedule. Ordinary `refresh_cron` and `refresh_after_consolidation` are mutually exclusive: activating one at a narrower level takes precedence over the inherited alternative. The independent `full_refresh_cron` may accompany either ordinary trigger.
+
+The packaged configuration refreshes changed, ready inputs incrementally, with a minimum 24-hour automatic interval for inheriting Profiles:
+
+```yaml
+profile:
+  refresh_mode: incremental
+  refresh_after_consolidation: true
+  refresh_cron: null
+  full_refresh_cron: null
+  min_refresh_interval_seconds: 86400
 ```
+
+To disable the default consolidation trigger for a user or one Profile, PATCH the corresponding policy with `{"refresh_after_consolidation":false}`. Set `min_refresh_interval_seconds` to `0` only to remove the automatic interval; this does not disable an enabled trigger. Explicit refresh bypasses the automatic interval.
+
+Register a saved work Profile with `POST /profiles` and `{"profile_id":"work","instruction":"Summarize professional background and current projects."}`. To use a daily UTC schedule for this Profile instead, PATCH `/profiles/work/policy` with `{"refresh_cron":"0 3 * * *"}`. To restore inheritance, PATCH that field to `null`.
 
 The full schedule uses the last successful full publication rather than the last incremental refresh. It skips when no refresh has occurred since the last full rebuild. When both schedules are due, one full refresh covers both. A first full schedule may rebuild an existing Profile whose historical full clock is unknown.
 
-The worker checks policies at `profile.schedule_poll_seconds` (30 seconds by default), discovering at most `profile.schedule_batch_size` users per batch (100 by default). A schedule is an eligibility time, not a completion deadline. Deferred triggers combine, with full mode taking precedence. Active explicit work is never cancelled by a timer. Successful full publication satisfies a pending full request. Updating settings preserves pending work while a trigger remains enabled; disabling all triggers clears pending work but does not cancel already accepted operations.
+The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), discovering at most `profile.schedule_batch_size` Profiles per batch (100 by default). Discovery includes users without prior policy or Profile state and advances fairly through bounded batches, skipping paused Profiles and inactive users. Creating a first Profile requires eligible memory or Profile Data. A schedule is an eligibility time, not a completion deadline. Active explicit work is never cancelled by a timer. `pending_mode` is informational: admission recomputes due work from current effective policy and current inputs, so old pending state cannot override a changed or disabled policy.
 
-The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Changing ordinary policy settings does not clear this pause or an unresolved provider outcome. Pending/failed prerequisite inputs remain visible and prevent automatic generation until ready; explicit Create/Refresh retains its bounded prerequisite recovery behavior. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops policy scanning and rejects Profile API actions.
+The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Pending/failed prerequisite inputs remain visible and prevent automatic generation until ready; explicit Create/Refresh retains its bounded prerequisite recovery behavior. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
 
 ## 2. Custom generation without persistence
 
@@ -55,6 +66,6 @@ One request shares `profile.attempt_timeout_seconds` across selection, generatio
 
 ## 3. Deployment
 
-Apply pending migrations, including 0038 and 0039 when upgrading from v0.1.0, before starting upgraded APIs and workers. Migration `0039_profile_refresh_policy.sql` adds user-scoped policy metadata with forced row-level security and a restricted queue-only discovery routine. Multiple workers use database admission and the existing user lock to prevent duplicate Profile work. No additional scheduler service is required.
+Apply all pending migrations before starting the upgraded API and workers. Migration 0045 makes scheduling state and publication clocks independent for each saved Profile. On direct upgrades from v0.2.1, migration 0046 carries configured user refresh policies into user overrides, including opt-outs and cron schedules. Users without a saved policy inherit the server defaults. Installations already using migration 0044 or later keep their effective hierarchy. Workers share database admission and the existing user lock.
 
 See [API reference](api.md), [indexing and retrieval](indexing-retrieval.md), [policy admission](../src/oam/profiles/scheduling.py), [custom generation](../src/oam/profiles/generation.py), and [Profile publication](../src/oam/profiles/worker.py).

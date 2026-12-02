@@ -2,6 +2,19 @@
 
 const INSPECTOR_LOCALES = {
   "zh-CN": {
+    "Saved Profile": "持久化画像",
+    "Saved Profiles": "画像列表",
+    "Manage saved Profiles": "管理持久化画像",
+    "Profile ID": "画像 ID",
+    "Add saved Profile": "添加持久化画像",
+    "Automatic refresh settings": "自动刷新设置",
+    "Policy scope": "策略范围",
+    "Selected Profile": "所选画像",
+    "All user Profiles": "用户全部画像",
+    "Load settings": "读取设置",
+    "Policy overrides (JSON)": "策略覆盖项（JSON）",
+    "Apply settings": "应用设置",
+    "Omitted fields stay unchanged; null inherits. False and zero are explicit; an empty cron disables inheritance.": "省略字段保持不变；null 恢复继承。false 和 0 为显式值；空 cron 关闭继承计划。",
     "Profile Data": "画像数据",
     "Add Profile Data": "添加画像数据",
     "Profile Data ID": "画像数据 ID",

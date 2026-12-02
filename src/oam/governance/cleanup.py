@@ -340,10 +340,21 @@ def cleanup_claim(
                 "AND source_id=%s",
                 (*key, source_id),
             )
-            connection.execute(
+            versions = connection.execute(
                 "UPDATE source_versions SET original_bytes=%s,content_sha256=%s,byte_length=0 "
-                "WHERE tenant_id=%s AND user_id=%s AND source_id=%s",
+                "WHERE tenant_id=%s AND user_id=%s AND source_id=%s RETURNING source_version",
                 (b"", hashlib.sha256(b"").digest(), *key, source_id),
+            ).fetchall()
+            withdrawn = unit_ids + [
+                f"profile_resource:{source_id}:{version}" for (version,) in versions
+            ]
+            connection.execute(
+                "UPDATE profiles SET content=NULL,sections='{}'::jsonb,support_ids='[]'::jsonb,"
+                "\"references\"='[]'::jsonb,input_manifest=NULL WHERE tenant_id=%s AND user_id=%s "
+                "AND (support_ids ?| %s OR (sections <> '{}'::jsonb AND ("
+                "jsonb_path_query_array(sections,'$.*[*].supports[*].id') ?| %s OR "
+                "jsonb_path_query_array(sections,'$.*[*].supports[*].resource_id') ? %s)))",
+                (*key, withdrawn, withdrawn, source_id),
             )
             removed_entity_support = _prune_entities(
                 connection, key, entity_ids, entity_support_ids

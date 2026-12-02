@@ -147,6 +147,17 @@ async def test_profile_resource_delete_excludes_exact_field_and_reuses_cleanup_r
         before = await client.get("/v1/users/lin/profile")
         assert "1990-05-10" in before.json()["content"]
 
+        assert (
+            await client.post("/v1/users/lin/profiles", json={"profile_id": "work"})
+        ).status_code == 201
+        for _ in range(2):
+            refresh = await client.post(
+                "/v1/users/lin/profiles/work/refresh", json={"mode": "full"}
+            )
+            assert refresh.status_code == 202
+            assert process_one(
+                config, queue_dsn, content_dsn, models=object(), worker_id="named-copy"
+            )
         deleted = await client.delete("/v1/users/lin/profile-data/basic")
         assert deleted.status_code == 202, deleted.text
         assert deleted.json()["status"] == "excluded"
@@ -171,6 +182,12 @@ async def test_profile_resource_delete_excludes_exact_field_and_reuses_cleanup_r
         assert operation.status_code == 200, operation.text
         assert operation.json()["status"] == "succeeded"
     with psycopg.connect(dsn) as connection:
+        copies = connection.execute(
+            "SELECT profile_id,profile_revision,content FROM profiles WHERE tenant_id=%s "
+            "AND user_id='lin' ORDER BY profile_id,profile_revision",
+            (tenant,),
+        ).fetchall()
+        assert copies == [("user", 1, None), ("work", 1, None), ("work", 2, None)]
         assert (
             connection.execute(
                 "SELECT byte_length FROM source_versions WHERE tenant_id=%s "

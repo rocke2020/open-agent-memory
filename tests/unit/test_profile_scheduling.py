@@ -7,54 +7,45 @@ import pytest
 from pydantic import ValidationError
 
 
-def test_policy_patch_preserves_mode_and_clears_opposite_trigger():
-    from oam.profiles.scheduling import merge_policy
+def server_profile(**settings):
+    from oam.config import load_config
 
-    original = {"mode": "incremental", "refresh_after_consolidation": True}
-    policy = merge_policy(original, {"refresh_cron": "0 3 * * *"})
-    assert policy.mode == "incremental"
-    assert policy.refresh_cron == "0 3 * * *"
-    assert policy.refresh_after_consolidation is False
-    policy = merge_policy(policy.model_dump(), {"refresh_after_consolidation": True})
-    assert policy.refresh_cron is None
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config.profile
+    return type(config).model_validate({**config.model_dump(), **settings})
+
+
+def test_packaged_profile_schedule_is_incremental_after_changes_once_per_day():
+    policy = server_profile()
+    assert policy.refresh_mode == "incremental"
     assert policy.refresh_after_consolidation is True
-    assert merge_policy(policy.model_dump(), {"full_refresh_cron": None}).full_refresh_cron is None
+    assert policy.min_refresh_interval_seconds == 86400
 
 
-def test_blank_cron_patch_clears_only_that_schedule():
-    from oam.contracts.profile import ProfilePolicyPatch
-    from oam.profiles.scheduling import merge_policy
-
-    patch = ProfilePolicyPatch(refresh_cron="   ").model_dump(exclude_unset=True)
-    assert patch == {"refresh_cron": None}
-    policy = merge_policy({"refresh_after_consolidation": True}, patch)
-    assert policy.refresh_after_consolidation is True
-    assert policy.refresh_cron is None
+def test_server_accepts_one_consolidation_policy_for_every_user():
+    policy = server_profile(refresh_after_consolidation=True, min_refresh_interval_seconds=86400)
+    assert policy.refresh_after_consolidation and policy.min_refresh_interval_seconds == 86400
 
 
 @pytest.mark.parametrize(
-    "patch",
+    "settings",
     [
         {"refresh_cron": "0 3 * * *", "refresh_after_consolidation": True},
         {"refresh_cron": "not cron"},
-        {"refresh_cron": "0 0 3 * * *"},
-        {"mode": "delta"},
+        {"full_refresh_cron": "0 0 3 * * *"},
+        {"refresh_mode": "delta"},
         {"min_refresh_interval_seconds": -1},
-        {"mode": None},
     ],
 )
-def test_invalid_policies_are_rejected(patch):
-    from oam.profiles.scheduling import merge_policy
-
-    with pytest.raises((ValidationError, ValueError)):
-        merge_policy({}, patch)
+def test_invalid_server_policies_are_rejected(settings):
+    with pytest.raises(ValidationError):
+        server_profile(**settings)
 
 
 def test_full_schedule_has_independent_clock_and_drift_gate():
     from oam.profiles.scheduling import schedule_decision
 
     now = datetime(2026, 11, 15, 4, tzinfo=UTC)  # Sunday, after 03:00 UTC.
-    policy = {"full_refresh_cron": "0 3 * * 0", "mode": "incremental"}
+    policy = server_profile(full_refresh_cron="0 3 * * 0")
     state = {"last_full_at": now - timedelta(days=7), "last_success_at": now - timedelta(hours=2)}
     assert schedule_decision(policy, state, now, changed=False, ready=True) == "full"
     state["last_success_at"] = state["last_full_at"]
@@ -64,7 +55,7 @@ def test_full_schedule_has_independent_clock_and_drift_gate():
 def test_normal_cron_skips_unchanged_and_honors_utc_boundary():
     from oam.profiles.scheduling import schedule_decision
 
-    policy = {"refresh_cron": "0 3 * * *", "mode": "incremental"}
+    policy = server_profile(refresh_after_consolidation=False, refresh_cron="0 3 * * *")
     state = {"last_success_at": datetime(2026, 11, 14, 4, tzinfo=UTC)}
     assert (
         schedule_decision(
@@ -86,47 +77,46 @@ def test_normal_cron_skips_unchanged_and_honors_utc_boundary():
     )
 
 
-def test_full_pending_survives_interval_and_incomplete_consolidation():
+def test_new_server_policy_ignores_obsolete_full_deferral():
     from oam.profiles.scheduling import schedule_decision
 
     now = datetime(2026, 11, 15, 4, tzinfo=UTC)
-    policy = {"refresh_after_consolidation": True, "min_refresh_interval_seconds": 3600}
-    state = {"pending_mode": "full", "last_admitted_at": now - timedelta(minutes=5)}
-    # The decision records strongest intent; admission applies the interval separately.
-    assert schedule_decision(policy, state, now, changed=True, ready=True) == "full"
-    assert schedule_decision(policy, {}, now, changed=True, ready=False) is None
-
-
-def test_disabled_policy_clears_pending_automatic_work():
-    from oam.profiles.scheduling import merge_policy
-
-    policy = merge_policy({}, {})
-    assert policy.refresh_cron is None and policy.full_refresh_cron is None
-    assert policy.refresh_after_consolidation is False
+    policy = server_profile(refresh_after_consolidation=True)
+    state = {"pending_mode": "full"}
+    assert schedule_decision(policy, state, now, changed=True, ready=True) == "incremental"
+    assert schedule_decision(policy, state, now, changed=False, ready=True) is None
 
 
 @pytest.mark.parametrize(
-    "active,ready,age,expected",
+    "active,ready,age,freshness,eligible,expected",
     [
-        (True, True, 7200, False),
-        (False, False, 7200, False),
-        (False, True, 300, False),
-        (False, True, 7200, True),
+        (True, True, 7200, "dirty", True, False),
+        (False, False, 7200, "dirty", True, False),
+        (False, True, 300, "dirty", True, False),
+        (False, True, 7200, "dirty", True, True),
+        (False, True, 7200, "missing", False, False),
+        (False, True, 7200, "stale", False, True),
     ],
 )
-def test_admission_keeps_full_intent_and_never_replaces_active_work(
-    monkeypatch, active, ready, age, expected
+def test_admission_uses_server_policy_and_eligible_changes(
+    monkeypatch, active, ready, age, freshness, eligible, expected
 ):
     from oam.config import load_config
     from oam.profiles import scheduling
 
     now = datetime(2026, 11, 15, 4, tzinfo=UTC)
     state = {
-        "policy": {"refresh_after_consolidation": True, "min_refresh_interval_seconds": 3600},
+        "policy": {
+            "mode": "full",
+            "full_refresh_cron": "* * * * *",
+            "min_refresh_interval_seconds": 0,
+        },
+        "overrides": {},
         "paused": False,
         "pending_mode": "full",
         "last_success_at": None,
         "last_full_at": None,
+        "checked_at": now,
         "last_admitted_at": now - timedelta(seconds=age),
     }
     writes = []
@@ -140,9 +130,11 @@ def test_admission_keeps_full_intent_and_never_replaces_active_work(
             return nullcontext(self)
 
         def execute(self, query, params=()):
-            if "SELECT 1 FROM users" in query or "SELECT oam_authorize_user" in query:
+            if "SELECT profile_refresh_overrides FROM users" in query:
+                self.row = ({},)
+            elif "SELECT oam_authorize_user" in query:
                 self.row = (1,)
-            elif "SELECT * FROM profile_refresh_policies" in query:
+            elif "FROM profile_refresh_policies" in query:
                 self.row = state
             elif "SELECT clock_timestamp()" in query:
                 self.row = (now,)
@@ -160,14 +152,15 @@ def test_admission_keeps_full_intent_and_never_replaces_active_work(
         def __init__(self, *args):
             pass
 
-        def get(self, *args):
+        def read_with_eligibility(self, *args, profile_id):
+            assert age >= 3600, "cooling-down users should skip the evidence scan"
             return {
                 "updated_at": None,
                 "pending_inputs": 0 if ready else 1,
                 "failed_inputs": 0,
                 "blocked_inputs": 0,
-                "freshness": "dirty",
-            }
+                "freshness": freshness,
+            }, eligible
 
         def refresh(self, *args, **kwargs):
             calls.append(kwargs)
@@ -179,7 +172,43 @@ def test_admission_keeps_full_intent_and_never_replaces_active_work(
     monkeypatch.setattr(scheduling, "ProfileService", Service)
     pool = SimpleNamespace(connection=lambda: nullcontext(connection))
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    config = config.model_copy(
+        update={
+            "profile": server_profile(
+                refresh_after_consolidation=True, min_refresh_interval_seconds=3600
+            )
+        }
+    )
     assert scheduling.admit_scheduled_profile(config, pool, "t", "u") is expected
-    assert calls == ([{"mode": "full"}] if expected else [])
-    assert writes[0][1] == ("full", "t", "u")
+    assert calls == ([{"mode": "incremental", "profile_id": "user"}] if expected else [])
+
     assert any("pending_mode=NULL" in sql for sql, _ in writes) is expected
+
+
+def test_profile_inherits_current_parent_and_can_disable_parent_cron():
+    from oam.profiles.scheduling import resolve_profile_policy
+
+    system = server_profile(
+        refresh_after_consolidation=False,
+        refresh_cron="0 3 * * *",
+        min_refresh_interval_seconds=86400,
+    )
+    user = {"min_refresh_interval_seconds": 21600}
+    inherited = resolve_profile_policy(system, user, {})
+    assert inherited.min_refresh_interval_seconds == 21600 and inherited.refresh_cron == "0 3 * * *"
+    work = resolve_profile_policy(
+        system, user, {"min_refresh_interval_seconds": 0, "refresh_after_consolidation": True}
+    )
+    assert work.min_refresh_interval_seconds == 0 and work.refresh_cron is None
+    assert work.refresh_after_consolidation
+    assert not resolve_profile_policy(system, user, {"refresh_cron": ""}).automatic_refresh_enabled
+
+
+def test_blank_cron_override_preserves_inherited_consolidation():
+    from oam.contracts.profile import ProfilePolicyPatch
+    from oam.profiles.scheduling import resolve_profile_policy
+
+    patch = ProfilePolicyPatch(refresh_cron="   ").model_dump(exclude_unset=True)
+    assert patch == {"refresh_cron": ""}
+    resolved = resolve_profile_policy(server_profile(), patch)
+    assert resolved.refresh_cron is None and resolved.refresh_after_consolidation

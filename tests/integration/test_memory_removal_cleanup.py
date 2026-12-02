@@ -280,3 +280,35 @@ async def test_older_l1_cleanup_preserves_newer_supported_revision(removal_datab
         assert connection.execute(
             "SELECT content,visible_to FROM profiles WHERE profile_revision=3"
         ).fetchone() == ("Fresh supported Profile", None)
+
+
+async def test_cleanup_scrubs_named_current_and_historical_profile_copies(removal_database):
+    database = removal_database
+    _seed_copies(database)
+    with _content(database.dsn, database.tenant) as connection:
+        connection.execute(
+            "INSERT INTO profiles(tenant_id,user_id,profile_id,profile_revision,sections,"
+            'content,support_ids,"references",input_identity,policy_epoch,generation_id,'
+            "visible_from,visible_to) "
+            "SELECT tenant_id,user_id,n.profile_id,n.revision,sections,'PRIVATE named copy',"
+            'support_ids,"references",input_identity,policy_epoch,generation_id,'
+            "visible_from,n.closed FROM profiles CROSS JOIN "
+            "(VALUES ('work',1,7::bigint),('work',2,NULL::bigint),"
+            "('family',1,NULL::bigint)) n(profile_id,revision,closed) "
+            "WHERE tenant_id=%s AND user_id=%s AND profiles.profile_id='user' "
+            "AND profiles.profile_revision=1",
+            (database.tenant, USER),
+        )
+    async with _client(database.headers) as client:
+        response = await client.delete(f"/v1/users/{USER}/memories/{REMOVED_MEMORY}")
+        assert response.status_code == 202, response.text
+        database.cleanup()
+    with _content(database.dsn, database.tenant) as connection:
+        rows = connection.execute(
+            'SELECT profile_id,profile_revision,content,support_ids,"references",input_manifest '
+            "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id IN ('work','family') "
+            "ORDER BY profile_id,profile_revision",
+            (database.tenant, USER),
+        ).fetchall()
+        assert len(rows) == 3
+        assert all(row[2:] == (None, [], [], None) for row in rows)

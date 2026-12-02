@@ -36,9 +36,11 @@ from oam.workers.claims import ClaimedWork
         "pending",
         "baseline_scrubbed",
         "prepare_inputs",
+        "initial_guard_failure",
     ],
 )
-def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> None:
+@pytest.mark.parametrize("profile_id", [None, "work"])
+def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, profile_id) -> None:
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
     if mode == "oversized_baseline":
         config = config.model_copy(
@@ -158,6 +160,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
         prepared_attempt = False
         policy_clock_mode = None
         policy_paused = False
+        profile_queries: list = []
 
         def transaction(self):
             return nullcontext()
@@ -167,6 +170,12 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
 
         def execute(self, query, params=()):
             self.row = None
+            if (
+                "FROM profiles" in query
+                or query.startswith("UPDATE profiles")
+                or "profile_refresh_policies" in query
+            ):
+                self.profile_queries.append((query, params))
             if query.startswith("UPDATE profile_refresh_policies SET last_success_at"):
                 self.policy_clock_mode = params[0]
             elif query.startswith("UPDATE profile_refresh_policies SET paused=true"):
@@ -178,6 +187,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
                     None,
                     None,
                     "auto",
+                    profile_id or "user",
                 )
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params
@@ -213,7 +223,12 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
     connection = Connection()
     pool = SimpleNamespace(connection=lambda **kwargs: nullcontext(connection))
     monkeypatch.setattr(worker, "bind_user", lambda *_: None)
-    monkeypatch.setattr(worker, "_latest_snapshot", lambda *_: baseline)
+
+    def latest_snapshot(connection_arg, authority_arg, selected_profile_id="user"):
+        assert selected_profile_id == (profile_id or "user")
+        return baseline
+
+    monkeypatch.setattr(worker, "_latest_snapshot", latest_snapshot)
     monkeypatch.setattr(worker, "claim_generation", lambda *_: "gen")
     monkeypatch.setattr(worker, "load_profile_inputs", lambda *a, **k: inputs)
     monkeypatch.setattr(
@@ -227,6 +242,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
     monkeypatch.setattr(worker, "rank_profile_candidates", rank_candidates)
 
     def guard(*args):
+        if mode == "initial_guard_failure":
+            raise worker.StaleProfileWork("initial ownership check failed")
         if clock["cancelled"]:
             raise worker.StaleProfileWork("cancelled")
         if clock["expires"] and clock["now"] > clock["expires"]:
@@ -294,6 +311,21 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
                 ),
             )
 
+    if mode == "initial_guard_failure":
+        with pytest.raises(worker.StaleProfileWork):
+            worker.process_profile_claim(
+                config,
+                "unused",
+                models=Models(),
+                pool=cast(Any, pool),
+                claim=claim,
+                worker_id="worker",
+            )
+        failure_query, failure_params = connection.profile_queries[-1]
+        assert "COALESCE(failed.stage_state->>'profile_id','user')" in failure_query
+        assert failure_params == ("t", "u", "op")
+        return
+
     if mode == "embedding_timeout":
         with pytest.raises(httpx.ReadTimeout):
             worker.process_profile_claim(
@@ -335,6 +367,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
             )
         assert connection.inserted is None
         assert connection.policy_paused
+        assert connection.profile_queries[-1][1] == ("t", "u", "op")
         assert connection.stage["embedding_usage"] == {"input_tokens": 2}
         assert connection.stage["usage"]["input_tokens"] == 10
         assert connection.stage["usage"]["output_tokens"] == 4
@@ -363,10 +396,14 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
         assert not connection.attempt_failed
         return
     assert connection.inserted is not None
+    assert connection.inserted[2] == (profile_id or "user")
+    for query, params in connection.profile_queries:
+        assert "profile_id=%s" in query
+        assert (profile_id or "user") in params
     assert connection.policy_clock_mode == connection.stage["mode"]
     if mode in {"retracted", "old_omitted"}:
-        assert "sailing [1]" in connection.inserted[3]
-        assert "French" not in connection.inserted[3]
+        assert "sailing [1]" in connection.inserted[4]
+        assert "French" not in connection.inserted[4]
         assert connection.stage["mode"] == "incremental"
         assert connection.stage["generation_calls"] == 0
         assert connection.stage["usage"] == {}
@@ -378,20 +415,20 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode) -> N
         assert connection.stage["fallback_reason"] == "incremental_input_budget"
         assert connection.inserted[-2].obj["fallback_reason"] == "incremental_input_budget"
         assert rank_scopes == [["f"], None]
-        assert "English [1]" in connection.inserted[3]
+        assert "English [1]" in connection.inserted[4]
         assert connection.inserted[-2].obj["examined"] == [hashlib.sha256(b"f").hexdigest()]
         assert connection.inserted[-1].obj == {"selected": 1, "unexamined": 1, "budget_omitted": 0}
         return
     if baseline is not None:
-        assert "sailing [1]" in connection.inserted[3]
-        assert ("English [2]" in connection.inserted[3]) == (
+        assert "sailing [1]" in connection.inserted[4]
+        assert ("English [2]" in connection.inserted[4]) == (
             mode in {"incremental", "changed", "pending"}
         )
-        assert "French" not in connection.inserted[3]
+        assert "French" not in connection.inserted[4]
         assert connection.stage["mode"] == "incremental"
         assert connection.inserted[-2].obj["examined"] == sorted(inputs.manifest["units"])
     else:
-        assert "English [1]" in connection.inserted[3]
+        assert "English [1]" in connection.inserted[4]
     assert connection.inserted[-1].obj == {
         "unexamined": 0,
         "budget_omitted": 0,

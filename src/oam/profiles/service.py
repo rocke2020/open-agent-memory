@@ -35,24 +35,41 @@ class ProfileInputsNotReady(RuntimeError):
     """A requested Profile source has not reached the Insight stage."""
 
 
-def _current_snapshot(connection, authority: AuthorizedUser):
+class ProfileNotFound(LookupError):
+    """The requested named Profile has not been registered."""
+
+
+def _profile_registration(connection, authority: AuthorizedUser, profile_id: str):
+    row = connection.execute(
+        "SELECT instruction FROM profile_refresh_policies "
+        "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+        (authority.tenant_id, authority.user_id, profile_id),
+    ).fetchone()
+    if row is None and profile_id != "user":
+        raise ProfileNotFound(profile_id)
+    return row
+
+
+def _current_snapshot(connection, authority: AuthorizedUser, profile_id: str = "user"):
     with connection.cursor(row_factory=dict_row) as cursor:
         bind_user(cursor, authority)
         cursor.execute(
             'SELECT profile_revision,sections,content,instruction,support_ids,"references",'
             "input_identity,policy_epoch,generation_id,published_at,input_coverage,input_manifest "
-            "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id='user' "
+            "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id=%s "
             "AND visible_to IS NULL ORDER BY profile_revision DESC LIMIT 1",
-            (authority.tenant_id, authority.user_id),
+            (authority.tenant_id, authority.user_id, profile_id),
         )
         return cursor.fetchone()
 
 
-def _latest_profile_instruction(connection, key: tuple[str, str]) -> str | None:
+def _latest_profile_instruction(
+    connection, key: tuple[str, str], profile_id: str = "user"
+) -> str | None:
     row = connection.execute(
         "SELECT instruction FROM profiles WHERE tenant_id=%s AND user_id=%s "
-        "AND profile_id='user' ORDER BY profile_revision DESC LIMIT 1",
-        key,
+        "AND profile_id=%s ORDER BY profile_revision DESC LIMIT 1",
+        (*key, profile_id),
     ).fetchone()
     return row[0] if row else None
 
@@ -155,8 +172,11 @@ def _view(
         if coverage is not None
         else inputs.uncovered_inputs
     )
-    if snapshot is None or snapshot["content"] is None and not legacy_unavailable:
+    if snapshot is None:
         freshness = "missing"
+    elif snapshot["content"] is None and not legacy_unavailable:
+        # Source cleanup can erase a published revision once its supporting policy expires.
+        freshness = "stale" if snapshot["policy_epoch"] < inputs.policy_epoch else "missing"
     elif not supported:
         freshness = "stale"
     elif inputs.waiting_source_ids:
@@ -200,8 +220,17 @@ def _view(
     }
 
 
-def _public_view(config, inputs, snapshot, max_tokens) -> dict[str, Any]:
+def registered_profile_view(config, inputs, snapshot, registration, max_tokens):
+    if snapshot is not None and registration is not None:
+        snapshot = {**snapshot, "instruction": registration[0]}
     result = _view(config, inputs, snapshot, max_tokens)
+    if snapshot is None and registration is not None:
+        result["instruction"] = registration[0]
+    return result
+
+
+def _public_view(config, inputs, snapshot, max_tokens, registration=None) -> dict[str, Any]:
+    result = registered_profile_view(config, inputs, snapshot, registration, max_tokens)
     result["references"] = [
         public_profile_data_support(reference)
         if reference.get("kind") == "profile_resource"
@@ -216,7 +245,15 @@ class ProfileService:
         self.config = config
         self.pool = pool
 
-    def get(self, authority: AuthorizedUser, max_tokens: int) -> dict[str, Any]:
+    def get(
+        self, authority: AuthorizedUser, max_tokens: int, *, profile_id: str = "user"
+    ) -> dict[str, Any]:
+        view, _ = self.read_with_eligibility(authority, max_tokens, profile_id=profile_id)
+        return view
+
+    def read_with_eligibility(
+        self, authority: AuthorizedUser, max_tokens: int, *, profile_id: str = "user"
+    ) -> tuple[dict[str, Any], bool]:
         if not authority.allows("memory:read"):
             raise PermissionError("Profile read is denied")
         with self.pool.connection() as connection, connection.transaction():
@@ -225,7 +262,8 @@ class ProfileService:
                 "SELECT index_generation_id FROM users WHERE tenant_id=%s AND user_id=%s FOR SHARE",
                 (authority.tenant_id, authority.user_id),
             ).fetchone()
-            snapshot = _current_snapshot(connection, authority)
+            registration = _profile_registration(connection, authority, profile_id)
+            snapshot = _current_snapshot(connection, authority, profile_id)
             generation = row[0] if row else None
             if generation is None and snapshot:
                 generation = snapshot["generation_id"]
@@ -239,9 +277,9 @@ class ProfileService:
                 stored_support_ids=stored_profile_support_ids(snapshot),
                 include_manifest=True,
             )
-            result = _public_view(self.config, inputs, snapshot, max_tokens)
+            result = _public_view(self.config, inputs, snapshot, max_tokens, registration)
             SourceInspector._check_policy(connection, authority, inputs.policy_epoch)
-            return result
+            return result, bool(inputs.eligible_support_ids)
 
     def check_policy(self, authority: AuthorizedUser, policy_epoch: int) -> None:
         with self.pool.connection() as connection, connection.transaction():
@@ -255,6 +293,7 @@ class ProfileService:
         *,
         reset_instruction: bool = False,
         mode: str = "incremental",
+        profile_id: str = "user",
     ) -> dict[str, Any]:
         if not authority.allows("memory:append") or not authority.allows("memory:read"):
             raise PermissionError("Profile refresh is denied")
@@ -272,6 +311,7 @@ class ProfileService:
                 )
                 row = cursor.fetchone()
                 generation = (row[0] if row else None) or index_generation(self.config, os.environ)
+            registration = _profile_registration(connection, authority, profile_id)
             inputs = load_profile_inputs(
                 connection,
                 authority,
@@ -279,18 +319,26 @@ class ProfileService:
                 insights_enabled=self.config.index.insights_enabled,
                 include_manifest=True,
             )
-            snapshot = _current_snapshot(connection, authority)
+            snapshot = _current_snapshot(connection, authority, profile_id)
             if reset_instruction:
                 selected_instruction = None
             elif instruction is not None:
                 selected_instruction = instruction
+            elif registration is not None:
+                selected_instruction = registration[0]
             else:
                 selected_instruction = (
                     snapshot["instruction"]
                     if snapshot
                     else _latest_profile_instruction(
-                        connection, (authority.tenant_id, authority.user_id)
+                        connection, (authority.tenant_id, authority.user_id), profile_id
                     )
+                )
+            if instruction is not None or reset_instruction:
+                connection.execute(
+                    "UPDATE profile_refresh_policies SET instruction=%s "
+                    "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+                    (selected_instruction, authority.tenant_id, authority.user_id, profile_id),
                 )
             target_identity = profile_identity(
                 inputs.identity,
@@ -306,9 +354,10 @@ class ProfileService:
                 "FROM operations o JOIN work_units w "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE o.tenant_id=%s AND o.user_id=%s AND o.kind='refresh_profile' "
+                "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
                 "AND o.status IN ('accepted','running') AND w.generation_id=%s "
                 "ORDER BY o.created_at DESC,o.operation_id DESC",
-                (authority.tenant_id, authority.user_id, generation),
+                (authority.tenant_id, authority.user_id, profile_id, generation),
             ).fetchall()
             for active in active_rows:
                 active_mode = active[2].get("mode") or "incremental"
@@ -348,17 +397,20 @@ class ProfileService:
             ):
                 connection.execute(
                     "UPDATE profile_refresh_policies SET paused=false "
-                    "WHERE tenant_id=%s AND user_id=%s AND NOT EXISTS ("
+                    "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s AND NOT EXISTS ("
                     "SELECT 1 FROM attempts a JOIN work_units w "
                     "USING(tenant_id,user_id,work_unit_id) JOIN operations o "
                     "USING(tenant_id,user_id,operation_id) WHERE a.tenant_id=%s "
                     "AND a.user_id=%s AND o.kind='refresh_profile' "
+                    "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
                     "AND a.disposition='unknown_external_outcome')",
                     (
                         authority.tenant_id,
                         authority.user_id,
+                        profile_id,
                         authority.tenant_id,
                         authority.user_id,
+                        profile_id,
                     ),
                 )
                 return {
@@ -382,6 +434,7 @@ class ProfileService:
                 "USING(tenant_id,user_id,operation_id) JOIN attempts a "
                 "USING(tenant_id,user_id,work_unit_id) "
                 "WHERE o.tenant_id=%s AND o.user_id=%s AND o.kind='refresh_profile' "
+                "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
                 "AND a.disposition='unknown_external_outcome' AND "
                 "((o.stage_state->>'scope_identity'=%s AND "
                 "o.stage_state->>'instruction' IS NOT DISTINCT FROM %s) OR "
@@ -390,6 +443,7 @@ class ProfileService:
                 (
                     authority.tenant_id,
                     authority.user_id,
+                    profile_id,
                     inputs.scope_identity.hex(),
                     selected_instruction,
                     target_identity,
@@ -426,6 +480,7 @@ class ProfileService:
                     target_identity,
                     Jsonb(
                         {
+                            "profile_id": profile_id,
                             "pending_inputs": inputs.pending_inputs,
                             "failed_inputs": inputs.failed_inputs,
                             "blocked_inputs": inputs.blocked_inputs,

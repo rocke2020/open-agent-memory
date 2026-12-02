@@ -200,7 +200,11 @@ class ChunkConfig(FrozenModel):
 
 class ProfileConfig(FrozenModel):
     enabled: bool = True
-    min_refresh_interval_seconds: int = Field(default=0, ge=0)
+    refresh_mode: Literal["full", "incremental"] = "incremental"
+    refresh_cron: str | None = None
+    full_refresh_cron: str | None = None
+    refresh_after_consolidation: bool = True
+    min_refresh_interval_seconds: int = Field(default=86400, ge=0)
     schedule_poll_seconds: int = Field(default=30, ge=1, le=3600)
     schedule_batch_size: int = Field(default=100, ge=1, le=1000)
     max_input_tokens: PositiveInt
@@ -209,6 +213,28 @@ class ProfileConfig(FrozenModel):
     max_content_bytes: PositiveInt
     max_output_tokens: PositiveInt
     attempt_timeout_seconds: PositiveFloat
+
+    @property
+    def automatic_refresh_enabled(self) -> bool:
+        return bool(self.refresh_cron or self.full_refresh_cron or self.refresh_after_consolidation)
+
+    @field_validator("refresh_cron", "full_refresh_cron")
+    @classmethod
+    def valid_cron(cls, value: str | None) -> str | None:
+        if value is None or not value.strip():
+            return None
+        from croniter import croniter
+
+        value = value.strip()
+        if len(value.split()) != 5 or not croniter.is_valid(value):
+            raise ValueError("Profile schedules require a valid five-field UTC cron expression")
+        return value
+
+    @model_validator(mode="after")
+    def exclusive_triggers(self) -> ProfileConfig:
+        if self.refresh_cron and self.refresh_after_consolidation:
+            raise ValueError("refresh_cron and refresh_after_consolidation are mutually exclusive")
+        return self
 
 
 class PlannerConfig(FrozenModel):

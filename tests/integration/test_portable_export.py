@@ -289,3 +289,85 @@ def test_export_expires_on_projection_change_before_operation_finishes(source_da
     )
     with pytest.raises(ExportPolicyChanged):
         exporter.get_manifest(connection, export_authority, "pending")
+
+
+def test_export_keeps_default_and_named_profile_identities(source_database):
+    connection, authority = source_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    generation = "named-export-generation"
+    connection.execute(
+        "UPDATE users SET index_generation_id=%s WHERE tenant_id=%s AND user_id=%s",
+        (generation, authority.tenant_id, authority.user_id),
+    )
+    connection.execute(
+        "INSERT INTO profiles(tenant_id,user_id,profile_id,profile_revision,sections,"
+        "content,input_identity,policy_epoch,generation_id,visible_from) "
+        "SELECT %s,%s,profile_id,1,'{}','No supported details yet.',%s,0,%s,1 "
+        "FROM (VALUES ('user'),('work')) ids(profile_id)",
+        (authority.tenant_id, authority.user_id, hashlib.sha256(b"profile").digest(), generation),
+    )
+    export_authority = AuthorizedUser(
+        authority.credential_id,
+        authority.tenant_id,
+        authority.principal_id,
+        authority.user_id,
+        frozenset({"export:read"}),
+    )
+    exporter = ExportRepository(config)
+    exporter.create(connection, export_authority, export_id="named", retention_hours=24)
+    manifest = exporter.get_manifest(connection, export_authority, "named")
+    assert [profile["profile_id"] for profile in manifest["profiles"]] == ["user", "work"]
+    records = [
+        json.loads(line)
+        for part in manifest["parts"]
+        for line in exporter.get_part(
+            connection, export_authority, "named", part["index"]
+        ).splitlines()
+    ]
+    profiles = [record for record in records if record["kind"] == "profile"]
+    assert "profile_id" not in profiles[0]
+    assert profiles[1]["profile_id"] == "work"
+
+
+def test_export_preserves_registered_unpublished_and_closed_named_profiles(source_database):
+    connection, authority = source_database
+    key = (authority.tenant_id, authority.user_id)
+    connection.execute(
+        "UPDATE users SET index_generation_id='generation' WHERE tenant_id=%s AND user_id=%s", key
+    )
+    connection.execute(
+        "INSERT INTO profile_refresh_policies(tenant_id,user_id,profile_id,instruction) "
+        "VALUES (%s,%s,'work','Professional summary'),(%s,%s,'family','Family summary')",
+        key + key,
+    )
+    connection.execute(
+        "INSERT INTO profiles(tenant_id,user_id,profile_id,profile_revision,sections,"
+        "content,instruction,input_identity,policy_epoch,generation_id,visible_from,visible_to) "
+        "VALUES (%s,%s,'family',1,'{}','WITHDRAWN','Old instruction',%s,0,'generation',1,2)",
+        (*key, hashlib.sha256(b"profile").digest()),
+    )
+    exporter = ExportRepository(load_config(ROOT / "configs/oam.yaml").config)
+    exported = AuthorizedUser(
+        authority.credential_id,
+        *key[:1],
+        authority.principal_id,
+        authority.user_id,
+        frozenset({"export:read"}),
+    )
+    exporter.create(connection, exported, export_id="registered", retention_hours=24)
+    manifest = exporter.get_manifest(connection, exported, "registered")
+    assert [row["profile_id"] for row in manifest["profiles"]] == ["family", "work"]
+    records = [
+        json.loads(line)
+        for part in manifest["parts"]
+        for line in exporter.get_part(
+            connection, exported, "registered", part["index"]
+        ).splitlines()
+    ]
+    profiles = {row["profile_id"]: row for row in records if row["kind"] == "profile"}
+    assert profiles["work"]["instruction"] == "Professional summary"
+    assert profiles["family"]["instruction"] == "Family summary"
+    assert all(
+        row["content"] is None and row["freshness"] == "missing" for row in profiles.values()
+    )
+    assert "WITHDRAWN" not in json.dumps(records)

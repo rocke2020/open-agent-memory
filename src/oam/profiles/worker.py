@@ -39,15 +39,15 @@ class StaleProfileWork(RuntimeError):
     """A claimed refresh no longer owns the current target."""
 
 
-def _latest_snapshot(connection, authority: AuthorizedUser):
+def _latest_snapshot(connection, authority: AuthorizedUser, profile_id: str = "user"):
     """Worker-only baseline, including a closed copy sanitized by removal cleanup."""
     with connection.cursor(row_factory=dict_row) as cursor:
         bind_user(cursor, authority)
         cursor.execute(
             'SELECT profile_revision,content,instruction,support_ids,"references",input_manifest '
-            "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id='user' "
+            "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id=%s "
             "ORDER BY profile_revision DESC LIMIT 1",
-            (authority.tenant_id, authority.user_id),
+            (authority.tenant_id, authority.user_id, profile_id),
         )
         return cursor.fetchone()
 
@@ -131,6 +131,7 @@ def process_profile_claim(
     usage = {}
     embedding_usage = {}
     model_stage = None
+    profile_id = "user"
     try:
         connection_context = (
             pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
@@ -141,7 +142,18 @@ def process_profile_claim(
             bind_user(connection.cursor(), authority)
             _guard(connection, claim, worker_id)
             generation = claim_generation(connection, claim)
-            baseline = _latest_snapshot(connection, authority)
+            digest, dependencies, scope_identity, instruction, requested_mode, profile_id = (
+                connection.execute(
+                    "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
+                    "o.stage_state->>'instruction',o.stage_state->>'mode',"
+                    "COALESCE(o.stage_state->>'profile_id','user') "
+                    "FROM work_units w JOIN operations o "
+                    "USING(tenant_id,user_id,operation_id) "
+                    "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
+                    (*key, claim.work_unit_id),
+                ).fetchone()
+            )
+            baseline = _latest_snapshot(connection, authority, profile_id)
             baseline_fingerprint = _snapshot_fingerprint(baseline)
             inputs = load_profile_inputs(
                 connection,
@@ -151,14 +163,6 @@ def process_profile_claim(
                 include_manifest=True,
                 stored_support_ids=set(baseline["support_ids"]) if baseline else None,
             )
-            digest, dependencies, scope_identity, instruction, requested_mode = connection.execute(
-                "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
-                "o.stage_state->>'instruction',o.stage_state->>'mode' "
-                "FROM work_units w JOIN operations o "
-                "USING(tenant_id,user_id,operation_id) "
-                "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
-                (*key, claim.work_unit_id),
-            ).fetchone()
             requested_mode = "incremental" if requested_mode in {None, "auto"} else requested_mode
             if scope_identity is not None and scope_identity != inputs.scope_identity.hex():
                 raise StaleProfileWork("Profile source scope changed before generation")
@@ -466,7 +470,7 @@ def process_profile_claim(
                 insights_enabled=config.index.insights_enabled,
                 include_manifest=True,
             )
-            current_baseline = _latest_snapshot(connection, authority)
+            current_baseline = _latest_snapshot(connection, authority, profile_id)
             if _snapshot_fingerprint(current_baseline) != baseline_fingerprint:
                 raise StaleProfileWork("Profile baseline changed during generation")
             if current.manifest != inputs.manifest:
@@ -489,23 +493,24 @@ def process_profile_claim(
             ).fetchone()
             revision = connection.execute(
                 "SELECT COALESCE(MAX(profile_revision),0)+1 FROM profiles "
-                "WHERE tenant_id=%s AND user_id=%s AND profile_id='user'",
-                key,
+                "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+                (*key, profile_id),
             ).fetchone()[0]
             visible_from = user[0] + 1
             connection.execute(
                 "UPDATE profiles SET visible_to=%s WHERE tenant_id=%s AND user_id=%s "
-                "AND profile_id='user' AND visible_to IS NULL",
-                (visible_from, *key),
+                "AND profile_id=%s AND visible_to IS NULL",
+                (visible_from, *key, profile_id),
             )
             connection.execute(
                 "INSERT INTO profiles(tenant_id,user_id,profile_id,profile_revision,sections,"
                 'content,instruction,support_ids,"references",input_identity,policy_epoch,'
                 "generation_id,visible_from,published_at,input_manifest,input_coverage) "
-                "VALUES (%s,%s,'user',%s,'{}'::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,"
+                "VALUES (%s,%s,%s,%s,'{}'::jsonb,%s,%s,%s,%s,%s,%s,%s,%s,"
                 "clock_timestamp(),%s,%s)",
                 (
                     *key,
+                    profile_id,
                     revision,
                     document["content"],
                     instruction,
@@ -527,8 +532,8 @@ def process_profile_claim(
                 "UPDATE profile_refresh_policies SET last_success_at=clock_timestamp(),"
                 "last_full_at=CASE WHEN %s='full' THEN clock_timestamp() ELSE last_full_at END,"
                 "pending_mode=CASE WHEN %s='full' THEN NULL ELSE pending_mode END,paused=false "
-                "WHERE tenant_id=%s AND user_id=%s",
-                (actual_mode, actual_mode, *key),
+                "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+                (actual_mode, actual_mode, *key, profile_id),
             )
             connection.execute(
                 "UPDATE work_units SET status='succeeded',updated_at=clock_timestamp() "
@@ -548,6 +553,7 @@ def process_profile_claim(
                 (
                     Jsonb(
                         {
+                            "profile_id": profile_id,
                             "mode": actual_mode,
                             "requested_mode": requested_mode or "incremental",
                             "fallback_reason": fallback_reason,
@@ -571,6 +577,7 @@ def process_profile_claim(
                 {
                     "stage": "profile_refresh_published",
                     "operation_id": claim.operation_id,
+                    "profile_id": profile_id,
                     "mode": actual_mode,
                     "fallback_reason": fallback_reason,
                     "pruned_blocks": pruned_blocks,
@@ -642,13 +649,18 @@ def process_profile_claim(
                 )
             if owned:
                 connection.execute(
-                    "UPDATE profile_refresh_policies SET paused=true "
-                    "WHERE tenant_id=%s AND user_id=%s AND NOT EXISTS ("
-                    "SELECT 1 FROM operations newer JOIN operations failed "
-                    "ON (failed.tenant_id,failed.user_id)=(newer.tenant_id,newer.user_id) "
-                    "WHERE failed.tenant_id=%s AND failed.user_id=%s AND failed.operation_id=%s "
-                    "AND newer.kind='refresh_profile' AND newer.created_at>failed.created_at)",
-                    (*key, *key, claim.operation_id),
+                    "UPDATE profile_refresh_policies SET paused=true FROM operations failed "
+                    "WHERE profile_refresh_policies.tenant_id=failed.tenant_id "
+                    "AND profile_refresh_policies.user_id=failed.user_id "
+                    "AND profile_refresh_policies.profile_id="
+                    "COALESCE(failed.stage_state->>'profile_id','user') "
+                    "AND failed.tenant_id=%s AND failed.user_id=%s AND failed.operation_id=%s "
+                    "AND NOT EXISTS (SELECT 1 FROM operations newer "
+                    "WHERE (newer.tenant_id,newer.user_id)=(failed.tenant_id,failed.user_id) "
+                    "AND newer.kind='refresh_profile' AND newer.created_at>failed.created_at "
+                    "AND COALESCE(newer.stage_state->>'profile_id','user')="
+                    "profile_refresh_policies.profile_id)",
+                    (*key, claim.operation_id),
                 )
                 failure_state: dict[str, object] = {"error": type(error).__name__}
                 if usage:

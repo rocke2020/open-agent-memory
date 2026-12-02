@@ -215,6 +215,8 @@ class ProfileCursor:
         self.connection.calls.append((query, parameters))
         if "SELECT index_generation_id FROM users" in query:
             self.rows = [(self.connection.state["index_generation_id"],)]
+        elif "SELECT instruction FROM profile_refresh_policies" in query:
+            self.rows = []
         elif "SELECT 1 FROM users" in query:
             self.rows = [(1,)]
         elif "/* profile:state */" in query:

@@ -201,13 +201,25 @@ class APIRuntime(Protocol):
         expected_version: int | None,
     ) -> dict: ...
 
-    def get_profile(self, actor: RequestActor, user_id: str, max_tokens: int) -> dict: ...
+    def get_profile(
+        self, actor: RequestActor, user_id: str, max_tokens: int, profile_id: str = "user"
+    ) -> dict: ...
 
     def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict: ...
 
-    def get_profile_policy(self, actor: RequestActor, user_id: str) -> dict: ...
+    def list_profiles(self, actor: RequestActor, user_id: str) -> dict: ...
 
-    def patch_profile_policy(self, actor: RequestActor, user_id: str, patch: dict) -> dict: ...
+    def create_profile(
+        self, actor: RequestActor, user_id: str, profile_id: str, instruction: str | None
+    ) -> dict: ...
+
+    def get_profile_policy(
+        self, actor: RequestActor, user_id: str, profile_id: str | None = None
+    ) -> dict: ...
+
+    def patch_profile_policy(
+        self, actor: RequestActor, user_id: str, patch: dict, profile_id: str | None = None
+    ) -> dict: ...
 
     def refresh_profile(
         self,
@@ -216,6 +228,7 @@ class APIRuntime(Protocol):
         instruction: str | None,
         reset_instruction: bool,
         mode: str,
+        profile_id: str = "user",
     ) -> dict: ...
 
     def search_many(
@@ -417,14 +430,18 @@ class DatabaseRuntime:
     def _search_authorized(self, authority, request, *, deadline_at=None) -> dict:
         return self._recall_service().search(authority, request, deadline_at=deadline_at)
 
-    def get_profile(self, actor: RequestActor, user_id: str, max_tokens: int) -> dict:
+    def get_profile(
+        self, actor: RequestActor, user_id: str, max_tokens: int, profile_id: str = "user"
+    ) -> dict:
         from oam.profiles.service import ProfileService
 
         if not self.config.profile.enabled:
             raise NotImplementedError("Profile feature is disabled")
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-        return ProfileService(self.config, self.pool).get(authority, max_tokens)
+        return ProfileService(self.config, self.pool).get(
+            authority, max_tokens, profile_id=profile_id
+        )
 
     def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict:
         from oam.profiles.generation import ProfileGenerator
@@ -444,25 +461,50 @@ class DatabaseRuntime:
             authority, instruction, reauthorize=reauthorize
         )
 
-    def get_profile_policy(self, actor: RequestActor, user_id: str) -> dict:
-        from oam.profiles.scheduling import ProfilePolicyService
-
+    def _profile_authority(self, actor: RequestActor, user_id: str, *, write: bool = False):
         if not self.config.profile.enabled:
             raise NotImplementedError("Profile feature is disabled")
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-        return ProfilePolicyService(self.config, self.pool).get(authority)
+            if write:
+                self._authorize(connection, actor, user_id, "memory:append")
+                authority = replace(
+                    authority, capabilities=frozenset({"memory:append", "memory:read"})
+                )
+            return authority
 
-    def patch_profile_policy(self, actor: RequestActor, user_id: str, patch: dict) -> dict:
+    def list_profiles(self, actor: RequestActor, user_id: str) -> dict:
         from oam.profiles.scheduling import ProfilePolicyService
 
-        if not self.config.profile.enabled:
-            raise NotImplementedError("Profile feature is disabled")
-        with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:append")
-            self._authorize(connection, actor, user_id, "memory:read")
-            authority = replace(authority, capabilities=frozenset({"memory:append", "memory:read"}))
-        return ProfilePolicyService(self.config, self.pool).patch(authority, patch)
+        return ProfilePolicyService(self.config, self.pool).list_profiles(
+            self._profile_authority(actor, user_id)
+        )
+
+    def create_profile(
+        self, actor: RequestActor, user_id: str, profile_id: str, instruction: str | None
+    ) -> dict:
+        from oam.profiles.scheduling import ProfilePolicyService
+
+        authority = self._profile_authority(actor, user_id, write=True)
+        return ProfilePolicyService(self.config, self.pool).create(
+            authority, profile_id, instruction
+        )
+
+    def get_profile_policy(
+        self, actor: RequestActor, user_id: str, profile_id: str | None = None
+    ) -> dict:
+        from oam.profiles.scheduling import ProfilePolicyService
+
+        authority = self._profile_authority(actor, user_id)
+        return ProfilePolicyService(self.config, self.pool).policy(authority, profile_id)
+
+    def patch_profile_policy(
+        self, actor: RequestActor, user_id: str, patch: dict, profile_id: str | None = None
+    ) -> dict:
+        from oam.profiles.scheduling import ProfilePolicyService
+
+        authority = self._profile_authority(actor, user_id, write=True)
+        return ProfilePolicyService(self.config, self.pool).policy(authority, profile_id, patch)
 
     def refresh_profile(
         self,
@@ -471,17 +513,17 @@ class DatabaseRuntime:
         instruction: str | None,
         reset_instruction: bool,
         mode: str,
+        profile_id: str = "user",
     ) -> dict:
         from oam.profiles.service import ProfileService
 
-        if not self.config.profile.enabled:
-            raise NotImplementedError("Profile feature is disabled")
-        with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:append")
-            self._authorize(connection, actor, user_id, "memory:read")
-            authority = replace(authority, capabilities=frozenset({"memory:append", "memory:read"}))
+        authority = self._profile_authority(actor, user_id, write=True)
         return ProfileService(self.config, self.pool).refresh(
-            authority, instruction, reset_instruction=reset_instruction, mode=mode
+            authority,
+            instruction,
+            reset_instruction=reset_instruction,
+            mode=mode,
+            profile_id=profile_id,
         )
 
     def list_profile_data(self, actor: RequestActor, user_id: str, *, after: str | None) -> dict:

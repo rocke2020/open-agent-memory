@@ -270,15 +270,21 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | --- | --- | --- | --- |
 | `profile` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `profile.enabled` | 布尔值 | `true` | 启用 Profile 生成及所需的模型角色。 |
-| `profile.min_refresh_interval_seconds` | 整数 ≥ 0 | `0` | 默认自动刷新间隔。用户级设置为 `null` 时继承该值。 |
-| `profile.schedule_poll_seconds` | 整数 ≥ 1 ≤ 3600 | `30` | worker 发现用户策略的轮询间隔。默认关闭用户级自动触发。 |
-| `profile.schedule_batch_size` | 整数 ≥ 1 ≤ 1000 | `100` | 调度器每批发现的用户策略数量上限。 |
+| `profile.refresh_mode` | 字符串：`incremental`、`full` | `incremental` | 所有用户普通自动刷新的模式。 |
+| `profile.refresh_after_consolidation` | 布尔值 | `true` | 所需索引和洞察完成后自动刷新变化的合格输入；与 `refresh_cron` 互斥。 |
+| `profile.refresh_cron` | 五字段 UTC cron 字符串或 null | `null` | 普通自动刷新计划；未变化或空白输入不生成。 |
+| `profile.full_refresh_cron` | 五字段 UTC cron 字符串或 null | `null` | 独立完整重建计划，以成功完整发布时间计时；可与任一普通触发共存。 |
+| `profile.min_refresh_interval_seconds` | 整数 ≥ 0 | `86400` | 全局自动刷新最短间隔；显式刷新跳过。零移除间隔，不会关闭已启用的触发。 |
+| `profile.schedule_poll_seconds` | 整数 ≥ 1 ≤ 3600 | `30` | 工作进程轮询所有既有和新建用户的间隔；默认在索引稳定后触发增量刷新。 |
+| `profile.schedule_batch_size` | 整数 ≥ 1 ≤ 1000 | `100` | 每批发现的画像数量上限，仅包括活跃用户未暂停的画像。 |
 | `profile.max_input_tokens` | 整数 > 0 | `49152` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
 | `profile.max_response_tokens` | 整数 > 0 | `18000` | 存储 Profile 在读取/未变化响应中的本地估算内容 token 预算。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |
 | `profile.max_output_tokens` | 整数 > 0 | `4096` | Profile 刷新 completion token 上限。 |
 | `profile.attempt_timeout_seconds` | 数值 > 0 | `180.0` | Profile 单次调用超时秒数，覆盖 model.attempt_timeout_seconds。 |
+
+全局 `profile` 设置是自动策略的默认值。用户级 `/profile/policy` 及画像级 `/profiles/{profile_id}/policy` 可逐层覆盖，响应区分生效 `policy` 和显式 `overrides`。PATCH 省略字段保留，`null` 清除覆盖，`false` 和 `0` 保留显式含义；空 cron 字符串关闭继承计划。较窄层级启用普通 cron 或整合后刷新时，会优先于继承的另一触发。默认持久化画像 ID 为 `user`，其他具名画像拥有各自指令和刷新状态；见[画像指南](../docs/zh/profiles.md)。
 
 ### `planner` 字段
 
@@ -460,7 +466,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 认证模式 `dev` 仅用于回环地址上的开发。`api_key` 验证数据库中的凭据。`trusted` 接受网关注入的身份请求头。`null` 根据根密钥、初始化和数据库状态选择模式，并保留现有已启用密钥的数据库所需的认证。未配置根密钥的 `trusted` 模式仅供本地使用。以非本地方式启动 `trusted` 模式需要有效的根密钥。管理配置见[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)。
 
-Profile 刷新间隔设为 0 不会启用按用户自动刷新，触发时机由用户策略决定。`retry.max_attempts` 统计持久化任务的尝试次数，包含首次尝试。每次 HTTP 调用内部的重试单独计算。来源批次覆盖设为非 `null` 时，必须提供全部三个子字段，仅影响按来源策略组装的 L2 批次，并保留 L1 上限。关闭 Insights 会保留 L1 证据。
+Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触发时机由全局、用户及画像层级的生效策略决定。`retry.max_attempts` 统计持久化任务的尝试次数，包含首次尝试。每次 HTTP 调用内部的重试单独计算。来源批次覆盖设为非 `null` 时，必须提供全部三个子字段，仅影响按来源策略组装的 L2 批次，并保留 L1 上限。关闭 Insights 会保留 L1 证据。
 
 运维人员负责备份及存储数据的保留策略。跟踪的保留期限决定能否查询和重放，导出的保留期限决定能否下载。
 
