@@ -283,6 +283,11 @@
     }
   }
 
+  function setCredentialVisibility(toggle, visible) {
+    toggle.checked = visible;
+    byId(toggle.getAttribute("aria-controls")).type = visible ? "text" : "password";
+  }
+
   function showConnection(operator = false) {
     resetContent();
     state.credential = "";
@@ -295,7 +300,9 @@
     byId("operator-settings-fields").replaceChildren();
     byId("operator-workspace").hidden = true;
     byId("connect-form").reset();
+    setCredentialVisibility(byId("show-credential"), false);
     byId("operator-connect-form").reset();
+    setCredentialVisibility(byId("show-operator-credential"), false);
     byId("operator-connect-form").querySelector("button[type=submit]").disabled = false;
     byId("operator-credential").disabled = false;
     byId("connection").hidden = operator;
@@ -395,6 +402,7 @@
     const control = byId("operator-credential");
     state.operatorCredential = control.value.trim();
     control.value = "";
+    setCredentialVisibility(byId("show-operator-credential"), false);
     if (state.operatorCredential) loadOperatorSettings();
   }
 
@@ -421,6 +429,7 @@
     state.user = byId("user").value.trim();
     state.credential = byId("credential").value;
     byId("credential").value = "";
+    setCredentialVisibility(byId("show-credential"), false);
     const generation = state.generation;
     status(msg("Checking access…"));
     try {
@@ -1873,10 +1882,19 @@
 
   initializeLanguage();
   capabilities().then(({ features }) => {
-    byId("operator-sign-in").hidden = features?.operator_memory_settings !== true;
+    const signIn = byId("operator-sign-in");
+    if (features?.administrator_memory_settings === true) {
+      setText(signIn, msg("Administrator sign-in"));
+      setText(byId("operator-connection-title"), msg("Administrator sign-in"));
+      setText(byId("operator-credential-label"), msg("API credential"));
+    }
+    signIn.hidden = features?.operator_memory_settings !== true;
   }).catch(() => { /* Management discovery is optional. */ });
 
   byId("connect-form").addEventListener("submit", connect);
+  for (const id of ["show-credential", "show-operator-credential"]) {
+    byId(id).addEventListener("change", event => setCredentialVisibility(event.target, event.target.checked));
+  }
   byId("operator-sign-in").addEventListener("click", () => { showConnection(true); status(""); });
   byId("personal-sign-in").addEventListener("click", () => { showConnection(); status(""); });
   byId("operator-connect-form").addEventListener("submit", connectOperator);

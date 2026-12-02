@@ -39,7 +39,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 `PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。预算须为不超过 9,007,199,254,740,991 的正整数，模式须为 `fast`、`normal` 或 `deep`。例如 `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` 设置默认模式，并恢复 YAML 中的 Fast 预算。省略的字段保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效字段返回 `422`。
 
-两条路由均要求 `Authorization: Bearer <operator-key>`，凭据由部署的 `OAM_OPERATOR_API_KEY` 提供。缺少凭据或凭据无效返回 `401`。未启用运维登录时，两条路由返回 `503`，且 `features.operator_memory_settings` 为 false。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
+两条路由均接受 `Authorization: Bearer <key>`。凭据可以是部署专用的 `OAM_OPERATOR_API_KEY`，也可以是通过 `auth.memory_settings_administrator` 的 `tenant_id` 和 `credential_id` 指定的有效管理员密钥。请求通过 HTTP 准入后，PostgreSQL 核对指定管理员的当前角色及凭据有效性。凭据无效或未获授权时返回 `401`。角色查询无法访问 PostgreSQL 时返回 `503 CapacityUnavailable`。两种授权方式均未配置时，路由返回 `503`，且 `features.operator_memory_settings` 为 false。`features.administrator_memory_settings` 表示是否已配置管理员授权。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ## 3. 保存与召回
 

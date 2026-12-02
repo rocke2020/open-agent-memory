@@ -5,6 +5,75 @@ from urllib.parse import urlparse
 from test_inspector_languages import inspector_browser as inspector_browser
 
 
+def test_administrator_can_save_default_recall_settings(inspector_browser):
+    browser, url = inspector_browser
+    baseline = {
+        "default_recall_level": "deep",
+        "fast_context_max_tokens": 1800,
+        "normal_context_max_tokens": 2700,
+        "deep_context_max_tokens": 3600,
+    }
+    patches = []
+
+    def respond(route):
+        request = route.request
+        path = urlparse(request.url).path
+        if path == "/v1/capabilities":
+            assert "authorization" not in request.headers
+            route.fulfill(
+                json={
+                    "features": {
+                        "operator_memory_settings": True,
+                        "administrator_memory_settings": True,
+                    }
+                }
+            )
+            return
+        assert path == "/v1/operator/memory-settings"
+        assert request.headers.get("authorization") == "Bearer synthetic-admin-key"
+        overrides = {}
+        if request.method == "PATCH":
+            patches.append(request.post_data_json)
+            overrides = {"default_recall_level": "normal"}
+        route.fulfill(
+            json={
+                "revision": 1 + len(patches),
+                "baseline": baseline,
+                "overrides": overrides,
+                "effective": baseline | overrides,
+            }
+        )
+
+    context = browser.new_context(locale="en-US", viewport={"width": 320, "height": 844})
+    try:
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.route("**/v1/**", respond)
+        page.goto(url)
+        entry = page.get_by_role("button", name="Administrator sign-in", exact=True)
+        entry.wait_for(timeout=1500)
+        entry.click()
+        form = page.get_by_role("region", name="Administrator sign-in")
+        key = form.get_by_label("API credential", exact=True)
+        key.fill("synthetic-admin-key")
+        form.get_by_role("button", name="Sign in", exact=True).click()
+        settings = page.get_by_role("region", name="OAM Configs", exact=True)
+        mode = settings.get_by_label("Default recall mode", exact=True)
+        mode.wait_for()
+        assert mode.input_value() == "deep"
+        mode.select_option("normal")
+        settings.get_by_role("button", name="Save changes", exact=True).click()
+        page.get_by_text("Settings saved.", exact=True).wait_for()
+        assert patches == [{"expected_revision": 1, "default_recall_level": "normal"}]
+        assert mode.input_value() == "normal"
+
+        page.get_by_role("button", name="Sign out", exact=True).click()
+        assert not settings.is_visible()
+        assert entry.is_visible()
+    finally:
+        context.close()
+
+
 def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspector_browser):
     browser, url = inspector_browser
     recall_requests = []

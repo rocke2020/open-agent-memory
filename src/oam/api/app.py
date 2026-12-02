@@ -2,7 +2,7 @@ import asyncio
 import json
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
 from hmac import compare_digest
 from importlib.resources import files
@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import psycopg
 from fastapi import (
+    APIRouter,
     FastAPI,
     Header,
     HTTPException,
@@ -23,13 +24,14 @@ from fastapi import (
     status,
 )
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.routing import APIRoute
 from starlette._utils import get_route_path
 from starlette.background import BackgroundTasks
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
-from oam.api.admission import RequestAdmissionMiddleware
+from oam.api.admission import RETRY_AFTER_SECONDS, RequestAdmissionMiddleware
 from oam.api.runtime import (
     APIRuntime,
     AuthenticationFailed,
@@ -196,7 +198,12 @@ def create_app(
     operator_key = os.environ.get("OAM_OPERATOR_API_KEY", "").strip().encode()
     if operator_key and len(operator_key) < 32:
         raise ConfigurationError("OAM_OPERATOR_API_KEY must be at least 32 bytes")
-    operator_enabled = bool(operator_key and settings_runtime is not None)
+    settings_administrator = resolved.config.auth.memory_settings_administrator
+    operator_enabled = bool(settings_runtime and (operator_key or settings_administrator))
+
+    def matches_operator_key(bearer: str | None) -> bool:
+        return bool(operator_key and bearer and compare_digest(operator_key, bearer.encode()))
+
     if resolved.config.auth.mode == "trusted" and not loopback and owned_runtime is None:
         raise ConfigurationError("nonlocal trusted authentication requires an active root key")
 
@@ -205,7 +212,7 @@ def create_app(
         try:
             if owned_runtime is not None:
                 owned_runtime.open()
-                if configured_root is not None and not owned_runtime.has_configured_root(
+                if configured_root is not None and not owned_runtime.has_active_administrator(
                     configured_root
                 ):
                     raise ConfigurationError("configured root key is not active in this database")
@@ -252,16 +259,16 @@ def create_app(
         needs_key = requires_bearer and (
             mode == "api_key" or admin_route or (mode == "trusted" and not loopback)
         )
-        operator_authenticated = bool(
-            operator_key and bearer_secret and compare_digest(operator_key, bearer_secret.encode())
-        )
+        operator_authenticated = matches_operator_key(bearer_secret)
         if path.rstrip("/") == OPERATOR_MEMORY_SETTINGS:
             if not operator_enabled:
                 response = JSONResponse(
                     {"detail": {"code": "CapabilityUnavailable", "retryable": False}},
                     status_code=503,
                 )
-            elif not operator_authenticated:
+            elif not operator_authenticated and (
+                bearer_secret is None or settings_administrator is None
+            ):
                 response = JSONResponse(
                     {"detail": {"code": "AuthenticationFailed", "retryable": False}},
                     status_code=401,
@@ -522,7 +529,9 @@ def create_app(
             section: getattr(config, section).model_dump(mode="json")
             for section in PUBLIC_LIMIT_SECTIONS
         }
-        limits["auth"] = config.auth.model_dump(mode="json", exclude={"mode", "root_key_env"})
+        limits["auth"] = config.auth.model_dump(
+            mode="json", exclude={"mode", "root_key_env", "memory_settings_administrator"}
+        )
         limits["database"] = {
             "api_pool_max": config.database.api_pool_max,
             "indexing_concurrency": config.database.indexing_concurrency,
@@ -543,18 +552,63 @@ def create_app(
                 "profiles": runtime is not None and config.profile.enabled,
                 "inspector": True,
                 "operator_memory_settings": operator_enabled,
+                "administrator_memory_settings": settings_runtime is not None
+                and settings_administrator is not None,
                 "source_lifecycle": True,
                 "recorded_debug": True,
                 "portable_export": True,
             },
         }
 
-    @app.get(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
+    class MemorySettingsRoute(APIRoute):
+        def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+            handle = super().get_route_handler()
+
+            async def authorize(request: Request) -> Response:
+                # Apply the HTTP admission limit before a database lookup, and verify the
+                # administrator before FastAPI receives and parses the request body.
+                if get_route_path(request.scope) != OPERATOR_MEMORY_SETTINGS:
+                    raise HTTPException(404, headers={"Cache-Control": "no-store"})
+                if not operator_enabled:
+                    _unavailable()
+                bearer = _bearer_secret(request.headers.get("authorization"))
+                authorized = matches_operator_key(bearer)
+                if (
+                    not authorized
+                    and bearer is not None
+                    and settings_runtime is not None
+                    and settings_administrator is not None
+                ):
+                    try:
+                        authorized = await run_in_threadpool(
+                            settings_runtime.has_active_administrator,
+                            bearer,
+                            settings_administrator,
+                        )
+                    except psycopg.Error as exc:
+                        raise HTTPException(
+                            503,
+                            detail={"code": "CapacityUnavailable", "retryable": True},
+                            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
+                        ) from exc
+                if not authorized:
+                    raise HTTPException(
+                        401,
+                        detail={"code": "AuthenticationFailed", "retryable": False},
+                        headers={"Cache-Control": "no-store"},
+                    )
+                return await handle(request)
+
+            return authorize
+
+    settings_router = APIRouter(route_class=MemorySettingsRoute)
+
+    @settings_router.get(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
     def get_memory_settings() -> dict:
         assert settings_runtime is not None
         return settings_runtime.get_memory_settings()
 
-    @app.patch(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
+    @settings_router.patch(OPERATOR_MEMORY_SETTINGS, tags=["Operator"])
     def update_memory_settings(request: Request, body: MemorySettingsPatch) -> dict:
         assert settings_runtime is not None
         started = monotonic()
@@ -570,6 +624,8 @@ def create_app(
             (monotonic() - started) * 1000,
         )
         return result
+
+    app.include_router(settings_router)
 
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
     async def inspector() -> HTMLResponse:

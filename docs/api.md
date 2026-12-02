@@ -39,7 +39,7 @@ The implemented credential routes are `GET /v1/credentials`, `POST /v1/credentia
 
 `PATCH /v1/operator/memory-settings` saves changed fields with `expected_revision` from the latest read. A budget must be a positive integer at most 9,007,199,254,740,991. A mode must be `fast`, `normal` or `deep`. For example, `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` sets the default mode and restores the Fast budget from YAML. Omitted fields keep their saved values. A stale revision returns `409 MemorySettingsConflict`. Invalid fields return `422`.
 
-Both routes require `Authorization: Bearer <operator-key>` from the deployment's `OAM_OPERATOR_API_KEY`. A missing or invalid operator credential returns `401`. With operator sign-in disabled, both routes return `503` and `features.operator_memory_settings` is false. [Inspector setup](memory-web-ui.md#4-manage-retrieval-defaults)
+Send the deployment's dedicated `OAM_OPERATOR_API_KEY` as a bearer credential, or use the active administrator credential selected by `auth.memory_settings_administrator` with its `tenant_id` and `credential_id`. After HTTP admission, PostgreSQL checks the selected administrator's role and credential validity. Admitted requests with invalid or unauthorized credentials return `401`. If the role lookup cannot reach PostgreSQL, it returns `503 CapacityUnavailable`. With neither authorization path configured, both routes return `503` and `features.operator_memory_settings` is false. `features.administrator_memory_settings` indicates whether the administrator path is configured. [Inspector setup](memory-web-ui.md#4-manage-retrieval-defaults)
 
 ## 3. Retain and Recall
 

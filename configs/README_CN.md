@@ -358,6 +358,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `auth.mode` | "dev", "api_key", "trusted" 或 null | `null` | dev、api_key 或 trusted。null 根据根密钥/引导状态选择，详见运维认证说明。 |
 | `auth.root_key_env` | 字符串长度 ≥ 1 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
+| `auth.memory_settings_administrator` | `{tenant_id, credential_id}` 或 null | `null` | 授权一把有效的管理员密钥编辑整个部署的召回设置。每个 API 副本均需设置这两个 ID。 |
 | `auth.cache_ttl_seconds` | 整数 > 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |
 | `auth.cache_max_entries` | 整数 > 0 | `4096` | 每个进程内缓存的凭据数量上限。 |
 | `auth.credential_page_size` | 整数 > 0 | `50` | 凭据列表的默认及最大页大小。 |

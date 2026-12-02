@@ -6,9 +6,11 @@ from secrets import token_hex
 from threading import Event
 
 import httpx
+import psycopg
 import pytest
 from api_test_app import create_api_only_app
 from fastapi import FastAPI
+from starlette._utils import get_route_path
 from test_auth_modes_http import fresh_rootless_database as fresh_rootless_database
 from test_auth_modes_http import isolated_auth_database as isolated_auth_database
 from test_core_http import ROOT, SyntheticIndexModels
@@ -16,6 +18,9 @@ from test_core_http import core_database as core_database
 from test_memory_removal import SURVIVING_MEMORY, USER
 from test_memory_removal import removal_database as removal_database
 
+from oam.api.runtime import DatabaseRuntime
+from oam.auth.credentials import digest_secret
+from oam.capacity import PostgresCapacity
 from oam.db.migrations import migrate_from_environment
 from oam.models.runtime import ModelResult, Usage
 
@@ -154,6 +159,122 @@ async def test_only_operator_can_manage_valid_settings(removal_database, operato
             )
             assert response.status_code == 422, response.text
         assert _ok(await client.get(SETTINGS, headers=operator)) == initial
+
+
+async def test_designated_administrator_can_edit_until_key_is_revoked(
+    core_database, operator_settings, monkeypatch
+):
+    dsn, tenant, root = core_database
+    _, config_path = operator_settings
+    monkeypatch.delenv("OAM_OPERATOR_API_KEY")
+    async with _client(config_path) as client:
+        issue = await client.post("/v1/credentials", headers=root, json={"principal_id": "admin"})
+        assert issue.status_code == 201
+        designated = issue.json()
+        created = await client.post("/v1/users", headers=root, json={"user_id": "alice"})
+        assert created.status_code == 201
+        user = created.json()
+
+    base = config_path.read_text(encoding="utf-8")
+
+    def nominate(credential_id):
+        config_path.write_text(
+            base + "auth:\n  memory_settings_administrator:\n"
+            f"    tenant_id: {tenant}\n    credential_id: {credential_id}\n",
+            encoding="utf-8",
+        )
+
+    nominate(designated["credential_id"])
+    headers = {"Authorization": f"Bearer {designated['secret']}"}
+    user_headers = {"Authorization": f"Bearer {user['secret']}"}
+    other_secret = token_hex(32)
+    with psycopg.connect(dsn) as connection:
+        connection.execute("INSERT INTO tenants (tenant_id, state) VALUES ('other', 'active')")
+        connection.execute(
+            "INSERT INTO principals (tenant_id, principal_id, role, state) "
+            "VALUES ('other', 'admin', 'administrator', 'active')"
+        )
+        connection.execute(
+            "INSERT INTO credentials "
+            "(tenant_id, credential_id, principal_id, secret_digest, state) "
+            "VALUES ('other', %s, 'admin', %s, 'active')",
+            (designated["credential_id"], digest_secret(other_secret)),
+        )
+    patch = {"expected_revision": 0, "default_recall_level": "normal"}
+    async with _client(config_path) as client:
+        capabilities = _ok(await client.get("/v1/capabilities"))
+        assert capabilities["features"]["administrator_memory_settings"] is True
+        assert designated["credential_id"] not in str(capabilities)
+        for denied in ({}, root, user_headers, {"Authorization": f"Bearer {other_secret}"}):
+            assert (await client.get(SETTINGS, headers=denied)).status_code == 401
+            assert (await client.patch(SETTINGS, headers=denied, json=patch)).status_code == 401
+        assert _ok(await client.get(SETTINGS, headers=headers))["revision"] == 0
+        saved = _ok(await client.patch(SETTINGS, headers=headers, json=patch))
+        assert saved["revision"] == 1 and saved["effective"]["default_recall_level"] == "normal"
+        assert _ok(await client.get(SETTINGS, headers=headers)) == saved
+        assert (await client.get("/v1/users", headers=headers)).status_code == 200
+        assert (await client.get("/v1/users/alice/memories", headers=headers)).status_code == 404
+        revoked = await client.delete(
+            f"/v1/credentials/{designated['credential_id']}", headers=root
+        )
+        assert revoked.status_code == 200
+        assert (await client.get(SETTINGS, headers=headers)).status_code == 401
+        assert (
+            await client.patch(SETTINGS, headers=headers, json=patch | {"expected_revision": 1})
+        ).status_code == 401
+
+    nominate(user["credential_id"])
+    async with _client(config_path) as client:
+        assert (await client.get(SETTINGS, headers=user_headers)).status_code == 401
+
+
+async def test_settings_admit_request_before_looking_up_administrator(
+    core_database, operator_settings, monkeypatch
+):
+    _, tenant, root = core_database
+    _, config_path = operator_settings
+    config_path.write_text(
+        config_path.read_text(encoding="utf-8")
+        + f"auth:\n  memory_settings_administrator: {{tenant_id: {tenant}, credential_id: key}}\n",
+        encoding="utf-8",
+    )
+    async with _client(config_path) as client:
+        invalid = {"Authorization": "Bearer invalid", "Content-Type": "application/json"}
+        with monkeypatch.context() as blocked:
+            blocked.setattr(PostgresCapacity, "try_http", lambda *_args, **_kwargs: None)
+            full = await client.patch(SETTINGS, headers=invalid, content="malformed JSON")
+        assert full.status_code == 429
+        assert full.json()["detail"]["code"] == "CapacityExceeded"
+        assert (
+            await client.patch(SETTINGS, headers=invalid, content="malformed JSON")
+        ).status_code == 401
+
+        def unavailable(*_args):
+            raise psycopg.OperationalError("synthetic credential database failure")
+
+        with monkeypatch.context() as failed_lookup:
+            failed_lookup.setattr(DatabaseRuntime, "has_active_administrator", unavailable)
+            response = await client.get(SETTINGS, headers=root)
+        assert response.status_code == 503
+        assert response.json()["detail"]["code"] == "CapacityUnavailable"
+        assert response.headers["cache-control"] == "no-store"
+
+
+async def test_settings_handler_authorizes_independently(
+    core_database, operator_settings, monkeypatch
+):
+    operator, config_path = operator_settings
+
+    def unrecognized_by_middleware(scope):
+        path = get_route_path(scope)
+        return "/v1/capabilities" if path == SETTINGS else path
+
+    async with _client(config_path) as client:
+        monkeypatch.setattr("oam.api.app.get_route_path", unrecognized_by_middleware)
+        for headers in ({}, operator):
+            response = await client.get(SETTINGS, headers=headers)
+            assert response.status_code == 404
+            assert response.headers["cache-control"] == "no-store"
 
 
 async def test_mounted_operator_settings_keep_the_same_request_boundary(

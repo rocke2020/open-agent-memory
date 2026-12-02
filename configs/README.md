@@ -358,6 +358,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `auth` | object | mapping | Nested settings. Child fields follow. |
 | `auth.mode` | "dev", "api_key", "trusted" or null | `null` | Authentication mode: dev, api_key or trusted. Null selects from root-key/bootstrap state. |
 | `auth.root_key_env` | string length ≥ 1 | `"OAM_ROOT_API_KEY"` | Environment variable holding the root API credential for bootstrap and administration. |
+| `auth.memory_settings_administrator` | `{tenant_id, credential_id}` or null | `null` | Grants one active administrator credential access to the deployment-wide recall settings editor. Set both IDs on each API replica. |
 | `auth.cache_ttl_seconds` | integer > 0 | `30` | Process-local credential-cache lifetime. Bounds cached revocation delay. |
 | `auth.cache_max_entries` | integer > 0 | `4096` | Maximum credentials retained in each process-local cache. |
 | `auth.credential_page_size` | integer > 0 | `50` | Default and maximum page size for credential-listing requests. |

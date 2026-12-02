@@ -32,7 +32,7 @@ from oam.auth.credentials import (
 from oam.auth.modes import AssertedIdentity, RequestActor
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
-from oam.config import ConfigurationError, OAMConfig
+from oam.config import ConfigurationError, MemorySettingsAdministrator, OAMConfig
 from oam.contracts.credentials import (
     CredentialIssuedResponse,
     CredentialIssueRequest,
@@ -404,10 +404,20 @@ class DatabaseRuntime:
         with self.pool.connection() as connection:
             return connection.execute("SELECT oam_has_active_root()").fetchone()[0] is True
 
-    def has_configured_root(self, secret: str) -> bool:
+    def has_active_administrator(
+        self, secret: str, selection: MemorySettingsAdministrator | None = None
+    ) -> bool:
         with self.pool.connection() as connection:
             principal = self._auth.lookup_credential(connection, digest_secret(secret))
-        return principal is not None and principal.role == "administrator"
+        return (
+            principal is not None
+            and principal.role == "administrator"
+            and (
+                selection is None
+                or (principal.tenant_id, principal.credential_id)
+                == (selection.tenant_id, selection.credential_id)
+            )
+        )
 
     def authenticate(self, actor: RequestActor) -> None:
         """Reject invalid credentials before reading a retained original."""

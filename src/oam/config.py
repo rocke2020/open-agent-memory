@@ -292,9 +292,15 @@ class DatabaseConfig(FrozenModel):
         return self
 
 
+class MemorySettingsAdministrator(FrozenModel):
+    tenant_id: str = Field(min_length=1)
+    credential_id: str = Field(min_length=1)
+
+
 class AuthConfig(FrozenModel):
     mode: Literal["dev", "api_key", "trusted"] | None
     root_key_env: str = Field(min_length=1)
+    memory_settings_administrator: MemorySettingsAdministrator | None = None
     cache_ttl_seconds: PositiveInt
     cache_max_entries: PositiveInt
     credential_page_size: PositiveInt

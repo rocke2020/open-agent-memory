@@ -346,6 +346,8 @@ auth:
   mode: null
   # Environment variable holding the root API credential for bootstrap and administration.
   root_key_env: OAM_ROOT_API_KEY
+  # Optional tenant_id and credential_id of the administrator allowed to edit deployment settings.
+  memory_settings_administrator: null
   # Process-local credential-cache lifetime; bounds cached revocation delay.
   cache_ttl_seconds: 30
   # Maximum credentials retained in each process-local cache.

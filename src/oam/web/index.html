@@ -38,6 +38,7 @@
         <label><span data-i18n="Tenant">Tenant</span> <input id="tenant" autocomplete="off" value="default" required></label>
         <label><span data-i18n="User ID">User ID</span> <input id="user" autocomplete="off" required></label>
         <label><span data-i18n="API credential">API credential</span> <input id="credential" type="password" autocomplete="off"></label>
+        <label class="credential-visibility"><input id="show-credential" type="checkbox" aria-controls="credential"> <span data-i18n="Show API credential">Show API credential</span></label>
         <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
         <button type="submit" data-i18n="Connect">Connect</button>
       </form>
@@ -47,7 +48,8 @@
     <section id="operator-connection" class="card connection-card" aria-labelledby="operator-connection-title" hidden>
       <h2 id="operator-connection-title" data-i18n="Operator sign-in">Operator sign-in</h2>
       <form id="operator-connect-form">
-        <label><span data-i18n="Operator credential">Operator credential</span> <input id="operator-credential" type="password" autocomplete="off" required></label>
+        <label><span id="operator-credential-label" data-i18n="Operator credential">Operator credential</span> <input id="operator-credential" type="password" autocomplete="off" required></label>
+        <label class="credential-visibility"><input id="show-operator-credential" type="checkbox" aria-controls="operator-credential"> <span data-i18n="Show API credential">Show API credential</span></label>
         <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
         <div class="actions">
           <button type="submit" data-i18n="Sign in">Sign in</button>

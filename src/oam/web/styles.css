@@ -324,6 +324,18 @@ label {
   font-weight: 600;
 }
 
+.credential-visibility {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  justify-self: start;
+}
+
+.credential-visibility input {
+  width: auto;
+  min-height: auto;
+}
+
 .form-note {
   margin: 0;
   font-size: 0.9rem;

@@ -45,6 +45,45 @@ def inspector_browser(tmp_path):
         thread.join(timeout=5)
 
 
+def test_personal_credential_can_be_revealed_and_resets_on_submit(inspector_browser):
+    browser, url = inspector_browser
+    context = browser.new_context(locale="en-US", viewport={"width": 320, "height": 844})
+    try:
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.route(
+            "**/v1/users/**",
+            lambda route: route.fulfill(
+                status=401, json={"detail": {"code": "AuthenticationFailed"}}
+            ),
+        )
+        stub_operator_discovery(page)
+        page.goto(url)
+        credential = page.locator("#credential")
+        reveal = page.get_by_role("checkbox", name="Show API credential", exact=True)
+        assert reveal.is_visible()
+        assert not reveal.is_checked()
+        assert credential.get_attribute("type") == "password"
+
+        credential.fill("synthetic-local-only")
+        reveal.focus()
+        reveal.press("Space")
+        assert credential.get_attribute("type") == "text"
+        assert credential.input_value() == "synthetic-local-only"
+        reveal.uncheck()
+        assert credential.get_attribute("type") == "password"
+
+        page.locator("#user").fill("alice")
+        reveal.check()
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.get_by_text("Request failed (AuthenticationFailed).", exact=True).wait_for()
+        assert not reveal.is_checked()
+        assert credential.get_attribute("type") == "password"
+        assert credential.input_value() == ""
+    finally:
+        context.close()
+
+
 def test_all_languages_preserve_live_content_and_selection(inspector_browser):
     browser, url = inspector_browser
     fact = {

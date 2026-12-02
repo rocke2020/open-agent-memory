@@ -29,7 +29,7 @@ The form asks for the tenant, user ID and optional API credential. Use the value
 | Local `trusted` | The active tenant and asserted user ID | Leave blank; the UI sends the entered identity as local assertion headers. |
 | Nonlocal `trusted` | The identity supplied by the authenticated gateway | Open the UI through that gateway; it must replace identity headers and supply the required root-key proof. Do not expose the root key in the browser. |
 
-In `api_key` mode, a tenant administrator creates a user with `POST /v1/users` and receives that user's first key once. Ask the operator for the user key if you do not have it; see [HTTP API administration](api.md#2-administration). Press **Connect** to load that user's current Memories and Resources. The credential stays in page memory and is cleared on sign-out or reload.
+In `api_key` mode, a tenant administrator creates a user with `POST /v1/users` and receives that user's first key once. Ask the operator for the user key if you do not have it. Use **Show API credential** to check the entered key before pressing **Connect**. Submitting clears and masks the field. A successful connection loads the user's current Memories and Resources, and keeps the key in page memory until sign-out or reload. [HTTP API administration](api.md#2-administration)
 
 ## 3. Use the views
 
@@ -53,7 +53,7 @@ The site header shows the connected scope and the active collection's latest rec
 
 ## 4. Manage retrieval defaults
 
-Apply the database migrations and upgrade all API replicas. Generate a dedicated key with `openssl rand -hex 32` and set `OAM_OPERATOR_API_KEY` to that secret on each API replica before starting it. Open the Inspector over HTTPS or loopback and choose **Operator sign-in** from the connection screen. For a trusted gateway that replaces `Authorization`, use an operator-only route that forwards the operator bearer or connect through loopback.
+Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in**, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a trusted gateway that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
 
 In **OAM Configs**, change the default recall mode or the Fast, Normal and Deep context token budgets. Save to apply the edits to new requests across replicas. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings and reapply the intended edits. [Operator API](api.md#deployment-memory-settings)
 
