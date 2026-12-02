@@ -98,6 +98,8 @@
     draftKey: null,
     profileRequest: 0,
     profileId: "user",
+    savedProfiles: new Map([["user", null]]),
+    profileListRequest: 0,
     profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
@@ -135,7 +137,8 @@
     state.profileRequest += 1;
     state.profilePolicyRequest += 1;
     state.profileId = "user";
-    byId("saved-profile").replaceChildren(new Option("user", "user"));
+    state.savedProfiles = new Map([["user", null]]);
+    byId("saved-profile-list").replaceChildren();
     state.detailRequest += 1;
     state.listRequest += 1;
     byId("recall-level").value = "fast";
@@ -155,9 +158,11 @@
     state.collectionUpdatedAt = {};
     state.profileUpdatedAt = null;
     state.profileRevision = null;
-    byId("new-profile-id").value = "";
-    byId("new-profile-instruction").value = "";
-    byId("saved-profile-settings").open = false;
+    byId("create-profile-dialog").close();
+    byId("create-profile-form").reset();
+    byId("create-saved-profile").disabled = false;
+    byId("cancel-create-profile").disabled = false;
+    setText(byId("create-profile-error"), "");
     byId("profile-policy-settings").open = false;
     byId("profile-policy-scope").value = "profile";
     byId("profile-policy-effective").replaceChildren();
@@ -292,7 +297,7 @@
     byId("detail").replaceChildren(element("p", msg("Loading details…")));
     setText(byId("list-summary"), "");
     byId("load-more").hidden = true;
-    setText(byId("list-title"), viewLabel(view, true));
+    setText(byId("list-title"), view === "profiles" ? msg("Saved Profiles") : viewLabel(view, true));
     byId("new-resource").hidden = !["resources", "profile-data"].includes(view);
     setText(byId("new-resource"), msg(view === "profile-data" ? "Add Profile Data" : "Add Resource"));
     byId("entity-search-form").hidden = view !== "entities";
@@ -314,8 +319,9 @@
     byId("profile-form").hidden = view !== "profiles";
     byId("refresh-profile").hidden = view !== "profiles";
     byId("profile-refresh-controls").hidden = view !== "profiles";
-    setText(byId("detail-title"), view === "profiles" ? msg("User Profile") : msg("Details"));
-    document.querySelector(".list-panel").hidden = view === "profiles";
+    setText(byId("detail-title"), view === "profiles" ? savedProfileName(state.profileId) : msg("Details"));
+    byId("add-profile").hidden = view !== "profiles";
+    byId("saved-profile-list").hidden = view !== "profiles";
     byId("workspace-grid").classList.toggle("profile-view", view === "profiles");
     byId("item-list").hidden = view === "profiles" || (view === "entities" && state.entityLayout === "relationships");
     byId("refresh-list").hidden = ["profiles", "retrieve", "request-logs"].includes(view);
@@ -327,7 +333,8 @@
       return;
     }
     if (view === "profiles") {
-      byId("load-more").hidden = true;
+      renderSavedProfiles();
+      listSavedProfiles();
       loadProfile();
       return;
     }
@@ -344,21 +351,47 @@
     return state.profileId === "user" ? "profile" : `profiles/${encodeURIComponent(state.profileId)}`;
   }
 
+  function savedProfileName(id) {
+    return id === "user" ? msg("Default Profile") : state.savedProfiles.get(id) || id;
+  }
+
+  function renderSelectedProfile() {
+    for (const row of byId("saved-profile-list").querySelectorAll("button")) {
+      row.setAttribute("aria-current", String(row.dataset.profileId === state.profileId));
+    }
+    setText(byId("detail-title"), savedProfileName(state.profileId));
+  }
+
+  function renderSavedProfiles() {
+    const rows = [...state.savedProfiles.keys()].map(id => {
+      const row = element("li");
+      const select = button(undefined, () => selectSavedProfile(id), "list-item");
+      select.dataset.profileId = id;
+      select.append(element("span", savedProfileName(id)));
+      if (id === "user") select.append(element("small", msg("Built-in")));
+      row.append(select);
+      return row;
+    });
+    byId("saved-profile-list").replaceChildren(...rows);
+    renderSelectedProfile();
+  }
+
   async function listSavedProfiles() {
     const generation = state.generation;
-    const requestId = ++state.profilePolicyRequest;
+    const requestId = ++state.profileListRequest;
+    const isCurrent = () => current(generation) && state.view === "profiles" && requestId === state.profileListRequest;
     try {
       const result = await json(route("profiles"));
-      if (!current(generation) || state.view !== "profiles" || requestId !== state.profilePolicyRequest) return;
-      const ids = [...new Set(["user", ...(result.items || []).map(item => item.profile_id)])];
-      if (!ids.includes(state.profileId)) ids.push(state.profileId);
-      byId("saved-profile").replaceChildren(...ids.map(id => new Option(id, id)));
-      byId("saved-profile").value = state.profileId;
-    } catch (error) { if (current(generation) && requestId === state.profilePolicyRequest) showError(error); }
+      if (!isCurrent()) return;
+      const profiles = (result.items || []).map(item => [item.profile_id, item.name]);
+      state.savedProfiles = new Map([["user", null], ...profiles]);
+      renderSavedProfiles();
+    } catch (error) { if (isCurrent()) showError(error); }
   }
 
   function selectSavedProfile(profileId) {
     state.profileId = profileId;
+    renderSelectedProfile();
     state.savedProfileInstruction = "";
     byId("profile-instruction").value = "";
     setText(byId("profile-instruction-status"), "");
@@ -375,16 +408,42 @@
 
   async function createSavedProfile() {
     const generation = state.generation;
-    const requestId = ++state.profileRequest;
-    const profile_id = byId("new-profile-id").value.trim();
+    const nameField = byId("new-profile-name");
+    const name = nameField.value.trim();
     const instruction = byId("new-profile-instruction").value.trim();
-    if (!profile_id) return;
+    const submit = byId("create-saved-profile");
+    const cancel = byId("cancel-create-profile");
+    const dialog = byId("create-profile-dialog");
+    const errorField = byId("create-profile-error");
+    if (submit.disabled) return;
+    const nameLength = [...name].length;
+    if (nameLength === 0 || nameLength > 128) {
+      setText(errorField, msg(nameLength ? "Use 128 characters or fewer for the profile name." : "Enter a profile name."));
+      nameField.focus();
+      return;
+    }
+    setText(errorField, "");
+    submit.disabled = cancel.disabled = true;
     try {
-      await json(route("profiles"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ profile_id, ...(instruction ? { instruction } : {}) }) });
-      if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return;
-      selectSavedProfile(profile_id);
-      await listSavedProfiles();
-    } catch (error) { if (current(generation) && requestId === state.profileRequest) showError(error); }
+      const created = await json(route("profiles"), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name, ...(instruction ? { instruction } : {}) }) });
+      if (!current(generation)) return;
+      dialog.close();
+      byId("create-profile-form").reset();
+      state.profileListRequest += 1;
+      state.savedProfiles.set(created.profile_id, created.name);
+      if (state.view === "profiles") {
+        renderSavedProfiles();
+        selectSavedProfile(created.profile_id);
+        listSavedProfiles();
+      }
+    } catch (error) {
+      if (!current(generation) || !dialog.open) return;
+      const duplicate = error.message === "ProfileAlreadyExists";
+      setText(errorField, duplicate ? msg("A profile with this name already exists.") : errorMessage(error));
+      if (duplicate) nameField.focus();
+    } finally {
+      if (current(generation)) submit.disabled = cancel.disabled = false;
+    }
   }
 
   async function profilePolicy(save = false) {
@@ -1679,8 +1738,16 @@
     }
     refreshProfile({ instruction });
   });
-  byId("list-profiles").addEventListener("click", listSavedProfiles);
-  byId("saved-profile").addEventListener("change", () => selectSavedProfile(byId("saved-profile").value));
+  byId("add-profile").addEventListener("click", () => {
+    byId("create-profile-form").reset();
+    setText(byId("create-profile-error"), "");
+    byId("create-profile-dialog").showModal();
+  });
+  byId("cancel-create-profile").addEventListener("click", () => byId("create-profile-dialog").close());
+  byId("create-profile-dialog").addEventListener("cancel", event => {
+    if (byId("create-saved-profile").disabled) event.preventDefault();
+  });
+  byId("new-profile-name").addEventListener("input", () => setText(byId("create-profile-error"), ""));
   byId("create-profile-form").addEventListener("submit", event => { event.preventDefault(); createSavedProfile(); });
   byId("load-profile-policy").addEventListener("click", () => profilePolicy());
   byId("save-profile-policy").addEventListener("click", () => profilePolicy(true));

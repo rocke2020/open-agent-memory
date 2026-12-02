@@ -8,8 +8,28 @@ class FrozenContract(BaseModel):
 
 
 class ProfileCreate(FrozenContract):
-    profile_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    profile_id: str | None = Field(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
+    )
+    name: str | None = Field(default=None, min_length=1, max_length=128)
     instruction: str | None = Field(default=None, min_length=1, max_length=4000)
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is not None:
+            value = value.strip()
+            if not value or "\x00" in value:
+                raise ValueError(
+                    "name must contain visible text and cannot contain a null character"
+                )
+        return value
+
+    @model_validator(mode="after")
+    def validate_identity(self) -> "ProfileCreate":
+        if (self.profile_id is None) == (self.name is None):
+            raise ValueError("provide exactly one of name and profile_id")
+        return self
 
     @field_validator("instruction")
     @classmethod

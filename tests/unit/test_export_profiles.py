@@ -16,7 +16,7 @@ def test_export_named_snapshot_uses_named_identity_and_existing_eligibility(monk
             return self
 
         def fetchone(self):
-            return ("Work",)
+            return (True,) if calls[-1][0].startswith("SELECT EXISTS") else ("Work", "工作")
 
     authority = AuthorizedUser("worker", "tenant", "worker", "owner", frozenset())
 
@@ -45,5 +45,6 @@ def test_export_named_snapshot_uses_named_identity_and_existing_eligibility(monk
         load_config("configs/defaults.yaml").config
     )._profile_record(Connection(), authority, "generation", profile_id="work")
     assert record["profile_id"] == "work"
+    assert record["name"] == "工作"
     assert "work" in calls
     assert calls[0][1][:3] == ("tenant", "owner", "work")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
+from uuid import uuid4
 
 from croniter import croniter
 from psycopg.rows import dict_row
@@ -99,25 +100,41 @@ class ProfilePolicyService:
             bind_user(connection.cursor(), authority)
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
-                    "SELECT profile_id,instruction FROM profile_refresh_policies "
+                    "SELECT profile_id,instruction,name FROM profile_refresh_policies "
                     "WHERE tenant_id=%s AND user_id=%s ORDER BY profile_id != 'user',profile_id",
                     (authority.tenant_id, authority.user_id),
                 )
-                return {"items": cursor.fetchall()}
+                items = cursor.fetchall()
+                for item in items:
+                    if item["name"] is None:
+                        del item["name"]
+                return {"items": items}
 
-    def create(self, authority: AuthorizedUser, profile_id: str, instruction: str | None) -> dict:
+    def create(
+        self,
+        authority: AuthorizedUser,
+        profile_id: str | None,
+        instruction: str | None,
+        *,
+        name: str | None = None,
+    ) -> dict:
         if not authority.allows("memory:append") or not authority.allows("memory:read"):
             raise PermissionError("Profile creation is denied")
+        profile_id = profile_id or f"profile_{uuid4().hex}"
         with self.pool.connection() as connection, connection.transaction():
             bind_user(connection.cursor(), authority)
             row = connection.execute(
-                "INSERT INTO profile_refresh_policies(tenant_id,user_id,profile_id,instruction) "
-                "VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING profile_id",
-                (authority.tenant_id, authority.user_id, profile_id, instruction),
+                "INSERT INTO profile_refresh_policies "
+                "(tenant_id,user_id,profile_id,instruction,name) "
+                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING profile_id",
+                (authority.tenant_id, authority.user_id, profile_id, instruction, name),
             ).fetchone()
             if not row:
                 raise ProfileAlreadyExists(profile_id)
-        return {"profile_id": profile_id, "instruction": instruction}
+        result = {"profile_id": profile_id, "instruction": instruction}
+        if name is not None:
+            result["name"] = name
+        return result
 
     def policy(
         self, authority: AuthorizedUser, profile_id: str | None = None, patch: dict | None = None

@@ -41,6 +41,8 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
                 profile_headers.append(route)
                 return
             data = {"profile_revision": 1, "updated_at": times["profiles"]}
+        elif url.path.endswith("/profiles"):
+            data = {"items": [{"profile_id": "user", "instruction": None}]}
         elif url.path.endswith("/memories"):
             collection = "insights" if "memory_type" in parse_qs(url.query) else "memories"
             data = {"items": [], "updated_at": times[collection] if has_dates else None}
