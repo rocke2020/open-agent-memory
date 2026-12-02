@@ -7,7 +7,7 @@ from threading import Thread
 from urllib.request import urlopen
 
 import pytest
-from test_inspector_ui import WEB, QuietHandler, playwright
+from test_inspector_ui import WEB, QuietHandler, playwright, stub_operator_discovery
 
 from oam.contracts.retain import RecallRequest
 
@@ -92,6 +92,7 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
         page.goto(url)
         assert page.locator("#language option").all_text_contents() == [
             name for _, name, _ in LANGUAGES
@@ -168,6 +169,7 @@ def test_retrieved_excerpt_details_disclose_the_partial_range(inspector_browser)
         page = context.new_page()
         page.set_default_timeout(3000)
         page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
         page.goto(url)
         page.locator("#user").fill("alice")
         page.locator("#credential").fill("synthetic-local-only")

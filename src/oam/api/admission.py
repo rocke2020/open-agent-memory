@@ -1,6 +1,7 @@
 """Bound business HTTP execution before receiving request bodies."""
 
 import psycopg
+from starlette._utils import get_route_path
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 
@@ -17,8 +18,11 @@ class RequestAdmissionMiddleware:
 
     async def __call__(self, scope, receive, send):
         capacity = getattr(self.runtime, "capacity", None)
-        path = scope.get("path", "")
-        if scope["type"] != "http" or not path.startswith("/v1/") or capacity is None:
+        if scope["type"] != "http" or capacity is None:
+            await self.app(scope, receive, send)
+            return
+        path = get_route_path(scope)
+        if not path.startswith("/v1/"):
             await self.app(scope, receive, send)
             return
         segments = path.strip("/").split("/")

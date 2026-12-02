@@ -29,9 +29,19 @@
 
   const setText = (node, value) => bind(node, "textContent", value);
   const setAttribute = (node, attribute, value) => bind(node, attribute, value);
-  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", entities: "Entities", "request-logs": "Request Logs" }[view] : view);
+  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
   const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
+  const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
+  const configFields = {
+    default_recall_level: "Default recall mode",
+    fast_context_max_tokens: "Fast context budget (tokens)",
+    normal_context_max_tokens: "Normal context budget (tokens)",
+    deep_context_max_tokens: "Deep context budget (tokens)",
+  };
+  const configValue = (key, value) => key === "default_recall_level" && Object.hasOwn(recallLabels, value)
+    ? msg(recallLabels[value]) : value;
+  const operatorSettingsPath = "/v1/operator/memory-settings";
 
   function insightTitle(item) {
     const title = item.kind === "insight" ? item.title || item.locator?.title || item.locator?.retrieval_text : null;
@@ -88,6 +98,10 @@
   const currentDetail = (generation, view, requestId) => current(generation) && view === state.view && requestId === state.detailRequest;
   const state = {
     credential: "",
+    operatorCredential: "",
+    operatorSettings: null,
+    operatorResets: new Set(),
+    operatorConflict: false,
     tenant: "",
     user: "",
     view: "memories",
@@ -141,7 +155,7 @@
     byId("saved-profile-list").replaceChildren();
     state.detailRequest += 1;
     state.listRequest += 1;
-    byId("recall-level").value = "fast";
+    byId("recall-level").value = "";
     byId("query").value = "";
     byId("entity-search-form").reset();
     byId("log-filter-form").reset();
@@ -196,12 +210,16 @@
     return `/v1/users/${encodeURIComponent(state.user)}/${suffix}`;
   }
 
-  async function request(path, options = {}) {
+  function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (state.credential) headers.set("Authorization", `Bearer ${state.credential}`);
     headers.set("X-OAM-Tenant", state.tenant);
     headers.set("X-OAM-User", state.user);
-    const response = await fetch(path, { ...options, headers, cache: "no-store" });
+    return apiRequest(path, { ...options, headers });
+  }
+
+  async function apiRequest(path, options = {}) {
+    const response = await fetch(path, { ...options, cache: "no-store" });
     if (!response.ok) {
       let code = `HTTP ${response.status}`;
       try {
@@ -234,6 +252,166 @@
 
   function showError(error) {
     status(errorMessage(error), true);
+  }
+
+  async function capabilities() {
+    return (await apiRequest("/v1/capabilities")).json();
+  }
+
+  async function loadUserConfigs() {
+    const generation = state.generation;
+    const requestId = state.detailRequest;
+    const detail = byId("detail");
+    try {
+      const { limits } = await capabilities();
+      if (!currentDetail(generation, "configs", requestId)) return;
+      const search = limits?.search;
+      const values = {
+        default_recall_level: search?.default_recall_level,
+        fast_context_max_tokens: search?.fast?.context_max_tokens,
+        normal_context_max_tokens: search?.normal?.context_max_tokens,
+        deep_context_max_tokens: search?.deep?.context_max_tokens,
+      };
+      detail.replaceChildren(element("h3", msg("Server defaults")), ...Object.entries(configFields).map(
+        ([key, label]) => labelValue(msg(label), configValue(key, values[key])),
+      ));
+      status(msg("Settings loaded."));
+    } catch (error) {
+      if (!currentDetail(generation, "configs", requestId)) return;
+      detail.replaceChildren(element("p", msg("Server settings are unavailable.")));
+      showError(error);
+    }
+  }
+
+  function showConnection(operator = false) {
+    resetContent();
+    state.credential = "";
+    state.tenant = "";
+    state.user = "";
+    state.operatorCredential = "";
+    state.operatorSettings = null;
+    state.operatorResets.clear();
+    state.operatorConflict = false;
+    byId("operator-settings-fields").replaceChildren();
+    byId("operator-workspace").hidden = true;
+    byId("connect-form").reset();
+    byId("operator-connect-form").reset();
+    byId("operator-connect-form").querySelector("button[type=submit]").disabled = false;
+    byId("operator-credential").disabled = false;
+    byId("connection").hidden = operator;
+    byId("operator-connection").hidden = !operator;
+    byId(operator ? "operator-credential" : "user").focus();
+  }
+
+  function renderOperatorSettings(settings) {
+    state.operatorSettings = settings;
+    state.operatorResets.clear();
+    state.operatorConflict = false;
+    const rows = Object.entries(configFields).map(([key, name]) => {
+      const label = element("label", msg(name));
+      const control = document.createElement(key === "default_recall_level" ? "select" : "input");
+      control.id = `operator-${key}`;
+      control.name = key;
+      label.htmlFor = control.id;
+      control.required = true;
+      if (key === "default_recall_level") {
+        for (const [value, title] of Object.entries(recallLabels)) {
+          const option = element("option", msg(title));
+          option.value = value;
+          control.append(option);
+        }
+      } else {
+        control.type = "number";
+        control.min = "1";
+        control.step = "1";
+      }
+      control.value = settings.effective[key];
+      const field = element("div", undefined, "config-input");
+      field.append(label, control);
+      const reset = button(msg("Reset"), () => {
+        control.value = settings.baseline[key];
+        state.operatorResets.add(key);
+        reset.disabled = true;
+      });
+      setAttribute(reset, "aria-label", msg("Reset {setting} to YAML default", { setting: msg(name) }));
+      reset.disabled = !Object.hasOwn(settings.overrides, key);
+      control.addEventListener("input", () => {
+        state.operatorResets.delete(key);
+        reset.disabled = !Object.hasOwn(settings.overrides, key) && control.value === String(settings.baseline[key]);
+      });
+      const baseline = element("p", msg("YAML default is {value}", { value: configValue(key, settings.baseline[key]) }), "form-note");
+      const row = element("div", undefined, "config-setting");
+      row.append(field, reset, baseline);
+      return row;
+    });
+    byId("operator-settings-fields").replaceChildren(...rows);
+  }
+
+  async function loadOperatorSettings(patch) {
+    const generation = state.generation;
+    const connecting = byId("operator-workspace").hidden;
+    const signIn = byId("operator-connect-form").querySelector("button[type=submit]");
+    const credential = byId("operator-credential");
+    const fields = byId("operator-settings-fields");
+    const save = byId("save-operator-settings");
+    const reload = byId("reload-operator-settings");
+    signIn.disabled = credential.disabled = fields.disabled = save.disabled = reload.disabled = true;
+    status(msg(patch ? "Saving settings…" : "Loading settings…"));
+    try {
+      const response = await apiRequest(operatorSettingsPath, {
+        headers: { Authorization: `Bearer ${state.operatorCredential}`, ...(patch ? { "Content-Type": "application/json" } : {}) },
+        ...(patch ? { method: "PATCH", body: JSON.stringify(patch) } : {}),
+      });
+      const settings = await response.json();
+      if (!current(generation)) return;
+      renderOperatorSettings(settings);
+      if (connecting) {
+        byId("operator-connection").hidden = true;
+        byId("operator-workspace").hidden = false;
+        byId("account").hidden = false;
+        setText(byId("scope-label"), msg("Operator"));
+        byId("operator-settings-title").focus();
+      }
+      status(msg(patch ? "Settings saved." : "Settings loaded."));
+    } catch (error) {
+      if (!current(generation)) return;
+      if (connecting) state.operatorCredential = "";
+      if (error.message === "MemorySettingsConflict") {
+        state.operatorConflict = true;
+        status(msg("Settings changed on the server. Reload settings before saving again."), true);
+      } else {
+        showError(error);
+      }
+    } finally {
+      if (current(generation)) {
+        signIn.disabled = credential.disabled = fields.disabled = reload.disabled = false;
+        save.disabled = state.operatorConflict;
+      }
+    }
+  }
+
+  function connectOperator(event) {
+    event.preventDefault();
+    const control = byId("operator-credential");
+    state.operatorCredential = control.value.trim();
+    control.value = "";
+    if (state.operatorCredential) loadOperatorSettings();
+  }
+
+  function saveOperatorSettings(event) {
+    event.preventDefault();
+    const settings = state.operatorSettings;
+    if (!settings || state.operatorConflict || byId("save-operator-settings").disabled) return;
+    const patch = { expected_revision: settings.revision };
+    for (const key of Object.keys(configFields)) {
+      const control = event.currentTarget.elements.namedItem(key);
+      if (state.operatorResets.has(key)) {
+        if (Object.hasOwn(settings.overrides, key)) patch[key] = null;
+      } else if (control.value !== String(settings.effective[key])) {
+        patch[key] = control.type === "number" ? control.valueAsNumber : control.value;
+      }
+    }
+    if (Object.keys(patch).length > 1) loadOperatorSettings(patch);
   }
 
   async function connect(event) {
@@ -270,15 +448,8 @@
   }
 
   function signOut() {
-    resetContent();
-    state.credential = "";
-    state.tenant = "";
-    state.user = "";
-    byId("connect-form").reset();
-    byId("credential").value = "";
-    byId("connection").hidden = false;
+    showConnection();
     status(msg("Signed out. Page-held content and credential were cleared."));
-    byId("user").focus();
   }
 
   function setView(view, initial) {
@@ -319,10 +490,13 @@
     byId("profile-form").hidden = view !== "profiles";
     byId("refresh-profile").hidden = view !== "profiles";
     byId("profile-refresh-controls").hidden = view !== "profiles";
-    setText(byId("detail-title"), view === "profiles" ? savedProfileName(state.profileId) : msg("Details"));
+    const detailTitle = view === "profiles" ? savedProfileName(state.profileId) : msg(view === "configs" ? "OAM Configs" : "Details");
+    setText(byId("detail-title"), detailTitle);
     byId("add-profile").hidden = view !== "profiles";
     byId("saved-profile-list").hidden = view !== "profiles";
+    document.querySelector(".list-panel").hidden = view === "configs";
     byId("workspace-grid").classList.toggle("profile-view", view === "profiles");
+    byId("workspace-grid").classList.toggle("configs-view", view === "configs");
     byId("item-list").hidden = view === "profiles" || (view === "entities" && state.entityLayout === "relationships");
     byId("refresh-list").hidden = ["profiles", "retrieve", "request-logs"].includes(view);
     for (const tab of document.querySelectorAll("[data-view]")) {
@@ -336,6 +510,10 @@
       renderSavedProfiles();
       listSavedProfiles();
       loadProfile();
+      return;
+    }
+    if (view === "configs") {
+      loadUserConfigs();
       return;
     }
     if (initial) {
@@ -1638,10 +1816,10 @@
       const result = await json("/v1/recall", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ user_id: state.user, query, recall_level: mode, allow_partial: true }),
+        body: JSON.stringify({ user_id: state.user, query, ...(mode ? { recall_level: mode } : {}), allow_partial: true }),
       });
       if (!current(generation) || state.view !== view || requestId !== state.detailRequest || listRequest !== state.listRequest) return;
-      const retrieval = { result, query, mode, duration: ((performance.now() - started) / 1000).toFixed(2) };
+      const retrieval = { result, query, mode: result.diagnostics?.recall_level || mode, duration: ((performance.now() - started) / 1000).toFixed(2) };
       if (view === "retrieve") {
         applyList({ items: result.items, next_after: null }, false);
       }
@@ -1660,7 +1838,7 @@
     detail.replaceChildren(
       element("h3", msg("Current search context")),
       element("p", query),
-      labelValue(msg("Mode"), enumLabel(mode)),
+      labelValue(msg("Mode"), mode ? enumLabel(mode) : msg("Unavailable")),
       labelValue(msg("Elapsed"), msg("{seconds}s", { seconds: duration })),
       labelValue(msg("Estimated context tokens"), result.context_tokens),
       labelValue(msg("Coverage"), result.diagnostics?.partial ? msg("Partial") : msg("Current")),
@@ -1688,8 +1866,16 @@
   }
 
   initializeLanguage();
+  capabilities().then(({ features }) => {
+    byId("operator-sign-in").hidden = features?.operator_memory_settings !== true;
+  }).catch(() => { /* Management discovery is optional. */ });
 
   byId("connect-form").addEventListener("submit", connect);
+  byId("operator-sign-in").addEventListener("click", () => { showConnection(true); status(""); });
+  byId("personal-sign-in").addEventListener("click", () => { showConnection(); status(""); });
+  byId("operator-connect-form").addEventListener("submit", connectOperator);
+  byId("reload-operator-settings").addEventListener("click", () => loadOperatorSettings());
+  byId("operator-settings-form").addEventListener("submit", saveOperatorSettings);
   byId("sign-out").addEventListener("click", signOut);
   byId("refresh-list").addEventListener("click", () => loadList(false).catch(showError));
   byId("load-more").addEventListener("click", () => loadList(true).catch(showError));

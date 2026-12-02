@@ -194,4 +194,4 @@ def test_repository_migrations_can_be_loaded_for_a_fresh_database() -> None:
     directory = Path(__file__).parents[2] / "migrations"
     loaded = migrations.load_migrations(directory)
     assert loaded[0].version == 1
-    assert loaded[-1].version == len(loaded)
+    assert {migration.path for migration in loaded} == set(directory.glob("*.sql"))

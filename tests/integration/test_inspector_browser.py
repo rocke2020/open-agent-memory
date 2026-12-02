@@ -2,6 +2,7 @@
 
 import json
 import socket
+from secrets import token_hex
 from threading import Thread
 from urllib.request import urlopen
 
@@ -18,7 +19,7 @@ playwright = pytest.importorskip("playwright.sync_api")
 
 
 def test_browser_reads_insights_connections_and_retrieval_from_public_api(
-    removal_database, tmp_path
+    removal_database, tmp_path, monkeypatch
 ):
     try:
         with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
@@ -31,6 +32,8 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
             "INSERT INTO unit_links VALUES (%s,%s,%s,%s,'caused_by',1)",
             (database.tenant, USER, REMOVED_MEMORY, SURVIVING_MEMORY),
         )
+    operator_key = token_hex(32)
+    monkeypatch.setenv("OAM_OPERATOR_API_KEY", operator_key)
     app = create_api_only_app(ROOT / "configs/oam.yaml")
     models = SyntheticIndexModels()
     app.state.runtime.models = models
@@ -52,7 +55,12 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                 page = context.new_page()
                 page.set_default_timeout(10000)
                 errors = []
+                asset_statuses = {}
                 page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on(
+                    "response",
+                    lambda response: asset_statuses.update({response.url: response.status}),
+                )
                 try:
                     page.goto(address + "/ui/")
                     page.locator("#tenant").fill(database.tenant)
@@ -134,6 +142,37 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     assert errors == []
                     page.get_by_role("button", name="Sign out", exact=True).click()
                     assert page.locator("#credential").input_value() == ""
+                    page.get_by_role("button", name="Operator sign-in", exact=True).click()
+                    page.get_by_label("Operator credential", exact=True).fill(operator_key)
+                    page.get_by_role("button", name="Sign in", exact=True).click()
+                    settings = page.get_by_role("region", name="OAM Configs")
+                    assert page.get_by_role("navigation", name="Inspector views").is_hidden()
+                    settings.get_by_label("Default recall mode", exact=True).select_option("normal")
+                    settings.get_by_label("Normal context budget (tokens)", exact=True).fill("4000")
+                    settings.get_by_role("button", name="Save changes", exact=True).click()
+                    page.get_by_text("Settings saved.", exact=True).wait_for()
+                    page.get_by_role("button", name="Sign out", exact=True).click()
+
+                    page.locator("#tenant").fill(database.tenant)
+                    page.locator("#user").fill(USER)
+                    page.locator("#credential").fill(
+                        database.headers["Authorization"].removeprefix("Bearer ")
+                    )
+                    page.locator("#connect-form button").click()
+                    page.get_by_role("button", name="OAM Configs", exact=True).click()
+                    settings.get_by_text("4000", exact=True).wait_for()
+                    assert settings.get_by_role("spinbutton").count() == 0
+                    page.get_by_role("button", name="Retrieve", exact=True).click()
+                    page.locator("#query").fill(query)
+                    with page.expect_response("**/v1/recall") as recalled:
+                        page.locator("#search-form button").click()
+                    result = recalled.value.json()
+                    assert result["diagnostics"]["recall_level"] == "normal"
+                    assert result["diagnostics"]["context_budget"]["limit"] == 4000
+                    assert result["context_tokens"] > 0
+                    for asset in ("", "app.js", "styles.css", "locales.js"):
+                        assert asset_statuses[address + "/ui/" + asset] == 200
+                    assert errors == []
                 finally:
                     context.close()
                     browser.close()

@@ -23,6 +23,13 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
+def stub_operator_discovery(page):
+    page.route(
+        "**/v1/capabilities",
+        lambda route: route.fulfill(json={"features": {"operator_memory_settings": False}}),
+    )
+
+
 @pytest.mark.parametrize("revise", [False, True])
 @pytest.mark.parametrize("destination", ["selection", "memories", "resources"])
 def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destination):
@@ -106,6 +113,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                 };
             """)
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")
@@ -199,6 +207,7 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
             page = context.new_page()
             page.set_default_timeout(3000)
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")
@@ -411,6 +420,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.clock.set_fixed_time("2026-10-15T12:30:00Z")
@@ -952,6 +962,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 };
             """)
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")

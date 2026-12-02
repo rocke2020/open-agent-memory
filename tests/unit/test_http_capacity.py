@@ -41,7 +41,8 @@ async def test_capacity_rejection_does_not_read_or_accept_request_body(method, p
 @pytest.mark.parametrize(
     "path", ["/v1/recall", "/v1/users/u/search-many", "/v1/users/u/decompose-and-search"]
 )
-async def test_post_search_uses_read_capacity_and_releases_after_response(path):
+@pytest.mark.parametrize("root_path", ["", "/oam"])
+async def test_post_search_uses_read_capacity_and_releases_after_response(path, root_path):
     from oam.api.admission import RequestAdmissionMiddleware
 
     events = []
@@ -63,9 +64,9 @@ async def test_post_search_uses_read_capacity_and_releases_after_response(path):
 
     app = RequestAdmissionMiddleware(application, runtime=SimpleNamespace(capacity=Capacity()))
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
+        transport=httpx.ASGITransport(app, root_path=root_path), base_url="http://test"
     ) as client:
-        assert (await client.post(path)).status_code == 200
+        assert (await client.post(root_path + path)).status_code == 200
     assert events == [False, "body", "finished", "released"]
 
 

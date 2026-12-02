@@ -102,7 +102,7 @@ Verify migration 0040 from populated migration 0039 data and confirm append, lex
 
 ### Three-tier recall
 
-Verify that the bundled Inspector and each MCP, OpenClaw and DSH release archive send Fast explicitly by default and preserve supported explicit tool modes. Verify each archive by its own package version.
+For v0.2.1 release artifacts, verify that the Inspector and each MCP, OpenClaw and DSH archive send Fast explicitly by default and preserve supported explicit modes. Verify each archive by its own package version. For the Inspector with live operator settings, verify that **Use server default** omits `recall_level`, that it displays the mode returned by the server, and that explicit user selections take precedence.
 
 Verify Fast, Normal and Deep through direct, batch and planned recall, preserving the requested spelling through each public client. Confirm context defaults of 8k, 16k and 24k, graph defaults of off, light and light, Fast as the canonical omitted-mode default, alternate YAML defaults of Normal and Deep, explicit request modes taking precedence, and rejection of unknown modes. Test operator overlays that omit Deep, request overrides, legacy Fast graph precedence and per-child context allocations. Confirm Normal and Deep share lexical normalization, fusion weights and optional reranking while using their own numeric limits and deadlines. Recompute each complete returned context and verify that the packer omits a sole oversized L1 fact and returns an empty context for zero child allocations. Inspect exact source bodies and citations in the consumed result.
 

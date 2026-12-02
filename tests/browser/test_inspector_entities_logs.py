@@ -8,7 +8,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from urllib.request import urlopen
 
 import pytest
-from test_inspector_ui import WEB, QuietHandler, playwright
+from test_inspector_ui import WEB, QuietHandler, playwright, stub_operator_discovery
 
 
 def test_entities_and_request_overview(tmp_path):
@@ -146,6 +146,7 @@ def test_entities_and_request_overview(tmp_path):
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.set_default_timeout(3000)
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")
@@ -354,6 +355,7 @@ def test_browse_defaults_and_selection_survive_list_updates(tmp_path, view):
             page = context.new_page()
             page.set_default_timeout(3000)
             page.route("**/v1/**", respond)
+            stub_operator_discovery(page)
             try:
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")

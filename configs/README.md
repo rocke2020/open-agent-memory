@@ -11,7 +11,7 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 ### Common operator tasks
 
 1. Select your file with `oam api --config /path/to/operator.yaml` or `OAM_CONFIG=/path/to/operator.yaml oam api`. Explicit `--config` wins. Select the same file for API, standalone workers and maintenance. The CLI loads the current directory's `.env` without replacing inherited process variables.
-2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Recall-only changes reuse existing indexes. Supported request `overrides` win for that request.
+2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Live settings can override the YAML recall mode and three rendered-context budgets. Explicit request options take precedence. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
 4. Enable Resource page vectors with `resource.index_page_embeddings`. PDF vectors also require `image_embeddings`. Page/layout projections and the plain-text opening recipe need a suitable fresh generation. Query-time page ranking can reuse a suitable existing generation.
 5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
@@ -581,7 +581,7 @@ The intended benefits are less irrelevant context and fewer unnecessary context 
 
 ## 5. Defaults and example
 
-Fast, Normal and Deep use the following numeric presets. For a request that omits `recall_level`, `search.default_recall_level` selects `fast`, `normal` or `deep`. Canonical YAML sets it to `fast`. An explicit `recall_level` takes precedence. Each context ceiling counts the complete rendered evidence. A complete group that exceeds the remaining budget is skipped, and smaller later groups can still fit.
+Fast, Normal and Deep use the following numeric presets. If a request omits `recall_level`, the API uses the saved operator override for the default mode when present and otherwise uses `search.default_recall_level` from YAML. The canonical YAML sets it to `fast`. An explicit `recall_level` takes precedence. Saved operator budgets likewise override the YAML context ceilings unless the request provides its own budget. Each context ceiling counts the complete rendered evidence. A complete group that exceeds the remaining budget is skipped, and smaller later groups can still fit.
 
 | Mode | Context tokens | Channel candidates | Fused candidates | Temporal nodes | Source seeds | Results per pool |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

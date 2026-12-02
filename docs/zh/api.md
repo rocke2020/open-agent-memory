@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务实现了 `dev`、`api_key`、`trusted` 三种认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考适用于 v0.2.1。HTTP 请求省略 `recall_level` 时采用 `search.default_recall_level`，默认使用 Fast。对应验证范围见[发布记录（英文）](../releases/0.2.1.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务实现了 `dev`、`api_key`、`trusted` 三种认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.2.1.md)。
 
 ## 1. 全局路由
 
@@ -32,6 +32,14 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 | `POST /v1/credentials` | 签发时提供同一租户的 `principal_id` 或 `user_id`，恰选一个，可附带有时区的 `expires_at`。使用 `user_id` 可为现有用户追加密钥。提交后只返回一次密钥 |
 | `GET /v1/credentials` | 接受 `after` 和正整数 `limit`，上限为 `auth.credential_page_size`。返回凭据元数据和 `next_after` |
 | `DELETE /v1/credentials/{credential_id}` | 幂等撤销，返回 `revocation_effective_by`，提交后清除本地缓存。不存在和外租户 ID 返回相同结果 |
+
+### 部署级记忆设置
+
+`GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。`baseline` 包含四个 YAML 值：`default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`。`overrides` 包含已保存的字段，`effective` 是新请求使用的四个生效值。`GET /v1/capabilities` 始终在 `limits.search` 下公开生效值，其中 `config_sha256` 标识启动配置。
+
+`PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。预算须为不超过 9,007,199,254,740,991 的正整数，模式须为 `fast`、`normal` 或 `deep`。例如 `{"expected_revision":3,"default_recall_level":"normal","fast_context_max_tokens":null}` 设置默认模式，并恢复 YAML 中的 Fast 预算。省略的字段保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效字段返回 `422`。
+
+两条路由均要求 `Authorization: Bearer <operator-key>`，凭据由部署的 `OAM_OPERATOR_API_KEY` 提供。缺少凭据或凭据无效返回 `401`。未启用运维登录时，两条路由返回 `503`，且 `features.operator_memory_settings` 为 false。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ## 3. 保存与召回
 
@@ -106,7 +114,7 @@ HTTPS 证据可用同一端点及 JSON `{"input_type":"document_url","document_i
 
 ### 召回
 
-最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`。请求省略 `recall_level` 时使用 `search.default_recall_level`，默认 `fast`，可设为 `fast`、`normal` 或 `deep`。显式请求模式优先。该规则适用于直接、批量和规划召回。Fast、Normal 和 Deep 各有一个完整渲染上下文上限，默认分别为 8,000、16,000 和 24,000 tokens，由相应 `search.<mode>.context_max_tokens` 控制。预算统计学习正文、完整原文、引用、别名、日期、标签和分隔符，不含外层 JSON。单次可用 `overrides.context_max_tokens` 覆盖。
+最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`。召回模式依次采用显式指定的 `recall_level`、已保存的运维覆盖值和 YAML 中的 `search.default_recall_level`。内置 YAML 选择 Fast。该规则适用于直接、批量和规划召回。完整渲染上下文预算依次采用显式请求覆盖值、所选模式的已保存运维覆盖值和 YAML 中的 `search.<mode>.context_max_tokens`。Fast、Normal 和 Deep 的内置 YAML 预算分别为 8,000、16,000 和 24,000 tokens。预算统计学习正文、完整原文、引用、别名、日期、标签和分隔符，不含外层 JSON。单次可用 `overrides.context_max_tokens` 覆盖。
 
 省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格事实、洞察、必需事实和真实引用。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。
 

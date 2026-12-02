@@ -4,7 +4,7 @@
 
 ## Overview
 
-Memory Inspector is the user-memory web UI bundled with the OAM API. Start the API, then open `http://127.0.0.1:17333/ui/` in a browser. It uses the same public API and user permissions as other clients; there is no separate web server or UI account.
+Memory Inspector is the memory web UI bundled with the OAM API. Start the API, then open `http://127.0.0.1:17333/ui/` in a browser. A user connection opens personal memory. An optional operator connection manages deployment-wide retrieval defaults.
 
 ## 1. Start the API
 
@@ -39,7 +39,7 @@ The compact header contains the OAM logo, current collection, language selector 
 
 Memories, Insights and Resources automatically select and open the first available item when entered. Refreshing or loading more keeps the current selection while it remains in the list; an empty collection shows an explicit empty state. **Entities** opens as a list, with **Relationships** available for exploring connections.
 
-The **Retrieve** mode selector offers Fast, Normal and Deep. Their default rendered-context ceilings are 8,000, 16,000 and 24,000 tokens. Fast is selected initially. The Inspector sends the selected mode explicitly, so its selection takes precedence over the server default. Each request returns evidence and citations for that mode.
+**OAM Configs** shows the server's current default recall mode and rendered-context token budget for each mode. **Retrieve** starts with **Use server default**. Users can select Fast, Normal or Deep for a particular request. Results show the mode the server used.
 
 Every Insight has a concise title naming its enduring subject, shown in the list and detail heading with the subtype beneath the list title. Titles normally stay stable as the body gains new events or status; synthesis can revise a title when evidence changes or clarifies the subject. The complete Insight text, canonical ID, revision and supporting sources remain in the details. Existing records receive a title from their saved subject label or a bounded content preview. Browsing does not generate or rewrite content.
 
@@ -51,6 +51,12 @@ A new collection can show empty views. The API can serve the UI without a worker
 
 The site header shows the connected scope and the active collection's latest recorded update in the browser's local time; hover over the time for the full date and time. Memories and Retrieve use the newest currently eligible memory publication, Insights uses the newest eligible Insight publication, User Profile uses its recorded publication time, and Resources uses the latest receipt time among current active Resource revisions. These collection times cover all pages, remain unchanged by search results, and are hidden when no timestamp is available. They describe current content rather than a history of deletions or indexing completion. Profile Data is managed through the upload, revise, download and delete APIs rather than a separate Inspector view; see [Profile Data](api.md#profile-data-and-refresh). The User Profile view shows a compact freshness status. Older field-based revisions display their existing content when all references remain eligible, without regeneration. An older revision without a publication timestamp says **Profile update time not recorded**. If no readable document exists, use **Create/Refresh User Profile** to build one from current sources. If the document exceeds the preview token budget, increase or clear that budget to view it. A processing cutoff is not shown because the current User Profile contract does not record one.
 
-## 4. If the page or connection fails
+## 4. Manage retrieval defaults
+
+Apply the database migrations and upgrade all API replicas. Generate a dedicated key with `openssl rand -hex 32` and set `OAM_OPERATOR_API_KEY` to that secret on each API replica before starting it. Open the Inspector over HTTPS or loopback and choose **Operator sign-in** from the connection screen. For a trusted gateway that replaces `Authorization`, use an operator-only route that forwards the operator bearer or connect through loopback.
+
+In **OAM Configs**, change the default recall mode or the Fast, Normal and Deep context token budgets. Save to apply the edits to new requests across replicas. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings and reapply the intended edits. [Operator API](api.md#deployment-memory-settings)
+
+## 5. If the page or connection fails
 
 If `/ui/` does not open, confirm the API process is still running on the chosen host and port; `GET /health/live` checks the process. If **Connect** fails, check the tenant/user pair, user-key type and permissions, and the API database connection. The UI loads Memories and Resources during connection, so a working HTML page alone does not prove that personal data access works. For accepted work that is still pending or missing from a view, inspect its operation status and confirm a worker is running. `GET /health/ready` returns `200` when its bounded database/schema, model-configuration, capacity and applicable worker checks pass, otherwise `503` with a reason. It makes no model calls; use an authorized data operation to check the capability you need.
