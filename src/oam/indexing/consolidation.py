@@ -23,6 +23,7 @@ from oam.indexing.extraction import (
     model_input_tokens,
 )
 from oam.indexing.identity import INSIGHT_MODEL_RECIPE
+from oam.indexing.language import SOURCE_LANGUAGE_SAMPLE_SQL, detect_source_language
 from oam.indexing.store import MEMORY_REVISION, StaleConsolidationInputs, input_digest, stable_id
 from oam.retrieval.repository import RecallRepository
 
@@ -206,7 +207,10 @@ def _fact_context(store, connection, seeds, targets, *, seed_only=False):
         "FROM candidates candidate), ranked AS ("
         "SELECT candidate.*, (SELECT min(candidate.embedding <=> seeds.embedding) "
         "FROM seeds) AS distance FROM candidate_annotations candidate) "
-        "SELECT * FROM ranked WHERE unit_id=ANY(%s) OR memory_id=ANY(%s) "
+        f"SELECT ranked.*,(SELECT {SOURCE_LANGUAGE_SAMPLE_SQL} FROM evidence e "
+        "WHERE (e.tenant_id,e.user_id,e.evidence_id)="
+        "(ranked.tenant_id,ranked.user_id,ranked.evidence_id)) AS source_text "
+        "FROM ranked WHERE unit_id=ANY(%s) OR memory_id=ANY(%s) "
         "OR 1-distance>=%s ORDER BY (unit_id=ANY(%s)) DESC,"
         "(memory_id=ANY(%s)) DESC,distance,unit_id LIMIT %s",
         (store.generation_id,)
@@ -235,6 +239,8 @@ def _fact_input(row):
         id=row["memory_id"],
         text=row["content_text"],
         source_refs=(f"{row['source_id']}:{row['source_version']}",),
+        source_language=detect_source_language(row.get("source_text")),
+        source_message_id=row.get("evidence_id"),
         mentioned_at=row["mentioned_at"],
         message_role=row["locator"].get("role"),
         temporal_annotations=insight_annotations(row["annotations"]),
@@ -279,6 +285,41 @@ def _merge_target_candidates(ranked, limit):
     return targets
 
 
+def _target_projections(store, connection, targets, languages_by_target):
+    pending = [target for target in targets if target["id"] not in languages_by_target]
+    support_ids = sorted({support["id"] for target in pending for support in target["supports"]})
+    messages = {}
+    if support_ids:
+        rows = _rows(
+            connection,
+            f"WITH eligible AS ({ELIGIBLE_UNITS}) "
+            "SELECT u.memory_id,u.evidence_id,"
+            f"({SOURCE_LANGUAGE_SAMPLE_SQL}) AS source_text "
+            "FROM eligible u LEFT JOIN evidence e USING(tenant_id,user_id,evidence_id) "
+            "WHERE u.kind='fact' AND u.generation_id=%s AND u.memory_id=ANY(%s)",
+            (store.generation_id, support_ids),
+        )
+        for row in rows:
+            language = detect_source_language(row["source_text"])
+            if row["evidence_id"] and language:
+                messages[row["memory_id"]] = (row["evidence_id"], language)
+    for target in pending:
+        languages_by_target[target["id"]] = dict(
+            messages[support["id"]] for support in target["supports"] if support["id"] in messages
+        )
+    return tuple(
+        {
+            **{key: value for key, value in target.items() if key != "vector"},
+            **(
+                {"source_languages": languages_by_target[target["id"]]}
+                if languages_by_target[target["id"]]
+                else {}
+            ),
+        }
+        for target in targets
+    )
+
+
 def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline=None):
     ranked = (
         _seed_target_candidates(store, connection, seeds, deadline=deadline)
@@ -286,6 +327,7 @@ def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline
         else initial_candidates
     )
     history_loads_avoided = 0
+    languages_by_target = {}
     while seeds:
         if deadline is not None:
             _set_preparation_timeout(connection, deadline)
@@ -297,10 +339,7 @@ def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline
             continue
         candidate_count = len(targets)
         while True:
-            public_targets = tuple(
-                {key: value for key, value in target.items() if key != "vector"}
-                for target in targets
-            )
+            public_targets = _target_projections(store, connection, targets, languages_by_target)
             seed_ids = tuple(seed["memory_id"] for seed in seeds)
             if deadline is not None:
                 _set_preparation_timeout(connection, deadline)
@@ -450,15 +489,17 @@ def _freeze_source_batch(
     ranked = _source_seed_targets(store, connection, seeds, deadline, blocked_targets)
     if ranked is None:
         return None
+    languages_by_target = {}
+
+    def public(rows):
+        return _target_projections(store, connection, rows, languages_by_target)
+
     while seeds:
         targets = []
         for level in zip_longest(*(rows[:INSIGHT_PROTECTED_TARGET_RANKS] for rows in ranked)):
             for target in level:
                 if target is not None and target["id"] not in {row["id"] for row in targets}:
                     targets.append(target)
-
-        def public(rows):
-            return tuple({k: v for k, v in target.items() if k != "vector"} for target in rows)
 
         seed_ids = tuple(seed["memory_id"] for seed in seeds)
         _set_preparation_timeout(connection, deadline)

@@ -124,6 +124,46 @@ def test_incremental_update_can_retitle_the_same_insight():
     assert result.actions[0].target_id == "policy"
 
 
+def test_incremental_language_counts_retained_messages_without_repeating_them():
+    facts, target = inputs()
+    facts = (
+        facts[0].model_copy(update={"source_message_id": "private-new", "source_language": "en"}),
+        facts[1].model_copy(update={"source_message_id": "private-old", "source_language": "zh"}),
+        facts[0].model_copy(
+            update={"id": "second", "source_message_id": "private-new", "source_language": "en"}
+        ),
+    )
+    target["source_languages"] = {"private-old": "zh", "private-omitted": "zh-cn"}
+    model = Reply([update()])
+    extraction.consolidate_insights(
+        model, facts=facts, seeds=("new",), targets=(target,), config=CONFIG, timeout_seconds=10
+    )
+    request = json.loads(model.requests[0][1]["user"])
+    assert [fact["source_message"] for fact in request["facts"]] == [1, 2, 1]
+    assert request["targets"][0]["retained_source_languages"] == {"zh": 1, "zh-cn": 1}
+    assert request["targets"][0]["retained_source_messages"] == [2]
+    assert request["targets"][0]["output_language"] == "zh"
+    assert "private-" not in model.requests[0][1]["user"]
+
+
+def test_creation_language_hint_counts_messages_instead_of_facts():
+    facts = tuple(
+        extraction.InsightInput(
+            id=str(index),
+            text="A supporting fact about practice.",
+            source_refs=("private",),
+            source_message_id=message,
+            source_language=language,
+        )
+        for index, (message, language) in enumerate(
+            [("a", "en"), ("a", "en"), ("a", "en"), ("b", "zh"), ("c", "zh-CN")]
+        )
+    )
+
+    envelope = extraction.consolidation_envelope(facts, tuple(fact.id for fact in facts), ())
+    assert envelope["creation_language"] == "zh"
+
+
 @pytest.mark.parametrize("legacy_recall_config", [False, True])
 def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, legacy_recall_config):
     facts, target = inputs()
@@ -135,6 +175,9 @@ def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, leg
     saved["batch_config"] = CONFIG.model_dump(mode="json")
     saved["batch_config"]["index"]["insight_max_output_tokens"] = 2048
     if legacy_recall_config:
+        saved["system"] = (
+            "Synthesize L2 Insights using the previous worker's recorded instructions."
+        )
         saved["batch_config"]["search"].pop("deep")
         saved["batch_config"]["recall"].pop("deep_deadline_seconds")
     connection = store.transaction.return_value.__enter__.return_value
@@ -161,6 +204,7 @@ def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, leg
     assert action.target_id == "policy"
     assert vector == [1.0, 0.0]
     assert model.requests[0][1]["max_output_tokens"] == 2048
+    assert model.requests[0][1]["system"] == saved["system"]
     assert json.loads(model.requests[0][1]["user"]) == saved["envelope"]
 
 

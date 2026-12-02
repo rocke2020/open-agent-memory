@@ -12,11 +12,12 @@ from oam.indexing.extraction import (
     InsightInput,
     InsightResult,
     insight_annotations,
-    insight_fact_projection,
+    insight_envelope,
     pack_insight_facts,
     synthesize_insight,
 )
 from oam.indexing.identity import INSIGHT_MODEL_RECIPE
+from oam.indexing.language import SOURCE_LANGUAGE_SAMPLE_SQL, detect_source_language
 from oam.indexing.store import MEMORY_REVISION, input_digest, log_insight_indexed, stable_id
 
 
@@ -55,11 +56,13 @@ def repair_insights(store, models) -> bool:
             rows = connection.execute(
                 f"WITH eligible AS ({ELIGIBLE_UNITS}) "
                 "SELECT u.unit_id,u.memory_id,u.content_text,u.source_id,u.source_version,"
-                "u.mentioned_at,"
-                "u.locator->>'role' AS message_role,"
+                "u.mentioned_at,u.locator->>'role' AS message_role,"
                 "(SELECT jsonb_agg(ut.detail ORDER BY ut.annotation_id) FROM unit_times ut WHERE "
                 "(ut.tenant_id,ut.user_id,ut.unit_id)="
-                "(u.tenant_id,u.user_id,u.unit_id)) AS annotations "
+                "(u.tenant_id,u.user_id,u.unit_id)) AS annotations,"
+                f"(SELECT {SOURCE_LANGUAGE_SAMPLE_SQL} FROM evidence e WHERE "
+                "(e.tenant_id,e.user_id,e.evidence_id)=(u.tenant_id,u.user_id,u.evidence_id)),"
+                "u.evidence_id "
                 "FROM eligible u WHERE kind='fact' AND memory_id=ANY(%s) "
                 "ORDER BY memory_id,unit_id",
                 (list(support_ids),),
@@ -98,6 +101,8 @@ def repair_insights(store, models) -> bool:
                     id=row[1],
                     text=row[2],
                     source_refs=(f"{row[3]}:{row[4]}",),
+                    source_language=detect_source_language(row[8]),
+                    source_message_id=row[9],
                     mentioned_at=row[5],
                     message_role=row[6],
                     temporal_annotations=insight_annotations(row[7]),
@@ -113,7 +118,7 @@ def repair_insights(store, models) -> bool:
         input_values = {
             "recipe": INSIGHT_MODEL_RECIPE,
             "system": INSIGHT_SYSTEM,
-            "envelope": {"facts": [insight_fact_projection(fact) for fact in facts]},
+            "envelope": insight_envelope(facts),
             "private_facts": [fact.model_dump(mode="json") for fact in facts],
             "repair": repair,
             "generation_id": store.generation_id,

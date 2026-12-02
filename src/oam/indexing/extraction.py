@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from importlib.resources import files
@@ -180,6 +181,8 @@ class InsightInput(FrozenProjection):
     id: NonBlank
     text: NonBlank
     source_refs: tuple[NonBlank, ...] = Field(min_length=1)
+    source_language: str | None = None
+    source_message_id: str | None = None
     mentioned_at: datetime | None = None
     temporal_annotations: tuple[TemporalAnnotation, ...] = ()
     message_role: MessageRole | None = None
@@ -257,10 +260,25 @@ class ConsolidationResult(FrozenProjection):
     usage: Usage
 
 
-def insight_fact_projection(fact: InsightInput) -> dict:
-    return fact.model_dump(
-        mode="json", exclude={"source_refs"}, exclude_none=True, exclude_defaults=True
-    )
+def _insight_fact_data(facts) -> tuple[list[dict], dict[str, int]]:
+    projected = []
+    messages: dict[str, int] = {}
+    for fact in facts:
+        item = fact.model_dump(
+            mode="json",
+            exclude={"source_refs", "source_message_id"},
+            exclude_none=True,
+            exclude_defaults=True,
+        )
+        if fact.source_message_id and fact.source_language:
+            item["source_message"] = messages.setdefault(fact.source_message_id, len(messages) + 1)
+        projected.append(item)
+    return projected, messages
+
+
+def insight_envelope(facts) -> dict:
+    projected, _ = _insight_fact_data(facts)
+    return {"facts": projected}
 
 
 def insight_annotations(values) -> tuple[TemporalAnnotation, ...]:
@@ -272,23 +290,62 @@ def insight_annotations(values) -> tuple[TemporalAnnotation, ...]:
     )
 
 
+def _fixed_target_language(retained: dict[str, str], offered: dict[str, str]) -> str | None:
+    counts = Counter(language.partition("-")[0] for language in retained.values())
+    possible = Counter(
+        language.partition("-")[0]
+        for message, language in offered.items()
+        if message not in retained
+    )
+    winner, count = counts.most_common(1)[0]
+    # Publication preserves all retained supports. A winner is fixed if even
+    # selecting every offered message in a competing language cannot tie it.
+    strongest_competitor = max(
+        (
+            counts[code] + possible[code]
+            for code in counts.keys() | possible.keys()
+            if code != winner
+        ),
+        default=0,
+    )
+    return winner if count > strongest_competitor else None
+
+
 def consolidation_envelope(facts, seeds, targets) -> dict:
+    projected, messages = _insight_fact_data(facts)
+    offered = {
+        fact.source_message_id: fact.source_language
+        for fact in facts
+        if fact.source_message_id and fact.source_language
+    }
+    counts = Counter(code.partition("-")[0] for code in offered.values()).most_common(2)
+    creation_language = (
+        counts[0][0] if counts and (len(counts) == 1 or counts[0][1] > counts[1][1]) else None
+    )
+    target_data = []
+    for target in targets:
+        item = {
+            "id": target["id"],
+            "text": target["text"],
+            "title": insight_title(target, target["text"]),
+        }
+        if target.get("retrieval_text"):
+            item["retrieval_text"] = target["retrieval_text"]
+        languages = target.get("source_languages")
+        if languages:
+            item["retained_source_languages"] = dict(Counter(languages.values()))
+            item["retained_source_messages"] = sorted(
+                number for message, number in messages.items() if message in languages
+            )
+            fixed_language = _fixed_target_language(languages, offered)
+            if fixed_language:
+                item["output_language"] = fixed_language
+        target_data.append(item)
     return {
-        "facts": [insight_fact_projection(fact) for fact in facts],
+        **({"creation_language": creation_language} if creation_language else {}),
+        "facts": projected,
         "seed_ids": list(seeds),
-        "targets": [
-            {
-                "id": target["id"],
-                "text": target["text"],
-                "title": insight_title(target, target["text"]),
-                **(
-                    {"retrieval_text": target["retrieval_text"]}
-                    if target.get("retrieval_text")
-                    else {}
-                ),
-            }
-            for target in targets
-        ],
+        "targets": target_data,
     }
 
 
@@ -300,6 +357,7 @@ def consolidate_insights(
     targets: tuple[dict, ...],
     config: OAMConfig,
     timeout_seconds: float,
+    captured_request: dict | None = None,
 ) -> ConsolidationResult:
     identities = {fact.id for fact in facts}
     target_by_id = {target["id"]: target for target in targets}
@@ -316,8 +374,10 @@ def consolidate_insights(
     body, usage = _generate_json(
         models,
         "insights",
-        INCREMENTAL_INSIGHT_SYSTEM,
-        consolidation_envelope(facts, seeds, targets),
+        captured_request["system"] if captured_request is not None else INCREMENTAL_INSIGHT_SYSTEM,
+        captured_request["envelope"]
+        if captured_request is not None
+        else consolidation_envelope(facts, seeds, targets),
         config,
         timeout_seconds,
         max_output_tokens=config.index.insight_max_output_tokens,
@@ -405,7 +465,7 @@ def pack_insight_facts(
     packed = []
     for fact in facts[: config.extraction.max_facts_per_group]:
         candidate = [*packed, fact]
-        envelope = {"facts": [insight_fact_projection(item) for item in candidate]}
+        envelope = insight_envelope(candidate)
         if model_input_tokens(INSIGHT_SYSTEM, envelope) > config.extraction.max_input_tokens:
             break
         packed = candidate
@@ -429,7 +489,7 @@ def synthesize_insight(
         models,
         "insights",
         INSIGHT_SYSTEM,
-        {"facts": [insight_fact_projection(fact) for fact in facts]},
+        insight_envelope(facts),
         config,
         timeout_seconds,
     )

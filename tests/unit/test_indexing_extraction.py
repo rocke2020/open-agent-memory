@@ -842,6 +842,70 @@ def test_insight_requires_two_distinct_known_supports_and_keeps_provenance_priva
     assert inputs[0].model_dump(mode="json")["source_refs"] == ["m1:0:35"]
 
 
+def test_incremental_insight_receives_language_of_the_original_message():
+    from oam.indexing.consolidation import _fact_input
+    from oam.indexing.extraction import consolidate_insights
+
+    facts = tuple(
+        _fact_input(
+            {
+                "memory_id": fact_id,
+                "content_text": text,
+                "source_id": "source-a",
+                "source_version": 1,
+                "mentioned_at": None,
+                "annotations": (),
+                "locator": locator,
+                "source_text": source_text,
+            }
+        )
+        for fact_id, text, locator, source_text in (
+            (
+                "f1",
+                "The user practices violin on Mondays.",
+                {"quote": "I practice violin every Monday."},
+                "我每周一都练小提琴，通常在上班之前。为了准备演出，我还会在家里"
+                "重复练习最难的几个段落，直到记熟。I practice violin every Monday.",
+            ),
+            (
+                "f2",
+                "The user also practices on Thursday evenings.",
+                {"quote": "我觉得这是本周的小提琴练习计划。"},
+                "12345",
+            ),
+            ("f3", "The user plans to keep practicing.", {}, None),
+            ("f4", "Tokyo Metropolitan Central Library.", {}, "東京都立中央図書館"),
+        )
+    )
+    requests = []
+    with extraction_models(
+        {"actions": [{"action": "NO_INSIGHT", "seed_ids": ["f1", "f2", "f3", "f4"]}]}, requests
+    ) as (models, config):
+        consolidate_insights(
+            models,
+            facts=facts,
+            seeds=("f1", "f2", "f3", "f4"),
+            targets=(),
+            config=config,
+            timeout_seconds=1,
+        )
+
+    supplied = json.loads(requests[0]["messages"][1]["content"])["facts"]
+    assert supplied == [
+        {
+            "id": "f1",
+            "text": "The user practices violin on Mondays.",
+            "source_language": "zh",
+        },
+        {
+            "id": "f2",
+            "text": "The user also practices on Thursday evenings.",
+        },
+        {"id": "f3", "text": "The user plans to keep practicing."},
+        {"id": "f4", "text": "Tokyo Metropolitan Central Library.", "source_language": "ja"},
+    ]
+
+
 @pytest.fixture
 def instrument_insight_inputs():
     from oam.indexing.extraction import InsightInput

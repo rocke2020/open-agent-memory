@@ -434,6 +434,7 @@ def run_batch(store, models):
                         targets=targets,
                         config=config,
                         timeout_seconds=config.model.attempt_timeout_seconds,
+                        captured_request=inputs,
                     )
                 ),
             )

@@ -145,8 +145,21 @@ def test_repair_hydrates_existing_event_annotations_and_budgets_complete_support
                 datetime(2026, 10, 22, tzinfo=UTC),
                 "tool",
                 [annotation],
+                "Le déploiement a eu lieu le 3 juillet, selon le rapport de suivi.",
+                "private-message",
             ),
-            ("unit-b", "fact-b", "The rollout succeeded.", "source", 1, None, None, None),
+            (
+                "unit-b",
+                "fact-b",
+                "The rollout succeeded.",
+                "source",
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         ],
     )
     requests = []
@@ -176,6 +189,8 @@ def test_repair_hydrates_existing_event_annotations_and_budgets_complete_support
                         "text": "Deployment occurred on July 3.",
                         "mentioned_at": "2026-10-22T00:00:00Z",
                         "message_role": "tool",
+                        "source_language": "fr",
+                        "source_message": 1,
                         "temporal_annotations": [annotation],
                     },
                     {"id": "fact-b", "text": "The rollout succeeded."},
@@ -191,8 +206,19 @@ def test_repair_publishes_next_revision_under_same_insight_id():
     store = RepairStore(
         repair_state(["fact-a", "fact-b"]),
         [
-            ("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None),
-            ("unit-b", "fact-b", "Another supported fact.", "source-b", 1, None, None, None),
+            ("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None, None, None),
+            (
+                "unit-b",
+                "fact-b",
+                "Another supported fact.",
+                "source-b",
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         ],
     )
 
@@ -226,13 +252,26 @@ def test_repair_embeds_current_purpose_but_publishes_full_supported_text(retriev
     store = RepairStore(
         repair_state(["fact-a", "fact-b"]),
         [
-            ("unit-a", "fact-a", "The user is restoring a violin.", "source", 1, None, None, None),
+            (
+                "unit-a",
+                "fact-a",
+                "The user is restoring a violin.",
+                "source",
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
             (
                 "unit-b",
                 "fact-b",
                 "The user requested a bridge inspection.",
                 "source",
                 1,
+                None,
+                None,
                 None,
                 None,
                 None,
@@ -282,7 +321,7 @@ def test_repair_embeds_current_purpose_but_publishes_full_supported_text(retriev
 def test_insufficient_support_deletes_without_model_call():
     store = RepairStore(
         repair_state(["fact-a"]),
-        [("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None)],
+        [("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None, None, None)],
     )
 
     class NoCalls:
@@ -301,8 +340,19 @@ def test_direct_insight_removal_wins_over_pending_repair():
     store = RepairStore(
         repair_state(["fact-a", "fact-b"]),
         [
-            ("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None),
-            ("unit-b", "fact-b", "Another supported fact.", "source-b", 1, None, None, None),
+            ("unit-a", "fact-a", "A supported fact.", "source-a", 1, None, None, None, None, None),
+            (
+                "unit-b",
+                "fact-b",
+                "Another supported fact.",
+                "source-b",
+                1,
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
         ],
         direct_removed={"insight"},
     )
@@ -323,9 +373,9 @@ def test_repair_refuses_partial_support_after_input_packing(monkeypatch):
     store = RepairStore(
         repair_state(["fact-a", "fact-b", "fact-c"]),
         [
-            ("unit-a", "fact-a", "A.", "source", 1, None, None, None),
-            ("unit-b", "fact-b", "B.", "source", 1, None, None, None),
-            ("unit-c", "fact-c", "C.", "source", 1, None, None, None),
+            ("unit-a", "fact-a", "A.", "source", 1, None, None, None, None, None),
+            ("unit-b", "fact-b", "B.", "source", 1, None, None, None, None, None),
+            ("unit-c", "fact-c", "C.", "source", 1, None, None, None, None, None),
         ],
     )
     monkeypatch.setattr("oam.governance.repair.pack_insight_facts", lambda facts, config: facts[:2])
@@ -360,8 +410,8 @@ def test_superseded_repair_continues_with_other_insights(monkeypatch, outcome):
     store = RepairStore(
         state,
         [
-            ("unit-a", "fact-a", "A.", "source", 1, None, None, None),
-            ("unit-b", "fact-b", "B.", "source", 1, None, None, None),
+            ("unit-a", "fact-a", "A.", "source", 1, None, None, None, None, None),
+            ("unit-b", "fact-b", "B.", "source", 1, None, None, None, None, None),
         ],
     )
     store.connection.history_revision = 3

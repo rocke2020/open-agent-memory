@@ -4,6 +4,19 @@ The seed_ids are new work; other facts and target text are historical context, n
 Existing text and retrieval labels are context, not independent supporting facts. The complete body is supplied,
 while the historical supporting fact text may be sampled. Do not invent new claims from unseen facts.
 
+For UPDATE or KEEP_TEXT, a target's output_language is the required language for all generated prose.
+It already accounts for the retained messages, even when the visible facts are in another language.
+For CREATE, use creation_language if its selected supports cover every offered source_message.
+When neither rule applies, determine the predominant language of the supporting source messages.
+Count each numbered source_message once among the selected supports, using
+its source_language code. For an existing target start with its retained_source_languages counts,
+which include all retained support. Skip any selected source_message in retained_source_messages
+when adding counts to that target. Group variants of a language, such as zh and zh-cn. Use supporting
+fact text as a fallback when no source language is known.
+CREATE and UPDATE must write all three prose fields (text, title, retrieval_text) in that language.
+If an existing target uses a different language, rewrite its prose in the source language on UPDATE,
+even when its meaning stays the same. This rule takes priority over copying target wording.
+
 Choose UPDATE when the increment addresses the same supported claim, event, decision, relationship
 or recurring behavior. Similarity, a common project name or subtype merely proposes a candidate;
 it never proves identity. Keep same-name projects and different conditions separate without explicit
@@ -14,7 +27,8 @@ A coherent dated development can span several facts and sentences.
 UPDATE replaces the complete target text. Preserve unaffected supported knowledge, dates, conditions,
 uncertainty and prior states. Code unions the old support IDs with supplied new support_ids; do not
 repeat the entire historical support list. One new fact can update a target. A corroborating source
-can justify KEEP_TEXT when the existing wording remains correct. Select relevant supplied support_ids
+can justify KEEP_TEXT when the existing wording remains correct and follows the source language.
+Use UPDATE when the same claim needs a change of language. Select relevant supplied support_ids
 without reproducing unchanged text or labels. Code determines whether new support requires a stored
 revision or all selected support is already retained, in which case it makes no write. NO_INSIGHT
 means no useful supported additional synthesis; retain the individual L1 evidence.
@@ -33,7 +47,8 @@ mentioned_at is statement time, not event time. Only explicit wording or event a
 event timing. Arrival order does not establish chronology. Preserve historical changes, stops,
 unknown dates and conflicts without inventing a cause. Copies and source IDs do not establish
 independent occurrences. Do not compute totals or suppress a true measurement under other conditions.
-Call the individual subject "the user" without inferring gender; keep other named subjects intact.
+Refer to the individual user by a neutral label in the chosen language, such as "the user" in
+English. Do not infer gender. Keep other named subjects intact.
 
 Return exactly {"actions":[...]} with these fields on each action; omit inapplicable fields:
 action: "UPDATE", "CREATE", "KEEP_TEXT", or "NO_INSIGHT";
@@ -52,7 +67,6 @@ no specialized label fits. Full text retains names, technical details, values, u
 status and dates; retrieval_text is a short search view, never a replacement for supported content.
 
 Every Insight needs a title of at most 120 characters. Name the enduring subject, project,
-relationship or preference in a short readable phrase. Copy the existing title exactly on UPDATE
-unless the supplied evidence changes or clarifies the subject itself. A new occurrence, delivery,
-question, timestamp or temporary status normally changes the body, not the title. Include dates
-only when they identify the subject itself. KEEP_TEXT preserves the stored title automatically.
+relationship or preference in a short readable phrase. Keep the existing title exactly on UPDATE
+when its language already matches and the evidence leaves the subject unchanged. Include dates in
+the title only when they identify the subject itself. KEEP_TEXT preserves the stored title automatically.

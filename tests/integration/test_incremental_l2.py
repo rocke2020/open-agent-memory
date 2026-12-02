@@ -170,7 +170,10 @@ async def test_two_increments_keep_identity_support_and_current_fast_normal_cont
                 (tenant, original_id),
             ).fetchone()[0]
             assert supports == 3
-        assert models.groups[1]["targets"][0]["title"] == "Production Atlas rollback"
+        update_target = models.groups[1]["targets"][0]
+        assert update_target["title"] == "Production Atlas rollback"
+        assert update_target["retained_source_languages"] == {"en": 2}
+        assert len(update_target["retained_source_messages"]) == 2
         inspected = await client.get(f"/v1/users/scope/memories/{original_id}?memory_type=insight")
         assert inspected.json()["title"] == "Production Atlas rollback"
         listed = await client.get("/v1/users/scope/memories?memory_type=insight")

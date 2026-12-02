@@ -107,6 +107,8 @@ async def test_fact_context_does_not_rescan_the_eligible_collection_per_candidat
 
 async def test_l2_worker_preserves_accepted_roles_and_message_dates(core_database, tmp_path):
     dsn, tenant, headers = core_database
+    original = "请在每天晚上给我发一个真实故事，保留故事发生的时间和地点。"
+    translated_fact = "The user requested a factual story each evening."
     raw = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     raw["index"]["insight_consolidation_delay_hours"] = 1 / 3600
     path = tmp_path / "config.yaml"
@@ -118,7 +120,14 @@ async def test_l2_worker_preserves_accepted_roles_and_message_dates(core_databas
 
         def generate(self, role, **kwargs):
             if role != "insights":
-                return super().generate(role, **kwargs)
+                response = super().generate(role, **kwargs)
+                if role != "extraction":
+                    return response
+                body = json.loads(response.content)
+                for fact in body["facts"]:
+                    if fact["quote"] == original:
+                        fact["text"] = translated_fact
+                return ModelResult(content=json.dumps(body), usage=response.usage)
             envelope = json.loads(kwargs["user"])
             self.insight_inputs = envelope["facts"]
             return ModelResult(
@@ -150,7 +159,7 @@ async def test_l2_worker_preserves_accepted_roles_and_message_dates(core_databas
             "learning_eligible": True,
         }
         for role, text in (
-            ("user", "Please send factual stories each evening."),
+            ("user", original),
             ("assistant", "The assistant generated a fictional family story."),
             ("system", "A daily delivery task was observed."),
             ("tool", "The delivery service reported one successful execution."),
@@ -184,12 +193,15 @@ async def test_l2_worker_preserves_accepted_roles_and_message_dates(core_databas
     assert models.insight_inputs is not None
     supplied = {fact["text"]: fact for fact in models.insight_inputs}
     assert {text: fact["message_role"] for text, fact in supplied.items()} == {
-        "Please send factual stories each evening.": "user",
-        "The assistant generated a fictional family story.": "assistant",
+        translated_fact: "user",
+        "Assistant: The assistant generated a fictional family story.": "assistant",
         "A daily delivery task was observed.": "system",
         "The delivery service reported one successful execution.": "tool",
     }
     assert {fact["mentioned_at"] for fact in supplied.values()} == {"2026-05-03T18:00:00Z"}
+    assert supplied[translated_fact]["source_language"] == "zh"
+    assert len({fact["source_message"] for fact in supplied.values()}) == len(messages)
+    assert original not in json.dumps(models.insight_inputs, ensure_ascii=False)
     assert all("source_refs" not in fact for fact in supplied.values())
     # The lean model view must not discard stored provenance.
     import psycopg

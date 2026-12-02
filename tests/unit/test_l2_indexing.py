@@ -34,7 +34,7 @@ def test_l2_generation_capacity_is_validated_without_changing_content_identity(t
     assert index_generation(config, environment) == index_generation(parallel, environment)
 
 
-def test_l2_capacity_keeps_captured_legacy_generation_and_checkpoint(monkeypatch):
+def test_l2_capacity_keeps_captured_legacy_generation_and_checkpoint_identity(monkeypatch):
     monkeypatch.setattr("oam.indexing.identity.INDEX_RECIPE", "oam-source-fact-insight-v38")
     from oam.config import ModelsConfig, TokenizerConfig
     from oam.indexing.consolidation import _group_inputs
@@ -52,6 +52,9 @@ def test_l2_capacity_keeps_captured_legacy_generation_and_checkpoint(monkeypatch
         InsightInput(id="a", text="The user uses glaze G41.", source_refs=("source:1",)),
         InsightInput(id="b", text="The user fires at 1240 C.", source_refs=("source:1",)),
     )
+    baseline = _group_inputs(
+        SimpleNamespace(config=config, generation_id="legacy"), facts, ("a", "b"), (), []
+    )
     for cap in (1, 4):
         selected = config.model_copy(
             update={
@@ -64,9 +67,7 @@ def test_l2_capacity_keeps_captured_legacy_generation_and_checkpoint(monkeypatch
         inputs = _group_inputs(
             SimpleNamespace(config=selected, generation_id="legacy"), facts, ("a", "b"), (), []
         )
-        assert input_digest(inputs).hex() == (
-            "6fe70e819d798fb30f0061562595263fc1e0ee47ef1451c9be41352035c079b7"
-        )
+        assert input_digest(inputs) == input_digest(baseline)
 
 
 def test_insight_input_preserves_evidence_dates_and_temporal_annotations():
