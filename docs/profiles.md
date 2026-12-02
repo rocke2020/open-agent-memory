@@ -10,18 +10,20 @@ OAM stores a default personal Profile and optional named saved Profiles per user
 
 `GET /v1/users/{user_id}/profile` reads the stored supported document without generating. `POST /v1/users/{user_id}/profile/refresh` accepts the existing optional instruction and `mode` (`incremental`, the default, or `full`). An unchanged incremental request returns `200` with zero generation calls; accepted work returns `202` with an operation ID. Follow that operation and read the Profile after successful publication.
 
-Each user owns a saved default Profile named `user` and can register additional saved Profiles with distinct IDs and their own instructions. All Profiles use the same eligible user evidence; an instruction controls the generated view, and does not grant access to another user's data. The singular `/profile` and `/profile/refresh` routes continue to address the saved `user` Profile. Transient `/profile/generate` remains separate and saves no Profile.
+Each user owns a built-in Profile with ID `user` and can register additional saved Profiles with distinct IDs and their own instructions. All Profiles use the same eligible user evidence; an instruction controls the generated view, and does not grant access to another user's data. The singular `/profile` and `/profile/refresh` routes continue to address the saved `user` Profile. Transient `/profile/generate` remains separate and saves no Profile.
 
 | HTTP route under `/v1/users/{user_id}` | Purpose |
 | --- | --- |
-| `POST /profiles` | Register a saved Profile with `profile_id` and optional `instruction` |
-| `GET /profiles` | List this user's saved Profiles |
+| `POST /profiles` | Register a saved Profile by `name` and optional `instruction`, or supply an explicit `profile_id` |
+| `GET /profiles` | List this user's saved Profiles with their IDs and any explicit names |
 | `GET /profiles/{profile_id}` | Read one saved Profile without generation |
 | `POST /profiles/{profile_id}/refresh` | Refresh that Profile, with the existing explicit refresh behavior |
 | `GET /profile/policy` | Read user-level policy and effective settings |
 | `PATCH /profile/policy` | Partially update user-level overrides |
 | `GET /profiles/{profile_id}/policy` | Read effective settings, explicit overrides and that Profile's status |
 | `PATCH /profiles/{profile_id}/policy` | Partially update Profile-level overrides |
+
+A name can contain 1–128 Unicode characters. OAM trims surrounding whitespace and assigns a stable `profile_id` when you register by name. Names are case-sensitive and unique within a user, including canonically equivalent spellings and IDs used as labels by existing Profiles. A duplicate returns `409 ProfileAlreadyExists`. Use the ID returned by registration for subsequent reads, refreshes and policy changes.
 
 Automatic settings inherit from global `profile` configuration to user-level overrides to Profile-level overrides. Global ordinary mode is `profile.refresh_mode`, default `incremental`; the policy API uses `mode`. The packaged defaults enable settled-indexing refresh with `refresh_after_consolidation: true`, `refresh_mode: incremental` and `min_refresh_interval_seconds: 86400` (24 hours). User and Profile policies inherit these settings unless explicitly overridden. Both cron schedules default to `null`. Policy responses include effective `policy` and explicit `overrides`, plus applicable refresh status. Reading requires `memory:read`; updates require read and append authority.
 
@@ -40,7 +42,7 @@ profile:
 
 To disable the default consolidation trigger for a user or one Profile, PATCH the corresponding policy with `{"refresh_after_consolidation":false}`. Set `min_refresh_interval_seconds` to `0` only to remove the automatic interval; this does not disable an enabled trigger. Explicit refresh bypasses the automatic interval.
 
-Register a saved work Profile with `POST /profiles` and `{"profile_id":"work","instruction":"Summarize professional background and current projects."}`. To use a daily UTC schedule for this Profile instead, PATCH `/profiles/work/policy` with `{"refresh_cron":"0 3 * * *"}`. To restore inheritance, PATCH that field to `null`.
+Register a saved technology news Profile with `POST /profiles` and `{"name":"科技新闻小结","instruction":"Summarize recent technology news from memory."}`. To use a daily UTC schedule, PATCH `/profiles/{profile_id}/policy` with `{"refresh_cron":"0 3 * * *"}` using the returned ID. To restore inheritance, PATCH that field to `null`.
 
 The full schedule uses the last successful full publication rather than the last incremental refresh. It skips when no refresh has occurred since the last full rebuild. When both schedules are due, one full refresh covers both. A first full schedule may rebuild an existing Profile whose historical full clock is unknown.
 

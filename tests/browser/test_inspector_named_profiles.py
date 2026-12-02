@@ -22,24 +22,46 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     Thread(target=server.serve_forever, daemon=True).start()
-    calls, held = [], []
+    calls, held, pending_list = [], [], []
+    long_name = "🔬" * 128
+    saved = [
+        {"profile_id": "user"},
+        {"profile_id": "work", "name": "健康"},
+        {"profile_id": "custom-default", "name": "Default Profile"},
+        {"profile_id": "long-name", "name": long_name},
+    ]
 
     def respond(route):
         path = urlparse(route.request.url).path
         calls.append((route.request.method, path, route.request.post_data))
+        status = 200
         if path.endswith("/policy"):
             data = {"policy": {"min_refresh_interval_seconds": 86400}, "overrides": {}}
         elif path.endswith("/profiles"):
-            data = (
-                {"profile_id": "work"}
-                if route.request.method == "POST"
-                else {"items": [{"profile_id": "user"}, {"profile_id": "work"}]}
-            )
-        elif path.endswith("/profiles/work/refresh"):
+            if route.request.method != "POST":
+                if not pending_list:
+                    pending_list.append(route)
+                    return
+                data = {"items": saved}
+            elif json.loads(route.request.post_data).get("name") == "健康":
+                status, data = 409, {"detail": {"code": "ProfileAlreadyExists"}}
+            else:
+                status, data = (
+                    201,
+                    {
+                        "profile_id": "generated-news-id",
+                        "name": "科技新闻小结",
+                        "instruction": "根据记忆，总结最新的科技新闻",
+                    },
+                )
+                saved.append(data)
+        elif path.endswith("/profiles/generated-news-id/refresh"):
             data = {"status": "unchanged"}
-        elif path.endswith("/profiles/work"):
+        elif path.endswith(("/profiles/work", "/profiles/generated-news-id")):
             held.append(route)
             return
+        elif path.endswith("/profiles/long-name"):
+            data = {"profile_revision": 1, "references": []}
         elif path.endswith("/profile"):
             data = {
                 "profile_revision": 1,
@@ -49,7 +71,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             }
         else:
             data = {"items": []}
-        route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(data))
 
     try:
         with playwright.sync_playwright() as api:
@@ -63,11 +85,22 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             page.locator("#connect-form button").click()
             page.locator('[data-view="profiles"]').click()
             page.get_by_text("Default saved Profile", exact=True).wait_for()
-            page.locator("#list-profiles").click()
-            page.locator("#saved-profile").select_option("work")
+            profiles = page.locator("#saved-profile-list")
+            profiles.locator('button[data-profile-id="user"]').click()
+            assert pending_list
+            pending_list[0].fulfill(
+                status=200, content_type="application/json", body=json.dumps({"items": saved})
+            )
+            playwright.expect(
+                profiles.get_by_role("button", name="Default Profile Built-in", exact=True)
+            ).to_have_attribute("aria-current", "true")
+            playwright.expect(
+                profiles.get_by_role("button", name="Default Profile", exact=True)
+            ).to_have_attribute("aria-current", "false")
+            profiles.get_by_role("button", name="健康", exact=True).click()
             page.wait_for_timeout(50)
             assert page.locator("#profile-instruction").input_value() == ""
-            page.locator("#saved-profile").select_option("user")
+            profiles.get_by_role("button", name="Default Profile Built-in", exact=True).click()
             page.get_by_text("Default saved Profile", exact=True).wait_for()
             held.pop().fulfill(
                 status=200,
@@ -77,10 +110,26 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
                 ),
             )
             assert page.get_by_text("Late work Profile", exact=True).count() == 0
-            page.locator("#saved-profile-settings > summary").click()
-            page.locator("#new-profile-id").fill("work")
-            page.locator("#new-profile-instruction").fill("Professional summary")
-            page.locator("#new-profile-id").press("Enter")
+            page.get_by_role("button", name="Add Profile", exact=True).click()
+            name = page.get_by_label("Profile name", exact=True)
+            instruction = page.locator("#new-profile-instruction")
+            name.fill("🔬" * 65)
+            assert name.input_value() == "🔬" * 65
+            name.fill("a" * 129)
+            name.press("Enter")
+            playwright.expect(page.get_by_role("alert")).to_contain_text("128 characters")
+            name.fill("健康")
+            instruction.fill("根据记忆，总结最新的科技新闻")
+            name.press("Enter")
+            playwright.expect(page.get_by_role("alert")).to_contain_text("already exists")
+            assert name.input_value() == "健康"
+            assert instruction.input_value() == "根据记忆，总结最新的科技新闻"
+            name.fill("科技新闻小结")
+            name.press("Enter")
+            new_profile = profiles.get_by_role("button", name="科技新闻小结", exact=True)
+            playwright.expect(new_profile).to_have_attribute("aria-current", "true")
+            playwright.expect(page.locator("#detail-title")).to_have_text("科技新闻小结")
+            assert "generated-news-id" not in profiles.inner_text()
             page.wait_for_timeout(50)
             assert page.locator("#profile-instruction").input_value() == ""
             held.pop().fulfill(
@@ -94,15 +143,18 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             page.locator("#refresh-profile").click()
             page.wait_for_timeout(50)
             assert any(
-                method == "POST" and path.endswith("/profiles/work/refresh")
+                method == "POST" and path.endswith("/profiles/generated-news-id/refresh")
                 for method, path, _ in calls
             )
-            create = next(
+            creates = [
                 json.loads(body)
                 for method, path, body in calls
                 if method == "POST" and path.endswith("/profiles")
-            )
-            assert create == {"profile_id": "work", "instruction": "Professional summary"}
+            ]
+            assert creates[-1] == {
+                "name": "科技新闻小结",
+                "instruction": "根据记忆，总结最新的科技新闻",
+            }
             page.locator("#profile-policy-settings > summary").click()
             page.locator("#load-profile-policy").click()
             playwright.expect(page.locator("#profile-policy-effective")).to_contain_text("86400")
@@ -120,15 +172,23 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             ]
             assert patches == [
                 (
-                    "/v1/users/synthetic/profiles/work/policy",
+                    "/v1/users/synthetic/profiles/generated-news-id/policy",
                     {"min_refresh_interval_seconds": 0, "refresh_cron": None},
                 ),
                 ("/v1/users/synthetic/profile/policy", {"refresh_after_consolidation": False}),
             ]
             page.locator("#language").select_option("zh-CN")
             playwright.expect(page.locator("#save-profile-policy")).to_have_text("应用设置")
+            playwright.expect(
+                profiles.get_by_role("button", name="默认画像 内置", exact=True)
+            ).to_be_visible()
+            playwright.expect(new_profile).to_be_visible()
+            page.set_viewport_size({"width": 320, "height": 844})
+            profiles.get_by_role("button", name=long_name, exact=True).click()
+            playwright.expect(page.locator("#detail-title")).to_have_text(long_name)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
             page.locator("#sign-out").click()
-            assert page.locator("#new-profile-id").input_value() == ""
+            assert page.locator("#new-profile-name").input_value() == ""
             assert page.locator("#new-profile-instruction").input_value() == ""
             assert page.locator("#profile-policy-effective").inner_text() == ""
             assert page.locator("#profile-policy-patch").input_value() == "{}"

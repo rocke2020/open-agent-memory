@@ -354,6 +354,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 )
                 return
             data = {"status": "accepted", "operation_id": "create-op"}
+        elif path.endswith("/profiles"):
+            data = {"items": [{"profile_id": "user", "instruction": None}]}
         elif path.endswith("/profile") or "/profile?" in path:
             data = {
                 "default_prompt": PROFILE_SYSTEM,
@@ -536,7 +538,9 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 detail.locator(".profile-content").wait_for()
                 assert page.locator("#profile-budget").count() == 0
                 assert page.locator("#profile-form input[type=checkbox]").count() == 0
-                assert page.locator(".list-panel").is_hidden()
+                page.locator("#saved-profile-list").get_by_role(
+                    "button", name="Default Profile Built-in", exact=True
+                ).wait_for()
                 customization = page.locator("#profile-customization")
                 assert not customization.evaluate("element => element.open")
                 assert page.locator("#profile-instruction").is_hidden()
@@ -593,7 +597,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert detail.get_by_text("basic", exact=True).is_visible()
                 assert detail.get_by_role("button", name="Inspect Profile Data").count() == 0
                 assert not any("/profile-data" in call[1] for call in calls)
-                assert calls[-1][1].endswith("/profile")
+                assert any(path.endswith("/profile") for _, path, _ in calls)
 
                 page.locator("#profile-instruction").fill("Return JSON.")
                 customization.get_by_text("Customize profile", exact=True).click()

@@ -210,7 +210,13 @@ class APIRuntime(Protocol):
     def list_profiles(self, actor: RequestActor, user_id: str) -> dict: ...
 
     def create_profile(
-        self, actor: RequestActor, user_id: str, profile_id: str, instruction: str | None
+        self,
+        actor: RequestActor,
+        user_id: str,
+        profile_id: str | None,
+        instruction: str | None,
+        *,
+        name: str | None = None,
     ) -> dict: ...
 
     def get_profile_policy(
@@ -481,13 +487,19 @@ class DatabaseRuntime:
         )
 
     def create_profile(
-        self, actor: RequestActor, user_id: str, profile_id: str, instruction: str | None
+        self,
+        actor: RequestActor,
+        user_id: str,
+        profile_id: str | None,
+        instruction: str | None,
+        *,
+        name: str | None = None,
     ) -> dict:
         from oam.profiles.scheduling import ProfilePolicyService
 
         authority = self._profile_authority(actor, user_id, write=True)
         return ProfilePolicyService(self.config, self.pool).create(
-            authority, profile_id, instruction
+            authority, profile_id, instruction, name=name
         )
 
     def get_profile_policy(

@@ -1,5 +1,8 @@
 """Real hierarchical policy and named Profile publication through authenticated HTTP."""
 
+import asyncio
+import json
+
 import httpx
 import psycopg
 import pytest
@@ -15,6 +18,71 @@ from oam.profiles.scheduling import run_profile_schedule_tick
 from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
+
+
+async def test_profile_names_are_display_labels_unique_per_user(core_database, tmp_path):
+    _, _, admin_headers = core_database
+    config_path = tmp_path / "profile-names.yaml"
+    config_path.write_text("profile: {refresh_after_consolidation: false}\n", encoding="utf-8")
+    app = create_api_only_app(config_path)
+    base = "/v1/users/alice/profiles"
+    name = "科技新闻 · Café 🔬"
+    instruction = "根据记忆，总结最新的科技新闻"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=admin_headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        old = await client.post(base, json={"profile_id": "work"})
+        assert old.status_code == 201, old.text
+        assert old.json() == {"profile_id": "work", "instruction": None}
+
+        responses = await asyncio.gather(
+            client.post(base, json={"name": f" {name} ", "instruction": instruction}),
+            client.post(base, json={"name": f" {name} ", "instruction": instruction}),
+        )
+        created, duplicate = sorted(responses, key=lambda response: response.status_code)
+        assert created.status_code == 201, created.text
+        assert duplicate.status_code == 409, duplicate.text
+        profile = created.json()
+        profile_id = profile["profile_id"]
+        assert profile == {"profile_id": profile_id, "name": name, "instruction": instruction}
+        assert profile_id.isascii() and profile_id != "user"
+        assert (await client.get(f"{base}/{profile_id}")).json()["instruction"] == instruction
+        items = (await client.get(base)).json()["items"]
+        assert {item["profile_id"] for item in items} == {"user", "work", profile_id}
+        assert profile in items
+
+        export_base = "/v1/users/alice/exports"
+        export = await client.post(export_base)
+        assert export.status_code == 202, export.text
+        export_url = f"{export_base}/{export.json()['export_id']}"
+        manifest = (await client.get(export_url)).json()
+        records = []
+        for part in manifest["parts"]:
+            downloaded = await client.get(f"{export_url}/records/{part['index']}")
+            assert downloaded.status_code == 200, downloaded.text
+            records.extend(json.loads(line) for line in downloaded.text.splitlines())
+        exported = next(record for record in records if record.get("profile_id") == profile_id)
+        assert exported["name"] == name and exported["instruction"] == instruction
+
+        for repeated_name in ("科技新闻 · Cafe\u0301 🔬", "work"):
+            rejected = await client.post(base, json={"name": repeated_name})
+            assert rejected.status_code == 409, rejected.text
+            assert rejected.json()["detail"]["code"] == "ProfileAlreadyExists"
+        distinct = await client.post(base, json={"name": "科技新闻 · café 🔬"})
+        assert distinct.status_code == 201, distinct.text
+        for invalid in ({}, {"name": "  "}, {"name": "\x00"}, {"name": name, "profile_id": "x"}):
+            rejected = await client.post(base, json=invalid)
+            assert rejected.status_code == 422, rejected.text
+
+        client.headers.update(admin_headers)
+        await use_created_user_key(client, "bob")
+        other = await client.post("/v1/users/bob/profiles", json={"name": name})
+        assert other.status_code == 201, other.text
+        assert other.json()["profile_id"] != profile_id
 
 
 async def test_named_profiles_inherit_policy_and_publish_independent_revisions(

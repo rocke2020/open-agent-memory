@@ -1156,7 +1156,7 @@ def _register_reserved_routes(
     def create_profile(request: Request, user_id: str, body: ProfileCreate) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).create_profile(
-                request.state.actor, user_id, body.profile_id, body.instruction
+                request.state.actor, user_id, body.profile_id, body.instruction, name=body.name
             )
         )
 
