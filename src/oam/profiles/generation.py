@@ -21,7 +21,7 @@ from oam.indexing.identity import index_generation
 from oam.models.runtime import ModelOutputError, RuntimeModels
 from oam.profiles.document import build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, ProfileInputs, load_profile_inputs
-from oam.profiles.prompt import PROFILE_SYSTEM
+from oam.profiles.prompt import REFLECT_SYSTEM
 from oam.profiles.resources import public_profile_data_support
 from oam.profiles.selection import pack_profile_request, rank_profile_candidates
 from oam.profiles.service import ProfileInputsNotReady, profile_query_prefix
@@ -185,9 +185,9 @@ class ProfileGenerator:
             generation = admitted_generation or index_generation(self.config, os.environ)
             inputs = load(connection, generation)
         admitted = True
-        if inputs.pending_inputs or inputs.failed_inputs or inputs.blocked_inputs:
-            raise ProfileInputsNotReady("Profile evidence is not ready")
         if not inputs.supported and not inputs.exact_fields:
+            if inputs.pending_inputs:
+                raise ProfileInputsNotReady("Profile evidence is not ready")
             raise ValueError("Profile generation has no eligible evidence")
         candidates = []
         if inputs.supported:
@@ -209,7 +209,7 @@ class ProfileGenerator:
             candidates,
             exact_fields=inputs.exact_fields,
             instruction=instruction,
-            system=PROFILE_SYSTEM,
+            system=REFLECT_SYSTEM,
             max_input_tokens=self.config.profile.max_input_tokens,
             max_memory_tokens=self.config.profile.max_memory_tokens,
             counter=self.models.ingestion_counter,
@@ -217,7 +217,7 @@ class ProfileGenerator:
         result = call_model(
             self.models.generate,
             "profile",
-            system=PROFILE_SYSTEM,
+            system=REFLECT_SYSTEM,
             user=packed.user,
             max_output_tokens=self.config.profile.max_output_tokens,
         )

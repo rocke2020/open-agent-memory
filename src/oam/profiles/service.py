@@ -21,7 +21,7 @@ from oam.operations.repository import PROFILE_REFRESH_ID_SQL, OperationRepositor
 from oam.profiles.document import render_stored_profile_fields
 from oam.profiles.inputs import ProfileInputs, load_profile_inputs
 from oam.profiles.preparation import InputsPreparationUnavailable, prepare_profile_dependencies
-from oam.profiles.prompt import PROFILE_SYSTEM
+from oam.profiles.prompt import PROFILE_SYSTEM, REFLECT_SYSTEM
 from oam.profiles.resources import public_profile_data_support
 from oam.profiles.selection import PROFILE_PURPOSE
 from oam.tokens import estimate_units, estimated_tokens, resolve_counter
@@ -78,6 +78,12 @@ def profile_query_prefix(config: OAMConfig) -> str:
     return config.models.embedding.query_prefix if config.models.embedding else ""
 
 
+def profile_system_and_query(instruction: str | None) -> tuple[str, str]:
+    if instruction is None:
+        return PROFILE_SYSTEM, PROFILE_PURPOSE
+    return REFLECT_SYSTEM, instruction
+
+
 def _manifest_inputs_changed(previous: dict[str, Any], current: dict[str, Any]) -> bool:
     return any(previous.get(key) != current.get(key) for key in ("units", "sources", "exact"))
 
@@ -109,11 +115,12 @@ def profile_identity(
     tokenizer_identity: str,
     memory_budget: int,
 ) -> bytes:
+    system, query = profile_system_and_query(instruction)
     recipe = json.dumps(
         [
             input_identity.hex(),
-            PROFILE_SYSTEM,
-            PROFILE_PURPOSE,
+            system,
+            query,
             instruction,
             input_budget,
             query_prefix,

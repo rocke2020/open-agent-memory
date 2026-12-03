@@ -124,6 +124,7 @@ def scenario():
 
         def generate(self, role, **kwargs):
             assert db.active == 0
+            self.system = kwargs["system"]
             self.request = json.loads(kwargs["user"])
             if self.after:
                 self.after()
@@ -141,6 +142,13 @@ def run(s):
     return ProfileGenerator(s.config, s.db, s.models).generate(
         s.authority, "Summarize teaching work"
     )
+
+
+def test_transient_generation_asks_the_model_to_answer_the_instruction(scenario):
+    run(scenario)
+
+    assert scenario.models.request["instruction"] == "Summarize teaching work"
+    assert scenario.models.system.startswith("Answer the user's instruction directly.")
 
 
 def test_generates_transient_supported_content_without_writes_or_content_logs(
@@ -165,12 +173,28 @@ def test_generates_transient_supported_content_without_writes_or_content_logs(
 
 
 @pytest.mark.parametrize("state", ["pending", "failed", "blocked"])
-def test_refuses_unready_evidence(scenario, state):
+def test_generates_from_eligible_evidence_despite_unready_inputs(scenario, state):
+    scenario.db.pending = [
+        dict(source_id="unfinished-chat", source_version=1, coverage_state=state)
+    ]
+
+    result = run(scenario)
+
+    assert result["content"] == "The user teaches mathematics [1]."
+    assert [reference["source_id"] for reference in result["references"]] == ["chat"]
+    assert result["generation_calls"] == 1
+
+
+@pytest.mark.parametrize("state", ["pending", "failed", "blocked"])
+def test_refuses_unready_collection_without_eligible_evidence(scenario, state):
     from oam.profiles.service import ProfileInputsNotReady
 
+    scenario.db.empty = True
     scenario.db.pending = [dict(source_id="chat", source_version=1, coverage_state=state)]
     with pytest.raises(ProfileInputsNotReady):
         run(scenario)
+    assert not hasattr(scenario.models, "query")
+    assert not hasattr(scenario.models, "request")
 
 
 def test_refuses_empty_evidence(scenario):

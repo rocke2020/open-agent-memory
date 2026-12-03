@@ -23,6 +23,7 @@ from oam.workers.claims import ClaimedWork
     "mode",
     [
         "success",
+        "custom",
         "generation_fails",
         "invalid_document",
         "invalid_incremental_document",
@@ -55,7 +56,19 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         "text": "Prefers English",
         "source_passages": [{"source_id": "s", "source_version": 1, "passage_id": "p"}],
     }
+    instruction = "Summarize only the user's language preferences." if mode == "custom" else None
     inputs = ProfileInputs(b"i" * 32, b"s" * 32, {"f": item}, (), 0, 0, 0, (), 1, [item], {"f"}, 0)
+    if instruction:
+        exact_field = {
+            "key": "date_of_birth",
+            "value": "1990-05-10",
+            "supports": [{"resource_id": "basic", "resource_version": 1}],
+        }
+        inputs = replace(
+            inputs,
+            exact_fields=(exact_field,),
+            eligible_support_ids={"f", "profile_resource:basic:1"},
+        )
     if mode == "prepare_inputs":
         inputs = replace(inputs, pending_inputs=1, waiting_source_ids=("s",))
     baseline: dict[str, Any] | None = None
@@ -147,7 +160,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
     clock = {"now": 0, "expires": 0, "cancelled": False}
     target = profile_identity(
         inputs.identity,
-        None,
+        instruction,
         config.profile.max_input_tokens,
         (config.models.embedding.query_prefix if config.models.embedding else ""),
         "o200k_base",
@@ -188,7 +201,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     target,
                     ["initial"] if mode == "prepare_inputs" else [],
                     inputs.scope_identity.hex() if profile_id else None,
-                    None,
+                    instruction,
                     "auto",
                     profile_id or "user",
                 )
@@ -265,6 +278,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         def embed(self, *args, **kwargs):
             assert mode != "prepare_inputs", "Preparation must not call models"
             assert mode not in {"retracted", "old_omitted"}
+            self.query = args[0][0]
             clock["now"] += 150
             if mode == "embedding_timeout":
                 raise httpx.ReadTimeout("embedding timed out")
@@ -278,6 +292,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         def generate(self, *args, **kwargs):
             assert mode not in {"retracted", "old_omitted"}
             assert mode != "embedding_timeout"
+            self.system = kwargs["system"]
+            self.request = json.loads(kwargs["user"])
             clock["now"] += 150
             if mode == "generation_fails":
                 raise ModelOutputTooLongError(
@@ -405,8 +421,9 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.inserted is None
         return
 
+    models = Models()
     worker.process_profile_claim(
-        config, "unused", models=Models(), pool=cast(Any, pool), claim=claim, worker_id="worker"
+        config, "unused", models=models, pool=cast(Any, pool), claim=claim, worker_id="worker"
     )
     if mode == "prepare_inputs":
         assert connection.inserted is None
@@ -416,6 +433,13 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         return
     assert connection.inserted is not None
     assert connection.inserted[2] == (profile_id or "user")
+    if instruction:
+        prefix = config.models.embedding.query_prefix if config.models.embedding else ""
+        assert models.query == prefix + instruction
+        assert models.system.startswith("Answer the user's instruction directly.")
+        assert models.request["instruction"] == instruction
+        assert connection.inserted[4] == "English [1]"
+        assert [ref["support_id"] for ref in connection.inserted[7].obj] == ["f"]
     for query, params in connection.profile_queries:
         assert "profile_id=%s" in query
         assert (profile_id or "user") in params

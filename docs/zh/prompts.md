@@ -17,7 +17,8 @@ OAM 将编写好的模型指令保存在下文链接所指的 UTF-8 文本文件
 | [extraction-reference-suffix.txt](../../src/oam/indexing/extraction-reference-suffix.txt) | 引用既有事实作为参考的规则 | [extraction.py](../../src/oam/indexing/extraction.py) |
 | [incremental-insight-prompt.txt](../../src/oam/indexing/incremental-insight-prompt.txt) | 根据目标执行 UPDATE/CREATE，并明确处理每个种子 | [extraction.py](../../src/oam/indexing/extraction.py)、[consolidation.py](../../src/oam/indexing/consolidation.py) |
 | [insight-prompt.txt](../../src/oam/indexing/insight-prompt.txt) | 在删除修复时，根据完整的支撑证据重新归纳 | [extraction.py](../../src/oam/indexing/extraction.py)、[repair.py](../../src/oam/governance/repair.py) |
-| [profiles/prompt.txt](../../src/oam/profiles/prompt.txt) | 用户画像的默认生成规则和自定义格式规则 | [刷新已存画像](../../src/oam/profiles/worker.py)、[自定义生成](../../src/oam/profiles/generation.py) |
+| [profiles/prompt.txt](../../src/oam/profiles/prompt.txt) | 持久化画像的默认生成规则 | [刷新已存画像](../../src/oam/profiles/worker.py) |
+| [reflect-prompt.txt](../../src/oam/profiles/reflect-prompt.txt) | 按用户指令聚焦主题并引用证据 | [刷新自定义画像](../../src/oam/profiles/worker.py)、[临时反思](../../src/oam/profiles/generation.py) |
 
 提取和洞察提示词加载时保留全部原始空白字符。画像提示词加载时移除末尾换行。主动修改索引提示词时需要更新索引配方。画像提示词文本用于判断刷新输入是否发生变化。
 

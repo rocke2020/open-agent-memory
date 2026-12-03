@@ -70,7 +70,11 @@ def test_embedding_query_prefix_changes_refresh_identity() -> None:
 
 def test_profile_recipe_change_invalidates_an_unchanged_refresh(monkeypatch) -> None:
     input_identity = b"x" * 32
-    for instruction in (None, "Return a JSON summary"):
+    custom = "Return a JSON summary"
+    for instruction, prompt_name, other in (
+        (None, "PROFILE_SYSTEM", custom),
+        (custom, "REFLECT_SYSTEM", None),
+    ):
         before = profile_service.profile_identity(
             input_identity, instruction, 8192, "", "o200k_base", 8192
         )
@@ -80,15 +84,19 @@ def test_profile_recipe_change_invalidates_an_unchanged_refresh(monkeypatch) -> 
         assert before != profile_service.profile_identity(
             input_identity, "Another format", 8192, "", "o200k_base", 8192
         )
-        monkeypatch.setattr(
-            profile_service, "PROFILE_SYSTEM", "Write a corrected current summary", raising=False
+        other_before = profile_service.profile_identity(
+            input_identity, other, 8192, "", "o200k_base", 8192
         )
+        monkeypatch.setattr(profile_service, prompt_name, "Write a corrected current summary")
         after = profile_service.profile_identity(
             input_identity, instruction, 8192, "", "o200k_base", 8192
         )
         assert after != before
         assert after == profile_service.profile_identity(
             input_identity, instruction, 8192, "", "o200k_base", 8192
+        )
+        assert other_before == profile_service.profile_identity(
+            input_identity, other, 8192, "", "o200k_base", 8192
         )
         monkeypatch.undo()
 

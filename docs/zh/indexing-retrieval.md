@@ -79,7 +79,7 @@ v0.2.1 之后的开发版本支持 `resource.pdf_parser: mineru`。API 为每个
 
 [资源实现](../../src/oam/resources/) · [画像实现](../../src/oam/profiles/)
 
-[画像调度和自定义生成](profiles.md)介绍个人画像策略及临时 `POST /profile/generate`。自动刷新复用[持久化画像接收](../../src/oam/profiles/scheduling.py)及已有工作进程。[自定义生成](../../src/oam/profiles/generation.py)用完整指令选择证据，返回校验后的内容和引用，不存储自定义画像或输出。两条路径都遵循已有证据资格、授权及 token 限制，并与普通召回分离。
+[画像调度和自定义生成](profiles.md)介绍个人画像策略及临时 `POST /profile/generate`。自动刷新复用[持久化画像接收](../../src/oam/profiles/scheduling.py)及已有工作进程。即使其他输入仍在处理，[自定义生成](../../src/oam/profiles/generation.py)也会用完整指令选择当前符合条件的证据，返回校验后的内容和引用，不存储自定义画像或输出。两条路径都遵循已有证据资格、授权及 token 限制。
 
 ## 6. 候选检索与排序
 

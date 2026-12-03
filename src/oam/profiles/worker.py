@@ -29,9 +29,8 @@ from oam.profiles.delta import (
 from oam.profiles.document import InvalidProfileDocument, build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, load_profile_inputs
 from oam.profiles.preparation import prepare_profile_dependencies
-from oam.profiles.prompt import PROFILE_SYSTEM
-from oam.profiles.selection import PROFILE_PURPOSE, pack_profile_request, rank_profile_candidates
-from oam.profiles.service import profile_identity, profile_query_prefix
+from oam.profiles.selection import pack_profile_request, rank_profile_candidates
+from oam.profiles.service import profile_identity, profile_query_prefix, profile_system_and_query
 from oam.tokens import resolve_counter
 from oam.workers.claims import ClaimedWork
 
@@ -261,7 +260,8 @@ def process_profile_claim(
                                 if hashlib.sha256(identifier.encode()).hexdigest() in remaining
                             ]
                             actual_mode, fallback_reason = "incremental", None
-            system = incremental_system(blocks) if actual_mode == "incremental" else PROFILE_SYSTEM
+            full_system, query = profile_system_and_query(instruction)
+            system = incremental_system(blocks) if actual_mode == "incremental" else full_system
             if dependencies:
                 if inputs.waiting_source_ids:
                     raise StaleProfileWork("New Profile inputs are still processing")
@@ -295,7 +295,6 @@ def process_profile_claim(
             selection_started = time.monotonic()
             eligible_count = len(inputs.supported)
             if eligible_count:
-                query = PROFILE_PURPOSE + (f"\n{instruction}" if instruction else "")
                 prefix = profile_query_prefix(config)
                 model_stage = "embedding"
                 embedding = models.embed(
@@ -369,7 +368,7 @@ def process_profile_claim(
                 if actual_mode != "incremental":
                     raise
                 actual_mode, fallback_reason = "full", "incremental_input_budget"
-                system = PROFILE_SYSTEM
+                system = full_system
                 candidates = select_candidates(None)
                 packed = pack_candidates()
             selected_inputs = packed.inputs
@@ -462,6 +461,7 @@ def process_profile_claim(
                 inputs.exact_fields,
                 instruction=instruction if needs_model else None,
                 max_content_bytes=config.profile.max_content_bytes,
+                append_exact_values=instruction is None,
             )
         connection_context = (
             pool.connection(timeout=config.database.pool_acquire_timeout_seconds)

@@ -85,7 +85,7 @@ Evidence joins ordinary retrieval without entering L1/L2/L3. Resource revisions 
 
 Source: [resources](../src/oam/resources/), [Profiles](../src/oam/profiles/).
 
-[Profile scheduling and custom generation](profiles.md) describes the personal Profile policy and the transient `POST /profile/generate` API. Automatic refresh reuses [durable Profile admission](../src/oam/profiles/scheduling.py) and the existing worker. [Custom generation](../src/oam/profiles/generation.py) selects evidence using the complete instruction, returns validated content/references, and stores no custom Profile or output payload. Both paths retain the existing evidence eligibility, authorization and token limits; neither changes ordinary recall.
+[Profile scheduling and custom generation](profiles.md) describes the personal Profile policy and the transient `POST /profile/generate` API. Automatic refresh reuses [durable Profile admission](../src/oam/profiles/scheduling.py) and the existing worker. [Custom generation](../src/oam/profiles/generation.py) uses the complete instruction to select currently eligible evidence while other inputs may still be processing. It returns validated content and references without saving a custom Profile or output payload. Both paths apply the existing evidence eligibility, authorization and token limits.
 
 ## 6. Candidate retrieval and ranking
 

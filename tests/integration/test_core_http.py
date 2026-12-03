@@ -1971,18 +1971,22 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
             assert "report-only" not in json.dumps(prompt).lower()
             assert "1990-05-10" not in json.dumps(prompt["inputs"])
             birth_date = next(
-                field["value"]
-                for field in prompt["exact_fields"]
-                if field["key"] == "date_of_birth"
+                field for field in prompt["exact_fields"] if field["key"] == "date_of_birth"
             )
             assert all(item["kind"] in {"fact", "insight"} for item in prompt["inputs"])
             insight = next(
                 item for item in prompt["inputs"] if "brief explanations" in item["text"]
             )
             support_id = "report-only" if self.fail_profile else insight["id"]
+            support_ids = [support_id]
+            if prompt["instruction"]:
+                support_ids.append(birth_date["id"])
             body = (
                 json.dumps(
-                    {"summary": "The user prefers brief replies.", "date_of_birth": birth_date}
+                    {
+                        "summary": "The user prefers brief replies.",
+                        "date_of_birth": birth_date["value"],
+                    }
                 )
                 if prompt["instruction"]
                 else "The user prefers brief replies. Profile-only portrait [1]."
@@ -1991,7 +1995,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
                 content=json.dumps(
                     {
                         "content": body,
-                        "support_ids": [support_id],
+                        "support_ids": support_ids,
                     }
                 ),
                 usage=Usage(
@@ -2233,6 +2237,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
         )
         custom_view = (await client.get("/v1/users/scope/profile")).json()
         assert json.loads(custom_view["content"])["date_of_birth"] == "1990-05-10"
+        assert any(ref["kind"] == "profile_data" for ref in custom_view["references"])
         assert (
             custom_view["instruction"] == "Return one JSON object with summary and date_of_birth."
         )

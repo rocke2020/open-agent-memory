@@ -160,13 +160,13 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 ### 画像资料与刷新
 
-画像读响应的 `default_prompt` 来自服务器内置[画像提示词](../../src/oam/profiles/prompt.txt)，无画像或因预览预算省略正文时也可获取。已保存的自定义 `instruction` 补充该提示词。Inspector 使用完整服务预览限额直接打开已保存画像，普通刷新复用已保存指令。自定义面板提供指令输入、应用并刷新、恢复默认，以及可展开的只读默认提示词。
+画像读响应的 `default_prompt` 是未设置自定义指令时采用的[画像提示词](../../src/oam/profiles/prompt.txt)，无画像或因预览预算省略正文时也可获取。已保存的自定义 `instruction` 全文用于检索，并指定生成内容的主题和格式。Inspector 使用完整服务预览限额直接打开已保存画像，普通刷新复用已保存指令。自定义面板提供指令输入、应用并刷新、恢复默认，以及可展开的只读默认提示词。
 
 `POST /v1/users/lin/profile-data` 接受 `{"profile_data_id":"basic","subtype":"basic-profile/v1","content":{"date_of_birth":"1990-05-10","interests":["hiking"]}}`，或已注册的 `preferences/v1` 资料及 `example_language`、`domain`。要求 `resource:write` 和 `Idempotency-Key`。修订使用带 `If-Match` 的 `PUT /profile-data/basic`。已知字段确定性地映射至画像，保持在普通召回之外。非法映射在激活前拒绝。保存完整接收的 JSON，活跃新版替代旧精确值。资料和文档通过各自路由管理，无 `resource_type` 选择器。各自集合保留可读的原件。
 
 `GET /v1/users/{user_id}/profile` 返回存储的 `content` 字符串、独立 `references`、可选 `instruction`、最近发布的 `updated_at`、机器可读 `freshness` 与处理计数。合格学习条目未经检查或放不进输入时计入 `uncovered_inputs`。`selection_coverage` 分别报告发布版本已选、未检查和因预算省略的数量，旧版本可为 null。旧字段式版本仅在所有证据仍合格且有当前引用时，在读取时渲染为同样文档格式，不调用生成模型或写库，并保留原输入身份及发布时间。无可读版本时 `content: null`。可选非负 `max_tokens` 受 `profile.max_response_tokens` 限制，默认 18,000。超过预览预算时省略整个文档。默认 Markdown 包括 `## Main content` 与 `## References`，使用选中的 L1、L2 和精确资料值，L0 验证引文，衍生洞察与其事实共用证据。合格 L1 变化影响生成输入身份，可读的已有版本继续使用直到刷新替代。画像概括当前长期状态，使用已解决纠正后的最终证据，略去临时测试标识；未知性别省略，陈述的既往年龄保留来源日期，生成用 “the user”。
 
-`POST /v1/users/{user_id}/profile/refresh` 可提供有限长度的自定义指令，包括 JSON 展现，或以 `reset_instruction:true` 恢复默认。省略则用已保存指令。提示词、输入预算和指令参与输入身份，之后不同指令或重置会取消冲突中的画像任务。除非要求完整重建，合格输入及指令不变返回 `200` 并零生成调用；变化返回 `202`。启用洞察时会推进待处理洞察，仅 L1 时无需等待洞察。刷新关联现有索引及洞察任务，并通过既有约束对每个失败原操作最多重试一次。工作进程继续等待初始索引后新增的洞察依赖，未就绪不会占用生成尝试。兼容检查点可复用。自动重试耗尽、需要重新规划或外部结果需核对时返回 `409 ProfileInputsNotReady`。
+`POST /v1/users/{user_id}/profile/refresh` 可提供有限长度的自定义指令，指定主题和格式（例如 JSON），或以 `reset_instruction:true` 恢复默认。省略则用已保存指令。提示词、输入预算和指令参与输入身份，之后不同指令或重置会取消冲突中的画像任务。除非要求完整重建，合格输入及指令不变返回 `200` 并零生成调用；变化返回 `202`。启用洞察时会推进待处理洞察，仅 L1 时无需等待洞察。刷新关联现有索引及洞察任务，并通过既有约束对每个失败原操作最多重试一次。工作进程继续等待初始索引后新增的洞察依赖，未就绪不会占用生成尝试。兼容检查点可复用。自动重试耗尽、需要重新规划或外部结果需核对时返回 `409 ProfileInputsNotReady`。
 
 默认 Markdown 引用为生成支持列表的位置，重复 ID 去重并重新对应编号，未支持 ID 和越界编号被拒绝。事实或洞察只有省去原段落才能放入预算时，可保留来源标识和日期，而不把段落正文送给模型。没有可容纳的支持或精确字段时提前失败。发布前校验引用支持及来源。还持有尝试所有权时记录已完成向量调用与失败生成用量。引用来源撤回或被替代后旧自由文档整体停止返回，直到重建。生成失败仍保留有资格的旧版本。外部结果不明时报 `409 ProfileRefreshUnresolved`，直至核对。仅写入证据资源不改画像输入身份。
 
@@ -178,7 +178,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 洞察列表项和详情包含非空 `title`，最多 120 字符，完整正文仍在 `text`。标题表示长期主题，通常不会随事件、状态或支持变化而变动，证据改变主题时可修订。可移植导出包含同一标题。旧记录直接使用主题标签或有界预览。
 
-`POST /v1/users/{user_id}/profile/refresh` 的 `instruction` 最多 4,000 字符，例如 `{"instruction":"Return a JSON profile emphasizing ongoing projects and communication preferences."}`。它补充内置系统提示，接口没有 `system_prompt` 字段。刷新同时要求 `memory:append` 和 `memory:read`，可异步生成画像。`GET /profile` 同时返回已有的 `instruction`、内置 `default_prompt` 和正文。`{}` 复用现有指令，`{"reset_instruction":true}` 恢复默认。显式指令和 true 重置不能同时提交。
+`POST /v1/users/{user_id}/profile/refresh` 的 `instruction` 最多 4,000 字符，例如 `{"instruction":"Return a JSON profile emphasizing ongoing projects and communication preferences."}`。完整指令用于检索证据，并在[按主题生成提示词](../../src/oam/profiles/reflect-prompt.txt)下指定回答的主题和格式。刷新同时要求 `memory:append` 和 `memory:read`，可异步生成画像。`GET /profile` 同时返回已有的 `instruction`、内置 `default_prompt` 和正文。`{}` 复用现有指令，`{"reset_instruction":true}` 恢复默认。显式指令和 true 重置不能同时提交。
 
 [画像调度和自定义生成](profiles.md)说明用户级 `GET`/`PATCH /v1/users/{user_id}/profile/policy`、通过 `POST`/`GET /v1/users/{user_id}/profiles` 注册和列出持久化画像、具名 `GET`/`DELETE /profiles/{profile_id}` 与 `POST /profiles/{profile_id}/refresh`，以及画像级 `GET`/`PATCH /profiles/{profile_id}/policy`。设置按全局 → 用户 → 画像继承。策略响应包含生效 `policy` 和显式 `overrides`。更新需要读取及追加权限。单数画像路由指向持久化 `user` 画像。所选画像有刷新记录时，读取响应包含 `refresh_operation`。同步 `POST /profile/generate` 要求读取权限，返回带引用的结果和 `Cache-Control: no-store`，不保存画像或自定义输出正文。
 
