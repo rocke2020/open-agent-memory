@@ -200,6 +200,8 @@ class ReadinessConnection:
                     (version,) for version in versions if version != self.missing_migration
                 ]
             )
+        if query == "SELECT revision, overrides FROM memory_settings WHERE singleton":
+            return SimpleNamespace(fetchone=lambda: (1, {"conversation_batching_enabled": True}))
         raise AssertionError(f"unexpected readiness query: {query}")
 
 
@@ -268,6 +270,10 @@ async def test_readiness_requires_database_schema_and_configured_worker(
         assert payload["ready"] is (expected_reason is None)
         assert payload["database"] == ("unavailable" if unavailable else "connected")
         assert payload.get("reason") == expected_reason
+        assert payload["conversation_batching"] == {
+            "supported": True,
+            "enabled": not unavailable and missing_migration is None,
+        }
         if missing_migration is not None:
             assert payload["missing_migrations"] == [1]
     finally:

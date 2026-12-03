@@ -35,6 +35,8 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 ### 部署级记忆设置
 
+当前开发版还提供 `conversation_batching_enabled`、`conversation_batching_max_turns`、`conversation_batching_idle_seconds` 和 `conversation_batching_max_estimated_tokens`。YAML 基准来自 `ingest.conversation_batching`，默认分别为 `false`、`30`、`1800` 和 `100000`。修改阈值后，新批次使用新值。关闭后拒绝接收新的轮次，已接收的工作按原阈值继续处理。
+
 `GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。三个映射分别给出 `default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`、`chunk_ingestion_target_estimated_tokens`、`chunk_ingestion_max_estimated_tokens` 和 `index_generation_token_budget` 的 YAML 默认值、已保存覆盖值与生效值。`GET /v1/capabilities` 在 `limits.search` 下公开生效的召回设置，其中 `config_sha256` 标识启动配置。
 
 `PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。Token 数值须为不超过 9,007,199,254,740,991 的正整数，生效的切块目标不能超过生效上限。模式须为 `fast`、`normal` 或 `deep`。值为 `null` 时恢复 YAML 默认值，省略字段时保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效值返回 `422`。召回覆盖对新请求生效。新接收的来源版本会记录索引设置，供工作进程及重试使用。已完成的索引仍可搜索，先前任务沿用已记录的设置，旧版任务沿用启动默认值。
@@ -79,6 +81,8 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 重试为失败或取消工作创建关联回执，复用兼容的完成检查点。以同一重试幂等键可查回执。外部尝试结果未核对时返回 `409 RetryRequiresReconciliation`，先凭已验证的结果执行对账。重试无需重新保存已接收来源。
 
 ### 会话
+
+当前开发版提供可选的服务端会话批处理。向 `POST /v1/users/{user_id}/conversation-turns` 发送不透明的 `conversation_id`、单个已完成轮次的有序 `messages`，以及对该轮次稳定的 `Idempotency-Key`。返回 `202` 且含 `status: "buffered"` 和 `turn_id` 说明轮次已持久化。达到轮次或估算 token 阈值，或会话空闲达到设定时长后，OAM 会排队处理一个或多个普通会话来源。通过 `GET /v1/users/{user_id}/conversation-turns/{turn_id}` 查询状态以及生成的来源和操作 ID。在相同路径调用 `DELETE` 可撤回尚未接收为来源的轮次。来源接收后使用普通证据来源生命周期。资源使用独立的索引流程。
 
 宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。基于证据文档生成的助手回答可以保存，但须声明为不可学习。
 

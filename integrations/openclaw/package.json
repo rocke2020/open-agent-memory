@@ -23,6 +23,7 @@
     "setup.mjs",
     "index.ts",
     "cron.ts",
+    "conversation-batching.mjs",
     "dist/index.js",
     "openclaw.plugin.json",
     "README.md",

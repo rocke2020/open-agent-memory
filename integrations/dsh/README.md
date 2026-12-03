@@ -10,6 +10,24 @@ When the DSH schedule service is available, the plugin observes named recurring 
 
 Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process environment. Use an HTTPS origin or a loopback HTTP origin and a user-scoped key. Install this package in the desired DSH profile using the host's plugin manager and restart or reload that profile. The model can use `memory_remove` for explicit user removal requests.
 
+## Conversation batching
+
+In the current source version, enable batching in the plugin config for the desired profile. Add or update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other config values. The thresholds below are the client defaults.
+
+```yaml
+- id: oam-memory
+  config:
+    conversationBatching:
+      mode: client
+      maxTurns: 30
+      idleSeconds: 1800
+      maxEstimatedTokens: 100000
+```
+
+The first trigger sends the conversation batch. Idle time starts again with each new completed turn. The private outbox under `DSH_HOME/oam-conversations` saves pending turns and retries interrupted submissions. If DSH is stopped when a batch is due, delivery resumes on startup. Keep the destination and credential stable until pending delivery completes. Existing profiles with no `conversationBatching` setting continue retaining immediately.
+
+Set `mode: server` to send completed turns promptly and use the OAM server policy. Enable server batching in the OAM admin Configs page first. OAM can then process accepted turns while DSH is stopped. Scheduled job observations use their regular capture path.
+
 ## Recall and context limits
 
 Automatic recall selects `fast`. When a call to `memory_search` omits `recall_level`, plugin 0.0.3 sends `fast` and the npm package 0.0.2 sends `normal`. Plugin 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.2.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.

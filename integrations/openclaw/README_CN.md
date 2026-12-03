@@ -58,6 +58,17 @@ npm run setup -- --user-id '<oam-user-id>'
 
 本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及其他所有者的 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，建议让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
 
+## 会话批处理
+
+从源码安装时，可设置 `plugins.entries.oam-openclaw.config.conversationBatching` 来启用批处理。未配置时，插件会立即发送每个通过授权检查的已完成轮次。客户端模式按会话聚合连续轮次，在满足任一条件时提交一批：累计 30 个已完成轮次、空闲 30 分钟，或累计达到 100,000 个估算 token。可在同一对象中设置 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens`。
+
+```bash
+openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
+openclaw gateway restart --safe
+```
+
+当 OAM 部署声明支持并已启用此功能时，可使用 `"mode":"server"`。阈值由服务端控制，Gateway 离线期间，服务端仍可提交已接收的轮次。Gateway 将待发送数据保存在私有状态目录，在目标服务、OAM 用户、密钥和 Agent 均相同的情况下，重启后会继续发送。删除此配置或更改上述范围前，请等待待发送数据提交完成。会话批处理沿用即时采集的授权和学习准入规则。
+
 ## Cron 任务与执行记忆
 
 将 `plugins.entries.oam-openclaw.config.captureCronJobs` 设为 `true`，即可采集所选 Agent 的周期任务和已观测到的执行状态。此项默认关闭，独立于会话准入。宿主必须按文档通过 `cron_reconciled` 和 `cron_changed` 事件提供任务快照。插件不会直接读取旧版 JSON 文件或 SQLite。OAM 用户密钥除召回权限外，还需要 `memory:append` 权限。
@@ -97,4 +108,4 @@ openclaw gateway restart --safe
 
 ## 验证
 
-在本目录运行 `npm test` 和 `npm pack --dry-run`。要验证实际接入路径，请向所选 Agent 发送一条实际的已批准私聊消息，或经所有者授权的本地 WebChat 请求。检查 OAM 的保存回执和来源就绪状态，再启动新会话，确认带引用的上下文确实传给了模型。插件没有本地采集队列，如果 Gateway 在 OAM 接收保存请求前崩溃，这次自动采集可能丢失。
+在本目录运行 `npm test` 和 `npm pack --dry-run`。要验证实际接入路径，请向所选 Agent 发送一条实际的已批准私聊消息，或经所有者授权的本地 WebChat 请求。检查 OAM 的保存回执和来源就绪状态，再启动新会话，确认带引用的上下文确实传给了模型。在即时采集模式下，如果 Gateway 在 OAM 接收保存请求前崩溃，该次采集可能丢失。

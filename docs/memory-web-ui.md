@@ -59,6 +59,8 @@ Choose **Configuration** to change the default recall mode, the Fast, Normal and
 
 Choose **Monitoring** for readiness, model capacity, and queue activity. **Model usage** shows recorded generation and embedding token totals for recent operations. The admin view uses deployment-wide status and usage summaries.
 
+In the current development version, **Configuration → Conversation batching** lets administrators enable server batching and set the turn count, idle time in minutes, and estimated token threshold. Server batching is off by default. New batches use saved thresholds. Disabling stops new turn admission while the worker finishes previously accepted work. DSH and OpenClaw use server settings when configured for server mode. [Operator API](api.md#deployment-memory-settings)
+
 ## 5. If the page or connection fails
 
 If `/ui/` does not open, confirm the API process is still running on the chosen host and port; `GET /health/live` checks the process. If **Connect** fails, check the tenant/user pair, user-key type and permissions, and the API database connection. The UI loads Memories and Resources during connection, so a working HTML page alone does not prove that personal data access works. For accepted work that is still pending or missing from a view, inspect its operation status and confirm a worker is running. `GET /health/ready` returns `200` when its bounded database/schema, model-configuration, capacity and applicable worker checks pass, otherwise `503` with a reason. It makes no model calls; use an authorized data operation to check the capability you need.

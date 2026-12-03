@@ -140,6 +140,10 @@ BASELINE = {
     "chunk_ingestion_target_estimated_tokens": 2048,
     "chunk_ingestion_max_estimated_tokens": 4096,
     "index_generation_token_budget": None,
+    "conversation_batching_enabled": False,
+    "conversation_batching_max_turns": 30,
+    "conversation_batching_idle_seconds": 1800,
+    "conversation_batching_max_estimated_tokens": 100_000,
 }
 
 
@@ -260,6 +264,8 @@ async def test_only_operator_can_manage_valid_settings(removal_database, operato
             {"normal_context_max_tokens": "200"},
             {"normal_context_max_tokens": 2**53},
             {"deep_context_max_tokens": True},
+            {"conversation_batching_enabled": "true"},
+            {"conversation_batching_max_turns": 0},
             {"api_key": "invalid field"},
         ):
             response = await client.patch(

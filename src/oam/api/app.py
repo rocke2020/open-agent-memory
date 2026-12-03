@@ -47,6 +47,11 @@ from oam.auth.administration import (
 from oam.auth.modes import AssertedIdentity
 from oam.capacity import CapacityUnavailable
 from oam.config import ConfigurationError, OAMConfig, load_config
+from oam.contracts.conversation_batching import (
+    ConversationTurnAppend,
+    ConversationTurnReceipt,
+    ConversationTurnStatus,
+)
 from oam.contracts.credentials import (
     CredentialIssuedResponse,
     CredentialIssueRequest,
@@ -90,6 +95,12 @@ from oam.contracts.users import (
     USER_LIST_MAX_OFFSET,
     LastWriteFilter,
     UserListResponse,
+)
+from oam.db.conversation_batching import (
+    ConversationBatchingDisabled,
+    ConversationMessageTooLarge,
+    ConversationTurnTransferred,
+    ConversationTurnUnavailable,
 )
 from oam.db.inspection import MemoryNotFound, SourcePolicyChanged
 from oam.db.memory_settings import MemorySettingsConflict, MemorySettingsInvalid
@@ -472,6 +483,7 @@ def create_app(
         payload = {
             "ready": False,
             "database": "not_configured",
+            "conversation_batching": {"supported": settings_runtime is not None, "enabled": False},
             "schema": "unchecked",
             "missing_required_roles": missing,
             "embedded_worker_running": (
@@ -526,7 +538,9 @@ def create_app(
     @app.get("/v1/capabilities", tags=["Capabilities"])
     def capabilities(response: Response) -> dict[str, Any]:
         response.headers["Cache-Control"] = "no-store"
-        config = settings_runtime.effective_recall_config() if settings_runtime else resolved.config
+        config = (
+            settings_runtime.effective_capability_config() if settings_runtime else resolved.config
+        )
         limits = {
             section: getattr(config, section).model_dump(mode="json")
             for section in PUBLIC_LIMIT_SECTIONS
@@ -544,6 +558,11 @@ def create_app(
             "index_generation_id": index_generation(resolved.config, os.environ),
             "limits": limits,
             "export_format_versions": [1],
+            "conversation_batching": {
+                "supported": settings_runtime is not None,
+                "enabled": settings_runtime is not None
+                and config.ingest.conversation_batching.enabled,
+            },
             "features": {
                 "python_sdk": False,
                 "fast_recall": True,
@@ -638,7 +657,7 @@ def create_app(
         except MemorySettingsInvalid as exc:
             raise HTTPException(
                 422,
-                detail={"code": "InvalidRequest", "reason": "Chunk target must not exceed maximum"},
+                detail={"code": "InvalidRequest", "reason": str(exc)},
             ) from exc
         logging.getLogger("uvicorn.error").info(
             "memory_settings_saved request_id=%s revision=%d fields=%s duration_ms=%.1f",
@@ -694,6 +713,11 @@ def create_app(
     schemas["ProfileDataRequest"] = ProfileDataRequest.model_json_schema(
         ref_template="#/components/schemas/{model}"
     )
+    conversation_schema = ConversationTurnAppend.model_json_schema(
+        ref_template="#/components/schemas/{model}"
+    )
+    schemas.update(conversation_schema.pop("$defs"))
+    schemas["ConversationTurnAppend"] = conversation_schema
     schemas["EvidenceTextResourceRequest"] = _resource_evidence_schema(RetainTextDocument)
     schemas["EvidenceURLResourceRequest"] = _resource_evidence_schema(RetainURLDocument)
     return app
@@ -857,6 +881,66 @@ def _register_reserved_routes(
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).retain(request.state.actor, body, idempotency_key)
+            )
+        )
+
+    @app.post(
+        "/v1/users/{user_id}/conversation-turns",
+        status_code=202,
+        tags=["Retain"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/ConversationTurnAppend"}
+                    }
+                },
+            }
+        },
+    )
+    async def append_conversation_turn(
+        request: Request, user_id: str, idempotency_key: str = Header(min_length=1, max_length=256)
+    ) -> ConversationTurnReceipt:
+        await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).authenticate(request.state.actor)
+            )
+        )
+        bounded, over_limit = _bounded_request(request, config.api.max_request_bytes)
+        try:
+            body = ConversationTurnAppend.model_validate_json(await bounded.body())
+        except (MultiPartException, StarletteHTTPException) as exc:
+            if over_limit():
+                raise HTTPException(413, detail={"code": "RequestTooLarge"}) from exc
+            raise
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "InvalidConversationTurn"}) from exc
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).append_conversation_turn(
+                    request.state.actor, user_id, body, idempotency_key
+                )
+            )
+        )
+
+    @app.get("/v1/users/{user_id}/conversation-turns/{turn_id}", tags=["Retain"])
+    def get_conversation_turn(
+        request: Request, user_id: str, turn_id: str
+    ) -> ConversationTurnStatus:
+        return _content_call(
+            lambda: _require_runtime(runtime).conversation_turn_status(
+                request.state.actor, user_id, turn_id
+            )
+        )
+
+    @app.delete("/v1/users/{user_id}/conversation-turns/{turn_id}", tags=["Retain"])
+    def withdraw_conversation_turn(
+        request: Request, user_id: str, turn_id: str
+    ) -> ConversationTurnStatus:
+        return _content_call(
+            lambda: _require_runtime(runtime).conversation_turn_status(
+                request.state.actor, user_id, turn_id, withdraw=True
             )
         )
 
@@ -1714,6 +1798,16 @@ def _content_call_inner(call):
         raise HTTPException(504, detail={"code": "ProfileGenerationDeadlineExceeded"}) from exc
     except TimeoutError as exc:
         raise HTTPException(504, detail={"code": "RecallDeadlineExceeded"}) from exc
+    except ConversationBatchingDisabled as exc:
+        raise HTTPException(
+            503, detail={"code": "ConversationBatchingDisabled", "retryable": False}
+        ) from exc
+    except ConversationTurnUnavailable as exc:
+        raise HTTPException(404, detail={"code": "ConversationTurnUnavailable"}) from exc
+    except ConversationTurnTransferred as exc:
+        raise HTTPException(409, detail={"code": "ConversationTurnTransferred"}) from exc
+    except ConversationMessageTooLarge as exc:
+        raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
     except (IdempotencyConflict, SourceVersionConflict) as exc:
         raise HTTPException(409, detail={"code": type(exc).__name__}) from exc
     except SourceNotFound as exc:

@@ -58,6 +58,17 @@ Setup refuses an existing nonempty direct-conversation allowlist rather than sil
 
 The local route accepts the selected agent's default WebChat session, Dashboard and Responses sessions, and other owner WebChat session keys. OpenClaw must identify the caller as an owner before exposing either memory tool; automatic recall requires the turn-bound tool grant, and capture rechecks owner admission and the exact completed plain-text user prompt. Incognito, scheduled, internal, subagent, channel-origin, other-agent, and nonowner turns are excluded from this local route. Other channels require an explicitly approved direct-conversation tuple. Keep the Gateway loopback-bound with token authentication for a personal installation, and include a `user` value in each Responses request to create a separate session.
 
+## Conversation batching
+
+From source, set `plugins.entries.oam-openclaw.config.conversationBatching` to opt in. With this setting unset, the plugin sends each authorized completed turn immediately. Client mode groups consecutive turns from the same conversation and flushes when it reaches 30 completed turns, 30 minutes of inactivity, or 100,000 estimated tokens, whichever comes first. To customize, set `maxTurns`, `idleSeconds`, and `maxEstimatedTokens` in the same object.
+
+```bash
+openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
+openclaw gateway restart --safe
+```
+
+Use `"mode":"server"` when your OAM deployment advertises and enables conversation batching. The server controls the thresholds and can flush accepted turns while the Gateway is offline. The Gateway keeps an outbox in its private state directory and resumes delivery on startup with the same destination, OAM user, key, and agent. Keep that configuration until pending delivery finishes before removing the setting or changing that scope. Conversation batching uses the same capture authorization and learning eligibility as immediate capture.
+
 ## Cron task and action memory
 
 Set `plugins.entries.oam-openclaw.config.captureCronJobs` to `true` to capture the selected agent's recurring routines and observed execution status. This option defaults to disabled and is separate from conversational route admission. It requires a host that dispatches `cron_reconciled` and `cron_changed` with the documented job snapshots; it does not read legacy JSON files or SQLite directly. Your OAM user key needs `memory:append` in addition to its recall permissions.
@@ -97,4 +108,4 @@ The host must supply control/eligibility metadata for removal candidate and conf
 
 ## Verification
 
-Run `npm test` and `npm pack --dry-run` here. Package validation alone does not prove the route is supported: send a real approved direct message or owner-authorized local WebChat request to the selected agent, check an OAM retain receipt and source readiness, then start a fresh session and confirm cited context reaches the model. The plugin has no local capture queue, so a Gateway crash before OAM accepts a retain request can lose that automatic capture.
+Run `npm test` and `npm pack --dry-run` here. Package validation alone does not prove the route is supported: send a real approved direct message or owner-authorized local WebChat request to the selected agent, check an OAM retain receipt and source readiness, then start a fresh session and confirm cited context reaches the model. In immediate capture mode, a Gateway crash before OAM accepts a retain request can lose that capture.

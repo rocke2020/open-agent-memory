@@ -360,6 +360,11 @@ ingest:
   max_bytes: 131072
   # Maximum messages accepted in one interaction retain request.
   max_messages: 128
+  conversation_batching:
+    enabled: false
+    max_turns: 30
+    idle_seconds: 1800
+    max_estimated_tokens: 100000
 
 queue:
   # Pending root work per user, shared across replicas; dependent child work is not counted.

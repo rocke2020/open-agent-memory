@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createConversationBatcher, parseConversationBatching } from './conversation-batching.mjs';
 
 export const name = 'oam-memory';
 export const inject = ['sessions'];
@@ -26,6 +27,7 @@ export function apply(ctx, input = {}) {
   const log = (level, message) => ctx.logger?.[level]?.(`oam-memory: ${message}`);
   const safeError = error => error?.name === 'TimeoutError' ? 'timeout' : (/^HTTP \d{3}$/.test(error?.message ?? '') || error?.message === 'recall context exceeds host budget') ? error.message : 'unavailable or invalid response';
   async function request(path, body, key, signal, method = 'POST') {
+    if (path === '/v1/capabilities') method = 'GET';
     const start = Date.now();
     const signals = [AbortSignal.timeout(TIMEOUT_MS)]; if (signal) signals.push(signal);
     const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{'content-type':'application/json', authorization:`Bearer ${apiKey}`, ...(key ? {'Idempotency-Key':key} : {})}, body:JSON.stringify(body)});
@@ -34,6 +36,11 @@ export function apply(ctx, input = {}) {
     log('info', `${path} status=${response.status} duration_ms=${Date.now()-start}`);
     return data;
   }
+  const batching = parseConversationBatching(input.conversationBatching);
+  const batchDirectory = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'oam-conversations');
+  const scope = JSON.stringify([url.origin, userId, createHash('sha256').update(apiKey).digest('hex')]);
+  const batcher = createConversationBatcher({ options: batching, directory: batchDirectory, identity: scope, userId,
+    request, warn: message => log('warn', message), info: message => log('info', message) });
   async function recall(query, level, signal, includeRemovalIds = false) {
     const recallSignal = signal ? AbortSignal.any([signal, interactiveCancellation.signal]) : interactiveCancellation.signal;
     const result = await request('/v1/recall', {user_id:userId,query,recall_level:level,allow_partial:false}, undefined, recallSignal);
@@ -146,6 +153,19 @@ export function apply(ctx, input = {}) {
     if (event.type !== 'turn/end') return;
     turns.delete(session);
     if (event.data?.reason?.kind !== 'completed') return;
+    if (batcher && current.messages.length) {
+      const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+      const conversation = digest(['dsh', url.origin, userId, batchDirectory, session.header.id]);
+      const key = `oam-dsh-${digest([conversation, event.data.turn ?? current.messages[0].id])}`;
+      try {
+        batcher.enqueue(conversation, key, current.messages.map(message => ({ role: 'user', content: message.content,
+          event_time: new Date(message.time).toISOString(), learning_eligible: current.learningEligible })));
+      } catch (error) {
+        const reason = ['conversation buffer is full', 'conflicting conversation turn'].includes(error?.message) ? error.message : 'outbox unavailable';
+        log('warn', `conversation capture failed (${reason})`);
+      }
+      return;
+    }
     for (const message of current.messages) {
       const key = createHash('sha256').update(JSON.stringify([userId,session.header.id,message.id])).digest('hex');
       const body = {input_type:'interaction',user_id:userId,messages:[{role:'user',content:message.content,event_time:new Date(message.time).toISOString(),learning_eligible:current.learningEligible}]};
@@ -185,6 +205,6 @@ export function apply(ctx, input = {}) {
       } catch (error) { log('warn', `removal failed: ${safeError(error)}`); throw new Error('Memory removal unavailable.'); }
     },
   }, {when: ({agent}) => !closed && !skip(agent?.session)}));
-  ctx.effect(() => async () => {closed = true; interactiveCancellation.abort(); await Promise.allSettled([...pending]);});
+  ctx.effect(() => async () => {closed = true; interactiveCancellation.abort(); await Promise.allSettled([...pending, batcher?.close()]);});
 }
 export default {name, inject, apply};

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { join, resolve } from 'node:path';
+import { createConversationBatcher, parseConversationBatching } from './conversation-batching.mjs';
 import { registerCronCapture } from './cron.ts';
 
 const AUTO_RECALL_TIMEOUT_MS = 4_000;
@@ -57,7 +59,8 @@ function configured(raw, registrationMode) {
   if (!Number.isInteger(maxContextTokens) || maxContextTokens < 1 || maxContextTokens > 32_768) {
     throw new Error('maxContextTokens must be between 1 and 32768');
   }
-  return { ...raw, baseUrl: baseUrl.origin, targetAgentId: targetAgentId.trim().toLowerCase(), maxContextTokens };
+  return { ...raw, baseUrl: baseUrl.origin, targetAgentId: targetAgentId.trim().toLowerCase(), maxContextTokens,
+    conversationBatching: parseConversationBatching(raw.conversationBatching) };
 }
 
 function approved(config, route) {
@@ -130,7 +133,8 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
   });
   const reader = response.body?.getReader();
   try {
-    if (!response.ok || ((path === '/v1/retain' || method === 'DELETE') && response.status !== 202)) {
+    const requiresAcceptance = path === '/v1/retain' || path.endsWith('/conversation-turns') || method === 'DELETE';
+    if (!response.ok || (requiresAcceptance && response.status !== 202)) {
       throw { status: response.status };
     }
     if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error('invalid content type');
@@ -243,6 +247,33 @@ const plugin = {
   register(api) {
     const config = configured(api.pluginConfig, api.registrationMode);
     const pendingLocalTurns = new Map();
+    let batcher;
+    let batcherIdentity;
+    if (api.registrationMode === 'full') {
+      api.registerService({
+        id: 'oam-openclaw-conversation-batching',
+        async start() {
+          const stateDir = resolve(api.runtime.state.resolveStateDir());
+          batcherIdentity = sha256(JSON.stringify(['oam-openclaw', stateDir, config.baseUrl,
+            config.userId, sha256(config.apiKey), config.targetAgentId]));
+          batcher = await createConversationBatcher({
+            options: config.conversationBatching,
+            directory: join(stateDir, 'oam-openclaw', 'conversation-batching', batcherIdentity),
+            identity: batcherIdentity,
+            userId: config.userId,
+            request: (path, body, key, signal) => request(config, path, body, CAPTURE_TIMEOUT_MS, key, signal,
+              path === '/v1/capabilities' ? 'GET' : 'POST'),
+            warn: (message) => api.logger.warn(`oam-openclaw: conversation batching ${message}`),
+            info: (message) => api.logger.info(`oam-openclaw: ${message}`),
+          });
+        },
+        async stop() {
+          const active = batcher;
+          batcher = undefined;
+          await active?.close();
+        },
+      });
+    }
     api.registerMemoryCapability({});
     registerCronCapture(api, config, (body, key, signal) => retain(config, body, key, signal), safeError);
 
@@ -296,13 +327,22 @@ const plugin = {
           state.sessionKey !== ctx.sessionKey || state.sessionId !== ctx.sessionId)) return;
       const message = latestUserMessage(event.messages, local ? `${ctx.runId}:user` : undefined);
       if (!message || (local && sha256(message.content) !== state.promptHash)) return;
-      const body = {
-        input_type: 'interaction', user_id: config.userId,
-        messages: [{ role: 'user', content: message.content, event_time: message.event_time,
-          learning_eligible: message.learning_eligible && (!local || state.learningEligible) }],
-      };
+      const messages = [{ role: 'user', content: message.content, event_time: message.event_time,
+        learning_eligible: message.learning_eligible && (!local || state.learningEligible) }];
+      const key = turnKey(config, ctx, message);
       try {
-        const receipt = await retain(config, body, turnKey(config, ctx, message));
+        if (batcher || config.conversationBatching) {
+          if (!batcher) {
+            api.logger.warn('oam-openclaw: conversation batching service is unavailable');
+            return;
+          }
+          const conversation = [batcherIdentity, ctx.channel, ctx.accountId, local ? undefined : ctx.chatId,
+            ctx.senderId, ctx.sessionId ?? ctx.sessionKey];
+          await batcher.enqueue(sha256(JSON.stringify(conversation)), key, messages);
+          return;
+        }
+        const body = { input_type: 'interaction', user_id: config.userId, messages };
+        const receipt = await retain(config, body, key);
         api.logger.info(`oam-openclaw: retain accepted operation=${receipt.operation_id} source=${receipt.source_id}`);
       } catch (error) {
         api.logger.warn(`oam-openclaw: capture ${safeError(error)}`);

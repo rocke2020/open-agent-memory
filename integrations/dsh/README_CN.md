@@ -10,6 +10,24 @@ DSH 调度服务可用时，插件会观察有名称的周期任务，保存精�
 
 在 DSH 进程环境中设置 `OAM_DSH_URL`、`OAM_DSH_USER_ID` 和 `OAM_DSH_API_KEY`。请使用 HTTPS 源地址或环回 HTTP 源地址，以及用户级密钥。通过宿主的插件管理器将本包安装到目标 DSH 配置档，然后重启或重新加载该配置档。用户明确要求移除记忆时，模型可以调用 `memory_remove`。
 
+## 会话批处理
+
+当前源码版支持按会话批量保存。在 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中添加或更新 `oam-memory` 条目，保留已有的其他插件设置。下面是客户端模式的默认值。
+
+```yaml
+- id: oam-memory
+  config:
+    conversationBatching:
+      mode: client
+      maxTurns: 30
+      idleSeconds: 1800
+      maxEstimatedTokens: 100000
+```
+
+任一条件达到阈值便发出当前会话批次。新完成的轮次会重置空闲计时。`DSH_HOME/oam-conversations` 下的私有队列保存待处理消息并重试中断的提交。若到期时 DSH 已停止，会在下次启动时继续提交。待发送的数据处理完毕前，请保持服务器地址和凭证不变。未设置 `conversationBatching` 的配置档继续即时保存。
+
+将 `mode` 设为 `server` 后，插件及时发送已完成的轮次，由 OAM 决定批处理时机。请先在 OAM 管理员 Configs 页面启用服务端批处理。DSH 停止后，OAM 仍可处理已接收的轮次。定时任务观测继续使用独立的采集流程。
+
 ## 召回与上下文上限
 
 自动召回使用 `fast`。当调用 `memory_search` 时省略 `recall_level`，0.0.3 插件会发送 `fast`，npm 包 0.0.2 会发送 `normal`。0.0.3 插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。OAM 0.2.1 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。

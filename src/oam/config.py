@@ -34,6 +34,9 @@ class FrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+SafePositiveInt = Annotated[int, Field(strict=True, gt=0, le=2**53 - 1)]
+
+
 class TokenizerConfig(FrozenModel):
     type: Literal["oam-unicode-quarter-v1", "o200k_base", "cl100k_base", "tokenizer_json"]
     file_env: str | None = Field(default=None, min_length=1)
@@ -306,9 +309,17 @@ class AuthConfig(FrozenModel):
     credential_page_size: PositiveInt
 
 
+class ConversationBatchingConfig(FrozenModel):
+    enabled: StrictBool
+    max_turns: SafePositiveInt
+    idle_seconds: SafePositiveInt
+    max_estimated_tokens: SafePositiveInt
+
+
 class IngestConfig(FrozenModel):
     max_bytes: PositiveInt
     max_messages: PositiveInt
+    conversation_batching: ConversationBatchingConfig
 
 
 class QueueConfig(FrozenModel):

@@ -33,6 +33,11 @@ from oam.auth.modes import AssertedIdentity, RequestActor
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
 from oam.config import ConfigurationError, MemorySettingsAdministrator, OAMConfig
+from oam.contracts.conversation_batching import (
+    ConversationTurnAppend,
+    ConversationTurnReceipt,
+    ConversationTurnStatus,
+)
 from oam.contracts.credentials import (
     CredentialIssuedResponse,
     CredentialIssueRequest,
@@ -40,7 +45,6 @@ from oam.contracts.credentials import (
     CredentialRevokedResponse,
 )
 from oam.contracts.debug import ReplayRequest
-from oam.contracts.evidence import EvidenceAppendRequest
 from oam.contracts.memory import MemoryKind, MemoryType
 from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import ReconcileAttemptRequest
@@ -55,7 +59,9 @@ from oam.contracts.retain import (
 from oam.contracts.search import SearchManyRequest, SearchRequest
 from oam.contracts.users import UserListResponse
 from oam.db.context import bind_user
+from oam.db.conversation_batching import append_turn, turn_status
 from oam.db.inspection import MemoryNotFound, SourceInspector
+from oam.db.interaction_admission import interaction_command
 from oam.db.memory_settings import patch_memory_settings, read_memory_settings
 from oam.db.migrations import load_migrations
 from oam.db.readiness import DATABASE_READINESS_TIMEOUT_SECONDS
@@ -87,6 +93,14 @@ class RecallInputLimitExceeded(ValueError):
 
 class APIRuntime(Protocol):
     def authenticate(self, actor: RequestActor) -> None: ...
+
+    def append_conversation_turn(
+        self, actor: RequestActor, user_id: str, body: ConversationTurnAppend, idempotency_key: str
+    ) -> ConversationTurnReceipt: ...
+
+    def conversation_turn_status(
+        self, actor: RequestActor, user_id: str, turn_id: str, *, withdraw: bool = False
+    ) -> ConversationTurnStatus: ...
 
     def list_users(
         self,
@@ -371,6 +385,15 @@ class DatabaseRuntime:
                     (str(int(DATABASE_READINESS_TIMEOUT_SECONDS * 1000)),),
                 )
                 rows = connection.execute("SELECT version FROM schema_migrations").fetchall()
+                missing = sorted(self._required_migrations - {row[0] for row in rows})
+                if missing:
+                    return {
+                        "database": "connected",
+                        "schema": "outdated",
+                        "missing_migrations": missing,
+                        "reason": "schema_outdated",
+                    }
+                batching = read_memory_settings(connection).conversation_batching(self.config)
         except (UndefinedTable, InsufficientPrivilege):
             return {
                 "database": "connected",
@@ -383,15 +406,11 @@ class DatabaseRuntime:
                 "schema": "unchecked",
                 "reason": "database_unavailable",
             }
-        missing = sorted(self._required_migrations - {row[0] for row in rows})
-        if missing:
-            return {
-                "database": "connected",
-                "schema": "outdated",
-                "missing_migrations": missing,
-                "reason": "schema_outdated",
-            }
-        return {"database": "connected", "schema": "current"}
+        return {
+            "database": "connected",
+            "schema": "current",
+            "conversation_batching": {"supported": True, "enabled": batching.enabled},
+        }
 
     def choose_auto_auth_mode(self) -> str:
         with self.pool.connection() as connection:
@@ -466,9 +485,14 @@ class DatabaseRuntime:
             raise RecallInputLimitExceeded from exc
         return authority, request, config
 
-    def effective_recall_config(self) -> OAMConfig:
+    def effective_capability_config(self) -> OAMConfig:
         with self.pool.connection() as connection:
-            return read_memory_settings(connection).apply(self.config)
+            settings = read_memory_settings(connection)
+            config = settings.apply(self.config)
+            ingest = config.ingest.model_copy(
+                update={"conversation_batching": settings.conversation_batching(config)}
+            )
+            return config.model_copy(update={"ingest": ingest})
 
     def get_memory_settings(self) -> dict:
         with self.pool.connection() as connection:
@@ -873,6 +897,21 @@ class DatabaseRuntime:
             raise RuntimeError("user listing returned no result")
         return UserListResponse.model_validate(row[0] | {"limit": limit, "offset": offset})
 
+    def append_conversation_turn(
+        self, actor: RequestActor, user_id: str, body: ConversationTurnAppend, idempotency_key: str
+    ) -> ConversationTurnReceipt:
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:append")
+            return append_turn(connection, authority, self.config, body, idempotency_key)
+
+    def conversation_turn_status(
+        self, actor: RequestActor, user_id: str, turn_id: str, *, withdraw: bool = False
+    ) -> ConversationTurnStatus:
+        with self.pool.connection() as connection:
+            capability = "source:delete" if withdraw else "memory:read"
+            authority = self._authorize(connection, actor, user_id, capability)
+            return turn_status(connection, authority, turn_id, withdraw=withdraw)
+
     def retain(
         self,
         actor: RequestActor,
@@ -885,6 +924,25 @@ class DatabaseRuntime:
         expected_active_version: int | None = None,
     ) -> dict:
         """Freeze the caller payload, then let admission assign immutable source revisions."""
+        if isinstance(body, RetainInteraction):
+            command = interaction_command(
+                self.config,
+                os.environ,
+                body,
+                idempotency_key=idempotency_key,
+                expected_active_version=expected_active_version,
+            )
+            with self.pool.connection() as connection:
+                authority = self._authorize(connection, actor, body.user_id, "memory:append")
+                receipt = SourceRepository().accept(
+                    connection,
+                    authority,
+                    command,
+                    max_pending_per_user=self.config.queue.max_pending_per_user,
+                    indexing_config=self.config,
+                )
+                return self._retain_response(connection, authority, receipt)
+
         caller = body.model_dump(mode="json")
         if expected_active_version is not None:
             caller = {**caller, "expected_active_version": expected_active_version}
@@ -919,87 +977,64 @@ class DatabaseRuntime:
                 timeout_seconds=self.config.resource.url_fetch_timeout_seconds,
             )
             metadata_fields["source_url"] = source_url
-        if isinstance(body, RetainInteraction):
+        source_id = body.document_id
+        if isinstance(body, RetainTextDocument):
             body.validate_limits(self.config)
-            source_id = f"src_{identifier}"
-            envelope = EvidenceAppendRequest(
-                source_id=source_id,
-                messages=[
-                    {**message.model_dump(mode="json"), "message_id": str(index)}
-                    for index, message in enumerate(body.messages)
-                ],
-                **metadata_fields,
-            )
-            original = envelope.model_dump_json().encode()
-            input_role, resource_type = "interaction", None
-            stored_media_type, metadata, update_mode = "application/json", None, "replace"
-            operation_kind = "index_interaction"
-            request_bytes = json.dumps(
-                caller, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-            ).encode()
-            max_bytes = None
+            original, stored_media_type = body.text.encode(), ResourceMediaType.TEXT.value
+            stored_filename = body.document_id
+        elif isinstance(body, RetainURLDocument):
+            original, stored_media_type = content, body.media_type
+            stored_filename = body.document_id
         else:
-            source_id = body.document_id
-            if isinstance(body, RetainTextDocument):
-                body.validate_limits(self.config)
-                original, stored_media_type = body.text.encode(), ResourceMediaType.TEXT.value
-                stored_filename = body.document_id
-            elif isinstance(body, RetainURLDocument):
-                original, stored_media_type = content, body.media_type
-                stored_filename = body.document_id
-            else:
-                if not isinstance(body, RetainFileDocument) or content is None:
-                    raise ValueError("document original is required")
-                if media_type not in {
-                    ResourceMediaType.HTML.value,
-                    ResourceMediaType.PDF.value,
-                    ResourceMediaType.PNG.value,
-                    ResourceMediaType.JPEG.value,
-                }:
-                    raise ValueError("unsupported document media type")
-                if not content or len(content) > self.config.resource.max_bytes:
-                    raise ValueError("document exceeds byte limit or is empty")
-                original, stored_media_type = content, media_type
-                stored_filename = filename or body.document_id
-            accepted_resource = AcceptedEvidenceResource(
-                resource_id=source_id,
-                media_type=stored_media_type,
-                filename=stored_filename,
-                byte_length=len(original),
-                sha256=hashlib.sha256(original).hexdigest(),
-                temporal_annotations=body.temporal_annotations,
-                pdf_parser=(
-                    self.config.resource.pdf_parser
-                    if stored_media_type == ResourceMediaType.PDF
-                    else "builtin"
-                ),
-                **metadata_fields,
-            )
-            metadata = accepted_resource.model_dump_json(
-                exclude={"pdf_parser"} if accepted_resource.pdf_parser == "builtin" else None
-            )
-            input_role, resource_type = "evidence_resource", "evidence"
-            update_mode, operation_kind = body.update_mode, "index_resource"
-            request_bytes = url_request_bytes or (
-                json.dumps(
-                    {
-                        "request": caller,
-                        "media_type": stored_media_type,
-                        "filename": stored_filename,
-                    },
-                    sort_keys=True,
-                    separators=(",", ":"),
-                    ensure_ascii=False,
-                ).encode()
-                + b"\\0"
-                + original
-            )
-            max_bytes = self.config.resource.max_bytes
+            if not isinstance(body, RetainFileDocument) or content is None:
+                raise ValueError("document original is required")
+            if media_type not in {
+                ResourceMediaType.HTML.value,
+                ResourceMediaType.PDF.value,
+                ResourceMediaType.PNG.value,
+                ResourceMediaType.JPEG.value,
+            }:
+                raise ValueError("unsupported document media type")
+            if not content or len(content) > self.config.resource.max_bytes:
+                raise ValueError("document exceeds byte limit or is empty")
+            original, stored_media_type = content, media_type
+            stored_filename = filename or body.document_id
+        accepted_resource = AcceptedEvidenceResource(
+            resource_id=source_id,
+            media_type=stored_media_type,
+            filename=stored_filename,
+            byte_length=len(original),
+            sha256=hashlib.sha256(original).hexdigest(),
+            temporal_annotations=body.temporal_annotations,
+            pdf_parser=(
+                self.config.resource.pdf_parser
+                if stored_media_type == ResourceMediaType.PDF
+                else "builtin"
+            ),
+            **metadata_fields,
+        )
+        metadata = accepted_resource.model_dump_json(
+            exclude={"pdf_parser"} if accepted_resource.pdf_parser == "builtin" else None
+        )
+        input_role, resource_type = "evidence_resource", "evidence"
+        update_mode, operation_kind = body.update_mode, "index_resource"
+        request_bytes = url_request_bytes or (
+            json.dumps(
+                {
+                    "request": caller,
+                    "media_type": stored_media_type,
+                    "filename": stored_filename,
+                },
+                sort_keys=True,
+                separators=(",", ":"),
+                ensure_ascii=False,
+            ).encode()
+            + b"\\0"
+            + original
+        )
+        max_bytes = self.config.resource.max_bytes
         with self.pool.connection() as connection:
-            capability = (
-                "memory:append" if isinstance(body, RetainInteraction) else "resource:write"
-            )
-            authority = self._authorize(connection, actor, body.user_id, capability)
+            authority = self._authorize(connection, actor, body.user_id, "resource:write")
             receipt = SourceRepository().accept(
                 connection,
                 authority,

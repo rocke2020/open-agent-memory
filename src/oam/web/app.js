@@ -44,8 +44,39 @@
     chunk_ingestion_max_estimated_tokens: "Chunk maximum (estimated tokens)",
     index_generation_token_budget: "Indexing generation budget (tokens)",
   };
-  const configValue = (key, value) => key === "default_recall_level" && Object.hasOwn(recallLabels, value)
-    ? msg(recallLabels[value]) : value ?? msg("No limit");
+  const batchingEnabled = "conversation_batching_enabled";
+  const batchingIdle = "conversation_batching_idle_seconds";
+  const batchingFields = {
+    [batchingEnabled]: "Enable server batching",
+    conversation_batching_max_turns: "Maximum turns",
+    [batchingIdle]: "Idle timeout (minutes)",
+    conversation_batching_max_estimated_tokens: "Maximum batch size (estimated tokens)",
+  };
+  const secondsPerMinute = 60;
+
+  function idleMinutes(seconds) {
+    const whole = Math.floor(seconds / secondsPerMinute);
+    const remainder = seconds % secondsPerMinute;
+    if (!remainder) return String(whole);
+    const decimal = (remainder / secondsPerMinute).toFixed(8).slice(1).replace(/0+$/, "");
+    return `${whole}${decimal}`;
+  }
+
+  function idleSeconds(minutes) {
+    const parts = /^(\d*)(?:\.(\d+))?$/.exec(minutes);
+    if (!parts) return NaN;
+    // Keep the whole minutes exact even near the maximum safe seconds.
+    const [, whole, fraction = "0"] = parts;
+    return Number(BigInt(whole) * BigInt(secondsPerMinute) +
+      BigInt(Math.round(Number(`0.${fraction}`) * secondsPerMinute)));
+  }
+
+  function configValue(key, value) {
+    if (key === "default_recall_level" && Object.hasOwn(recallLabels, value)) return msg(recallLabels[value]);
+    if (key === batchingEnabled) return msg(value ? "Enabled" : "Disabled");
+    if (key === batchingIdle) return idleMinutes(value);
+    return value ?? msg("No limit");
+  }
   const operatorSettingsPath = "/v1/operator/memory-settings";
   const operatorMonitoringPath = "/v1/operator/monitoring";
   const operatorFailureLabels = { failed_terminal: "failed", partial_failed: "partial" };
@@ -308,7 +339,7 @@
     state.operatorResets.clear();
     state.operatorConflict = false;
     state.operatorMonitoringPending = false;
-    for (const id of ["operator-recall-fields", "operator-index-fields", "operator-monitoring-data", "operator-usage-data", "operator-monitoring-status", "operator-model-status", "operator-service"]) {
+    for (const id of ["operator-recall-fields", "operator-index-fields", "operator-batching-fields", "operator-monitoring-data", "operator-usage-data", "operator-monitoring-status", "operator-model-status", "operator-service"]) {
       byId(id).replaceChildren();
     }
     setOperatorView("configuration");
@@ -334,25 +365,33 @@
       control.id = `operator-${key}`;
       control.name = key;
       label.htmlFor = control.id;
-      control.required = key !== "index_generation_token_budget";
+      control.required = key !== "index_generation_token_budget" && key !== batchingEnabled;
       if (key === "default_recall_level") {
         for (const [value, title] of Object.entries(recallLabels)) {
           const option = element("option", msg(title));
           option.value = value;
           control.append(option);
         }
+      } else if (key === batchingEnabled) {
+        control.type = "checkbox";
       } else {
         control.type = "number";
-        control.min = "1";
-        control.step = "1";
+        control.min = key === batchingIdle ? "0" : "1";
+        control.step = key === batchingIdle ? "any" : "1";
+        if (Object.hasOwn(batchingFields, key) && key !== batchingIdle) control.max = Number.MAX_SAFE_INTEGER;
       }
-      const baselineValue = settings.baseline[key] ?? "";
-      control.value = settings.effective[key] ?? "";
-      if (!control.required) setAttribute(control, "placeholder", msg("Inherit YAML default"));
-      const field = element("div", undefined, "config-input");
-      field.append(label, control);
+      const setValue = (value) => {
+        if (key === batchingEnabled) control.checked = value;
+        else control.value = key === batchingIdle ? idleMinutes(value) : value ?? "";
+      };
+      const baselineValue = settings.baseline[key];
+      setValue(settings.effective[key]);
+      if (key === "index_generation_token_budget") setAttribute(control, "placeholder", msg("Inherit YAML default"));
+      const checkbox = key === batchingEnabled;
+      const field = element("div", undefined, checkbox ? "config-input credential-visibility" : "config-input");
+      field.append(...(checkbox ? [control, label] : [label, control]));
       const reset = button(msg("Reset"), () => {
-        control.value = baselineValue;
+        setValue(baselineValue);
         state.operatorResets.add(key);
         reset.disabled = true;
       });
@@ -360,7 +399,9 @@
       reset.disabled = !Object.hasOwn(settings.overrides, key);
       control.addEventListener("input", () => {
         state.operatorResets.delete(key);
-        reset.disabled = !Object.hasOwn(settings.overrides, key) && control.value === String(baselineValue);
+        const matchesBaseline = checkbox ? control.checked === baselineValue :
+          control.value === String(key === batchingIdle ? idleMinutes(baselineValue) : baselineValue ?? "");
+        reset.disabled = !Object.hasOwn(settings.overrides, key) && matchesBaseline;
       });
       const source = Object.hasOwn(settings.overrides, key) ? "Override active. YAML default is {value}" : "YAML default is {value}";
       const baseline = element("p", msg(source, { value: configValue(key, settings.baseline[key]) }), "form-note");
@@ -372,6 +413,9 @@
     const index = Object.entries(indexingFields).filter(([key]) => Object.hasOwn(settings.effective, key));
     byId("operator-index-fields").replaceChildren(...index.map(renderField));
     byId("operator-index-settings").hidden = !index.length;
+    const batching = Object.entries(batchingFields).filter(([key]) => Object.hasOwn(settings.effective, key));
+    byId("operator-batching-fields").replaceChildren(...batching.map(renderField));
+    byId("operator-batching-settings").hidden = !batching.length;
   }
 
   function setOperatorView(view) {
@@ -530,11 +574,20 @@
       return;
     }
     const patch = { expected_revision: settings.revision };
-    for (const key of Object.keys({ ...configFields, ...indexingFields })) {
+    for (const key of Object.keys({ ...configFields, ...indexingFields, ...batchingFields })) {
       const control = fields.namedItem(key);
       if (!control) continue;
       if (state.operatorResets.has(key)) {
         if (Object.hasOwn(settings.overrides, key)) patch[key] = null;
+      } else if (key === batchingEnabled) {
+        if (control.checked !== settings.effective[key]) patch[key] = control.checked;
+      } else if (key === batchingIdle) {
+        const seconds = idleSeconds(control.value);
+        if (!Number.isSafeInteger(seconds) || seconds < 1) {
+          status(msg("Enter an idle timeout that rounds to a positive whole number of seconds."), true);
+          return;
+        }
+        if (seconds !== settings.effective[key]) patch[key] = seconds;
       } else if (control.value !== String(settings.effective[key] ?? "")) {
         patch[key] = control.type === "number" ? (control.value ? control.valueAsNumber : null) : control.value;
       }

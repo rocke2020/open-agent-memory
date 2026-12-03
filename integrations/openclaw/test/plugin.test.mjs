@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
 
@@ -12,6 +15,7 @@ let recallResponse;
 let recallTransport;
 let removalResponse;
 let retainResponses = {};
+let appendStatus = 202;
 
 before(async () => {
   server = createServer(async (request, response) => {
@@ -29,6 +33,14 @@ before(async () => {
         if (response.destroyed) return;
       }
       response.end(JSON.stringify(recallResponse ?? { context: '[source: s1] Lin prefers concise answers.', context_tokens: 16, items: [{ source_id: 's1' }] }));
+    } else if (request.url === '/v1/capabilities') {
+      response.end(JSON.stringify({
+        limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } },
+        conversation_batching: { supported: true, enabled: true },
+      }));
+    } else if (request.url === '/v1/users/u1/conversation-turns') {
+      response.statusCode = appendStatus;
+      response.end(JSON.stringify({ status: 'buffered', turn_id: 'turn' }));
     } else if (request.url === '/v1/retain') {
       const retained = JSON.parse(body);
       const configured = retainResponses[retained.input_type];
@@ -53,14 +65,16 @@ before(async () => {
 
 after(() => server?.close());
 
-async function installedPlugin(pluginConfig = {}, registrationMode = 'full') {
+async function installedPlugin(pluginConfig = {}, registrationMode = 'full', stateDir) {
   const { default: plugin } = await import('../index.ts');
   const hooks = {};
+  const services = [];
   let tool;
   let removeTool;
   const logs = [];
   const api = {
     registrationMode,
+    runtime: { state: { resolveStateDir() { return stateDir; } } },
     pluginConfig: {
       baseUrl,
       userId: 'u1',
@@ -70,6 +84,7 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full') {
     },
     logger: { info(message) { logs.push(message); }, warn(message) { logs.push(message); }, error() {} },
     registerMemoryCapability() {},
+    registerService(service) { services.push(service); },
     registerTool(factory, options) {
       if (options.name === 'memory_remove') removeTool = factory;
       else tool = factory;
@@ -77,7 +92,7 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full') {
     on(name, callback) { hooks[name] = callback; },
   };
   plugin.register(api);
-  return { hooks, tool, removeTool, logs };
+  return { hooks, tool, removeTool, logs, services };
 }
 
 function directSearch(tool) {
@@ -1146,4 +1161,106 @@ test('stalled automatic recall aborts within its wait limit and a completed turn
     { role: 'user', content: 'Remember this', timestamp: 1780000000000, idempotencyKey: 'after-timeout' },
   ] }, route);
   assert.deepEqual(requests.map(({ path }) => path), ['/v1/recall', '/v1/retain']);
+});
+
+
+test('conversation batching resumes after service restart and preserves ordered authorized evidence', async () => {
+  requests.length = 0;
+  const stateDir = await mkdtemp(join(tmpdir(), 'oam-openclaw-batching-'));
+  const options = { conversationBatching: { maxTurns: 2 } };
+  const first = await installedPlugin(options, 'full', stateDir);
+  let active;
+  try {
+    assert.equal(first.services.length, 1);
+    active = first.services[0];
+    await active.start();
+    const firstTurn = { success: true, messages: [
+      { role: 'user', content: 'First turn', timestamp: 1780000000000, idempotencyKey: 'batch-first' },
+    ] };
+    await first.hooks.agent_end(firstTurn, route);
+    assert.equal(requests.filter(({ path }) => path === '/v1/retain').length, 0);
+    await active.stop();
+    active = undefined;
+
+    const next = await installedPlugin(options, 'full', stateDir);
+    active = next.services[0];
+    await active.start();
+    await next.hooks.agent_end(firstTurn, route);
+    await next.hooks.agent_end({ success: true, messages: [
+      { role: 'user', content: 'Denied', timestamp: 1780000000001, idempotencyKey: 'batch-denied' },
+    ] }, { ...route, senderId: 'other' });
+    await next.hooks.agent_end({ success: true, messages: [
+      { role: 'user', content: 'Forget it', timestamp: 1780000000002, idempotencyKey: 'batch-removal' },
+      { role: 'assistant', content: [{ type: 'toolCall', id: 'remove-batched', name: 'memory_remove', arguments: { memory_id: 'mem_42' } }] },
+    ] }, route);
+    for (let attempt = 0; attempt < 100 && !requests.some(({ path }) => path === '/v1/retain'); attempt++) {
+      await delay(10);
+    }
+    const retains = requests.filter(({ path }) => path === '/v1/retain');
+    assert.equal(retains.length, 1);
+    assert.deepEqual(retains[0].body, { input_type: 'interaction', user_id: 'u1', messages: [
+      { role: 'user', content: 'First turn', event_time: '2026-05-28T20:26:40.000Z', learning_eligible: true },
+      { role: 'user', content: 'Forget it', event_time: '2026-05-28T20:26:40.002Z', learning_eligible: false },
+    ] });
+  } finally {
+    await active?.stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+
+test('server batching requires HTTP 202 before removing a captured turn from the outbox', { timeout: 15000 }, async () => {
+  requests.length = 0;
+  const stateDir = await mkdtemp(join(tmpdir(), 'oam-openclaw-batching-'));
+  const options = { conversationBatching: { mode: 'server' } };
+  const appendPath = '/v1/users/u1/conversation-turns';
+  let active;
+  try {
+    const first = await installedPlugin(options, 'full', stateDir);
+    active = first.services[0];
+    appendStatus = 200;
+    await active.start();
+    await first.hooks.agent_end({ success: true, messages: [
+      { role: 'user', content: 'Private turn', timestamp: 1780000000000, idempotencyKey: 'server-first' },
+    ] }, route);
+    for (let attempt = 0; attempt < 100 && !first.logs.some((entry) => entry.includes('200')); attempt++) {
+      await delay(10);
+    }
+    const append = requests.find(({ path }) => path === appendPath);
+    assert.ok(append);
+    assert.ok(first.logs.some((entry) => entry.includes('200')));
+    assert.deepEqual(requests.map(({ method, path }) => [method, path]), [
+      ['GET', '/v1/capabilities'], ['POST', appendPath],
+    ]);
+    assert.match(append.body.conversation_id, /^[a-f0-9]{64}$/);
+    assert.deepEqual(append.body.messages, [
+      { role: 'user', content: 'Private turn', event_time: '2026-05-28T20:26:40.000Z', learning_eligible: true },
+    ]);
+    assert.match(append.headers['idempotency-key'], /^oam-oc-[a-f0-9]{64}$/);
+    await active.stop();
+
+    appendStatus = 202;
+    const next = await installedPlugin(options, 'full', stateDir);
+    active = next.services[0];
+    await active.start();
+    for (let attempt = 0; attempt < 800 && requests.filter(({ path }) => path === appendPath).length < 2; attempt++) {
+      await delay(10);
+    }
+    const replay = requests.filter(({ path }) => path === appendPath)[1];
+    assert.deepEqual(replay.body, append.body);
+    assert.equal(replay.headers['idempotency-key'], append.headers['idempotency-key']);
+  } finally {
+    appendStatus = 202;
+    await active?.stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
+
+test('tool discovery registers no conversation batching service', async () => {
+  const { services, tool } = await installedPlugin({
+    apiKey: { source: 'env', provider: 'default', id: 'OAM_USER_API_KEY' },
+    conversationBatching: { mode: 'server' },
+  }, 'tool-discovery');
+  assert.equal(services.length, 0);
+  assert.ok(directSearch(tool));
 });

@@ -17,6 +17,7 @@
   "license": "Apache-2.0",
   "files": [
     "index.mjs",
+    "conversation-batching.mjs",
     "cordis.patch.yml",
     "README.md",
     "README_CN.md",

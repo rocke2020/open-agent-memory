@@ -6,7 +6,7 @@ from typing import Any
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
-from oam.config import IngestionChunkConfig, OAMConfig, SearchConfig
+from oam.config import ConversationBatchingConfig, IngestionChunkConfig, OAMConfig, SearchConfig
 from oam.contracts.memory_settings import MemorySettingsPatch
 
 RECALL_MODES = ("fast", "normal", "deep")
@@ -15,6 +15,7 @@ INDEXING_FIELDS = (
     "chunk_ingestion_max_estimated_tokens",
     "index_generation_token_budget",
 )
+BATCHING_PREFIX = "conversation_batching_"
 
 
 class MemorySettingsConflict(ValueError):
@@ -52,6 +53,14 @@ class MemorySettings:
         _snapshot_ingestion(config, snapshot)
         return snapshot
 
+    def conversation_batching(self, config: OAMConfig) -> ConversationBatchingConfig:
+        return ConversationBatchingConfig.model_validate(
+            {
+                field: self.overrides.get(f"{BATCHING_PREFIX}{field}", value)
+                for field, value in config.ingest.conversation_batching.model_dump().items()
+            }
+        )
+
     def response(self, config: OAMConfig) -> dict:
         baseline = _values(config)
         return {
@@ -73,6 +82,10 @@ def _values(config: OAMConfig) -> dict:
         "chunk_ingestion_target_estimated_tokens": config.chunk.ingestion.target_estimated_tokens,
         "chunk_ingestion_max_estimated_tokens": config.chunk.ingestion.max_estimated_tokens,
         "index_generation_token_budget": config.index.generation_token_budget,
+        **{
+            f"{BATCHING_PREFIX}{field}": value
+            for field, value in config.ingest.conversation_batching.model_dump().items()
+        },
     }
 
 
@@ -103,10 +116,14 @@ def _snapshot_ingestion(config: OAMConfig, snapshot: dict[str, Any]) -> Ingestio
 
 
 def read_memory_settings(connection: Connection, *, for_share: bool = False) -> MemorySettings:
-    row = connection.execute(
-        "SELECT revision, overrides FROM memory_settings WHERE singleton"
-        + (" FOR SHARE" if for_share else "")
-    ).fetchone()
+    if for_share:
+        row = connection.execute(
+            "SELECT revision, overrides FROM oam_lock_memory_settings()"
+        ).fetchone()
+    else:
+        row = connection.execute(
+            "SELECT revision, overrides FROM memory_settings WHERE singleton"
+        ).fetchone()
     if row is None:
         raise RuntimeError("Deployment memory settings row is missing")
     return MemorySettings(*row)

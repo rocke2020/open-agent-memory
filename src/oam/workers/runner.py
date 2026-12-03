@@ -20,6 +20,7 @@ from oam.db.pools import create_worker_pools
 from oam.db.readiness import postgres_connection_ready
 from oam.models.runtime import RuntimeModels
 from oam.profiles.scheduling import run_profile_schedule_tick
+from oam.workers.conversation_batching import run_conversation_batching_tick
 from oam.workers.index_source import process_one
 
 IDLE_POLL_SECONDS = 0.5
@@ -33,6 +34,7 @@ class WorkerRunner:
         self, config: OAMConfig, queue_dsn: str, content_dsn: str, environment: Mapping[str, str]
     ) -> None:
         self.config = config
+        self.environment = environment
         self.queue_dsn = queue_dsn
         self.content_dsn = content_dsn
         self.worker_id = "worker_" + uuid4().hex
@@ -45,6 +47,7 @@ class WorkerRunner:
         self._closed = False
         self._failed = False
         self._next_profile_poll = 0.0
+        self._next_conversation_poll = 0.0
         self._http = httpx.Client(trust_env=False)
         self._pools = None
         self._capacity = None
@@ -154,10 +157,27 @@ class WorkerRunner:
                 if pools is None:
                     raise RuntimeError("worker pools are not initialized")
                 with self._lock:
-                    poll_profile = time.monotonic() >= self._next_profile_poll
+                    now = time.monotonic()
+                    poll_conversations = now >= self._next_conversation_poll
+                    if poll_conversations:
+                        self._next_conversation_poll = now + IDLE_POLL_SECONDS
+                    poll_profile = now >= self._next_profile_poll
                     if poll_profile:
-                        self._next_profile_poll = (
-                            time.monotonic() + self.config.profile.schedule_poll_seconds
+                        self._next_profile_poll = now + self.config.profile.schedule_poll_seconds
+                if poll_conversations:
+                    try:
+                        run_conversation_batching_tick(
+                            self.config,
+                            pools.queue,
+                            pools.content,
+                            self.environment,
+                            stop_event=self.stop_event,
+                        )
+                    except Exception as error:
+                        print(
+                            f"conversation batch discovery failed: {type(error).__name__}",
+                            file=sys.stderr,
+                            flush=True,
                         )
                 if poll_profile:
                     try:
