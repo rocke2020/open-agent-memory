@@ -23,6 +23,8 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     Thread(target=server.serve_forever, daemon=True).start()
     calls, held, pending_list = [], [], []
+    deletion_attempts = []
+    refresh = {"operation_id": "work-refresh", "status": "accepted"}
     long_name = "🔬" * 128
     saved = [
         {"profile_id": "user"},
@@ -35,6 +37,15 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
         path = urlparse(route.request.url).path
         calls.append((route.request.method, path, route.request.post_data))
         status = 200
+        if route.request.method == "DELETE":
+            assert path.endswith("/profiles/generated-news-id")
+            deletion_attempts.append(path)
+            if len(deletion_attempts) == 1:
+                route.fulfill(status=503, json={"detail": {"code": "CapacityUnavailable"}})
+                return
+            saved[:] = [item for item in saved if item["profile_id"] != "generated-news-id"]
+            route.fulfill(status=204, body="")
+            return
         if path.endswith("/policy"):
             data = {"policy": {"min_refresh_interval_seconds": 86400}, "overrides": {}}
         elif path.endswith("/profiles"):
@@ -57,6 +68,11 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
                 saved.append(data)
         elif path.endswith("/profiles/generated-news-id/refresh"):
             data = {"status": "unchanged"}
+        elif path.endswith("/profiles/custom-default"):
+            data = {"profile_revision": None, "freshness": "missing", "refresh_operation": refresh}
+        elif path.endswith("/operations/work-refresh"):
+            refresh.update(status="partial_failed", error="InvalidProfileDocument")
+            data = {"status": "partial"}
         elif path.endswith(("/profiles/work", "/profiles/generated-news-id")):
             held.append(route)
             return
@@ -97,6 +113,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             playwright.expect(
                 profiles.get_by_role("button", name="Default Profile", exact=True)
             ).to_have_attribute("aria-current", "false")
+            assert page.get_by_role("button", name="Remove Profile", exact=True).is_hidden()
             profiles.get_by_role("button", name="健康", exact=True).click()
             page.wait_for_timeout(50)
             assert page.locator("#profile-instruction").input_value() == ""
@@ -177,12 +194,46 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
                 ),
                 ("/v1/users/synthetic/profile/policy", {"refresh_after_consolidation": False}),
             ]
+            remove = page.get_by_role("button", name="Remove Profile", exact=True)
+            remove.wait_for()
+
+            def cancel_remove(dialog):
+                assert "科技新闻小结" in dialog.message
+                dialog.dismiss()
+
+            page.once("dialog", cancel_remove)
+            remove.click()
+            assert not any(method == "DELETE" for method, _, _ in calls)
+            assert new_profile.is_visible()
+            page.once("dialog", lambda dialog: dialog.accept())
+            remove.click()
+            page.get_by_text("Request failed (CapacityUnavailable).", exact=True).wait_for()
+            assert new_profile.is_visible()
+            assert not remove.is_disabled()
+            page.once("dialog", lambda dialog: dialog.accept())
+            remove.click()
+            playwright.expect(new_profile).to_have_count(0)
+            playwright.expect(
+                profiles.get_by_role("button", name="Default Profile Built-in", exact=True)
+            ).to_have_attribute("aria-current", "true")
+            page.get_by_text("Default saved Profile", exact=True).wait_for()
+            assert remove.is_hidden()
+            assert [path for method, path, _ in calls if method == "DELETE"] == [
+                "/v1/users/synthetic/profiles/generated-news-id",
+                "/v1/users/synthetic/profiles/generated-news-id",
+            ]
+            profiles.get_by_role("button", name="Default Profile", exact=True).click()
+            page.locator("#detail").get_by_text("Pending", exact=True).wait_for()
+            assert not page.locator("#detail").get_by_text("Not created", exact=True).is_visible()
+            playwright.expect(page.locator("#detail")).to_contain_text(
+                "InvalidProfileDocument", timeout=7000
+            )
+            assert not page.locator("#detail").get_by_text("Not created", exact=True).is_visible()
             page.locator("#language").select_option("zh-CN")
             playwright.expect(page.locator("#save-profile-policy")).to_have_text("应用设置")
             playwright.expect(
                 profiles.get_by_role("button", name="默认画像 内置", exact=True)
             ).to_be_visible()
-            playwright.expect(new_profile).to_be_visible()
             page.set_viewport_size({"width": 320, "height": 844})
             profiles.get_by_role("button", name=long_name, exact=True).click()
             playwright.expect(page.locator("#detail-title")).to_have_text(long_name)

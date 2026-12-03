@@ -24,6 +24,8 @@ from oam.workers.claims import ClaimedWork
     [
         "success",
         "generation_fails",
+        "invalid_document",
+        "invalid_incremental_document",
         "cancel_after_embed",
         "embedding_timeout",
         "incremental",
@@ -58,6 +60,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         inputs = replace(inputs, pending_inputs=1, waiting_source_ids=("s",))
     baseline: dict[str, Any] | None = None
     if mode in {
+        "invalid_incremental_document",
         "incremental",
         "incremental_no_change",
         "baseline_changed",
@@ -184,7 +187,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 self.row = (
                     target,
                     ["initial"] if mode == "prepare_inputs" else [],
-                    None,
+                    inputs.scope_identity.hex() if profile_id else None,
                     None,
                     "auto",
                     profile_id or "user",
@@ -281,6 +284,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     "truncated", usage=Usage(input_tokens=10, output_tokens=4, total_tokens=14)
                 )
             content = json.dumps({"content": "English [1]", "support_ids": ["f"]})
+            if mode == "invalid_document":
+                content = json.dumps({"content": "Private draft", "support_ids": ["unknown"]})
             if baseline is not None and mode != "oversized_baseline":
                 assert "Existing blocks" in kwargs["system"]
                 assert [value["id"] for value in json.loads(kwargs["user"])["inputs"]] == ["f"]
@@ -304,6 +309,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     baseline["profile_revision"] = 2
                 if mode == "baseline_scrubbed":
                     baseline["content"] = None
+                if mode == "invalid_incremental_document":
+                    content = '{"Private draft": true}'
             return SimpleNamespace(
                 content=content,
                 usage=SimpleNamespace(
@@ -355,8 +362,9 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.attempt_usage["embedding_usage"] == {"input_tokens": 2}
         return
 
-    if mode == "generation_fails":
-        with pytest.raises(ModelOutputTooLongError):
+    if mode in {"generation_fails", "invalid_document", "invalid_incremental_document"}:
+        error_type = ModelOutputTooLongError if mode == "generation_fails" else ValueError
+        with pytest.raises(error_type):
             worker.process_profile_claim(
                 config,
                 "unused",
@@ -371,6 +379,17 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.stage["embedding_usage"] == {"input_tokens": 2}
         assert connection.stage["usage"]["input_tokens"] == 10
         assert connection.stage["usage"]["output_tokens"] == 4
+        if mode == "invalid_document":
+            assert connection.stage["error"] == "InvalidProfileDocument"
+            assert connection.stage["error_detail"] == "Profile generation cited unsupported input"
+            assert "Private draft" not in json.dumps(connection.stage)
+        if mode == "invalid_incremental_document":
+            assert connection.stage["error"] == "InvalidProfileDocument"
+            assert (
+                connection.stage["error_detail"]
+                == "Profile incremental response has invalid fields"
+            )
+            assert "Private draft" not in json.dumps(connection.stage)
         return
 
     if mode in {"baseline_changed", "baseline_scrubbed"}:

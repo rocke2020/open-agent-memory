@@ -122,6 +122,7 @@
     profileId: "user",
     savedProfiles: new Map([["user", null]]),
     profileListRequest: 0,
+    profileRemovalPending: false,
     profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
@@ -159,6 +160,7 @@
     state.profileRequest += 1;
     state.profilePolicyRequest += 1;
     state.profileId = "user";
+    state.profileRemovalPending = false;
     state.savedProfiles = new Map([["user", null]]);
     byId("saved-profile-list").replaceChildren();
     state.detailRequest += 1;
@@ -620,6 +622,7 @@
     const detailTitle = view === "profiles" ? savedProfileName(state.profileId) : msg(view === "configs" ? "OAM Configs" : "Details");
     setText(byId("detail-title"), detailTitle);
     byId("add-profile").hidden = view !== "profiles";
+    byId("remove-profile").hidden = view !== "profiles" || state.profileId === "user";
     byId("saved-profile-list").hidden = view !== "profiles";
     document.querySelector(".list-panel").hidden = view === "configs";
     byId("workspace-grid").classList.toggle("profile-view", view === "profiles");
@@ -665,6 +668,8 @@
       row.setAttribute("aria-current", String(row.dataset.profileId === state.profileId));
     }
     setText(byId("detail-title"), savedProfileName(state.profileId));
+    byId("remove-profile").hidden = state.view !== "profiles" || state.profileId === "user";
+    byId("remove-profile").disabled = state.profileRemovalPending;
   }
 
   function renderSavedProfiles() {
@@ -751,6 +756,41 @@
     }
   }
 
+  async function removeSavedProfile() {
+    const profileId = state.profileId;
+    if (profileId === "user" || state.profileRemovalPending) return;
+    const name = savedProfileName(profileId);
+    if (!window.confirm(translate(msg("Remove Profile {name}? Its saved content and automatic refresh settings will be removed.", { name })))) return;
+    const generation = state.generation;
+    state.profileRemovalPending = true;
+    byId("remove-profile").disabled = true;
+    state.profileListRequest += 1;
+    try {
+      await request(route(`profiles/${encodeURIComponent(profileId)}`), { method: "DELETE" });
+      if (!current(generation)) return;
+      state.profileListRequest += 1;
+      state.savedProfiles.delete(profileId);
+      const wasSelected = state.profileId === profileId;
+      if (wasSelected) state.profileId = "user";
+      if (state.view === "profiles") {
+        renderSavedProfiles();
+        if (wasSelected) {
+          selectSavedProfile("user");
+          byId("saved-profile-list").querySelector('[data-profile-id="user"]').focus();
+        }
+        listSavedProfiles();
+      }
+      status(msg("Profile {name} removed.", { name }));
+    } catch (error) {
+      if (current(generation)) showError(error);
+    } finally {
+      if (current(generation)) {
+        state.profileRemovalPending = false;
+        byId("remove-profile").disabled = false;
+      }
+    }
+  }
+
   async function profilePolicy(save = false) {
     const generation = state.generation;
     const profileId = state.profileId;
@@ -771,18 +811,43 @@
     } catch (error) { if (current(generation) && requestId === state.profilePolicyRequest) showError(error); }
   }
 
+  function profileReadCurrent(generation, requestId) {
+    return current(generation) && state.view === "profiles" && requestId === state.profileRequest;
+  }
+
+  function trackProfileRefresh(operationId, generation, requestId) {
+    window.setTimeout(async () => {
+      if (!profileReadCurrent(generation, requestId)) return;
+      try {
+        const operation = await json(route(`operations/${encodeURIComponent(operationId)}`));
+        if (!profileReadCurrent(generation, requestId)) return;
+        if (["pending", "processing"].includes(operation.status)) {
+          trackProfileRefresh(operationId, generation, requestId);
+        } else {
+          loadProfile();
+        }
+      } catch (error) {
+        if (profileReadCurrent(generation, requestId)) showError(error);
+      }
+    }, 3000);
+  }
+
   async function loadProfile() {
     const generation = state.generation;
     const requestId = ++state.profileRequest;
     try {
       status(msg("Loading User Profile…"));
       const profile = await json(route(selectedProfileRoute()));
-      if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return false;
+      if (!profileReadCurrent(generation, requestId)) return false;
       const message = showProfile(profile);
       status(message || msg("User Profile loaded."));
+      const refresh = profile.refresh_operation;
+      if (["accepted", "running"].includes(refresh?.status)) {
+        trackProfileRefresh(refresh.operation_id, generation, requestId);
+      }
       return true;
     } catch (error) {
-      if (current(generation) && state.view === "profiles" && requestId === state.profileRequest) showError(error);
+      if (profileReadCurrent(generation, requestId)) showError(error);
       return false;
     }
   }
@@ -818,7 +883,7 @@
     return rendered;
   }
 
-  function profileStatusLine(profile) {
+  function profileStatusLine(profile, statusOverride) {
     const labels = {
       current: msg("Up to date"),
       dirty: msg("Out of date"),
@@ -829,7 +894,7 @@
     };
     const line = element("div", undefined, "profile-freshness");
     setAttribute(line, "aria-label", msg("User Profile status"));
-    const badge = element("span", labels[profile.freshness] || msg("Status unknown"), "profile-state");
+    const badge = element("span", statusOverride || labels[profile.freshness] || msg("Status unknown"), "profile-state");
     badge.dataset.freshness = profile.freshness || "unknown";
     line.append(badge);
     return line;
@@ -891,12 +956,27 @@
     const failedInputs = profile.failed_inputs || 0;
     const blockedInputs = profile.blocked_inputs || 0;
     const uncoveredInputs = profile.uncovered_inputs || 0;
+    const refresh = profile.refresh_operation;
+    let refreshLabel, refreshMessage;
+    if (["accepted", "running"].includes(refresh?.status)) {
+      refreshLabel = msg(refresh.status === "accepted" ? "Pending" : "Processing");
+      refreshMessage = msg("User Profile creation/refresh pending; operation {id}.", { id: refresh.operation_id });
+    } else if (["partial_failed", "failed_terminal"].includes(refresh?.status)) {
+      refreshLabel = msg("Failed");
+      refreshMessage = msg("Last profile refresh failed ({reason}).", {
+        reason: refresh.error_detail || refresh.error || translate(msg("Status unknown")),
+      });
+    } else if (refresh?.status === "cancelled") {
+      refreshLabel = msg("Cancelled");
+      refreshMessage = msg("Last profile refresh was cancelled.");
+    }
     detail.replaceChildren();
-    detail.append(profileStatusLine(profile));
+    detail.append(profileStatusLine(profile, profile.profile_revision == null ? refreshLabel : null));
     if (profile.content) detail.append(renderProfileContent(profile.content));
+    if (refreshMessage) detail.append(element("p", refreshMessage));
     if (blockedInputs > 0) detail.append(labelValue(msg("Failed initial processing"), blockedInputs));
     let message = "";
-    if (!profile.content) {
+    if (!profile.content && !(profile.profile_revision == null && refreshMessage)) {
       if ((profile.omitted || []).some(item => item.reason === "budget")) {
         message = msg("This User Profile exceeds the server's display limit.");
       } else if (profile.profile_revision == null) {
@@ -941,7 +1021,7 @@
       }
       detail.append(referenceDetails);
     }
-    return message;
+    return refreshMessage || message;
   }
 
   async function refreshProfile(body = {}) {
@@ -963,6 +1043,7 @@
         showReceipt(outcome.operation_id, outcome);
         byId("detail").append(button(msg("View User Profile"), loadProfile));
         status(msg("User Profile creation/refresh pending; operation {id}.", { id: outcome.operation_id }));
+        trackProfileRefresh(outcome.operation_id, generation, requestId);
       }
     } catch (error) {
       if (current(generation) && state.view === "profiles" && requestId === state.profileRequest) {
@@ -1892,6 +1973,9 @@
       );
       if (state.view === "profiles") {
         byId("detail").append(button(msg("View User Profile"), loadProfile));
+        if (["pending", "processing"].includes(operation.status)) {
+          trackProfileRefresh(operationId, generation, requestId);
+        }
       }
       status(msg("Operation {status}.", { status: enumLabel(operation.status) }));
     } catch (error) {
@@ -2083,6 +2167,7 @@
     byId("create-profile-dialog").showModal();
   });
   byId("cancel-create-profile").addEventListener("click", () => byId("create-profile-dialog").close());
+  byId("remove-profile").addEventListener("click", removeSavedProfile);
   byId("create-profile-dialog").addEventListener("cancel", event => {
     if (byId("create-saved-profile").disabled) event.preventDefault();
   });

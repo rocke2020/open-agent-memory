@@ -14,6 +14,11 @@ from psycopg.types.json import Jsonb
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig, ProfileConfig
 from oam.db.context import bind_user
+from oam.operations.repository import (
+    PROFILE_REFRESH_ID_SQL,
+    OperationNotCancellable,
+    OperationRepository,
+)
 from oam.profiles.service import ProfileNotFound, ProfileService
 
 logger = logging.getLogger(__name__)
@@ -135,6 +140,55 @@ class ProfilePolicyService:
         if name is not None:
             result["name"] = name
         return result
+
+    def remove(self, authority: AuthorizedUser, profile_id: str) -> None:
+        if not authority.allows("source:delete") or not authority.allows("memory:append"):
+            raise PermissionError("Profile removal is denied")
+        if profile_id == "user":
+            raise ValueError("The built-in Profile cannot be removed")
+        key = (authority.tenant_id, authority.user_id)
+        with self.pool.connection() as connection, connection.transaction():
+            bind_user(connection.cursor(), authority)
+            # Take the same lock as refresh admission and publication.
+            connection.execute(
+                "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE", key
+            )
+            removed = connection.execute(
+                "DELETE FROM profile_refresh_policies WHERE tenant_id=%s AND user_id=%s "
+                "AND profile_id=%s",
+                (*key, profile_id),
+            )
+            if not removed.rowcount:
+                return
+            active = connection.execute(
+                "SELECT operation_id FROM operations o WHERE tenant_id=%s AND user_id=%s "
+                f"AND kind='refresh_profile' AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
+                "AND status IN ('accepted','running')",
+                (*key, profile_id),
+            ).fetchall()
+            operations = OperationRepository()
+            for (operation_id,) in active:
+                try:
+                    operations.cancel(connection, authority, operation_id)
+                except OperationNotCancellable:
+                    # A worker may have marked the operation terminal before cancellation.
+                    continue
+            connection.execute(
+                "DELETE FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+                (*key, profile_id),
+            )
+            connection.execute(
+                "UPDATE operations SET stage_state=stage_state-'instruction' "
+                "WHERE tenant_id=%s AND user_id=%s AND kind='refresh_profile' "
+                "AND stage_state->>'profile_id'=%s AND stage_state ? 'instruction'",
+                (*key, profile_id),
+            )
+            # Withdraw retained exports built from the previous set of profiles.
+            connection.execute(
+                "UPDATE users SET projection_epoch=projection_epoch+1 "
+                "WHERE tenant_id=%s AND user_id=%s",
+                key,
+            )
 
     def policy(
         self, authority: AuthorizedUser, profile_id: str | None = None, patch: dict | None = None
@@ -286,8 +340,8 @@ def admit_scheduled_profile(
         if mode is None:
             return False
         active = connection.execute(
-            "SELECT 1 FROM operations WHERE tenant_id=%s AND user_id=%s AND kind='refresh_profile' "
-            "AND COALESCE(stage_state->>'profile_id','user')=%s "
+            "SELECT 1 FROM operations o WHERE tenant_id=%s AND user_id=%s "
+            f"AND kind='refresh_profile' AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
             "AND status IN ('accepted','running') LIMIT 1",
             (*key, profile_id),
         ).fetchone()

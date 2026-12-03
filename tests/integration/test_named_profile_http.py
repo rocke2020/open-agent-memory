@@ -15,9 +15,248 @@ from test_core_http import use_created_user_key
 
 from oam.config import load_config
 from oam.profiles.scheduling import run_profile_schedule_tick
+from oam.profiles.worker import StaleProfileWork, process_profile_claim
+from oam.workers.claims import claim_one
 from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
+
+
+async def test_remove_named_profile_withdraws_revisions_and_cancels_refresh(
+    core_database, tmp_path
+):
+    dsn, tenant, headers = core_database
+    selected = tmp_path / "remove-profile.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n", encoding="utf-8")
+    config = load_config(selected).config
+    queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
+    content_dsn = make_conninfo(dsn, options="-c role=oam_content")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        created = await client.post(base + "/profiles", json={"name": "Disposable profile"})
+        assert created.status_code == 201, created.text
+        profile_id = created.json()["profile_id"]
+        path = f"{base}/profiles/{profile_id}"
+        data = await client.post(
+            base + "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "profile-remove-input"},
+        )
+        assert data.status_code == 202, data.text
+        assert process_one(
+            config, queue_dsn, content_dsn, models=object(), worker_id="remove-input"
+        )
+        initial = await client.post(path + "/refresh", json={"mode": "full"})
+        assert initial.status_code == 202, initial.text
+        assert process_one(config, queue_dsn, content_dsn, models=object(), worker_id="publish")
+        assert "1990-05-10" in (await client.get(path)).json()["content"]
+        created_export = await client.post(base + "/exports")
+        assert created_export.status_code == 202, created_export.text
+        export = f"{base}/exports/{created_export.json()['export_id']}"
+        assert profile_id in {
+            item["profile_id"] for item in (await client.get(export)).json()["profiles"]
+        }
+        pending = await client.post(path + "/refresh", json={"mode": "full"})
+        assert pending.status_code == 202, pending.text
+        operation_id = pending.json()["operation_id"]
+        assert (await client.get(path)).json()["refresh_operation"] == {
+            "operation_id": operation_id,
+            "status": "accepted",
+            "error": None,
+            "error_detail": None,
+        }
+        assert "refresh_operation" not in (await client.get(base + "/profile")).json()
+        with psycopg.connect(queue_dsn) as connection:
+            claim = claim_one(
+                connection.cursor(),
+                worker_id="in-flight",
+                attempt_id="in-flight-attempt",
+                lease_seconds=60,
+                user_concurrency=1,
+            )
+        assert claim is not None and claim.operation_id == operation_id
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE attempts SET disposition='unknown_external_outcome' "
+                "WHERE tenant_id=%s AND user_id='alice' AND attempt_id=%s",
+                (tenant, claim.attempt_id),
+            )
+
+        owner_headers = client.headers.copy()
+        client.headers.update(headers)
+        await use_created_user_key(client, "bob")
+        denied = await client.delete(path)
+        assert denied.status_code == 404, denied.text
+        assert denied.json()["detail"]["code"] == "UserUnavailable"
+        client.headers.update(owner_headers)
+        assert (await client.get(path)).status_code == 200
+
+        removed = await client.delete(path)
+        assert removed.status_code == 204, removed.text
+        assert removed.content == b""
+        assert (await client.delete(path)).status_code == 204
+        assert (await client.delete(base + "/profiles/user")).status_code == 422
+        assert (await client.get(path)).status_code == 404
+        assert (await client.get(path + "/policy")).status_code == 404
+        assert (await client.post(path + "/refresh", json={})).status_code == 404
+        assert (await client.get(base + "/profiles")).json()["items"] == [
+            {"profile_id": "user", "instruction": None}
+        ]
+        assert (await client.get(base + "/profile-data/basic")).status_code == 200
+        assert (await client.get(export)).status_code == 409
+        operation = f"{base}/operations/{operation_id}"
+        assert (await client.get(operation)).json()["status"] == "cancelled"
+        retry = await client.post(
+            operation + "/retry", headers={"Idempotency-Key": "removed-profile-retry"}
+        )
+        assert retry.status_code == 409, retry.text
+        assert retry.json()["detail"]["code"] == "RetryRequiresPlanning"
+        assert not process_one(config, queue_dsn, content_dsn, models=object(), worker_id="removed")
+        replacement = await client.post(base + "/profiles", json={"name": "Disposable profile"})
+        assert replacement.status_code == 201, replacement.text
+        assert replacement.json()["profile_id"] != profile_id
+        reused = await client.post(base + "/profiles", json={"profile_id": profile_id})
+        assert reused.status_code == 201, reused.text
+        assert "refresh_operation" not in (await client.get(path)).json()
+        refreshed = await client.post(path + "/refresh", json={"mode": "full"})
+        assert refreshed.status_code == 202, refreshed.text
+        with pytest.raises(StaleProfileWork):
+            process_profile_claim(
+                config, content_dsn, models=object(), claim=claim, worker_id="in-flight"
+            )
+
+    with psycopg.connect(dsn) as connection:
+        assert connection.execute(
+            "SELECT count(*) FROM profiles "
+            "WHERE tenant_id=%s AND user_id='alice' AND profile_id=%s",
+            (tenant, profile_id),
+        ).fetchone() == (0,)
+
+
+@pytest.mark.parametrize("worker_runs_first", [False, True])
+async def test_legacy_retry_stays_bound_to_its_named_profile(
+    core_database, tmp_path, worker_runs_first
+):
+    dsn, tenant, headers = core_database
+    selected = tmp_path / "legacy-profile-retry.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n", encoding="utf-8")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    path = base + "/profiles/work"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        assert (
+            await client.post(base + "/profiles", json={"profile_id": "work"})
+        ).status_code == 201
+        refresh = await client.post(path + "/refresh", json={"mode": "full"})
+        assert refresh.status_code == 202, refresh.text
+        original = refresh.json()["operation_id"]
+        assert (await client.post(f"{base}/operations/{original}/cancel")).status_code == 200
+        # Before named refreshes required re-admission, generic retry copied work but omitted
+        # the stage state. A cancelled retry could itself be retried.
+        with psycopg.connect(dsn) as connection:
+            parent = original
+            for retry_id, status in (("first-retry", "cancelled"), ("second-retry", "accepted")):
+                connection.execute(
+                    "INSERT INTO operations(tenant_id,user_id,operation_id,principal_id,kind,"
+                    "schema_version,status,plan_sealed,retry_of_operation_id,stage_state) "
+                    "SELECT tenant_id,user_id,%s,principal_id,kind,schema_version,%s,true,%s,'{}' "
+                    "FROM operations WHERE tenant_id=%s AND user_id='alice' AND operation_id=%s",
+                    (retry_id, status, parent, tenant, original),
+                )
+                connection.execute(
+                    "INSERT INTO work_units(tenant_id,user_id,work_unit_id,operation_id,stage,"
+                    "input_digest,generation_id,status,attempts_remaining) "
+                    "SELECT tenant_id,user_id,%s,%s,stage,input_digest,generation_id,%s,3 "
+                    "FROM work_units WHERE tenant_id=%s AND user_id='alice' AND operation_id=%s",
+                    (
+                        retry_id,
+                        retry_id,
+                        "queued" if status == "accepted" else status,
+                        tenant,
+                        original,
+                    ),
+                )
+                parent = retry_id
+        default = await client.get(base + "/profile")
+        assert "refresh_operation" not in default.json()
+        retry_path = base + "/operations/second-retry"
+        default_refresh = await client.post(base + "/profile/refresh", json={"mode": "full"})
+        assert default_refresh.status_code == 202, default_refresh.text
+        assert (await client.get(retry_path)).json()["status"] == "pending"
+        default_operation = f"{base}/operations/{default_refresh.json()['operation_id']}"
+        assert (await client.post(default_operation + "/cancel")).status_code == 200
+        queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
+        content_dsn = make_conninfo(dsn, options="-c role=oam_content")
+        config = load_config(selected).config
+        if worker_runs_first:
+            with pytest.raises(StaleProfileWork, match="Named Profile retry requires"):
+                process_one(config, queue_dsn, content_dsn, models=object(), worker_id="legacy")
+            assert (await client.get(retry_path)).json()["status"] == "partial"
+            assert (await client.get(base + "/profile")).json()["profile_revision"] is None
+        assert (await client.delete(path)).status_code == 204
+        expected = "partial" if worker_runs_first else "cancelled"
+        assert (await client.get(retry_path)).json()["status"] == expected
+        retry = await client.post(retry_path + "/retry", headers={"Idempotency-Key": "third"})
+        assert retry.status_code == 409, retry.text
+        assert retry.json()["detail"]["code"] == "RetryRequiresPlanning"
+        default_retry = await client.post(
+            default_operation + "/retry", headers={"Idempotency-Key": "default-retry"}
+        )
+        assert default_retry.status_code == 201, default_retry.text
+        assert process_one(config, queue_dsn, content_dsn, models=object(), worker_id="default")
+        assert (await client.get(base + "/profile")).json()["refresh_operation"]["status"] == (
+            "succeeded"
+        )
+        retry_replay = await client.post(
+            default_operation + "/retry", headers={"Idempotency-Key": "default-retry"}
+        )
+        assert retry_replay.status_code == 201, retry_replay.text
+        assert retry_replay.json()["operation_id"] == default_retry.json()["operation_id"]
+
+        # An unchanged result must leave automation paused while the provider outcome is unknown.
+        pending = await client.post(base + "/profile/refresh", json={"mode": "full"})
+        pending_id = pending.json()["operation_id"]
+        with psycopg.connect(queue_dsn) as connection:
+            claim = claim_one(
+                connection.cursor(),
+                worker_id="ambiguous",
+                attempt_id="ambiguous-attempt",
+                lease_seconds=60,
+                user_concurrency=1,
+            )
+        assert claim and claim.operation_id == pending_id
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE attempts SET disposition='unknown_external_outcome' "
+                "WHERE tenant_id=%s AND user_id='alice' AND attempt_id=%s",
+                (tenant, claim.attempt_id),
+            )
+            connection.execute(
+                "UPDATE profile_refresh_policies SET paused=true "
+                "WHERE tenant_id=%s AND user_id='alice' AND profile_id='user'",
+                (tenant,),
+            )
+        assert (await client.post(base + "/profile/refresh", json={})).json()[
+            "status"
+        ] == "unchanged"
+        assert (await client.get(base + "/profile/policy")).json()["paused"] is True
 
 
 async def test_profile_names_are_display_labels_unique_per_user(core_database, tmp_path):

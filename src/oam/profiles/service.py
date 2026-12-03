@@ -17,7 +17,7 @@ from oam.db.context import bind_user
 from oam.db.inspection import SourceInspector
 from oam.db.queue_admission import require_queue_capacity
 from oam.indexing.identity import index_generation
-from oam.operations.repository import OperationRepository
+from oam.operations.repository import PROFILE_REFRESH_ID_SQL, OperationRepository
 from oam.profiles.document import render_stored_profile_fields
 from oam.profiles.inputs import ProfileInputs, load_profile_inputs
 from oam.profiles.preparation import InputsPreparationUnavailable, prepare_profile_dependencies
@@ -278,6 +278,18 @@ class ProfileService:
                 include_manifest=True,
             )
             result = _public_view(self.config, inputs, snapshot, max_tokens, registration)
+            # Removal clears the instruction key from old named refreshes, even when null.
+            refresh = connection.execute(
+                "SELECT jsonb_build_object('operation_id',operation_id,'status',status,"
+                "'error',stage_state->>'error','error_detail',stage_state->>'error_detail') "
+                "FROM operations o WHERE tenant_id=%s AND user_id=%s AND kind='refresh_profile' "
+                f"AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
+                "AND (%s='user' OR stage_state ? 'instruction') "
+                "ORDER BY created_at DESC,operation_id DESC LIMIT 1",
+                (authority.tenant_id, authority.user_id, profile_id, profile_id),
+            ).fetchone()
+            if refresh:
+                result["refresh_operation"] = refresh[0]
             SourceInspector._check_policy(connection, authority, inputs.policy_epoch)
             return result, bool(inputs.eligible_support_ids)
 
@@ -354,7 +366,7 @@ class ProfileService:
                 "FROM operations o JOIN work_units w "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE o.tenant_id=%s AND o.user_id=%s AND o.kind='refresh_profile' "
-                "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
+                f"AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
                 "AND o.status IN ('accepted','running') AND w.generation_id=%s "
                 "ORDER BY o.created_at DESC,o.operation_id DESC",
                 (authority.tenant_id, authority.user_id, profile_id, generation),
@@ -396,22 +408,17 @@ class ProfileService:
                 and not (mode == "incremental" and not snapshot.get("input_manifest"))
             ):
                 connection.execute(
-                    "UPDATE profile_refresh_policies SET paused=false "
-                    "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s AND NOT EXISTS ("
+                    "UPDATE profile_refresh_policies p SET paused=false "
+                    "WHERE p.tenant_id=%s AND p.user_id=%s AND p.profile_id=%s AND NOT EXISTS ("
                     "SELECT 1 FROM attempts a JOIN work_units w "
                     "USING(tenant_id,user_id,work_unit_id) JOIN operations o "
-                    "USING(tenant_id,user_id,operation_id) WHERE a.tenant_id=%s "
-                    "AND a.user_id=%s AND o.kind='refresh_profile' "
-                    "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
+                    "USING(tenant_id,user_id,operation_id) "
+                    "WHERE (a.tenant_id,a.user_id)=(p.tenant_id,p.user_id) "
+                    "AND o.kind='refresh_profile' "
+                    f"AND {PROFILE_REFRESH_ID_SQL}=p.profile_id "  # noqa: S608
+                    "AND (p.profile_id='user' OR o.stage_state ? 'instruction') "
                     "AND a.disposition='unknown_external_outcome')",
-                    (
-                        authority.tenant_id,
-                        authority.user_id,
-                        profile_id,
-                        authority.tenant_id,
-                        authority.user_id,
-                        profile_id,
-                    ),
+                    (authority.tenant_id, authority.user_id, profile_id),
                 )
                 return {
                     "status": "unchanged",
@@ -434,7 +441,8 @@ class ProfileService:
                 "USING(tenant_id,user_id,operation_id) JOIN attempts a "
                 "USING(tenant_id,user_id,work_unit_id) "
                 "WHERE o.tenant_id=%s AND o.user_id=%s AND o.kind='refresh_profile' "
-                "AND COALESCE(o.stage_state->>'profile_id','user')=%s "
+                f"AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
+                "AND (%s='user' OR o.stage_state ? 'instruction') "
                 "AND a.disposition='unknown_external_outcome' AND "
                 "((o.stage_state->>'scope_identity'=%s AND "
                 "o.stage_state->>'instruction' IS NOT DISTINCT FROM %s) OR "
@@ -443,6 +451,7 @@ class ProfileService:
                 (
                     authority.tenant_id,
                     authority.user_id,
+                    profile_id,
                     profile_id,
                     inputs.scope_identity.hex(),
                     selected_instruction,

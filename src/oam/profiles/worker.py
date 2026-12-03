@@ -17,6 +17,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.db.context import bind_user
 from oam.models.runtime import ModelOutputError
+from oam.operations.repository import PROFILE_REFRESH_ID_SQL
 from oam.profiles.delta import (
     INCREMENTAL_SYSTEM,
     build_incremental_document,
@@ -25,7 +26,7 @@ from oam.profiles.delta import (
     parse_profile_blocks,
     prune_profile_baseline,
 )
-from oam.profiles.document import build_profile_document
+from oam.profiles.document import InvalidProfileDocument, build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, load_profile_inputs
 from oam.profiles.preparation import prepare_profile_dependencies
 from oam.profiles.prompt import PROFILE_SYSTEM
@@ -57,13 +58,18 @@ def _snapshot_fingerprint(snapshot) -> str:
 
 
 def _guard(connection, claim: ClaimedWork, worker_id: str) -> None:
+    # Match the lock order of refresh admission and cancellation.
+    connection.execute(
+        "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE",
+        (claim.tenant_id, claim.user_id),
+    )
     row = connection.execute(
         "SELECT w.owner_id,w.fence,w.status,w.lease_expires_at>clock_timestamp(),"
         "w.input_digest,o.status,o.cancellation_revision,u.state,u.index_generation_id "
         "FROM work_units w JOIN operations o USING(tenant_id,user_id,operation_id) "
         "JOIN users u USING(tenant_id,user_id) "
         "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s "
-        "FOR UPDATE OF w,o,u",
+        "FOR UPDATE OF w,o",
         (claim.tenant_id, claim.user_id, claim.work_unit_id),
     ).fetchone()
     if (
@@ -146,13 +152,15 @@ def process_profile_claim(
                 connection.execute(
                     "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
                     "o.stage_state->>'instruction',o.stage_state->>'mode',"
-                    "COALESCE(o.stage_state->>'profile_id','user') "
+                    f"{PROFILE_REFRESH_ID_SQL} "  # noqa: S608
                     "FROM work_units w JOIN operations o "
                     "USING(tenant_id,user_id,operation_id) "
                     "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
                     (*key, claim.work_unit_id),
                 ).fetchone()
             )
+            if profile_id != "user" and scope_identity is None:
+                raise StaleProfileWork("Named Profile retry requires a fresh refresh request")
             baseline = _latest_snapshot(connection, authority, profile_id)
             baseline_fingerprint = _snapshot_fingerprint(baseline)
             inputs = load_profile_inputs(
@@ -647,7 +655,7 @@ def process_profile_claim(
                         claim.fence,
                     ),
                 )
-            if owned:
+            if owned and (profile_id == "user" or scope_identity is not None):
                 connection.execute(
                     "UPDATE profile_refresh_policies SET paused=true FROM operations failed "
                     "WHERE profile_refresh_policies.tenant_id=failed.tenant_id "
@@ -655,14 +663,17 @@ def process_profile_claim(
                     "AND profile_refresh_policies.profile_id="
                     "COALESCE(failed.stage_state->>'profile_id','user') "
                     "AND failed.tenant_id=%s AND failed.user_id=%s AND failed.operation_id=%s "
-                    "AND NOT EXISTS (SELECT 1 FROM operations newer "
-                    "WHERE (newer.tenant_id,newer.user_id)=(failed.tenant_id,failed.user_id) "
-                    "AND newer.kind='refresh_profile' AND newer.created_at>failed.created_at "
-                    "AND COALESCE(newer.stage_state->>'profile_id','user')="
+                    "AND NOT EXISTS (SELECT 1 FROM operations o "
+                    "WHERE (o.tenant_id,o.user_id)=(failed.tenant_id,failed.user_id) "
+                    "AND o.kind='refresh_profile' AND o.created_at>failed.created_at "
+                    f"AND {PROFILE_REFRESH_ID_SQL}="  # noqa: S608
                     "profile_refresh_policies.profile_id)",
                     (*key, claim.operation_id),
                 )
+            if owned:
                 failure_state: dict[str, object] = {"error": type(error).__name__}
+                if isinstance(error, InvalidProfileDocument):
+                    failure_state["error_detail"] = str(error)
                 if usage:
                     failure_state["usage"] = usage
                 if embedding_usage:

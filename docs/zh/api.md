@@ -176,7 +176,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 `POST /v1/users/{user_id}/profile/refresh` 的 `instruction` 最多 4,000 字符，例如 `{"instruction":"Return a JSON profile emphasizing ongoing projects and communication preferences."}`。它补充内置系统提示，接口没有 `system_prompt` 字段。刷新同时要求 `memory:append` 和 `memory:read`，可异步生成画像。`GET /profile` 同时返回已有的 `instruction`、内置 `default_prompt` 和正文。`{}` 复用现有指令，`{"reset_instruction":true}` 恢复默认。显式指令和 true 重置不能同时提交。
 
-[画像调度和自定义生成](profiles.md)说明用户级 `GET`/`PATCH /v1/users/{user_id}/profile/policy`、通过 `POST`/`GET /v1/users/{user_id}/profiles` 注册和列出持久化画像、具名 `GET /profiles/{profile_id}` 与 `POST /profiles/{profile_id}/refresh`，以及画像级 `GET`/`PATCH /profiles/{profile_id}/policy`。设置按全局 → 用户 → 画像继承；响应包含生效 `policy` 和显式 `overrides`。更新需要读取及追加权限。单数画像路由指向持久化 `user` 画像。同步 `POST /profile/generate` 要求读取权限，返回带引用的结果和 `Cache-Control: no-store`，不保存画像或自定义输出正文。
+[画像调度和自定义生成](profiles.md)说明用户级 `GET`/`PATCH /v1/users/{user_id}/profile/policy`、通过 `POST`/`GET /v1/users/{user_id}/profiles` 注册和列出持久化画像、具名 `GET`/`DELETE /profiles/{profile_id}` 与 `POST /profiles/{profile_id}/refresh`，以及画像级 `GET`/`PATCH /profiles/{profile_id}/policy`。设置按全局 → 用户 → 画像继承。策略响应包含生效 `policy` 和显式 `overrides`。更新需要读取及追加权限。单数画像路由指向持久化 `user` 画像。所选画像有刷新记录时，读取响应包含 `refresh_operation`。同步 `POST /profile/generate` 要求读取权限，返回带引用的结果和 `Cache-Control: no-store`，不保存画像或自定义输出正文。
 
 刷新 `mode` 默认 `incremental`，也可选 `full`。`full` 总会安排重建。增量刷新保留当前受支持的主张，应用新增或变化的合格事实和洞察，并删除支持被撤回的主张。此前完整重建省略且未变化的输入仍显示为未覆盖，需再次完整重建才能重新考虑。待处理增量输入可在后续增量中考虑。旧版不兼容、自定义格式、指令变化或精确画像资料可能要求完整重建。`stage_state` 记录请求模式、实际模式和回退原因。增量更新超过最大存储大小时失败并保留先前版本，可用完整重建压缩。
 

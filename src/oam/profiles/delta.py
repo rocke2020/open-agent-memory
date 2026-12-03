@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from oam.profiles.document import InvalidProfileDocument, build_profile_document
 from oam.profiles.prompt import PROFILE_SYSTEM
 
 _MARKER = re.compile(r"\[(\d+)\]")
@@ -24,12 +25,15 @@ class ProfileBlock:
 
 def _validate_text(text: str, reference_ids: tuple[str, ...]) -> None:
     if not isinstance(text, str) or "\n" in text or not text.startswith(("- ", "* ")):
-        raise ValueError("Profile edit must be one cited list item")
-    markers = [int(n) for n in _MARKER.findall(text)]
+        raise InvalidProfileDocument("Profile edit must be one cited list item")
+    try:
+        markers = [int(n) for n in _MARKER.findall(text)]
+    except ValueError as exc:
+        raise InvalidProfileDocument("Profile edit has invalid citations") from exc
     if not markers or any(n < 1 or n > len(reference_ids) for n in markers):
-        raise ValueError("Profile edit has invalid citations")
+        raise InvalidProfileDocument("Profile edit has invalid citations")
     if set(markers) != set(range(1, len(reference_ids) + 1)):
-        raise ValueError("Profile edit has unused citations")
+        raise InvalidProfileDocument("Profile edit has unused citations")
 
 
 def parse_profile_blocks(content: str, support_ids: list[str]) -> list[ProfileBlock]:
@@ -61,16 +65,16 @@ def apply_profile_edits(
     blocks: list[ProfileBlock], edits: list[dict[str, Any]], eligible_ids: set[str]
 ) -> list[ProfileBlock]:
     if not isinstance(edits, list):
-        raise ValueError("Profile edits must be a list")
+        raise InvalidProfileDocument("Profile edits must be a list")
     result = list(blocks)
     touched: set[str] = set()
     for edit in edits:
         if not isinstance(edit, dict):
-            raise ValueError("Profile edit must be an object")
+            raise InvalidProfileDocument("Profile edit must be an object")
         action = edit.get("action")
         target = edit.get("block_id")
-        if action not in {"add", "replace", "delete"}:
-            raise ValueError("Profile edit action is invalid")
+        if not isinstance(action, str) or action not in {"add", "replace", "delete"}:
+            raise InvalidProfileDocument("Profile edit action is invalid")
         expected = (
             {"action", "text", "support_ids"}
             if action == "add"
@@ -81,18 +85,18 @@ def apply_profile_edits(
             )
         )
         if set(edit) != expected:
-            raise ValueError("Profile edit fields are invalid")
+            raise InvalidProfileDocument("Profile edit fields are invalid")
         ids = edit["support_ids"]
         if not isinstance(ids, list) or not ids or any(not isinstance(v, str) for v in ids):
-            raise ValueError("Profile edit requires citations")
+            raise InvalidProfileDocument("Profile edit requires citations")
         if len(set(ids)) != len(ids) or not set(ids) <= eligible_ids:
-            raise ValueError("Profile edit cites unavailable evidence")
+            raise InvalidProfileDocument("Profile edit cites unavailable evidence")
         if action != "add":
             if not isinstance(target, str) or target in touched:
-                raise ValueError("Profile edit target is invalid")
+                raise InvalidProfileDocument("Profile edit target is invalid")
             index = next((i for i, block in enumerate(result) if block.block_id == target), None)
             if index is None:
-                raise ValueError("Profile edit target is unavailable")
+                raise InvalidProfileDocument("Profile edit target is unavailable")
             touched.add(target)
             if action == "delete":
                 result.pop(index)
@@ -109,7 +113,7 @@ def apply_profile_edits(
         if action == "add":
             block_id = hashlib.sha256(f"{len(result)}\0{text}".encode()).hexdigest()[:16]
             if any(block.block_id == block_id for block in result):
-                raise ValueError("Profile edit would duplicate a block")
+                raise InvalidProfileDocument("Profile edit would duplicate a block")
             result.append(ProfileBlock(block_id, text, references))
         else:
             assert isinstance(target, str) and index is not None
@@ -243,14 +247,19 @@ def incremental_system(blocks: list[ProfileBlock]) -> str:
 def parse_profile_edits(generation: str) -> list[dict[str, Any]]:
     import json
 
-    value = json.loads(generation)
+    try:
+        value = json.loads(generation)
+    except json.JSONDecodeError as exc:
+        raise InvalidProfileDocument("Profile incremental response is invalid JSON") from exc
     if not isinstance(value, dict) or set(value) != {"no_change", "edits"}:
-        raise ValueError("Profile incremental response has invalid fields")
+        raise InvalidProfileDocument("Profile incremental response has invalid fields")
     no_change, edits = value["no_change"], value["edits"]
     if not isinstance(no_change, bool) or not isinstance(edits, list):
-        raise ValueError("Profile incremental response has invalid types")
+        raise InvalidProfileDocument("Profile incremental response has invalid types")
     if no_change != (not edits):
-        raise ValueError("Profile incremental response must explicitly declare no change")
+        raise InvalidProfileDocument(
+            "Profile incremental response must explicitly declare no change"
+        )
     return edits
 
 
@@ -262,8 +271,6 @@ def build_incremental_document(
     max_content_bytes: int,
 ) -> dict[str, Any]:
     import json
-
-    from oam.profiles.document import build_profile_document
 
     blocks = parse_profile_blocks(snapshot["content"], snapshot["support_ids"])
     edits = parse_profile_edits(generation)

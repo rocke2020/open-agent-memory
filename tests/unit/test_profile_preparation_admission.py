@@ -71,7 +71,7 @@ def test_named_refresh_uses_registry_instruction_and_scoped_operations(
     assert operation[-1].obj["instruction"] == "Focus on work"
     for query, params in calls:
         if "o.kind='refresh_profile'" in query:
-            assert "COALESCE(o.stage_state->>'profile_id','user')=%s" in query
+            assert f"{service.PROFILE_REFRESH_ID_SQL}=%s" in query
             assert "work" in params
     second = service.ProfileService(config, pool).refresh(authority, profile_id="home")
     operations = [params for query, params in calls if query.startswith("INSERT INTO operations")]
@@ -257,7 +257,8 @@ def test_unchanged_explicit_refresh_resumes_paused_automatic_policy(monkeypatch)
 
         def execute(self, query, params=()):
             self.row = ("gen",) if "SELECT index_generation_id" in query else None
-            if query.startswith("UPDATE profile_refresh_policies SET paused=false"):
+            if query.startswith("UPDATE profile_refresh_policies") and "SET paused=false" in query:
+                assert params == ("t", "u", "user")
                 paused["value"] = False
             return self
 

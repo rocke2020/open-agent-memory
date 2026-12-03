@@ -10,6 +10,8 @@ OAM 为每个用户保存默认个人画像及可选的具名持久化画像，�
 
 `GET /v1/users/{user_id}/profile` 读取已保存并有来源支撑的画像。`POST /v1/users/{user_id}/profile/refresh` 接受可选指令和 `mode`，模式为 `incremental`（默认）或 `full`。输入未变化的增量请求返回 `200`，生成调用为零。已接收的处理返回 `202` 及操作 ID。跟踪操作，成功发布后再读取画像。
 
+如果有刷新记录，读取画像时会返回 `refresh_operation`，包括操作 ID、任务状态和可用的错误及校验详情。Inspector 会在画像页面打开时跟踪待完成的刷新并显示结果。
+
 每个用户拥有 ID 为 `user` 的内置画像，也可注册具有不同 ID 和独立指令的其他持久化画像。同一用户的画像使用相同的合格证据；指令控制生成视角，不授予读取其他用户数据的权限。单数 `/profile` 和 `/profile/refresh` 路由仍指向持久化 `user` 画像。临时 `/profile/generate` 保持独立，不保存画像。
 
 | `/v1/users/{user_id}` 下的 HTTP 路由 | 用途 |
@@ -17,6 +19,7 @@ OAM 为每个用户保存默认个人画像及可选的具名持久化画像，�
 | `POST /profiles` | 使用 `name` 和可选 `instruction` 注册持久化画像，也可直接指定 `profile_id` |
 | `GET /profiles` | 列出该用户的持久化画像及其 ID 和显式设置的名称 |
 | `GET /profiles/{profile_id}` | 读取指定画像，不生成 |
+| `DELETE /profiles/{profile_id}` | 移除具名画像及其已保存版本 |
 | `POST /profiles/{profile_id}/refresh` | 按既有显式刷新行为刷新指定画像 |
 | `GET /profile/policy` | 读取用户级策略和生效设置 |
 | `PATCH /profile/policy` | 部分更新用户级覆盖项 |
@@ -24,6 +27,8 @@ OAM 为每个用户保存默认个人画像及可选的具名持久化画像，�
 | `PATCH /profiles/{profile_id}/policy` | 部分更新画像级覆盖项 |
 
 名称可包含 1–128 个 Unicode 字符。OAM 清除首尾空白，并为按名称注册的画像分配稳定的 `profile_id`。名称区分大小写，在同一用户下唯一。Unicode 等价写法和作为已有画像标签的 ID 也参与重复判断。重复时返回 `409 ProfileAlreadyExists`。之后读取、刷新或修改策略时使用注册返回的 ID。
+
+在 Inspector 的**用户画像**中选择具名画像，点击**移除画像**并确认。移除会取消进行中的刷新、清除该画像的计划和已保存版本，并使可能包含该画像的留存导出失效。源数据和内置默认画像仍可使用。API 要求 `source:delete` 和 `memory:append` 权限，移除或重复请求均返回 `204`。如需重试具名画像刷新，请调用该画像的 `/refresh` 路由。
 
 自动设置依次从全局 `profile` 配置继承到用户级覆盖，再到画像级覆盖。全局普通刷新模式为 `profile.refresh_mode`，默认 `incremental`；策略 API 使用 `mode`。打包默认配置启用索引稳定后刷新：`refresh_after_consolidation: true`、`refresh_mode: incremental`、`min_refresh_interval_seconds: 86400`（24 小时）。用户级和画像级策略在没有显式覆盖时继承这些设置。两个 cron 计划默认均为 `null`。策略响应包含生效的 `policy`、显式 `overrides` 及适用的刷新状态。读取需要 `memory:read`；更新需要读取和追加权限。
 

@@ -10,6 +10,8 @@ OAM stores a default personal Profile and optional named saved Profiles per user
 
 `GET /v1/users/{user_id}/profile` reads the stored supported document without generating. `POST /v1/users/{user_id}/profile/refresh` accepts the existing optional instruction and `mode` (`incremental`, the default, or `full`). An unchanged incremental request returns `200` with zero generation calls; accepted work returns `202` with an operation ID. Follow that operation and read the Profile after successful publication.
 
+Profile reads include `refresh_operation` when a refresh has been recorded. It gives the operation ID and stored status, with the error and validation detail when available. The Inspector tracks pending refreshes while the Profile is open and shows the result.
+
 Each user owns a built-in Profile with ID `user` and can register additional saved Profiles with distinct IDs and their own instructions. All Profiles use the same eligible user evidence; an instruction controls the generated view, and does not grant access to another user's data. The singular `/profile` and `/profile/refresh` routes continue to address the saved `user` Profile. Transient `/profile/generate` remains separate and saves no Profile.
 
 | HTTP route under `/v1/users/{user_id}` | Purpose |
@@ -17,6 +19,7 @@ Each user owns a built-in Profile with ID `user` and can register additional sav
 | `POST /profiles` | Register a saved Profile by `name` and optional `instruction`, or supply an explicit `profile_id` |
 | `GET /profiles` | List this user's saved Profiles with their IDs and any explicit names |
 | `GET /profiles/{profile_id}` | Read one saved Profile without generation |
+| `DELETE /profiles/{profile_id}` | Remove a named Profile and its saved revisions |
 | `POST /profiles/{profile_id}/refresh` | Refresh that Profile, with the existing explicit refresh behavior |
 | `GET /profile/policy` | Read user-level policy and effective settings |
 | `PATCH /profile/policy` | Partially update user-level overrides |
@@ -24,6 +27,8 @@ Each user owns a built-in Profile with ID `user` and can register additional sav
 | `PATCH /profiles/{profile_id}/policy` | Partially update Profile-level overrides |
 
 A name can contain 1–128 Unicode characters. OAM trims surrounding whitespace and assigns a stable `profile_id` when you register by name. Names are case-sensitive and unique within a user, including canonically equivalent spellings and IDs used as labels by existing Profiles. A duplicate returns `409 ProfileAlreadyExists`. Use the ID returned by registration for subsequent reads, refreshes and policy changes.
+
+In the Inspector, select a named Profile under **User Profile**, click **Remove Profile**, and confirm. Removal cancels any active refresh, clears the Profile's schedule and saved revisions, and withdraws retained exports that may contain it. The source evidence and built-in Default Profile remain available. The API requires `source:delete` and `memory:append` and returns `204` for removal or a repeated request. To try a named Profile refresh again, call its `/refresh` route.
 
 Automatic settings inherit from global `profile` configuration to user-level overrides to Profile-level overrides. Global ordinary mode is `profile.refresh_mode`, default `incremental`; the policy API uses `mode`. The packaged defaults enable settled-indexing refresh with `refresh_after_consolidation: true`, `refresh_mode: incremental` and `min_refresh_interval_seconds: 86400` (24 hours). User and Profile policies inherit these settings unless explicitly overridden. Both cron schedules default to `null`. Policy responses include effective `policy` and explicit `overrides`, plus applicable refresh status. Reading requires `memory:read`; updates require read and append authority.
 

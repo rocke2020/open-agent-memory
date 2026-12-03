@@ -2,6 +2,9 @@
 
 const INSPECTOR_LOCALES = {
   "zh-CN": {
+    "Remove Profile": "移除画像",
+    "Remove Profile {name}? Its saved content and automatic refresh settings will be removed.": "移除画像“{name}”？其已保存内容及自动刷新设置将被移除。",
+    "Profile {name} removed.": "已移除画像“{name}”。",
     "Administration": "管理",
     "Configuration": "配置",
     "Monitoring": "监控",
@@ -224,6 +227,11 @@ const INSPECTOR_LOCALES = {
     "Nothing new to create or refresh. Stored User Profile reused with zero generation calls.": "没有需要创建或刷新的内容。已复用保存的用户画像，未调用生成模型。",
     "View User Profile": "查看用户画像",
     "User Profile creation/refresh pending; operation {id}.": "用户画像正在等待创建或刷新；操作 {id}。",
+    "Processing": "处理中",
+    "Failed": "失败",
+    "Cancelled": "已取消",
+    "Last profile refresh failed ({reason}).": "上一次画像刷新失败（{reason}）。",
+    "Last profile refresh was cancelled.": "上一次画像刷新已取消。",
     "User Profile inputs are not ready. Check the input operation, then try again.": "用户画像输入尚未就绪。请检查输入操作后重试。",
     "Loading {view}…": "正在加载{view}…",
     "{count} current {view} shown.": "已显示 {count} 条当前{view}。",
@@ -2988,6 +2996,9 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다."
   },
   "zh-TW": {
+    "Remove Profile": "移除畫像",
+    "Remove Profile {name}? Its saved content and automatic refresh settings will be removed.": "移除畫像「{name}」？其已儲存內容及自動更新設定將被移除。",
+    "Profile {name} removed.": "已移除畫像「{name}」。",
     "Administration": "管理",
     "Configuration": "設定",
     "Monitoring": "監控",
@@ -3202,6 +3213,11 @@ const INSPECTOR_LOCALES = {
     "Nothing new to create or refresh. Stored User Profile reused with zero generation calls.": "沒有需要建立或重新整理的內容。已重用儲存的使用者輪廓，未呼叫生成模型。",
     "View User Profile": "檢視使用者輪廓",
     "User Profile creation/refresh pending; operation {id}.": "使用者輪廓正在等待建立或重新整理；作業 {id}。",
+    "Processing": "處理中",
+    "Failed": "失敗",
+    "Cancelled": "已取消",
+    "Last profile refresh failed ({reason}).": "上一次輪廓重新整理失敗（{reason}）。",
+    "Last profile refresh was cancelled.": "上一次輪廓重新整理已取消。",
     "User Profile inputs are not ready. Check the input operation, then try again.": "使用者輪廓輸入尚未就緒。請檢查輸入作業後再試一次。",
     "Loading {view}…": "正在載入{view}…",
     "{count} current {view} shown.": "已顯示 {count} 筆目前的{view}。",

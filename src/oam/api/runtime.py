@@ -226,6 +226,8 @@ class APIRuntime(Protocol):
         name: str | None = None,
     ) -> dict: ...
 
+    def remove_profile(self, actor: RequestActor, user_id: str, profile_id: str) -> None: ...
+
     def get_profile_policy(
         self, actor: RequestActor, user_id: str, profile_id: str | None = None
     ) -> dict: ...
@@ -541,6 +543,17 @@ class DatabaseRuntime:
         return ProfilePolicyService(self.config, self.pool).create(
             authority, profile_id, instruction, name=name
         )
+
+    def remove_profile(self, actor: RequestActor, user_id: str, profile_id: str) -> None:
+        from oam.profiles.scheduling import ProfilePolicyService
+
+        if not self.config.profile.enabled:
+            raise NotImplementedError("Profile feature is disabled")
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "source:delete")
+            self._authorize(connection, actor, user_id, "memory:append")
+        authority = replace(authority, capabilities=frozenset({"source:delete", "memory:append"}))
+        ProfilePolicyService(self.config, self.pool).remove(authority, profile_id)
 
     def get_profile_policy(
         self, actor: RequestActor, user_id: str, profile_id: str | None = None

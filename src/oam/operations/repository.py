@@ -83,6 +83,20 @@ _FIELDS = (
     "retry_of_operation_id, source_id, source_version, created_at, updated_at, stage_state"
 )
 
+# Generic retries created before named refreshes required re-admission did not copy stage state.
+# Resolve those records through their original admission. The operation must be aliased as o.
+PROFILE_REFRESH_ID_SQL = """COALESCE(
+    CASE WHEN o.retry_of_operation_id IS NULL THEN o.stage_state->>'profile_id'
+    ELSE (WITH RECURSIVE ancestors AS (
+        SELECT o.retry_of_operation_id, o.stage_state
+        UNION ALL
+        SELECT parent.retry_of_operation_id, parent.stage_state
+        FROM ancestors child JOIN operations parent
+        ON (parent.tenant_id,parent.user_id,parent.operation_id) =
+           (o.tenant_id,o.user_id,child.retry_of_operation_id)
+    ) SELECT stage_state->>'profile_id' FROM ancestors WHERE retry_of_operation_id IS NULL)
+    END, 'user')"""
+
 
 class OperationRepository:
     def get(
@@ -241,6 +255,15 @@ class OperationRepository:
                 if bytes(existing_retry[12]) != request_hash:
                     raise OperationIdempotencyConflict(idempotency_key)
                 return self._record(existing_retry)
+            if original_row[1] == "refresh_profile":
+                cursor.execute(
+                    f"SELECT {PROFILE_REFRESH_ID_SQL} FROM operations o "  # noqa: S608
+                    "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+                    (authority.tenant_id, authority.user_id, original_operation_id),
+                )
+                if cursor.fetchone() != ("user",):
+                    # Re-admit through the named Profile's refresh route using its current policy.
+                    raise RetryRequiresPlanning(original_operation_id)
             if max_pending_per_user is not None and original_row[1] != "cleanup_source":
                 require_queue_capacity(cursor, authority, max_pending_per_user)
             batch_id = (original_row[11] or {}).get("l2_batch_id")

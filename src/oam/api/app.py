@@ -1320,6 +1320,15 @@ def _register_reserved_routes(
             )
         )
 
+    @app.delete("/v1/users/{user_id}/profiles/{profile_id}", tags=["User Profile"], status_code=204)
+    def remove_profile(request: Request, user_id: str, profile_id: str) -> Response:
+        _content_call(
+            lambda: _require_runtime(runtime).remove_profile(
+                request.state.actor, user_id, profile_id
+            )
+        )
+        return Response(status_code=204)
+
     @app.patch("/v1/users/{user_id}/profile/policy", tags=["User Profile"])
     def patch_user_profile_policy(request: Request, user_id: str, body: ProfilePolicyPatch) -> dict:
         return _content_call(
