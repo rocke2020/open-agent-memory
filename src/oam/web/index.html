@@ -116,6 +116,7 @@
         <button type="button" data-view="insights" aria-pressed="false" data-i18n="Insights">Insights</button>
         <button type="button" data-view="entities" aria-pressed="false" data-i18n="Entities">Entities</button>
         <button type="button" data-view="retrieve" aria-pressed="false" data-i18n="Retrieve">Retrieve</button>
+        <button type="button" data-view="reflect" aria-pressed="false" data-i18n="Reflect">Reflect</button>
         <button type="button" data-view="resources" aria-pressed="false" data-i18n="Resources">Resources</button>
         <button type="button" data-view="profiles" aria-pressed="false" data-i18n="User Profile">User Profile</button>
         <button type="button" data-view="request-logs" aria-pressed="false" data-i18n="Request Logs">Request Logs</button>
@@ -158,6 +159,12 @@
                   <option value="deep" data-i18n="Deep">Deep</option>
                 </select>
               </div>
+            </form>
+            <form id="reflect-form" class="search-form" hidden>
+              <p class="form-note" data-i18n="Generate a cited response from this user's eligible memory. The result is transient and is not saved as a Profile.">Generate a cited response from this user's eligible memory. The result is transient and is not saved as a Profile.</p>
+              <label for="reflect-instruction" data-i18n="What would you like to reflect on?">What would you like to reflect on?</label>
+              <textarea id="reflect-instruction" rows="4" maxlength="4000" required></textarea>
+              <button type="submit" data-i18n="Reflect">Reflect</button>
             </form>
             <button id="new-resource" type="button" class="secondary" hidden data-i18n="Add Resource">Add Resource</button>
             <form id="entity-search-form" class="search-form" hidden>

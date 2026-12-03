@@ -29,7 +29,7 @@
 
   const setText = (node, value) => bind(node, "textContent", value);
   const setAttribute = (node, attribute, value) => bind(node, attribute, value);
-  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
+  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
   const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
@@ -198,6 +198,7 @@
     state.listRequest += 1;
     byId("recall-level").value = "";
     byId("query").value = "";
+    byId("reflect-form").reset();
     byId("entity-search-form").reset();
     byId("log-filter-form").reset();
     setLogScope(false);
@@ -639,6 +640,7 @@
     disposeEntityGraph();
     closeEntity();
     state.logOffset = 0;
+    if (view === "reflect" || state.view === "reflect") status("");
     state.view = view;
     renderCollectionUpdated();
     state.detailRequest += 1;
@@ -666,6 +668,7 @@
     if (view === "request-logs") setText(byId("list-title"), msg("Captured requests"));
     byId("workspace-grid").classList.toggle("logs-view", view === "request-logs");
     byId("search-form").hidden = !["memories", "retrieve"].includes(view);
+    byId("reflect-form").hidden = view !== "reflect";
     setText(byId("query-label"), view === "retrieve" ? msg("What would you like to retrieve?") : msg("Search current memory"));
     byId("retrieval-mode-field").hidden = view !== "retrieve";
     setText(byId("search-form").querySelector("button"), view === "retrieve" ? msg("Retrieve evidence") : msg("Search"));
@@ -681,12 +684,16 @@
     byId("workspace-grid").classList.toggle("profile-view", view === "profiles");
     byId("workspace-grid").classList.toggle("configs-view", view === "configs");
     byId("item-list").hidden = view === "profiles" || (view === "entities" && state.entityLayout === "relationships");
-    byId("refresh-list").hidden = ["profiles", "retrieve", "request-logs"].includes(view);
+    byId("refresh-list").hidden = ["profiles", "retrieve", "reflect", "request-logs"].includes(view);
     for (const tab of document.querySelectorAll("[data-view]")) {
       tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
     }
     if (view === "retrieve") {
       byId("detail").replaceChildren(element("p", msg("Enter a query to retrieve cited evidence. Open a result to inspect it.")));
+      return;
+    }
+    if (view === "reflect") {
+      byId("detail").replaceChildren(element("h3", msg("Ready to reflect")), element("p", msg("Ask a question to generate a cited response from eligible memory.")));
       return;
     }
     if (view === "profiles") {
@@ -2109,6 +2116,63 @@
     }
   }
 
+  async function reflect(event) {
+    event.preventDefault();
+    const instruction = byId("reflect-instruction").value.trim();
+    if (!instruction) return;
+    const generation = state.generation;
+    const requestId = ++state.detailRequest;
+    clearSourceMessages();
+    byId("detail").replaceChildren(element("h3", msg("Reflecting…")), element("p", msg("Selecting evidence and generating a response…")));
+    try {
+      status(msg("Generating a cited response…"));
+      const result = await json(route("profile/generate"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ instruction }),
+      });
+      if (!currentDetail(generation, "reflect", requestId)) return;
+      showReflection(result, instruction);
+      status(msg("Reflection complete. The generated result was not saved."));
+    } catch (error) {
+      if (!currentDetail(generation, "reflect", requestId)) return;
+      showError(error);
+      byId("detail").replaceChildren(element("h3", msg("Reflection failed")), element("p", errorMessage(error)));
+    }
+  }
+
+  function showReflection(result, instruction) {
+    const detail = byId("detail");
+    detail.replaceChildren(
+      element("h3", msg("Reflection")),
+      labelValue(msg("Question"), instruction),
+      element("pre", result.content || msg("No response was returned."), "source-text"),
+    );
+    const references = result.references || [];
+    if (references.length) {
+      const section = element("section", undefined, "profile-references");
+      section.append(element("h4", msg("Supporting evidence ({count})", { count: references.length })));
+      const list = element("ol");
+      for (const reference of references) {
+        const origin = reference.kind === "profile_data"
+          ? msg("Profile Data {id}", { id: reference.profile_data_id })
+          : reference.kind === "insight"
+            ? msg("Insight {id}", { id: reference.insight_id })
+            : msg("Conversation {id}", { id: reference.source_id });
+        list.append(element("li", () => translate(origin) + (reference.event_time ? " · " + displayTime(reference.event_time) : "")));
+      }
+      section.append(list);
+      detail.append(section);
+    }
+    const coverage = result.selection_coverage;
+    if (coverage) detail.append(
+      labelValue(msg("Memories selected"), coverage.selected),
+      labelValue(msg("Memories unexamined"), coverage.unexamined),
+      labelValue(msg("Memories omitted by budget"), coverage.budget_omitted),
+    );
+    if (result.usage?.total_tokens != null) detail.append(labelValue(msg("Generation tokens"), result.usage.total_tokens));
+  }
+
   function showRetrieval({ result, query, mode, duration }) {
     const detail = byId("detail");
     detail.replaceChildren(
@@ -2172,6 +2236,7 @@
   byId("load-more").addEventListener("click", () => loadList(true).catch(showError));
   byId("new-resource").addEventListener("click", () => showResourceForm());
   byId("search-form").addEventListener("submit", search);
+  byId("reflect-form").addEventListener("submit", reflect);
   for (const id of ["entity-search-form", "log-filter-form"]) {
     byId(id).addEventListener("submit", event => {
       event.preventDefault();
