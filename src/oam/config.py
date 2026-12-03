@@ -311,6 +311,7 @@ class AuthConfig(FrozenModel):
 
 class ConversationBatchingConfig(FrozenModel):
     enabled: StrictBool
+    window_seconds: SafePositiveInt
     max_turns: SafePositiveInt
     idle_seconds: SafePositiveInt
     max_estimated_tokens: SafePositiveInt

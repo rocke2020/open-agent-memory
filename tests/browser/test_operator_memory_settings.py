@@ -16,6 +16,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         "chunk_ingestion_max_estimated_tokens": 4096,
         "index_generation_token_budget": None,
         "conversation_batching_enabled": False,
+        "conversation_batching_window_seconds": 180,
         "conversation_batching_max_turns": 30,
         "conversation_batching_idle_seconds": 125,
         "conversation_batching_max_estimated_tokens": 100000,
@@ -123,15 +124,18 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         budget = settings.get_by_label("Indexing generation budget (tokens)", exact=True)
         assert target.input_value() == "2048"
         assert budget.input_value() == ""
-        batching = settings.get_by_label("Enable server batching", exact=True)
+        batching = settings.get_by_label("Use conversation thresholds", exact=True)
+        window = settings.get_by_label("Fixed window (seconds)", exact=True)
         idle = settings.get_by_label("Idle timeout (minutes)", exact=True)
         turns = settings.get_by_label("Maximum turns", exact=True)
         tokens = settings.get_by_label("Maximum batch size (estimated tokens)", exact=True)
         assert not batching.is_checked()
+        assert window.input_value() == "180"
         assert abs(float(idle.input_value()) * 60 - 125) < 0.00001
         assert turns.input_value() == "30"
         assert tokens.input_value() == "100000"
         batching.check()
+        window.fill("120")
         turns.fill("25")
         tokens.fill("50000")
         mode.select_option("normal")
@@ -146,6 +150,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
                 "chunk_ingestion_target_estimated_tokens": 1600,
                 "index_generation_token_budget": 250000,
                 "conversation_batching_enabled": True,
+                "conversation_batching_window_seconds": 120,
                 "conversation_batching_max_turns": 25,
                 "conversation_batching_max_estimated_tokens": 50000,
             }
@@ -170,7 +175,9 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
             "button", name="Reset Indexing generation budget (tokens) to YAML default"
         ).click()
         idle.fill("2.05")
-        settings.get_by_role("button", name="Reset Enable server batching to YAML default").click()
+        settings.get_by_role(
+            "button", name="Reset Use conversation thresholds to YAML default"
+        ).click()
         assert not batching.is_checked()
         settings.get_by_role("button", name="Save changes", exact=True).click()
         page.get_by_text("Settings saved.", exact=True).wait_for()

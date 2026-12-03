@@ -4,7 +4,11 @@ import { join } from 'node:path';
 
 const MAX_PENDING_TURNS = 2_000;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
-const RETRY_MS = 5_000;
+const RETRY_DELAYS_MS = [5_000, 10_000, 20_000];
+const MAX_DELIVERY_ATTEMPTS = 1 + RETRY_DELAYS_MS.length;
+// Covers capability discovery and delivery, each with a host timeout of at most 12 seconds.
+const DELIVERY_RESERVATION_MS = 30_000;
+const OUTBOX_RETRY_MS = 5_000;
 const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef\u1100-\u11ff\u3130-\u318f\u{20000}-\u{2ebef}]/u;
 const ASTRAL = /[\u{10000}-\u{1ffff}\u{2ebf0}-\u{10ffff}]/u;
 
@@ -17,18 +21,18 @@ function hasId(value) {
 }
 
 export function parseConversationBatching(raw) {
-  if (raw === undefined) return null;
+  if (raw === undefined) return { mode: 'auto', maxTurns: 1, idleSeconds: 1, maxEstimatedTokens: 1 };
   if (!raw || typeof raw !== 'object' || Array.isArray(raw) ||
       Object.keys(raw).some(key => !['mode', 'maxTurns', 'idleSeconds', 'maxEstimatedTokens'].includes(key))) {
     throw new Error('invalid conversationBatching options');
   }
   const { mode = 'client', maxTurns = 30, idleSeconds = 1_800, maxEstimatedTokens = 100_000 } = raw;
-  if (!['client', 'server'].includes(mode) ||
+  if (!['client', 'server', 'immediate'].includes(mode) ||
       [maxTurns, idleSeconds, maxEstimatedTokens].some(value => !Number.isSafeInteger(value) || value <= 0) ||
       idleSeconds > Math.floor((Number.MAX_SAFE_INTEGER - Date.now()) / 1000)) {
     throw new Error('invalid conversationBatching thresholds or mode');
   }
-  return { mode, maxTurns, idleSeconds, maxEstimatedTokens };
+  return mode === 'immediate' ? null : { mode, maxTurns, idleSeconds, maxEstimatedTokens };
 }
 
 export function estimateConversationUnits(text) {
@@ -91,7 +95,8 @@ export function createConversationBatcher({ options, directory, identity, userId
       due INTEGER NOT NULL, max_turns INTEGER NOT NULL, idle_seconds INTEGER NOT NULL,
       max_tokens INTEGER NOT NULL, turn_count INTEGER NOT NULL DEFAULT 0,
       units INTEGER NOT NULL DEFAULT 0, sealed INTEGER NOT NULL DEFAULT 0,
-      parts TEXT, next_part INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0
+      parts TEXT, next_part INTEGER NOT NULL DEFAULT 0, retry_at INTEGER NOT NULL DEFAULT 0,
+      retry_count INTEGER NOT NULL DEFAULT 0
     );
     CREATE INDEX IF NOT EXISTS windows_conversation ON windows(conversation, id);
     CREATE TABLE IF NOT EXISTS turns (
@@ -100,6 +105,11 @@ export function createConversationBatcher({ options, directory, identity, userId
       PRIMARY KEY (conversation, turn_key)
     );
     CREATE INDEX IF NOT EXISTS turns_window ON turns(window_id, ordinal);`);
+  commit(() => {
+    if (!db.prepare("SELECT 1 FROM pragma_table_info('windows') WHERE name='retry_count'").get()) {
+      db.exec('ALTER TABLE windows ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0');
+    }
+  });
   if (!options && !db.prepare('SELECT 1 FROM windows LIMIT 1').get()) {
     db.close();
     return null;
@@ -145,7 +155,7 @@ export function createConversationBatcher({ options, directory, identity, userId
       }
       const count = window.turn_count + 1;
       const units = window.units + messages.reduce((total, message) => total + estimateConversationUnits(message.content), 0);
-      const sealed = window.mode === 'server' || count >= window.max_turns || Math.ceil(units / 4) >= window.max_tokens;
+      const sealed = window.mode !== 'client' || count >= window.max_turns || Math.ceil(units / 4) >= window.max_tokens;
       db.prepare('INSERT INTO turns VALUES (?, ?, ?, ?, ?, ?)').run(conversation, turnKey, window.id, count, hash, payload);
       db.prepare('UPDATE windows SET due=?,turn_count=?,units=?,sealed=? WHERE id=?').run(
         now + window.idle_seconds * 1000, count, units, Number(sealed), window.id,
@@ -165,14 +175,16 @@ export function createConversationBatcher({ options, directory, identity, userId
       }).finally(() => {
         running = undefined;
         if (closed) return;
-        if (unavailable) return schedule(RETRY_MS);
+        if (unavailable) return schedule(OUTBOX_RETRY_MS);
         try {
           const next = db.prepare(`SELECT MIN(CASE WHEN sealed=1 THEN retry_at ELSE due END) AS at
-            FROM windows w WHERE NOT EXISTS (SELECT 1 FROM windows prior WHERE prior.conversation=w.conversation AND prior.id<w.id)`).get();
+            FROM windows w WHERE retry_count<?
+            AND NOT EXISTS (SELECT 1 FROM windows prior WHERE prior.conversation=w.conversation AND prior.id<w.id)`)
+            .get(MAX_DELIVERY_ATTEMPTS);
           if (next.at !== null) schedule(Math.min(2_147_483_647, Math.max(0, next.at - Date.now())));
         } catch {
           warn('conversation outbox unavailable');
-          schedule(RETRY_MS);
+          schedule(OUTBOX_RETRY_MS);
         }
       });
     }, delay);
@@ -184,17 +196,22 @@ export function createConversationBatcher({ options, directory, identity, userId
       const turns = db.prepare('SELECT turn_key,payload FROM turns WHERE window_id=? ORDER BY ordinal').all(window.id);
       if (!turns.length || turns.some(turn => !turn.payload)) return;
       const capabilities = await request('/v1/capabilities', undefined, undefined, cancel.signal);
+      let mode = window.mode;
+      if (mode === 'auto') {
+        mode = capabilities?.conversation_batching?.default_capture === true ? 'server' : 'immediate';
+      }
       let parts;
-      if (window.mode === 'server') {
+      if (mode === 'server') {
         if (capabilities?.conversation_batching?.supported !== true) throw new Error('OAM does not support server conversation batching');
-        // The append endpoint can acknowledge an exact retry after server batching is disabled.
         parts = [{ conversation_id: window.conversation, messages: JSON.parse(turns[0].payload) }];
       } else {
         parts = retainParts(turns.map(turn => JSON.parse(turn.payload)), userId, capabilities?.limits);
       }
-      db.prepare('UPDATE windows SET parts=? WHERE id=? AND parts IS NULL').run(JSON.stringify(parts), window.id);
-      window = db.prepare('SELECT * FROM windows WHERE id=?').get(window.id);
-      if (!window) return;
+      const saved = db.prepare(`UPDATE windows SET parts=?,mode=? WHERE id=? AND parts IS NULL AND retry_count=? AND retry_at=?
+        RETURNING parts,mode`).get(JSON.stringify(parts), mode, window.id, window.retry_count, window.retry_at);
+      if (!saved) return;
+      window.parts = saved.parts;
+      window.mode = saved.mode;
     }
     const parts = JSON.parse(window.parts);
     const serverMode = window.mode === 'server';
@@ -208,7 +225,7 @@ export function createConversationBatcher({ options, directory, identity, userId
       throw new Error('invalid conversation acceptance receipt');
     }
     const accepted = commit(() => {
-      const advanced = db.prepare('UPDATE windows SET next_part=next_part+1,retry_at=0 WHERE id=? AND next_part=?')
+      const advanced = db.prepare('UPDATE windows SET next_part=next_part+1,retry_at=0,retry_count=0 WHERE id=? AND next_part=?')
         .run(window.id, window.next_part).changes;
       if (advanced && window.next_part + 1 === parts.length) {
         db.prepare('UPDATE turns SET payload=NULL WHERE window_id=?').run(window.id);
@@ -223,20 +240,28 @@ export function createConversationBatcher({ options, directory, identity, userId
     while (!closed) {
       const now = Date.now();
       db.prepare('UPDATE windows SET sealed=1 WHERE sealed=0 AND due<=?').run(now);
-      const window = db.prepare(`SELECT * FROM windows w WHERE sealed=1 AND retry_at<=?
+      const window = db.prepare(`UPDATE windows SET retry_count=retry_count+1,retry_at=? WHERE id=(
+        SELECT id FROM windows w WHERE sealed=1 AND retry_at<=? AND retry_count<?
         AND NOT EXISTS (SELECT 1 FROM windows prior WHERE prior.conversation=w.conversation AND prior.id<w.id)
-        ORDER BY id LIMIT 1`).get(now);
+        ORDER BY id LIMIT 1) RETURNING *`).get(now + DELIVERY_RESERVATION_MS, now, MAX_DELIVERY_ATTEMPTS);
       if (!window) return;
       try {
         await deliver(window);
       } catch (error) {
-        if (closed) return;
-        db.prepare('UPDATE windows SET retry_at=? WHERE id=? AND next_part=?').run(Date.now() + RETRY_MS, window.id, window.next_part);
+        const delay = RETRY_DELAYS_MS[window.retry_count - 1];
+        const retryAt = delay === undefined ? 0 : Date.now() + delay;
+        const updated = db.prepare(`UPDATE windows SET retry_at=? WHERE id=? AND next_part=? AND retry_count=? AND retry_at=?`)
+          .run(retryAt, window.id, window.next_part, window.retry_count, window.retry_at);
+        if (!updated.changes) continue;
         const reason = Number.isInteger(error?.status) && error.status >= 100 && error.status <= 599
           ? `HTTP ${error.status}`
           : /^HTTP \d{3}$|^invalid (conversation acceptance receipt|OAM interaction limits)$|^a queued message exceeds the OAM interaction limits$|^OAM does not support server conversation batching$/.test(error?.message)
             ? error.message : 'unavailable';
-        warn(`conversation delivery deferred (${reason})`);
+        if (delay === undefined) {
+          warn(`conversation delivery paused after ${RETRY_DELAYS_MS.length} retries (${reason})`);
+        } else {
+          warn(`conversation delivery deferred (${reason})`);
+        }
       }
     }
   }

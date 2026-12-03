@@ -20,7 +20,13 @@ from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, loa
 from oam.indexing.identity import index_generation
 from oam.indexing.store import input_digest, stable_id
 from oam.models.embedding_inputs import EmbeddingAdmission
-from oam.models.runtime import EmbeddingResult, ModelOutputError, ModelResult, Usage
+from oam.models.runtime import (
+    EmbeddingResult,
+    ImageEmbeddingInput,
+    ModelOutputError,
+    ModelResult,
+    Usage,
+)
 from oam.resources.originals import AcceptedEvidenceResource
 from oam.resources.types import ResourceParseError
 from oam.tokens import TokenCounter
@@ -160,6 +166,7 @@ def reject_inline_linking(monkeypatch):
 class LocalModels:
     def __init__(self, *, vision_blocks=None, fail_abstract=False, fail_vision=False):
         self.embedded = []
+        self.embedding_batches = []
         self.generated_roles = []
         self.abstract_inputs = []
         self.fail_abstract = fail_abstract
@@ -170,6 +177,7 @@ class LocalModels:
         ]
 
     def embed(self, texts, **kwargs):
+        self.embedding_batches.append(texts)
         self.embedded.extend(texts)
         return EmbeddingResult(vectors=tuple((1.0, 0.0) for _ in texts), usage=Usage())
 
@@ -694,15 +702,15 @@ def test_page_embedding_generation_publishes_vectors_without_extra_citations(
 
     class PageModels(LocalModels):
         def embed(self, texts, **kwargs):
+            if isinstance(texts[0], ImageEmbeddingInput):
+                (image,) = texts
+                with Image.open(BytesIO(image.png)) as page:
+                    assert page.mode == "RGB" and max(page.size) == 1536
+                assert image.text == "title: document | text: " and image.image_tokens == 560
+                return EmbeddingResult(vectors=((0.0, 1.0),), usage=Usage())
             if kwargs.get("preserve_input"):
                 assert len(texts) == 1
             return super().embed(texts, **kwargs)
-
-        def embed_image(self, image, *, title, image_tokens, timeout_seconds):
-            with Image.open(BytesIO(image)) as page:
-                assert page.mode == "RGB" and max(page.size) == 1536
-            assert title == "document" and image_tokens == 560
-            return EmbeddingResult(vectors=((0.0, 1.0),), usage=Usage())
 
     store = PageStore(content=content, media_type=media_type)
     store.page_embeddings = []
@@ -758,9 +766,6 @@ def test_resource_page_embeddings_share_visual_render_pixel_allowance(monkeypatc
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
     store.publish_resource_page_embeddings = lambda *args: None
     models = LocalModels()
-    models.embed_image = lambda *args, **kwargs: EmbeddingResult(
-        vectors=((0.0, 1.0),), usage=Usage()
-    )
     monkeypatch.setattr(
         pdf_isolated,
         "inspect_pdf",
@@ -1180,10 +1185,21 @@ def test_pdf_vector_table_keeps_native_text_and_requests_visual_rows():
 
 
 @pytest.mark.parametrize("language", ("en", "zh"))
-def test_long_allergy_pdf_indexes_every_native_page_without_vision(language):
+def test_long_allergy_pdf_batches_native_passages_with_page_citations(language):
     original = (MEDICAL_FIXTURES / f"bilingual/{language}-allergy-native.pdf").read_bytes()
     store = MemoryStore(content=original, media_type="application/pdf")
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(
+                update={"plain_text_embedding_opening": True}
+            )
+        }
+    )
+    store.generation_id = index_generation(store.config, {})
     models = LocalModels()
+    models.embedding_admission = EmbeddingAdmission(
+        TokenCounter("character-fixture", len), None, None, 2, False
+    )
 
     index_source._resource(store, models)
 
@@ -1194,7 +1210,21 @@ def test_long_allergy_pdf_indexes_every_native_page_without_vision(language):
         "pdf:page:0003",
     ]
     assert all(unit["locator"]["extraction_method"] == "native_text" for unit in store.units)
+    first, second, third = store.units
+    assert models.embedding_batches == [(first["text"], second["text"]), (third["text"],)]
     assert models.generated_roles == ["abstract"]
+
+    store.embedding_receipts[-1] = (
+        f"passage:{third['unit_id']}",
+        input_digest(third["text"]),
+        {"vectors": [[0, 1]], "usage": {}},
+    )
+    store.units.clear()
+    resumed = LocalModels()
+    index_source._resource(store, resumed)
+
+    assert resumed.embedding_batches == []
+    assert [unit["vector"] for unit in store.units] == [[1, 0], [1, 0], [0, 1]]
 
 
 def test_abstract_failure_keeps_passages_searchable_with_failed_abstract_state():

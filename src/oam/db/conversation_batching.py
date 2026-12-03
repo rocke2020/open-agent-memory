@@ -30,10 +30,6 @@ MAX_PENDING_TURN_BYTES = 64 * 1024 * 1024
 MESSAGES = TypeAdapter(list[RetainMessage])
 
 
-class ConversationBatchingDisabled(RuntimeError):
-    pass
-
-
 class ConversationTurnUnavailable(LookupError):
     pass
 
@@ -85,11 +81,11 @@ def lock_conversation_user(connection: Connection, authority: AuthorizedUser) ->
     )
 
 
-def _deadline(received_at: datetime, idle_seconds: int) -> datetime:
+def _deadline(received_at: datetime, seconds: int) -> datetime:
     highest = datetime.max.replace(tzinfo=UTC)
-    if idle_seconds >= (highest - received_at).total_seconds():
+    if seconds >= (highest - received_at).total_seconds():
         return highest
-    return received_at + timedelta(seconds=idle_seconds)
+    return received_at + timedelta(seconds=seconds)
 
 
 def append_turn(
@@ -115,9 +111,6 @@ def append_turn(
         return ConversationTurnReceipt(turn_id=replay[0])
 
     settings = read_memory_settings(connection, for_share=True).conversation_batching(config)
-    if not settings.enabled:
-        raise ConversationBatchingDisabled
-
     limits = InteractionLimits.for_user(config, authority.user_id)
     if any(not limits.fits(1, *message_sizes(message)) for message in body.messages):
         raise ConversationMessageTooLarge("a message exceeds interaction limits")
@@ -141,7 +134,7 @@ def append_turn(
     assert clock is not None
     now = clock[0]
     open_batch = connection.execute(
-        "SELECT batch_id,max_turns,idle_seconds,max_estimated_tokens,due_at "
+        "SELECT batch_id,max_turns,idle_seconds,max_estimated_tokens,due_at,fixed_window "
         "FROM conversation_batches WHERE (tenant_id,user_id,conversation_id)=(%s,%s,%s) "
         "AND state='pending'",
         conversation,
@@ -155,6 +148,7 @@ def append_turn(
         open_batch = None
 
     if open_batch is None:
+        fixed_window = not settings.enabled
         max_turns, idle_seconds, max_tokens = (
             settings.max_turns,
             settings.idle_seconds,
@@ -163,14 +157,21 @@ def append_turn(
         inserted = connection.execute(
             "INSERT INTO conversation_batches "
             "(tenant_id,user_id,conversation_id,state,max_turns,idle_seconds,max_estimated_tokens,"
-            "due_at) "
-            "VALUES (%s,%s,%s,'pending',%s,%s,%s,%s) RETURNING batch_id",
-            (*conversation, max_turns, idle_seconds, max_tokens, _deadline(now, idle_seconds)),
+            "due_at,fixed_window) "
+            "VALUES (%s,%s,%s,'pending',%s,%s,%s,%s,%s) RETURNING batch_id",
+            (
+                *conversation,
+                max_turns,
+                idle_seconds,
+                max_tokens,
+                _deadline(now, settings.window_seconds if fixed_window else idle_seconds),
+                fixed_window,
+            ),
         ).fetchone()
         assert inserted is not None
         batch_id = inserted[0]
     else:
-        batch_id, max_turns, idle_seconds, max_tokens, _ = open_batch
+        batch_id, max_turns, idle_seconds, max_tokens, _, fixed_window = open_batch
 
     turn_id = f"turn_{token_hex(16)}"
     batch = (*scope, batch_id)
@@ -190,17 +191,18 @@ def append_turn(
             sum(estimate_units(message.content) for message in body.messages),
         ),
     )
-    count, units, _ = _pending_batch(connection, batch)
-    freeze = count >= max_turns or estimated_tokens(units) >= max_tokens
-    connection.execute(
-        "UPDATE conversation_batches SET state=%s,due_at=%s "
-        "WHERE (tenant_id,user_id,batch_id)=(%s,%s,%s)",
-        (
-            "frozen" if freeze else "pending",
-            now if freeze else _deadline(now, idle_seconds),
-            *batch,
-        ),
-    )
+    if not fixed_window:
+        count, units, _ = _pending_batch(connection, batch)
+        freeze = count >= max_turns or estimated_tokens(units) >= max_tokens
+        connection.execute(
+            "UPDATE conversation_batches SET state=%s,due_at=%s "
+            "WHERE (tenant_id,user_id,batch_id)=(%s,%s,%s)",
+            (
+                "frozen" if freeze else "pending",
+                now if freeze else _deadline(now, idle_seconds),
+                *batch,
+            ),
+        )
     return ConversationTurnReceipt(turn_id=turn_id)
 
 
@@ -262,7 +264,7 @@ def turn_status(
 
 def _withdraw_turn(connection: Connection, scope: tuple[str, str], turn_id: str) -> None:
     row = connection.execute(
-        "SELECT t.batch_id,t.withdrawn,b.state,b.idle_seconds,"
+        "SELECT t.batch_id,t.withdrawn,b.state,b.idle_seconds,b.fixed_window,"
         "EXISTS(SELECT 1 FROM conversation_turn_parts p WHERE "
         "(p.tenant_id,p.user_id,p.turn_id)=(t.tenant_id,t.user_id,t.turn_id)) "
         "FROM conversation_turns t JOIN conversation_batches b USING (tenant_id,user_id,batch_id) "
@@ -271,7 +273,7 @@ def _withdraw_turn(connection: Connection, scope: tuple[str, str], turn_id: str)
     ).fetchone()
     if row is None:
         raise ConversationTurnUnavailable
-    batch_id, withdrawn, batch_state, idle_seconds, transferred = row
+    batch_id, withdrawn, batch_state, idle_seconds, fixed_window, transferred = row
     if withdrawn:
         return
     if transferred:
@@ -289,7 +291,7 @@ def _withdraw_turn(connection: Connection, scope: tuple[str, str], turn_id: str)
             "WHERE (tenant_id,user_id,batch_id)=(%s,%s,%s)",
             batch,
         )
-    elif batch_state == "pending":
+    elif batch_state == "pending" and not fixed_window:
         connection.execute(
             "UPDATE conversation_batches SET due_at=%s "
             "WHERE (tenant_id,user_id,batch_id)=(%s,%s,%s)",

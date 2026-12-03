@@ -8,6 +8,7 @@ import math
 import time
 from collections.abc import Mapping
 from contextlib import suppress
+from dataclasses import dataclass
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from threading import BoundedSemaphore, Event
@@ -20,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model
 from oam.capacity import CapacityUnavailable, PostgresCapacity
 from oam.config import OAMConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
-from oam.models.embedding_inputs import configured_embedding_admission
+from oam.models.embedding_inputs import EmbeddingInputLimitError, configured_embedding_admission
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
 from oam.tokens import resolve_counter
 
@@ -124,6 +125,25 @@ class ModelResult(FrozenResult):
 class EmbeddingResult(FrozenResult):
     vectors: tuple[tuple[float, ...], ...]
     usage: Usage
+
+
+@dataclass(frozen=True)
+class ImageEmbeddingInput:
+    png: bytes
+    image_tokens: int
+    text: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.png.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise ValueError("image embedding requires PNG bytes")
+        if type(self.image_tokens) is not int or self.image_tokens <= 0:
+            raise ValueError("image embedding requires a positive image-token budget")
+
+    def message(self) -> dict[str, Any]:
+        content: list[dict[str, Any]] = [{"type": "text", "text": self.text}] if self.text else []
+        url = "data:image/png;base64," + base64.b64encode(self.png).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": url}})
+        return {"role": "user", "content": content}
 
 
 class RerankResult(FrozenResult):
@@ -317,43 +337,57 @@ class RuntimeModels:
         return result
 
     def embed(
-        self, texts: tuple[str, ...], *, timeout_seconds: float, preserve_input: bool = False
-    ) -> EmbeddingResult:
-        if preserve_input:
-            self.embedding_admission.validate(texts)
-        else:
-            texts = self.embedding_admission.prepare(texts)
-        binding = self._binding("embedding", "embeddings")
-        return self._embed_request(binding, {"input": list(texts)}, len(texts), timeout_seconds)
-
-    def embed_image(
         self,
-        png: bytes,
+        inputs: tuple[str | ImageEmbeddingInput, ...],
         *,
-        title: str | None,
-        image_tokens: int,
         timeout_seconds: float,
+        preserve_input: bool = False,
         binding: ResolvedModelBinding | None = None,
     ) -> EmbeddingResult:
-        if not png.startswith(b"\x89PNG\r\n\x1a\n"):
-            raise ValueError("image embedding requires PNG bytes")
-        if type(image_tokens) is not int or image_tokens <= 0:
-            raise ValueError("image embedding requires a positive image-token budget")
+        """Return one vector per text or image input, in input order."""
+        texts = tuple(item for item in inputs if isinstance(item, str))
+        images = tuple(item for item in inputs if isinstance(item, ImageEmbeddingInput))
+        if len(texts) + len(images) != len(inputs):
+            raise EmbeddingInputLimitError("embedding requires text or image inputs")
+        admission = self.embedding_admission
+        if texts or not images:
+            if preserve_input:
+                admission.validate(texts)
+            else:
+                texts = admission.prepare(texts)
+
+        capability = "image_embeddings" if images else "embeddings"
         if binding is None:
-            binding = self._binding("embedding", "image_embeddings")
-        elif binding.role != "embedding" or "image_embeddings" not in binding.capabilities:
-            raise ValueError("image embedding requires an image-capable embedding binding")
-        content: list[dict[str, Any]] = (
-            [{"type": "text", "text": f"title: {title} | text: "}] if title else []
-        )
-        url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
-        content.append({"type": "image_url", "image_url": {"url": url}})
-        return self._embed_request(
-            binding,
-            {"messages": [{"role": "user", "content": content}], "image_tokens": image_tokens},
-            1,
-            timeout_seconds,
-        )
+            binding = self._binding("embedding", capability)
+        elif binding.role != "embedding" or capability not in binding.capabilities:
+            raise ValueError(f"embedding binding requires {capability} capability")
+        if not images:
+            payload: dict[str, Any] = {"input": list(texts)}
+        elif len(inputs) == 1:
+            # Existing image-capable endpoints accept the single-image messages envelope.
+            image = images[0]
+            payload = {"messages": [image.message()], "image_tokens": image.image_tokens}
+        else:
+            image_tokens = images[0].image_tokens
+            if any(image.image_tokens != image_tokens for image in images):
+                raise EmbeddingInputLimitError(
+                    "embedding batch requires one shared image-token budget"
+                )
+            admission.validate_token_counts(
+                tuple(admission.counter.count(text) for text in texts)
+                + tuple(
+                    admission.counter.count(image.text or "") + image_tokens for image in images
+                )
+            )
+            prepared = iter(texts)
+            payload = {
+                "input": [
+                    item.message() if isinstance(item, ImageEmbeddingInput) else next(prepared)
+                    for item in inputs
+                ],
+                "image_tokens": image_tokens,
+            }
+        return self._embed_request(binding, payload, len(inputs), timeout_seconds)
 
     def _embed_request(
         self,

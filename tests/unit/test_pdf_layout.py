@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from PIL import Image
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
@@ -12,6 +13,7 @@ from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, loa
 from oam.contracts.resources import ResourceMediaType
 from oam.indexing.identity import index_generation
 from oam.models.embedding_inputs import EmbeddingAdmission
+from oam.models.runtime import ImageEmbeddingInput
 from oam.resources import page_embeddings
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.pdf_isolated import inspect_pdf
@@ -552,6 +554,10 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
     requests, published = [], []
 
     def embed(inputs, **_kwargs):
+        if isinstance(inputs[0], ImageEmbeddingInput):
+            (image,) = inputs
+            assert image.text == "title: annual | text: "
+            return {"vectors": [[0.0, 1.0]]}
         requests.extend(inputs)
         return {"vectors": [[1.0, 0.0] for _ in inputs]}
 
@@ -566,7 +572,6 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
     )
     models = SimpleNamespace(
         embed=embed,
-        embed_image=lambda *args, **kwargs: {"vectors": [[0.0, 1.0]]},
         embedding_admission=EmbeddingAdmission(TokenCounter("fixture", len), 120, 240, 10, False),
     )
     block = PdfLayoutBlock(
@@ -576,7 +581,9 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
         ((40, 600, 290, 618),),
     )
     page = SimpleNamespace(page_number=1, text="Native PDF text", layout_blocks=(block,))
-    monkeypatch.setattr(page_embeddings, "render_page", lambda *args, **kwargs: (b"image", 1))
+    png = BytesIO()
+    Image.new("RGB", (1, 1)).save(png, "PNG")
+    monkeypatch.setattr(page_embeddings, "render_page", lambda *args, **kwargs: (png.getvalue(), 1))
 
     page_embeddings.index_resource_page_embeddings(
         store,
@@ -594,5 +601,5 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
     assert requests == ["title: annual | text: " + block.text]
     [((owner, physical_page, vectors), extra)] = published
     assert (owner, physical_page) == ("evidence", 1)
-    assert [(kind, ordinal) for kind, ordinal, _ in vectors] == [("image", 0), ("unit", 0)]
+    assert vectors == [("image", 0, [0.0, 1.0]), ("unit", 0, [1.0, 0.0])]
     assert extra["layout_blocks"] == {0: block}

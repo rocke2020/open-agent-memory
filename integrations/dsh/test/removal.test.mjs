@@ -18,7 +18,7 @@ async function fixture(t, respond) {
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const tools = new Map(); const hooks = {}; let dispose;
   const ctx = {on(name,fn){hooks[name]=fn;},inject(names,fn){if(names[0]==='tools') fn({tools:{register(tool,options){tools.set(tool.name,{...tool,options});}}});},effect(fn){dispose=fn();},logger:{info(){},warn(){}}};
-  apply(ctx,{baseUrl:`http://127.0.0.1:${server.address().port}`,userId:'owner/name',apiKey:'test-key'});
+  apply(ctx,{baseUrl:`http://127.0.0.1:${server.address().port}`,userId:'owner/name',apiKey:'test-key',conversationBatching:{mode:'immediate'}});
   t.after(async () => {await dispose(); await new Promise(resolve => server.close(resolve));});
   return {tools,hooks,requests,dispose};
 }

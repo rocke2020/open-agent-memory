@@ -60,14 +60,16 @@ The local route accepts the selected agent's default WebChat session, Dashboard 
 
 ## Conversation batching
 
-From source, set `plugins.entries.oam-openclaw.config.conversationBatching` to opt in. With this setting unset, the plugin sends each authorized completed turn immediately. Client mode groups consecutive turns from the same conversation and flushes when it reaches 30 completed turns, 30 minutes of inactivity, or 100,000 estimated tokens, whichever comes first. To customize, set `maxTurns`, `idleSeconds`, and `maxEstimatedTokens` in the same object.
+In the current source version, the plugin sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. Older servers receive immediate retain requests. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
 openclaw gateway restart --safe
 ```
 
-Use `"mode":"server"` when your OAM deployment advertises and enables conversation batching. The server controls the thresholds and can flush accepted turns while the Gateway is offline. The Gateway keeps an outbox in its private state directory and resumes delivery on startup with the same destination, OAM user, key, and agent. Keep that configuration until pending delivery finishes before removing the setting or changing that scope. Conversation batching uses the same capture authorization and learning eligibility as immediate capture.
+Use `"mode":"server"` to require the server conversation endpoint, or `"mode":"immediate"` to send directly to `/v1/retain`. OAM can process accepted server turns while the Gateway is offline. The Gateway keeps an outbox in its private state directory and resumes delivery on startup with the same destination, OAM user, key, and agent. Conversation batching uses the existing capture authorization and learning eligibility rules.
+
+For either batching mode, each request has up to three retries, with delays of 5, 10, and 20 seconds after failures. An interrupted attempt counts toward the limit. When the limit is reached without acceptance, delivery for that conversation pauses and the pending data survives restart. To resume after fixing the delivery error, stop all Gateways using the matching outbox SQLite file under `oam-openclaw/conversation-batching` in the state directory, run `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;` on that file, then restart the Gateway.
 
 ## Cron task and action memory
 

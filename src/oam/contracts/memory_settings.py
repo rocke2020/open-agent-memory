@@ -20,6 +20,7 @@ class MemorySettingsPatch(BaseModel):
     chunk_ingestion_max_estimated_tokens: SafePositiveInt | None = None
     index_generation_token_budget: SafePositiveInt | None = None
     conversation_batching_enabled: StrictBool | None = None
+    conversation_batching_window_seconds: SafePositiveInt | None = None
     conversation_batching_max_turns: SafePositiveInt | None = None
     conversation_batching_idle_seconds: SafePositiveInt | None = None
     conversation_batching_max_estimated_tokens: SafePositiveInt | None = None

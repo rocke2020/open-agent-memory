@@ -4,7 +4,11 @@ import { createServer } from 'node:http';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { apply } from '../index.mjs';
+import { apply as applyPlugin } from '../index.mjs';
+
+function apply(ctx, config) {
+  applyPlugin(ctx, { conversationBatching: { mode: 'immediate' }, ...config });
+}
 
 test('retains schedule definitions and delivery receipts without job output', async () => {
   const previousHome = process.env.DSH_HOME;

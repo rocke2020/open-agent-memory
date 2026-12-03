@@ -61,7 +61,7 @@ Choose **Configuration** to change the default recall mode, the Fast, Normal and
 
 Choose **Monitoring** for readiness, model capacity, and queue activity. **Model usage** shows recorded generation and embedding token totals for recent operations. The admin view uses deployment-wide status and usage summaries.
 
-In the current development version, **Configuration → Conversation batching** lets administrators enable server batching and set the turn count, idle time in minutes, and estimated token threshold. Server batching is off by default. New batches use saved thresholds. Disabling stops new turn admission while the worker finishes previously accepted work. DSH and OpenClaw use server settings when configured for server mode. [Operator API](api.md#deployment-memory-settings)
+In the current development version, **Configuration → Conversation batching** lets administrators choose between a fixed window and turn, idle, and estimated-token thresholds. The default window is 180 seconds from the first accepted turn. **Use conversation thresholds** selects the threshold policy. Changes apply to new batches. DSH and OpenClaw use these settings when they send completed turns to OAM. [Operator API](api.md#deployment-memory-settings)
 
 ## 5. If the page or connection fails
 

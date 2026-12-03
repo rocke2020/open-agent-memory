@@ -141,6 +141,7 @@ BASELINE = {
     "chunk_ingestion_max_estimated_tokens": 4096,
     "index_generation_token_budget": None,
     "conversation_batching_enabled": False,
+    "conversation_batching_window_seconds": 180,
     "conversation_batching_max_turns": 30,
     "conversation_batching_idle_seconds": 1800,
     "conversation_batching_max_estimated_tokens": 100_000,

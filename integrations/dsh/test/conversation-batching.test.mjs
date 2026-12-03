@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { setImmediate } from 'node:timers/promises';
+import { createConversationBatcher } from '../conversation-batching.mjs';
 import { apply } from '../index.mjs';
 
 const limits = { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } };
 const receipt = { source_id: 'src', operation_id: 'op', revision: 1, readiness: { accepted: true } };
 
-async function fixture(t, { activeLimits = limits, loseFirstResponse = false, firstRetainReceipt = receipt } = {}) {
+async function fixture(t, { activeLimits = limits, loseFirstResponse = false, firstRetainReceipt = receipt, defaultCapture = false } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'oam-dsh-batching-'));
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = directory;
@@ -18,7 +20,9 @@ async function fixture(t, { activeLimits = limits, loseFirstResponse = false, fi
     let body = '';
     for await (const chunk of req) body += chunk;
     if (req.url === '/v1/capabilities') {
-      res.end(JSON.stringify({ limits: activeLimits, conversation_batching: { supported: true, enabled: true } }));
+      res.end(JSON.stringify({ limits: activeLimits, conversation_batching: {
+        supported: true, enabled: false, ...(defaultCapture ? { default_capture: true } : {}),
+      } }));
       return;
     }
     requests.push({ path: req.url, key: req.headers['idempotency-key'], body: JSON.parse(body) });
@@ -36,7 +40,7 @@ async function fixture(t, { activeLimits = limits, loseFirstResponse = false, fi
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
   });
-  return { requests, mount(conversationBatching) {
+  return { requests, setDefaultCapture(value) { defaultCapture = value; }, mount(conversationBatching) {
     const hooks = {};
     let close;
     const ctx = { on(n, f) { hooks[n] = f; }, inject() {}, effect(f) { close = f(); }, logger: { info() {}, warn() {} } };
@@ -86,6 +90,28 @@ test('DSH server mode submits a complete turn without waiting for a local thresh
   assert.ok(requests[0].key);
 });
 
+test('DSH default capture sends ordered turns to a server that supports the fixed window', async t => {
+  const { mount, requests } = await fixture(t, { defaultCapture: true });
+  const host = mount();
+  await host.capture('session-a', 1, ['first']);
+  await host.capture('session-a', 2, ['second']);
+  await waitFor(() => requests.length === 2);
+  assert.deepEqual(requests.map(item => item.path), Array(2).fill('/v1/users/dsh/conversation-turns'));
+  assert.equal(requests[0].body.conversation_id, requests[1].body.conversation_id);
+  assert.notEqual(requests[0].key, requests[1].key);
+  assert.deepEqual(requests.map(item => item.body.messages[0].content), ['first', 'second']);
+});
+
+test('DSH default capture keeps the original retain route on retry after server upgrade', async t => {
+  const { mount, requests, setDefaultCapture } = await fixture(t, { loseFirstResponse: true });
+  await mount().capture('session-a', 1, ['from an older server']);
+  await waitFor(() => requests.length === 1);
+  assert.equal(requests[0].path, '/v1/retain');
+  setDefaultCapture(true);
+  await waitFor(() => requests.length === 2, 6500);
+  assert.deepEqual(requests[1], requests[0]);
+});
+
 test('idle time sends a pending conversation without another host event', async t => {
   const { mount, requests } = await fixture(t);
   await mount({ idleSeconds: 1 }).capture('session-a', 1, ['A single unfinished batch']);
@@ -94,12 +120,12 @@ test('idle time sends a pending conversation without another host event', async 
   assert.equal(requests[0].body.messages[0].content, 'A single unfinished batch');
 });
 
-test('removing the batching option drains pending turns before the next immediate retain', async t => {
+test('selecting immediate mode drains pending turns before the next immediate retain', async t => {
   const { mount, requests } = await fixture(t);
   const first = mount({ idleSeconds: 1 });
   await first.capture('session-a', 1, ['buffered before disabling']);
   await first.close();
-  const second = mount(undefined);
+  const second = mount({ mode: 'immediate' });
   await second.capture('session-a', 2, ['captured after disabling']);
   await waitFor(() => requests.length === 2);
   assert.deepEqual(requests.map(request => request.body.messages[0].content), [
@@ -140,4 +166,77 @@ test('an invalid 202 retain receipt leaves the original part queued for an exact
   await mount({ maxTurns: 1 }).capture('session-a', 1, ['keep the original']);
   await waitFor(() => requests.length === 2, 6500);
   assert.deepEqual(requests[0], requests[1]);
+});
+
+test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oam-dsh-retry-limit-'));
+  const start = Date.UTC(2026, 0, 1);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: start });
+  const attempts = [];
+  const warnings = [];
+  let fail = true;
+  const mount = () => createConversationBatcher({
+    options: { mode: 'client', maxTurns: 1, idleSeconds: 30, maxEstimatedTokens: 100 },
+    directory, identity: 'test', userId: 'dsh',
+    async request(path, body, key) {
+      if (path === '/v1/capabilities') return { limits };
+      attempts.push({ body, key, at: Date.now() - start });
+      if (fail) throw new Error('HTTP 503');
+      return receipt;
+    },
+    warn: warning => warnings.push(warning),
+  });
+  let active, peer;
+  t.after(async () => {
+    await Promise.all([active?.close(), peer?.close()]);
+    await rm(directory, { recursive: true, force: true });
+  });
+  async function advance(ms) {
+    t.mock.timers.tick(ms);
+    await setImmediate();
+  }
+
+  active = mount();
+  peer = mount();
+  active.enqueue('session-a', 'turn-1', [{ role: 'user', content: 'saved turn' }]);
+  await advance(0);
+  await advance(5000);
+  assert.deepEqual(attempts.map(({ at }) => at), [0, 5000]);
+
+  await Promise.all([active.close(), peer.close()]);
+  active = mount();
+  await advance(0);
+  await advance(9999);
+  assert.equal(attempts.length, 2);
+  await advance(1);
+  await advance(19999);
+  assert.equal(attempts.length, 3);
+  await advance(1);
+  await advance(60_000);
+  assert.deepEqual(attempts.map(({ at }) => at), [0, 5000, 15000, 35000]);
+  assert.match(warnings.at(-1), /delivery paused.*HTTP 503/);
+
+  await active.close();
+  active = mount();
+  fail = false;
+  await advance(60_000);
+  assert.equal(attempts.length, 4);
+  await active.close();
+
+  const [filename] = await readdir(directory);
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const db = new DatabaseSync(join(directory, filename));
+  try {
+    assert.equal(db.prepare('UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4').run().changes, 1);
+  } finally {
+    db.close();
+  }
+  active = mount();
+  await advance(0);
+  assert.equal(attempts.length, 5);
+  const { body, key } = attempts[0];
+  assert.deepEqual(body.messages, [{ role: 'user', content: 'saved turn' }]);
+  for (const [i, attempt] of attempts.entries()) {
+    assert.deepEqual(attempt, { body, key, at: [0, 5000, 15000, 35000, 155000][i] });
+  }
 });

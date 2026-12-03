@@ -84,6 +84,10 @@ class EmbeddingAdmission:
         if not texts or any(not isinstance(text, str) or not text.strip() for text in texts):
             raise EmbeddingInputLimitError("embedding input limit requires nonempty text")
         counts = tuple(self.counter.count(text) for text in texts)
+        self.validate_token_counts(counts)
+        return counts
+
+    def validate_token_counts(self, counts: tuple[int, ...]) -> None:
         if self.max_input_tokens is not None and any(
             count > self.max_input_tokens for count in counts
         ):
@@ -104,12 +108,12 @@ class EmbeddingAdmission:
                 self.max_request_tokens,
             )
             raise EmbeddingInputLimitError("embedding request token limit exceeded")
-        if self.max_request_items is not None and len(texts) > self.max_request_items:
+        if self.max_request_items is not None and len(counts) > self.max_request_items:
             logger.info(
                 "embedding_admission counter=%s outcome=rejected "
                 "reason=request_items actual=%s limit=%s",
                 self.counter.identity,
-                len(texts),
+                len(counts),
                 self.max_request_items,
             )
             raise EmbeddingInputLimitError("embedding request item limit exceeded")
@@ -118,13 +122,12 @@ class EmbeddingAdmission:
             "max_input=%s max_request=%s max_items=%s outcome=accepted",
             self.counter.identity,
             self.estimated,
-            len(texts),
+            len(counts),
             sum(counts),
             self.max_input_tokens,
             self.max_request_tokens,
             self.max_request_items,
         )
-        return counts
 
 
 def embedding_admission(

@@ -4,6 +4,7 @@ import os
 from unittest.mock import patch
 
 import httpx
+import psycopg
 import pytest
 import yaml
 from api_test_app import create_api_only_app
@@ -17,11 +18,16 @@ from oam.workers.runner import WorkerRunner
 pytestmark = pytest.mark.integration
 
 
-async def test_server_batched_turns_share_one_extraction_and_recall_source(core_database, tmp_path):
-    dsn, _, admin = core_database
+@pytest.mark.parametrize("thresholds", [False, True], ids=["fixed-window", "thresholds"])
+async def test_server_batched_turns_share_one_extraction_and_recall_source(
+    core_database, tmp_path, thresholds
+):
+    dsn, tenant, admin = core_database
     path = tmp_path / "oam.yaml"
     path.write_text(
-        yaml.safe_dump({"ingest": {"conversation_batching": {"enabled": True, "max_turns": 2}}})
+        yaml.safe_dump(
+            {"ingest": {"conversation_batching": {"enabled": thresholds, "max_turns": 2}}}
+        )
     )
     config = load_config(path).config
     app = create_api_only_app(path)
@@ -38,6 +44,7 @@ async def test_server_batched_turns_share_one_extraction_and_recall_source(core_
         created = await api.post("/v1/users", headers=admin, json={"user_id": "lin"})
         assert created.status_code == 201, created.text
         api.headers["Authorization"] = f"Bearer {created.json()['secret']}"
+        turn_ids = []
         for ordinal, statement in enumerate(statements):
             buffered = await api.post(
                 "/v1/users/lin/conversation-turns",
@@ -56,14 +63,26 @@ async def test_server_batched_turns_share_one_extraction_and_recall_source(core_
             )
             assert buffered.status_code == 202, buffered.text
             assert buffered.json()["status"] == "buffered"
-        turn_id = buffered.json()["turn_id"]
+            turn_ids.append(buffered.json()["turn_id"])
+        if not thresholds:
+            pending = await api.get(f"/v1/users/lin/conversation-turns/{turn_ids[-1]}")
+            assert pending.json()["status"] == "pending"
+            with psycopg.connect(dsn) as connection:
+                connection.execute(
+                    "UPDATE conversation_batches SET due_at=clock_timestamp() WHERE tenant_id=%s",
+                    (tenant,),
+                )
         with patch("oam.workers.runner.RuntimeModels", return_value=models):
             assert WorkerRunner(config, queue, content, os.environ).run_once() == 0
             assert WorkerRunner(config, queue, content, os.environ).run_once() == 0
-        moved = (await api.get(f"/v1/users/lin/conversation-turns/{turn_id}")).json()
-        assert moved["status"] == "materialized"
-        assert len(moved["parts"]) == 1
-        source = moved["parts"][0]
+        parts = []
+        for turn_id in turn_ids:
+            moved = (await api.get(f"/v1/users/lin/conversation-turns/{turn_id}")).json()
+            assert moved["status"] == "materialized"
+            assert len(moved["parts"]) == 1
+            parts.append(moved["parts"][0])
+        source = parts[0]
+        assert parts[1] == source
         operation = await api.get(f"/v1/users/lin/operations/{source['operation_id']}")
         assert operation.status_code == 200, operation.text
         assert operation.json()["readiness"]["memory_ready"] is True

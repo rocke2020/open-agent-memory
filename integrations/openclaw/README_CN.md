@@ -60,14 +60,16 @@ npm run setup -- --user-id '<oam-user-id>'
 
 ## 会话批处理
 
-从源码安装时，可设置 `plugins.entries.oam-openclaw.config.conversationBatching` 来启用批处理。未配置时，插件会立即发送每个通过授权检查的已完成轮次。客户端模式按会话聚合连续轮次，在满足任一条件时提交一批：累计 30 个已完成轮次、空闲 30 分钟，或累计达到 100,000 个估算 token。可在同一对象中设置 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens`。
+当前源码版默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。旧版服务端收到即时保存请求。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
 openclaw gateway restart --safe
 ```
 
-当 OAM 部署声明支持并已启用此功能时，可使用 `"mode":"server"`。阈值由服务端控制，Gateway 离线期间，服务端仍可提交已接收的轮次。Gateway 将待发送数据保存在私有状态目录，在目标服务、OAM 用户、密钥和 Agent 均相同的情况下，重启后会继续发送。删除此配置或更改上述范围前，请等待待发送数据提交完成。会话批处理沿用即时采集的授权和学习准入规则。
+使用 `"mode":"server"` 可强制使用服务端会话接口，`"mode":"immediate"` 则直接发送到 `/v1/retain`。Gateway 离线期间，OAM 仍可处理服务端已接收的轮次。Gateway 将待发送数据保存在私有状态目录，在目标服务、OAM 用户、密钥和 Agent 均相同的情况下，重启后会继续发送。会话批处理沿用现有授权和学习准入规则。
+
+两种批处理模式下，请求失败后最多重试三次，等待时间依次为 5、10、20 秒。中断的发送也计入次数上限。达到上限且仍未被 OAM 接收时，该会话暂停发送，待发送数据在重启后仍会保留。修复发送故障后，在 Gateway 状态目录的 `oam-openclaw/conversation-batching` 路径下找到对应的 SQLite 队列文件，停止使用该文件的所有 Gateway 实例，执行 `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;`，然后重启 Gateway。
 
 ## Cron 任务与执行记忆
 

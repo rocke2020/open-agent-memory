@@ -35,7 +35,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 ### 部署级记忆设置
 
-当前开发版还提供 `conversation_batching_enabled`、`conversation_batching_max_turns`、`conversation_batching_idle_seconds` 和 `conversation_batching_max_estimated_tokens`。YAML 基准来自 `ingest.conversation_batching`，默认分别为 `false`、`30`、`1800` 和 `100000`。修改阈值后，新批次使用新值。关闭后拒绝接收新的轮次，已接收的工作按原阈值继续处理。
+当前开发版通过 `conversation_batching_enabled` 选择阈值策略。默认值为 `false`，会使用 `conversation_batching_window_seconds` 指定的固定窗口，默认 180 秒。开启后使用轮次数、空闲时长和估算 token 三个阈值，对应的 `conversation_batching_max_turns`、`conversation_batching_idle_seconds` 和 `conversation_batching_max_estimated_tokens` 默认分别为 30、1800 和 100000。YAML 基准来自 `ingest.conversation_batching`。新建批次时应用最新设置。
 
 `GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。三个映射分别给出 `default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`、`chunk_ingestion_target_estimated_tokens`、`chunk_ingestion_max_estimated_tokens` 和 `index_generation_token_budget` 的 YAML 默认值、已保存覆盖值与生效值。`GET /v1/capabilities` 在 `limits.search` 下公开生效的召回设置，其中 `config_sha256` 标识启动配置。
 
@@ -82,9 +82,11 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 ### 会话
 
-当前开发版提供可选的服务端会话批处理。向 `POST /v1/users/{user_id}/conversation-turns` 发送不透明的 `conversation_id`、单个已完成轮次的有序 `messages`，以及对该轮次稳定的 `Idempotency-Key`。返回 `202` 且含 `status: "buffered"` 和 `turn_id` 说明轮次已持久化。达到轮次或估算 token 阈值，或会话空闲达到设定时长后，OAM 会排队处理一个或多个普通会话来源。通过 `GET /v1/users/{user_id}/conversation-turns/{turn_id}` 查询状态以及生成的来源和操作 ID。在相同路径调用 `DELETE` 可撤回尚未接收为来源的轮次。来源接收后使用普通证据来源生命周期。资源使用独立的索引流程。
+当前开发版通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次。请求包含不透明的 `conversation_id`、该轮次的有序 `messages` 和稳定的 `Idempotency-Key`。返回 `202` 且含 `status: "buffered"` 和 `turn_id` 说明轮次已持久化。默认由每个会话的首个已接收轮次开启固定 180 秒窗口。窗口关闭后，批次即可进入索引队列。启用阈值策略后，轮次数、估算 token 或空闲时长中任一项达到配置上限后，批次即可入队。`/v1/capabilities` 的 `conversation_batching.default_capture` 表示服务端支持插件默认提交轮次。通过 `GET /v1/users/{user_id}/conversation-turns/{turn_id}` 查询状态以及生成的来源和操作 ID。相同路径的 `DELETE` 可撤回尚未接收为来源的轮次。直接调用 `/v1/retain` 和资源写入仍使用各自的索引流程。
 
-宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。基于证据文档生成的助手回答可以保存，但须声明为不可学习。
+要启用插件的默认提交方式，请先应用迁移 0051，并升级该 OAM 地址后的所有 API 副本，再更新插件。该地址下的每个副本都需要能接收已声明支持的会话轮次。
+
+使用直接写入时，宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。基于证据文档生成的助手回答可以保存，但须声明为不可学习。
 
 ```json
 {

@@ -12,7 +12,7 @@ Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process en
 
 ## Conversation batching
 
-In the current source version, enable batching in the plugin config for the desired profile. Add or update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other config values. The thresholds below are the client defaults.
+In the current source version, DSH sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. Older servers receive immediate retain requests. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
 
 ```yaml
 - id: oam-memory
@@ -24,9 +24,11 @@ In the current source version, enable batching in the plugin config for the desi
       maxEstimatedTokens: 100000
 ```
 
-The first trigger sends the conversation batch. Idle time starts again with each new completed turn. The private outbox under `DSH_HOME/oam-conversations` saves pending turns and retries interrupted submissions. If DSH is stopped when a batch is due, delivery resumes on startup. Keep the destination and credential stable until pending delivery completes. Existing profiles with no `conversationBatching` setting continue retaining immediately.
+The first client trigger sends the conversation batch. Idle time starts again with each new completed turn. The private outbox under `DSH_HOME/oam-conversations` saves pending turns and retries interrupted submissions. If DSH is stopped when a batch is due, delivery resumes on startup. Keep the destination and credential stable until pending delivery completes.
 
-Set `mode: server` to send completed turns promptly and use the OAM server policy. Enable server batching in the OAM admin Configs page first. OAM can then process accepted turns while DSH is stopped. Scheduled job observations use their regular capture path.
+For either batching mode, each request has up to three retries, with delays of 5, 10, and 20 seconds after failures. An interrupted attempt counts toward the limit. When the limit is reached without acceptance, delivery for that conversation pauses and the pending data survives restart. To resume after fixing the delivery error, stop all DSH instances using the matching outbox SQLite file, run `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;` on that file, then restart DSH.
+
+Set `mode: server` to require the server conversation endpoint, or `mode: immediate` to send directly to `/v1/retain`. OAM can process accepted server turns while DSH is stopped. Scheduled job observations use their regular capture path.
 
 ## Recall and context limits
 

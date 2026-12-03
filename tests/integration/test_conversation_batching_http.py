@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from datetime import timedelta
 
 import httpx
 import psycopg
@@ -106,25 +107,55 @@ async def test_concurrent_append_replay_transfers_ordered_originals_once(core_da
         ]
 
 
-async def test_default_server_batching_rejects_new_turn(core_database):
-    _, _, admin_headers = core_database
-    app = create_api_only_app(ROOT / "configs/oam.yaml")
+async def test_default_window_stays_anchored_to_first_turn(core_database):
+    dsn, tenant, admin = core_database
+    path = ROOT / "configs/oam.yaml"
+    app = create_api_only_app(path)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://one") as client,
     ):
-        user = await client.post("/v1/users", headers=admin_headers, json={"user_id": "alice"})
-        assert user.status_code == 201, user.text
-        response = await client.post(
-            ROUTE,
-            headers={
-                "Authorization": f"Bearer {user.json()['secret']}",
-                "Idempotency-Key": "request",
-            },
-            json={"conversation_id": "session", "messages": [MESSAGE]},
-        )
-        assert response.status_code == 503, response.text
-        assert response.json()["detail"]["code"] == "ConversationBatchingDisabled"
+        auth = await _user_headers(client, admin, "alice")
+        first = await _append(client, auth, "one", [MESSAGE])
+        assert first.status_code == 202, first.text
+        first_route = f"{ROUTE}/{first.json()['turn_id']}"
+
+        def deadlines():
+            with psycopg.connect(dsn) as connection:
+                return connection.execute(
+                    "SELECT b.due_at - min(t.received_at), b.state "
+                    "FROM conversation_batches b JOIN conversation_turns t "
+                    "USING (tenant_id,user_id,batch_id) WHERE b.tenant_id=%s "
+                    "GROUP BY b.batch_id,b.due_at,b.state ORDER BY b.batch_id",
+                    (tenant,),
+                ).fetchall()
+
+        assert deadlines() == [(timedelta(seconds=180), "pending")]
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE memory_settings SET overrides="
+                """'{"conversation_batching_window_seconds":75}'"""
+            )
+        second = await _append(client, auth, "two", [{**MESSAGE, "content": "Keep the appendix."}])
+        assert second.status_code == 202, second.text
+        assert await asyncio.to_thread(_tick, dsn, path) == 0
+        assert deadlines() == [(timedelta(seconds=180), "pending")]
+        assert (await _append(client, auth, "one", [MESSAGE])).json() == first.json()
+        assert (await client.delete(first_route, headers=auth)).json()["status"] == "withdrawn"
+        assert deadlines() == [(timedelta(seconds=180), "pending")]
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE conversation_batches SET due_at=clock_timestamp() WHERE tenant_id=%s",
+                (tenant,),
+            )
+        later = await _append(client, auth, "three", [MESSAGE])
+        assert later.status_code == 202, later.text
+        assert deadlines()[1] == (timedelta(seconds=75), "pending")
+        assert _tick(dsn, path) == 1
+        second_status = await client.get(f"{ROUTE}/{second.json()['turn_id']}", headers=auth)
+        assert second_status.json()["status"] == "materialized"
+        later_status = await client.get(f"{ROUTE}/{later.json()['turn_id']}", headers=auth)
+        assert later_status.json()["status"] == "pending"
 
 
 @pytest.fixture
@@ -318,9 +349,16 @@ async def test_idle_snapshot_survives_setting_change_and_worker_runs_offline(
                 """'{"conversation_batching_enabled":false}'"""
             )
         capabilities = (await client.get("/v1/capabilities")).json()
-        assert capabilities["conversation_batching"] == {"supported": True, "enabled": False}
+        assert capabilities["conversation_batching"] == {
+            "supported": True,
+            "enabled": False,
+            "default_capture": True,
+        }
         assert (await _append(client, auth, "first", [MESSAGE])).json() == first.json()
-        assert (await _append(client, auth, "disabled", [MESSAGE])).status_code == 503
+        fixed = await _append(client, auth, "fixed", [MESSAGE])
+        assert fixed.status_code == 202, fixed.text
+        fixed_route = f"{ROUTE}/{fixed.json()['turn_id']}"
+        assert (await client.get(fixed_route, headers=auth)).json()["status"] == "pending"
         assert (await client.get(offline_route, headers=auth)).json()["status"] == "pending"
 
     # Only the worker sees this conversation after its deadline.

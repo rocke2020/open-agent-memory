@@ -97,7 +97,6 @@ from oam.contracts.users import (
     UserListResponse,
 )
 from oam.db.conversation_batching import (
-    ConversationBatchingDisabled,
     ConversationMessageTooLarge,
     ConversationTurnTransferred,
     ConversationTurnUnavailable,
@@ -560,6 +559,7 @@ def create_app(
             "export_format_versions": [1],
             "conversation_batching": {
                 "supported": settings_runtime is not None,
+                "default_capture": settings_runtime is not None,
                 "enabled": settings_runtime is not None
                 and config.ingest.conversation_batching.enabled,
             },
@@ -1798,10 +1798,6 @@ def _content_call_inner(call):
         raise HTTPException(504, detail={"code": "ProfileGenerationDeadlineExceeded"}) from exc
     except TimeoutError as exc:
         raise HTTPException(504, detail={"code": "RecallDeadlineExceeded"}) from exc
-    except ConversationBatchingDisabled as exc:
-        raise HTTPException(
-            503, detail={"code": "ConversationBatchingDisabled", "retryable": False}
-        ) from exc
     except ConversationTurnUnavailable as exc:
         raise HTTPException(404, detail={"code": "ConversationTurnUnavailable"}) from exc
     except ConversationTurnTransferred as exc:

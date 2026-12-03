@@ -16,6 +16,7 @@ let recallTransport;
 let removalResponse;
 let retainResponses = {};
 let appendStatus = 202;
+let defaultCapture = false;
 
 before(async () => {
   server = createServer(async (request, response) => {
@@ -36,7 +37,7 @@ before(async () => {
     } else if (request.url === '/v1/capabilities') {
       response.end(JSON.stringify({
         limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } },
-        conversation_batching: { supported: true, enabled: true },
+        conversation_batching: { supported: true, enabled: false, ...(defaultCapture ? { default_capture: true } : {}) },
       }));
     } else if (request.url === '/v1/users/u1/conversation-turns') {
       response.statusCode = appendStatus;
@@ -80,6 +81,7 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full', sta
       userId: 'u1',
       apiKey: 'private-key',
       allowedDirectConversations: [{ channel: 'telegram', chatId: '42', senderId: '7' }],
+      conversationBatching: { mode: 'immediate' },
       ...pluginConfig,
     },
     logger: { info(message) { logs.push(message); }, warn(message) { logs.push(message); }, error() {} },
@@ -1163,6 +1165,27 @@ test('stalled automatic recall aborts within its wait limit and a completed turn
   assert.deepEqual(requests.map(({ path }) => path), ['/v1/recall', '/v1/retain']);
 });
 
+
+test('default capture sends completed turns to the fixed-window server', async () => {
+  requests.length = 0;
+  const stateDir = await mkdtemp(join(tmpdir(), 'oam-openclaw-batching-'));
+  const { hooks, services } = await installedPlugin({ conversationBatching: undefined }, 'full', stateDir);
+  defaultCapture = true;
+  try {
+    await services[0].start();
+    await hooks.agent_end({ success: true, messages: [
+      { role: 'user', content: 'Preserve this turn', timestamp: 1780000000000, idempotencyKey: 'fixed-window-turn' },
+    ] }, route);
+    for (let attempt = 0; attempt < 100 && requests.length < 2; attempt++) await delay(10);
+    assert.deepEqual(requests.map(({ path }) => path), ['/v1/capabilities', '/v1/users/u1/conversation-turns']);
+    assert.match(requests[1].body.conversation_id, /^[a-f0-9]{64}$/);
+    assert.equal(requests[1].body.messages[0].content, 'Preserve this turn');
+  } finally {
+    defaultCapture = false;
+    await services[0].stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
 
 test('conversation batching resumes after service restart and preserves ordered authorized evidence', async () => {
   requests.length = 0;

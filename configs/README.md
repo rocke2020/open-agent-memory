@@ -370,6 +370,11 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `ingest` | object | mapping | Nested settings. Child fields follow. |
 | `ingest.max_bytes` | integer > 0 | `131072` | Maximum combined UTF-8 message content per interaction retain request: 128 KB. Excludes JSON structure and metadata. |
 | `ingest.max_messages` | integer > 0 | `128` | Maximum messages accepted in one interaction retain request. |
+| `ingest.conversation_batching.enabled` | boolean | `false` | Selects the threshold policy when true and the fixed-window policy when false. |
+| `ingest.conversation_batching.window_seconds` | integer > 0 | `180` | Fixed window measured from the first accepted turn in the conversation batch. |
+| `ingest.conversation_batching.max_turns` | integer > 0 | `30` | Turn count that triggers a threshold batch. |
+| `ingest.conversation_batching.idle_seconds` | integer > 0 | `1800` | Time since the last accepted turn that triggers a threshold batch. |
+| `ingest.conversation_batching.max_estimated_tokens` | integer > 0 | `100000` | Estimated token count that triggers a threshold batch. |
 
 ### `queue` fields
 

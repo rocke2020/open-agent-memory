@@ -27,7 +27,13 @@ from oam.models.preflight import (
     VisionProbeOutput,
 )
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
-from oam.models.runtime import ModelOutputError, RuntimeModels, _rerank_scores, _usage
+from oam.models.runtime import (
+    ImageEmbeddingInput,
+    ModelOutputError,
+    RuntimeModels,
+    _rerank_scores,
+    _usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -167,10 +173,8 @@ class OpenAICompatibleProbeClient:
         if self._config is None:
             raise ModelProtocolError("image embedding probe requires the runtime configuration")
         runtime = RuntimeModels(self._config, self._environment, self._http)
-        embedded = runtime.embed_image(
-            _VISION_PROBE_PNG,
-            title="Synthetic color page",
-            image_tokens=560,
+        embedded = runtime.embed(
+            (ImageEmbeddingInput(_VISION_PROBE_PNG, 560, "title: Synthetic color page | text: "),),
             timeout_seconds=self._config.model.attempt_timeout_seconds,
             binding=binding,
         )

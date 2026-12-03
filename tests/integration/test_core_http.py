@@ -24,6 +24,7 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from oam.auth.credentials import AuthorizedUser, digest_secret
 from oam.db.migrations import apply_migrations
+from oam.models.runtime import ImageEmbeddingInput
 
 ROOT = Path(__file__).parents[2]
 MEDICAL = ROOT / "conformance/fixtures/medical"
@@ -761,13 +762,12 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                 usage=Usage(input_tokens=10, image_tokens=len(images or ())),
             )
 
-        def embed_image(self, image, **kwargs):
-            result = self.embed(("rendered page",), **kwargs)
-            self.image_count += 1
-            direction = (-1.0, 0.0) if self.image_count == 1 else (0.8, 0.6)
-            return result.model_copy(update={"vectors": (direction + (0.0,) * 1022,)})
-
         def embed(self, texts, **kwargs):
+            if isinstance(texts[0], ImageEmbeddingInput):
+                result = super().embed(("rendered page",), **kwargs)
+                self.image_count += 1
+                direction = (-1.0, 0.0) if self.image_count == 1 else (0.8, 0.6)
+                return result.model_copy(update={"vectors": (direction + (0.0,) * 1022,)})
             result = super().embed(texts, **kwargs)
             if use_layout and kwargs.get("preserve_input") and any("Contacts" in t for t in texts):
                 return result.model_copy(

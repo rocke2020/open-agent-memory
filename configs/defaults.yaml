@@ -362,6 +362,7 @@ ingest:
   max_messages: 128
   conversation_batching:
     enabled: false
+    window_seconds: 180
     max_turns: 30
     idle_seconds: 1800
     max_estimated_tokens: 100000

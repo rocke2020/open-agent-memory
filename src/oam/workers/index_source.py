@@ -719,7 +719,7 @@ def _index_interaction(config, store, models, request):
     return fact_ids, extraction_diagnostics
 
 
-def _text_resource_embedding_batch(store, models, batch):
+def _resource_embedding_batch(store, models, batch):
     members = [(passage_id, digest) for passage_id, digest, _ in batch]
     texts = tuple(text for _, _, text in batch)
 
@@ -733,7 +733,7 @@ def _text_resource_embedding_batch(store, models, batch):
     return store.checkpoint(stage, texts, embed)["vectors"]
 
 
-def _text_resource_vectors(store, models, passages, source_text):
+def _resource_passage_vectors(store, models, passages, *, plain_text_source: str | None):
     cached = {}
     for stage, digest, output in store.resource_embedding_checkpoints():
         members = output.get("resource_passages")
@@ -754,8 +754,10 @@ def _text_resource_vectors(store, models, passages, source_text):
     )
     opening = ""
     # Admission keeps the owner's saved generation when runtime settings change.
-    if store.generation_id.startswith(PLAIN_TEXT_OPENING_GENERATION_PREFIX):
-        words = islice(re.finditer(r"\S+", source_text), PLAIN_TEXT_OPENING_WORDS)
+    if plain_text_source is not None and store.generation_id.startswith(
+        PLAIN_TEXT_OPENING_GENERATION_PREFIX
+    ):
+        words = islice(re.finditer(r"\S+", plain_text_source), PLAIN_TEXT_OPENING_WORDS)
         opening = " ".join(word.group() for word in words) + "\n\n"
         if input_limit is not None and admission.counter.count(opening) >= input_limit:
             opening = ""
@@ -777,7 +779,7 @@ def _text_resource_vectors(store, models, passages, source_text):
             or len(batch) == max_items
             or (max_tokens is not None and batch_tokens + tokens > max_tokens)
         ):
-            yield from _text_resource_embedding_batch(store, models, batch)
+            yield from _resource_embedding_batch(store, models, batch)
             batch, batch_tokens = [], 0
         if saved is not None:
             yield saved
@@ -785,7 +787,7 @@ def _text_resource_vectors(store, models, passages, source_text):
             batch.append((passage_id, digest, text))
             batch_tokens += tokens
     if batch:
-        yield from _text_resource_embedding_batch(store, models, batch)
+        yield from _resource_embedding_batch(store, models, batch)
 
 
 def _resource(store, models):
@@ -1008,13 +1010,14 @@ def _resource(store, models):
     passages = [
         (stable_id("resource_passage", evidence_id, block.locator), block) for block in blocks
     ]
-    text_vectors = (
-        _text_resource_vectors(store, models, passages, source_text)
-        if original.media_type is ResourceMediaType.TEXT
+    plain_text_source = source_text if original.media_type is ResourceMediaType.TEXT else None
+    batched_vectors = (
+        _resource_passage_vectors(store, models, passages, plain_text_source=plain_text_source)
+        if original.media_type in {ResourceMediaType.TEXT, ResourceMediaType.PDF}
         else None
     )
     for ordinal, (passage_id, block) in enumerate(passages):
-        if text_vectors is None:
+        if batched_vectors is None:
             vector = store.checkpoint(
                 "passage:" + passage_id,
                 block.text,
@@ -1023,7 +1026,7 @@ def _resource(store, models):
                 ),
             )["vectors"][0]
         else:
-            vector = next(text_vectors)
+            vector = next(batched_vectors)
         locator = {
             "source_id": store.source["source_id"],
             "source_version": store.source["source_version"],

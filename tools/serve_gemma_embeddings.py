@@ -1,4 +1,8 @@
-"""Serve a local EmbeddingGemma 2 checkpoint through the text and PNG embedding API."""
+"""Serve a local EmbeddingGemma 2 checkpoint through the text and PNG embedding API.
+
+The input array accepts text strings and PNG messages in the same request. Each
+array item gets one vector. The single-image messages envelope is also accepted.
+"""
 
 import argparse
 import base64
@@ -23,6 +27,7 @@ MODEL_BATCH_SIZE = 8
 
 ModelInput = str | dict[str, str | Image.Image]
 Encode = Callable[[list[ModelInput], int | None], Sequence[Sequence[float]]]
+ImageTokens = Annotated[int, Field(gt=0, strict=True)]
 
 
 class EmbeddingRequest(BaseModel):
@@ -30,10 +35,6 @@ class EmbeddingRequest(BaseModel):
 
     model: str
     dimensions: Literal[768] | None = None
-
-
-class TextRequest(EmbeddingRequest):
-    input: Annotated[list[str], Field(min_length=1)]
 
 
 class Caption(BaseModel):
@@ -55,9 +56,14 @@ class ImageMessage(BaseModel):
     content: tuple[ImagePart] | tuple[Caption, ImagePart]
 
 
+class BatchRequest(EmbeddingRequest):
+    input: Annotated[list[str | ImageMessage], Field(min_length=1)]
+    image_tokens: ImageTokens = DEFAULT_IMAGE_TOKENS
+
+
 class ImageRequest(EmbeddingRequest):
     messages: tuple[ImageMessage]
-    image_tokens: Annotated[int, Field(gt=0, strict=True)] = DEFAULT_IMAGE_TOKENS
+    image_tokens: ImageTokens = DEFAULT_IMAGE_TOKENS
 
 
 def image_input(message: ImageMessage) -> dict[str, str | Image.Image]:
@@ -81,16 +87,18 @@ def create_app(encode: Encode, *, model: str) -> FastAPI:
     app = FastAPI()
 
     @app.post("/v1/embeddings")
-    def embeddings(request: TextRequest | ImageRequest) -> dict:
-        inputs: list[ModelInput]
+    def embeddings(request: BatchRequest | ImageRequest) -> dict:
+        items = request.input if isinstance(request, BatchRequest) else list(request.messages)
+        inputs: list[ModelInput] = []
         image_tokens = None
-        if isinstance(request, TextRequest):
-            if any(not text.strip() for text in request.input):
+        for item in items:
+            if isinstance(item, ImageMessage):
+                inputs.append(image_input(item))
+                image_tokens = request.image_tokens
+            elif not item.strip():
                 raise HTTPException(422, "Embedding text must be nonempty")
-            inputs = list(request.input)
-        else:
-            inputs = [image_input(request.messages[0])]
-            image_tokens = request.image_tokens
+            else:
+                inputs.append(item)
         vectors = encode(inputs, image_tokens)
         if len(vectors) != len(inputs) or any(
             len(vector) != DIMENSIONS or not any(vector) or not all(map(math.isfinite, vector))

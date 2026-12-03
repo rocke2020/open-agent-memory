@@ -8,6 +8,7 @@ from pathlib import PurePath
 from oam.contracts.resources import ResourceMediaType
 from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
 from oam.models.embedding_inputs import EmbeddingAdmission
+from oam.models.runtime import ImageEmbeddingInput
 from oam.resources.pdf_isolated import render_page
 from oam.resources.types import PdfLayoutBlock
 from oam.retrieval.context import context_token_count
@@ -150,8 +151,13 @@ def index_resource_page_embeddings(
                 "title": title,
                 "image_tokens": PDF_IMAGE_TOKENS,
             },
-            lambda png=png: models.embed_image(
-                png, title=title, image_tokens=PDF_IMAGE_TOKENS, timeout_seconds=timeout
+            lambda png=png: models.embed(
+                (
+                    ImageEmbeddingInput(
+                        png, PDF_IMAGE_TOKENS, f"title: {title} | text: " if title else None
+                    ),
+                ),
+                timeout_seconds=timeout,
             ),
         )["vectors"]
         metadata = {}

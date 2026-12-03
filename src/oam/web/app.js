@@ -47,7 +47,8 @@
   const batchingEnabled = "conversation_batching_enabled";
   const batchingIdle = "conversation_batching_idle_seconds";
   const batchingFields = {
-    [batchingEnabled]: "Enable server batching",
+    [batchingEnabled]: "Use conversation thresholds",
+    conversation_batching_window_seconds: "Fixed window (seconds)",
     conversation_batching_max_turns: "Maximum turns",
     [batchingIdle]: "Idle timeout (minutes)",
     conversation_batching_max_estimated_tokens: "Maximum batch size (estimated tokens)",

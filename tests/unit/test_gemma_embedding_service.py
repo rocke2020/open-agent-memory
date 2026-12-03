@@ -3,9 +3,14 @@ import runpy
 from io import BytesIO
 from pathlib import Path
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+
+from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, load_config
+from oam.models.embedding_inputs import EmbeddingInputLimitError
+from oam.models.runtime import ImageEmbeddingInput, RuntimeModels
 
 
 @pytest.fixture(scope="module")
@@ -75,3 +80,90 @@ def test_gemma_service_rejects_vectors_that_cannot_support_retrieval(vectors, cr
     client = TestClient(create_app(lambda *_: vectors, model="test-model"))
     response = client.post("/v1/embeddings", json={"model": "test-model", "input": ["evidence"]})
     assert response.status_code == 502
+
+
+def test_gemma_service_returns_one_vector_per_mixed_batch_item(create_app):
+    png = BytesIO()
+    Image.new("RGB", (1, 1), (10, 20, 30)).save(png, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(png.getvalue()).decode("ascii")
+
+    def encode(inputs, image_tokens):
+        first, image, joint, last = inputs
+        assert first == "First passage" and last == "Last passage"
+        assert image["image"].getpixel((0, 0)) == (10, 20, 30)
+        assert joint["text"] == "A caption<|image|>"
+        assert joint["image"].getpixel((0, 0)) == (10, 20, 30)
+        assert image_tokens == 560
+        return [[float(index + 1)] + [0.0] * 767 for index in range(4)]
+
+    image = {"type": "image_url", "image_url": {"url": url}}
+    with TestClient(create_app(encode, model="test-model")) as client:
+        response = client.post(
+            "/v1/embeddings",
+            json={
+                "model": "test-model",
+                "input": [
+                    "First passage",
+                    {"role": "user", "content": [image]},
+                    {"role": "user", "content": [{"type": "text", "text": "A caption"}, image]},
+                    "Last passage",
+                ],
+                "image_tokens": 560,
+            },
+        )
+
+    assert response.status_code == 200, response.text
+    assert [(row["index"], row["embedding"][0]) for row in response.json()["data"]] == [
+        (0, 1.0),
+        (1, 2.0),
+        (2, 3.0),
+        (3, 4.0),
+    ]
+
+
+def test_runtime_embeds_mixed_items_in_one_request_to_gemma(create_app):
+    png = BytesIO()
+    Image.new("RGB", (1, 1)).save(png, "PNG")
+    batch = ("first passage", ImageEmbeddingInput(png.getvalue(), 560, "caption"), "last passage")
+    binding = EmbeddingModelBinding(
+        model="test-model",
+        endpoint_env="EMBEDDING_URL",
+        capabilities=frozenset({ModelCapability.EMBEDDINGS, ModelCapability.IMAGE_EMBEDDINGS}),
+        max_request_items=3,
+    )
+    base = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    config = base.model_copy(
+        update={
+            "models": ModelsConfig(embedding=binding),
+            "index": base.index.model_copy(update={"embedding_dimensions": 768}),
+        }
+    )
+    calls = []
+
+    def encode(inputs, image_tokens):
+        first, visual, last = inputs
+        assert (first, visual["text"], last, image_tokens) == (
+            "first passage",
+            "caption<|image|>",
+            "last passage",
+            560,
+        )
+        return [[float(index + 1)] + [0.0] * 767 for index in range(3)]
+
+    with TestClient(create_app(encode, model="test-model")) as provider:
+
+        def send(request):
+            calls.append(request.url.path)
+            response = provider.post(
+                request.url.path, content=request.content, headers=request.headers
+            )
+            return httpx.Response(response.status_code, json=response.json())
+
+        with httpx.Client(transport=httpx.MockTransport(send)) as client:
+            models = RuntimeModels(config, {"EMBEDDING_URL": "https://gemma.example/v1"}, client)
+            result = models.embed(batch, timeout_seconds=2)
+            with pytest.raises(EmbeddingInputLimitError, match="request item limit"):
+                models.embed((*batch, batch[1]), timeout_seconds=2)
+
+    assert [vector[0] for vector in result.vectors] == [1.0, 2.0, 3.0]
+    assert calls == ["/v1/embeddings"]

@@ -18,6 +18,7 @@ def test_conversation_batching_effective_options_inherit_unset_yaml_fields(tmp_p
     options = settings.conversation_batching(config)
     assert options.model_dump() == {
         "enabled": False,
+        "window_seconds": 180,
         "max_turns": 15,
         "idle_seconds": 125,
         "max_estimated_tokens": 100_000,
@@ -33,6 +34,7 @@ def test_conversation_batching_effective_options_inherit_unset_yaml_fields(tmp_p
     [
         ("enabled", 1),
         ("enabled", "false"),
+        ("window_seconds", 0),
         ("max_turns", True),
         ("max_turns", 0),
         ("idle_seconds", "179"),
