@@ -16,6 +16,7 @@ from test_core_http import ROOT, use_created_user_key
 from test_core_http import core_database as core_database
 
 from oam.config import load_config
+from oam.indexing.entities import EntityRepository
 from oam.indexing.identity import index_generation
 from oam.workers.index_source import process_one
 
@@ -302,6 +303,71 @@ async def test_l1_removal_immediately_excludes_selected_and_dependents(removal_d
             assert connection.execute(
                 "SELECT count(*) FROM profiles WHERE visible_to IS NULL"
             ).fetchone() == (0,)
+
+
+async def test_memory_removal_updates_entity_links_until_last_support_is_gone(removal_database):
+    database = removal_database
+    with _content(database.dsn, database.tenant) as connection:
+        generation = connection.execute("SELECT index_generation_id FROM users").fetchone()[0]
+        connection.execute(
+            "UPDATE search_units SET locator=%s WHERE unit_id=ANY(%s)",
+            (
+                Jsonb({"passage_id": "passage", "quote": "Synthetic"}),
+                [REMOVED_MEMORY, SURVIVING_MEMORY],
+            ),
+        )
+        entities = EntityRepository(
+            connection,
+            load_config(ROOT / "configs/oam.yaml").config,
+            generation_id=generation,
+            key=(database.tenant, USER),
+        )
+        (entity_id,) = entities.publish_fact(REMOVED_MEMORY, ("Synthetic",), "Synthetic")
+        entities.publish_fact(
+            SURVIVING_MEMORY,
+            ("Synthetic",),
+            "Synthetic",
+            references=({"name": "Synthetic", "reference_id": REMOVED_MEMORY},),
+        )
+
+    path = f"/v1/users/{USER}"
+    timeline = f"{path}/entities/{entity_id}/memories"
+    async with _client(database.headers) as client:
+        before = await client.get(timeline)
+        assert before.status_code == 200
+        assert before.json()["memory_count"] == 2
+        assert {item["memory_id"] for item in before.json()["items"]} == {
+            REMOVED_MEMORY,
+            SURVIVING_MEMORY,
+        }
+
+        removed = await client.delete(f"{path}/memories/{REMOVED_MEMORY}")
+        assert removed.status_code == 202
+        assert removed.json()["status"] == "excluded"
+        after = await client.get(timeline)
+        assert after.status_code == 200
+        assert after.json()["memory_count"] == 1
+        assert [item["memory_id"] for item in after.json()["items"]] == [SURVIVING_MEMORY]
+        assert [
+            (item["entity_id"], item["memory_count"])
+            for item in (await client.get(f"{path}/entities")).json()["items"]
+        ] == [(entity_id, 1)]
+
+        removed = await client.delete(f"{path}/memories/{SURVIVING_MEMORY}")
+        assert removed.status_code == 202
+        assert removed.json()["status"] == "excluded"
+        assert (await client.get(timeline)).status_code == 404
+        assert (await client.get(f"{path}/entities")).json()["items"] == []
+
+    database.cleanup()
+    database.cleanup()
+    with _content(database.dsn, database.tenant) as connection:
+        assert (
+            connection.execute(
+                "SELECT 1 FROM entity_units WHERE entity_id=%s", (entity_id,)
+            ).fetchone()
+            is None
+        )
 
 
 async def test_direct_l2_cleanup_removes_every_revision_preserving_lower_layers(removal_database):

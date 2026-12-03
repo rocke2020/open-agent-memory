@@ -997,6 +997,10 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 operation_id = "remove-op" if target_kind == "memory" else "remove-insight-op"
                 endpoint = "/memories/mem-42" if target_kind == "memory" else "/insights/insight-7"
                 detail.get_by_role("heading", name=target_id, exact=True).wait_for()
+                remove = detail.get_by_role("button", name=action, exact=True)
+                assert (
+                    remove.bounding_box()["y"] < detail.locator(".source-text").bounding_box()["y"]
+                )
                 assert detail.get_by_text("Canonical ID", exact=True).is_visible()
                 if target_kind == "memory":
                     assert detail.get_by_text("insight-7", exact=True).is_visible()
@@ -1006,7 +1010,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                     assert detail.get_by_text("3", exact=True).is_visible()
 
                 page.once("dialog", lambda dialog: dialog.dismiss())
-                detail.get_by_role("button", name=action, exact=True).click()
+                remove.click()
                 assert not any(method == "DELETE" for method, _, _ in calls)
 
                 pause_reads = True
@@ -1024,7 +1028,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 pause_reads = False
                 page.once("dialog", lambda dialog: dialog.accept())
                 with page.expect_request("**" + endpoint):
-                    detail.get_by_role("button", name=action, exact=True).click()
+                    remove.click()
                 if navigate_while_removing:
                     page.get_by_role("button", name="Retrieve", exact=True).click()
                     fulfill(*paused_deletes[0])

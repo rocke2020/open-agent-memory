@@ -1672,9 +1672,14 @@
     byId("workspace-grid").classList.add("with-memory");
     if (citations.length) sourceMessages.append(element("p", msg("Loading source messages…")));
     else sourceMessages.append(element("p", msg("No source messages available.")));
+    const heading = element("div", undefined, "panel-heading");
+    heading.append(
+      element("h3", insightTitle(item) || targetId),
+      button(isInsight ? msg("Remove Insight") : msg("Remove Memory Unit"), () => removeMemoryUnit(item)),
+    );
     detail.replaceChildren(
       element("span", item.kind === "insight" ? msg("Insight") : msg("Memory"), "badge"),
-      element("h3", insightTitle(item) || targetId),
+      heading,
       element("h4", item.kind === "insight" ? msg("Insight") : msg("Extracted fact")),
       element("p", item.text, "source-text"),
       memoryConnections(item),
@@ -1699,10 +1704,6 @@
     detail.append(element("h4", msg("Affected dependent Insights")));
     if (affected.length) for (const insightId of affected) detail.append(button(insightId, () => openMemory(insightId, "insight")));
     else detail.append(element("p", msg("No dependent Insights are affected.")));
-    detail.append(element("div", undefined, "actions"));
-    detail.lastElementChild.append(
-      button(isInsight ? msg("Remove Insight") : msg("Remove Memory Unit"), () => removeMemoryUnit(item)),
-    );
     detail.append(element("h4", msg("Source provenance")));
     for (const citation of citations) {
       const row = element("div", undefined, "citation");
