@@ -41,7 +41,7 @@ Indexing selects learning-eligible messages, preserves L0 passages, chunks deter
 
 Completed groups are embedded and published incrementally with memberships, directed relations and time evidence. Temporal and semantic link work settles under the same eligibility and publication rules. Progress and partial coverage remain explicit; a failed later stage does not justify relabeling an earlier ready stage as complete end-to-end.
 
-Post-v0.2.1 development instructs L1 extraction to write each fact in the language and script of its supporting source passage, including when a group contains passages in different languages. A specific condition or domain concept central to a fact qualifies for an entity mention using its complete source name, even on first mention.
+Post-v0.2.1 development instructs L1 extraction to write one fact per independently useful takeaway, keeping a goal with its supporting action and a decision with the incident that explains it. Each fact uses the language and script of its supporting source passage, including Simplified or Traditional Chinese as written, even in mixed-language groups. A specific condition or domain concept central to a fact qualifies for an entity mention using its complete source name, even on first mention.
 
 When the optional per-source generation budget is configured, reservations bound extraction and Insight work before dispatch; the default configuration leaves that guard disabled. Input, output, reasoning and failed/retry usage belong to generation accounting; embedding usage is recorded separately. Output ceilings contribute to reservations, not a promise that every call consumes its ceiling. Budgets and stage readiness cannot be inferred from call count alone.
 

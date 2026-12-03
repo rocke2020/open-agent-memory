@@ -425,7 +425,7 @@
     status(msg("Checking access…"));
     try {
       const [memories, resources] = await Promise.all([
-        json(route("memories")),
+        json(route("memories?memory_type=basic")),
         json(route("resources")),
       ]);
       if (generation !== state.generation) return;
@@ -856,7 +856,9 @@
     const detailRequest = state.detailRequest;
     const params = new URLSearchParams();
     if (append && state.nextAfter && view !== "request-logs") params.set("after", state.nextAfter);
-    if (view === "insights") params.set("memory_type", "insight");
+    if (view === "memories" || view === "insights") {
+      params.set("memory_type", view === "insights" ? "insight" : "basic");
+    }
     if (view === "entities") params.set("query", byId("entity-query").value.trim());
     if (view === "request-logs") {
       if (byId("log-operation").value.trim()) params.set("operation", byId("log-operation").value.trim());
@@ -914,6 +916,7 @@
       if (!state.items.length && updateDetail) byId("detail").replaceChildren(element("p", msg(state.view === "entities" ? "No entities found." : "No requests match these filters.")));
       return;
     }
+    const memoryList = state.view === "memories";
     for (const item of state.items) {
       const resource = ["resources", "profile-data"].includes(state.view);
       const id = resource ? item.profile_data_id || item.resource_id
@@ -921,12 +924,14 @@
       const kind = resource ? msg(state.view === "profile-data" ? "Profile Data" : "Resource")
         : item.kind === "insight" && item.subtype ? msg("{kind} · {subtype}", { kind: enumLabel(item.kind), subtype: enumLabel(item.subtype) }) : enumLabel(item.kind);
       const row = element("li");
-      const title = resource ? id : insightTitle(item) || item.text || id;
-      const control = button(title, () => openItem(item), "list-item");
+      const title = resource ? id : insightTitle(item) || item.text || (memoryList ? msg("Memory") : id);
+      const control = button(title, () => openItem(item), memoryList ? "list-item memory-list-item" : "list-item");
       if (!resource) control.replaceChildren(element("span", title, "item-title"));
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
-      control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
+      if (!memoryList) {
+        control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
+      }
       row.append(control);
       list.append(row);
     }
@@ -1183,7 +1188,8 @@
   }
 
   function openMemory(id, kind = "fact") {
-    if (state.view !== "memories") setView("memories");
+    const view = kind === "insight" ? "insights" : "memories";
+    if (state.view !== view) setView(view);
     openItem(kind === "insight" ? { kind, insight_id: id } : { kind, memory_id: id });
   }
 
@@ -1361,7 +1367,6 @@
       chips.append(chip);
     }
     entities.append(chips);
-    if (!chips.children.length) entities.append(element("p", msg("No supported entities recorded."), "form-note"));
     if (chips.children.length > 1 && item.kind !== "insight") {
       entities.append(element("p", msg("Mentioned together: {names}", { names: item.entities.map(entity => entity.name).join(" ↔ ") }), "form-note"));
       entities.append(element("p", msg("The memory above describes their relationship; co-mentions alone do not establish a typed relationship."), "form-note"));
@@ -1384,7 +1389,8 @@
     connections.append(map, list);
     if (item.relationships_truncated) connections.append(element("p", msg("Showing the first 50 connections. Causal and update links appear first."), "form-note"));
     render();
-    wrapper.append(entities, connections);
+    if (chips.children.length) wrapper.append(entities);
+    wrapper.append(connections);
     return wrapper;
   }
 

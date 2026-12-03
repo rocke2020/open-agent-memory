@@ -6,7 +6,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import pytest
@@ -72,7 +72,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
             return
         if path.endswith("/profile"):
             data = {"profile_revision": None, "updated_at": None}
-        elif path.endswith("/memories"):
+        elif urlparse(path).path.endswith("/memories"):
             data = {"items": [memory] if hold_lists else [], "next_after": None}
         elif path.endswith("/resources"):
             data = {"items": resources, "next_after": None}
@@ -137,7 +137,9 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                 else:
                     hold_lists = True
                     page.locator('[data-view="retrieve"]').click()
-                    with page.expect_request("**/" + destination):
+                    with page.expect_request(
+                        lambda request: urlparse(request.url).path.endswith("/" + destination)
+                    ):
                         page.locator(f'[data-view="{destination}"]').click()
                 with page.expect_response(writes[0].request.url) as written:
                     writes.pop().fulfill(
@@ -260,6 +262,10 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
     paused_actions = []
     pause_resource_list = False
     paused_resource_lists = []
+    memory_text = (
+        "The user prefers concise replies with a clear first sentence, "
+        "specific next steps, and enough context to make an informed decision."
+    )
 
     def respond(route):
         nonlocal \
@@ -286,14 +292,14 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 "context_tokens": 7,
                 "diagnostics": {"generative_calls": 0},
             }
-        elif path.endswith("/memories"):
+        elif urlparse(path).path.endswith("/memories"):
             data = {
                 "items": [
                     {
                         "memory_id": "fact-1",
                         "kind": "fact",
                         "origin": "chat",
-                        "text": "Prefers concise replies.",
+                        "text": memory_text,
                         "supports": [],
                         "citations": [
                             {"source_id": "chat-1", "source_version": 1, "passage_id": "p1"}
@@ -312,6 +318,10 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 ],
                 "next_after": None,
             }
+            memory_type = parse_qs(urlparse(path).query).get("memory_type")
+            if memory_type:
+                kind = "insight" if memory_type == ["insight"] else "fact"
+                data["items"] = [item for item in data["items"] if item["kind"] == kind]
         elif "/resources" in path:
             if route.request.method in {"POST", "PUT"}:
                 if route.request.method == "PUT":
@@ -450,7 +460,16 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 detail = page.locator("#detail")
                 sources = page.get_by_role("region", name="Source messages", exact=True)
                 sources.get_by_text("Please keep replies brief.").wait_for()
-                assert detail.get_by_text("Prefers concise replies.").is_visible()
+                assert detail.get_by_text(memory_text, exact=True).is_visible()
+                assert detail.get_by_role("heading", name="fact-1", exact=True).is_visible()
+                assert detail.get_by_role("region", name="Entities in this memory").count() == 0
+                row = page.locator("#item-list .list-item").first
+                assert row.inner_text() == memory_text
+                assert row.locator(".item-title").evaluate("""title => {
+                    const style = getComputedStyle(title);
+                    return style.webkitLineClamp === "2" && title.scrollHeight > title.clientHeight;
+                }""")
+                assert page.locator("#item-list .list-item").count() == 1
                 assert detail.get_by_text("Please keep replies brief.").count() == 0
                 assert sources.bounding_box()["x"] > detail.bounding_box()["x"]
                 # The source column must not squeeze short headings/actions into fragments.
@@ -464,7 +483,6 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.set_viewport_size({"width": 1440, "height": 1000})
                 assert len([call for call in calls if "/evidence/chat-1" in call[1]]) == 1
-                assert "insight · preferences" in page.locator("#item-list").inner_text()
                 pause_action = True
                 pending_path = "**/evidence/chat-1"
                 with page.expect_request(pending_path):
@@ -473,7 +491,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                         name="Inspect source",
                         exact=True,
                     ).click()
-                page.locator("#item-list button").nth(1).click()
+                page.locator('[data-view="insights"]').click()
                 detail.get_by_text("Subtype", exact=True).wait_for()
                 paused_route, payload = paused_actions[0]
                 with page.expect_response(pending_path) as pending_response:
@@ -483,12 +501,14 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 pending_response.value.finished()
                 page.evaluate("() => new Promise(requestAnimationFrame)")
                 assert detail.get_by_role("heading", name="insight-1", exact=True).is_visible()
+                assert page.locator("#item-list .list-item").count() == 1
                 pause_action = False
                 assert detail.get_by_text("Subtype", exact=True).is_visible()
                 assert detail.get_by_text("preferences", exact=True).is_visible()
                 sources.get_by_text("No source messages available.", exact=True).wait_for()
                 assert sources.get_by_text("Please keep replies brief.").count() == 0
 
+                page.locator('[data-view="memories"]').click()
                 page.locator("#query").fill("brief replies")
                 page.locator("#search-form button").click()
                 detail.get_by_text("Current search context", exact=True).wait_for()
@@ -877,10 +897,11 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
         nonlocal memory_present, insight_present
         path = route.request.url
         calls.append((route.request.method, path, route.request.post_data))
-        if path.endswith("/memories"):
+        if urlparse(path).path.endswith("/memories"):
+            memory_type = parse_qs(urlparse(path).query).get("memory_type")
             data = {
-                "items": ([memory] if memory_present else [])
-                + ([insight] if insight_present else []),
+                "items": ([memory] if memory_present and memory_type != ["insight"] else [])
+                + ([insight] if insight_present and memory_type != ["basic"] else []),
                 "next_after": None,
             }
             if pause_reads:
@@ -967,7 +988,9 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")
                 page.locator("#connect-form button").click()
-                page.locator("#item-list button").nth(0 if target_kind == "memory" else 1).click()
+                if target_kind == "insight":
+                    page.locator('[data-view="insights"]').click()
+                page.locator("#item-list button").first.click()
                 detail = page.locator("#detail")
                 target_id = "mem-42" if target_kind == "memory" else "insight-7"
                 action = "Remove Memory Unit" if target_kind == "memory" else "Remove Insight"
@@ -987,11 +1010,15 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 assert not any(method == "DELETE" for method, _, _ in calls)
 
                 pause_reads = True
-                with page.expect_request("**/memories"):
+                with page.expect_request("**/memories?memory_type=*"):
                     page.locator("#refresh-list").click()
-                page.locator("#query").fill("brief replies")
-                with page.expect_request("**/recall"):
-                    page.locator("#search-form button").click()
+                if target_kind == "memory":
+                    page.locator("#query").fill("brief replies")
+                    with page.expect_request("**/recall"):
+                        page.locator("#search-form button").click()
+                else:
+                    with page.expect_request("**/memories?memory_type=insight"):
+                        page.locator("#refresh-list").click()
                 page.wait_for_function("window.completedReads >= 2")
                 assert len(paused_reads) == 2
                 pause_reads = False
@@ -1019,11 +1046,9 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 page.wait_for_function(f"window.completedReads === {completed + 2}")
                 page.evaluate("() => new Promise(requestAnimationFrame)")
                 assert json.loads(detail.locator("pre").inner_text()) == receipt
-                assert page.locator("#item-list button").count() == (
-                    0 if target_kind == "memory" or navigate_while_removing else 1
-                )
+                assert page.locator("#item-list button").count() == 0
                 if target_kind == "insight" and not navigate_while_removing:
-                    page.locator("#item-list button").first.click()
+                    page.locator('[data-view="memories"]').click()
                     page.get_by_role("region", name="Source messages", exact=True).get_by_text(
                         "Please keep replies brief.", exact=True
                     ).wait_for()

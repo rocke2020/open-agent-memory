@@ -92,6 +92,8 @@ def test_extraction_requests_each_fact_in_its_own_source_language(grouped):
     system, _ = requests[0]["messages"]
     assert "same language and script as its owning center" in system["content"]
     assert '"text":"用户的工作室是星河' in system["content"]
+    if grouped:
+        assert "Use that passage's language and script" in system["content"]
 
 
 def test_extraction_requests_named_concepts_and_validates_the_original_mention():
@@ -451,7 +453,11 @@ def test_extraction_keeps_grounded_records_and_original_reference_indices():
     assert requests[0]["max_tokens"] >= 1024
     system = requests[0]["messages"][0]["content"]
     assert "one concise, self-contained sentence" in " ".join(system.split())
-    assert "Separate independently removable claims" in system
+    assert "Keep a goal with its supporting action" in system
+    assert (
+        "Keep independently useful goals, decisions, events and actual state changes separate"
+        in (system)
+    )
 
 
 def test_valid_no_facts_is_distinct_from_malformed_or_empty_generation():
@@ -1331,20 +1337,17 @@ def test_prompt_examples_validate_entities_relations_and_time_without_model_offs
     if causal:
         assert 'add "caused_by":[0] to the second fact' in extraction_system(config)
     assert results[0].facts[1].annotations[0].end > results[0].facts[1].annotations[0].start
-    for result in results[5:7]:
-        assert result.facts[0].annotations == ()
-        assert len(result.facts[1].annotations) == 1
-        annotation = result.facts[1].annotations[0]
-        assert (annotation.end - annotation.start).days == 1
     repair, passport = results[5].facts
+    assert repair.annotations == ()
+    (annotation,) = passport.annotations
+    assert (annotation.end - annotation.start).days == 1
     assert "最近" in repair.quote and "自転車" in repair.text
-    assert "パスポート" in passport.text and passport.annotations[0].quote == "今日"
-    health_facts = results[6].facts
-    assert [mention.name for fact in health_facts for mention in fact.entity_mentions or ()] == [
-        "前列腺炎症"
-    ]
-    assert any("不是膀胱炎" in fact.text and "不是膀胱炎" in fact.quote for fact in health_facts)
-    assert any("估计" in fact.text and "估计" in fact.quote for fact in health_facts)
+    assert "パスポート" in passport.text and annotation.quote == "今日"
+    treatment, refusal = results[6].facts
+    assert tuple(mention.name for mention in treatment.entity_mentions) == ("花粉过敏",)
+    assert "不是感冒" in treatment.text and "不是感冒" in treatment.quote
+    assert "估计" in treatment.text and "估计" in treatment.quote
+    assert "郊游邀请" in refusal.text and "礼貌而坚定地拒绝" in refusal.text
     assert results[1].facts[1].updates == (0,)
     assert tuple(m.name for m in results[1].facts[1].entity_mentions) == ("Beta",)
     assert results[2].outcome == "no_facts"

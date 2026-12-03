@@ -787,6 +787,14 @@ button:disabled {
   overflow: hidden;
 }
 
+.memory-list-item {
+  min-height: 0;
+}
+
+.memory-list-item .item-title {
+  -webkit-line-clamp: 2;
+}
+
 .memory-section {
   border-top: 1px solid var(--border);
   margin-top: 1.5rem;

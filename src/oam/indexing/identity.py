@@ -10,7 +10,7 @@ from oam.models.embedding_inputs import configured_embedding_admission
 from oam.retrieval.fts import FTS_RECIPE
 from oam.tokens import ESTIMATOR
 
-INDEX_RECIPE = "oam-source-fact-insight-v39"
+INDEX_RECIPE = "oam-source-fact-insight-v40"
 RESOURCE_VISION_RECIPE = "oam-vision-downscale-v1"
 PLAIN_TEXT_OPENING_WORDS = 40
 PLAIN_TEXT_OPENING_GENERATION_PREFIX = "gen_opening_v1_"

@@ -44,7 +44,9 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
         elif url.path.endswith("/profiles"):
             data = {"items": [{"profile_id": "user", "instruction": None}]}
         elif url.path.endswith("/memories"):
-            collection = "insights" if "memory_type" in parse_qs(url.query) else "memories"
+            collection = (
+                "insights" if parse_qs(url.query).get("memory_type") == ["insight"] else "memories"
+            )
             data = {"items": [], "updated_at": times[collection] if has_dates else None}
         elif url.path.endswith("/resources"):
             data = {"items": [], "updated_at": times["resources"] if has_dates else None}
