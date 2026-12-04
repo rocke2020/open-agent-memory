@@ -15,6 +15,18 @@ uv run ruff format --check .
 
 Use isolated synthetic fixtures. Do not read private `.env`, call paid providers, write/delete real service data, or run destructive container cleanup in default tests.
 
+## Documentation consistency
+
+Run `python tools/check_docs.py` from the repository root. The checker scans regular Git-tracked Markdown, MDX, reStructuredText and AsciiDoc files. It matches `_CN` and `_JA` files and files under `docs/zh/` and `docs/ja/` to their English counterparts. Existing translations must have equal physical line counts and matching Markdown structure. English-only documents can be checked before translations exist.
+
+The optional local [pre-push hook](tools/hooks/pre-push) runs these rules against the outgoing commit when docs change on remote `main`. It needs Python and Git and works without `.env` or model credentials. If a hook already exists, add the documentation check to it.
+
+```bash
+install -m 0755 tools/hooks/pre-push "$(git rev-parse --git-path hooks)/pre-push"
+```
+
+When the hook reports a mismatch, compare the affected translations with the English source, commit the correction, and retry the push.
+
 ## Change Boundaries
 
 - Public request/response behavior changes update OpenAPI contracts, conformance fixtures, and `docs/api.md` together.

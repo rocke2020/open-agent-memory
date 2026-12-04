@@ -1,0 +1,13 @@
+#!/bin/sh
+# Check the committed docs headed to main.
+while read -r local_ref tip remote_ref base; do
+    if [ "$remote_ref" = refs/heads/main ] && [ "$local_ref" != '(delete)' ]; then
+        root=$(git rev-parse --show-toplevel) || exit 1
+        cd "$root" || exit 1
+        python=python3
+        if [ -x "$root/.venv/bin/python" ]; then
+            python="$root/.venv/bin/python"
+        fi
+        exec "$python" "$root/tools/check_docs.py" --revision "$tip" --base "$base"
+    fi
+done
