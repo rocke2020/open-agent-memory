@@ -13,14 +13,14 @@ from oam.contracts.retain import RecallRequest
 
 LANGUAGES = [
     ("en", "English", "Memories"),
+    ("zh-CN", "简体中文", "记忆"),
+    ("zh-TW", "繁體中文", "記憶"),
     ("es", "Español", "Recuerdos"),
-    ("fr", "Français", "Souvenirs"),
-    ("de", "Deutsch", "Erinnerungen"),
     ("pt", "Português", "Memórias"),
     ("ja", "日本語", "メモリ"),
     ("ko", "한국어", "메모리"),
-    ("zh-CN", "简体中文", "记忆"),
-    ("zh-TW", "繁體中文", "記憶"),
+    ("de", "Deutsch", "Erinnerungen"),
+    ("fr", "Français", "Souvenirs"),
 ]
 
 
@@ -172,6 +172,7 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
             )
             assert page.locator("#recall-level").input_value() == "normal"
             assert page.locator("#detail").get_by_text("8", exact=True).is_visible()
+        page.locator("#language").select_option("zh-TW")
         page.reload()
         assert page.locator("#language").input_value() == "zh-TW"
         assert page.locator("html").get_attribute("lang") == "zh-TW"
