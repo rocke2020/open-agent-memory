@@ -342,3 +342,30 @@ async def test_single_detail_read_contract_preserves_typed_deletion(removal_data
         assert "delete" in paths["/v1/users/{user_id}/insights/{insight_id}"]
         response = await client.get(f"/v1/users/{USER}/insights/{INSIGHT}")
         assert response.status_code == 405, response.text
+
+
+async def test_stored_category_filters_before_total_and_pagination(removal_database):
+    database = removal_database
+    with _content(database.dsn, database.tenant) as connection:
+        connection.execute(
+            "UPDATE memories SET category='preference' WHERE memory_id=%s",
+            (SURVIVING_MEMORY,),
+        )
+    async with _client(database.headers) as client:
+        path = f"/v1/users/{USER}/memories"
+        response = await client.get(path, params={"category": "preference", "limit": 1})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["total"] == 1
+        assert body["items"][0]["memory_id"] == SURVIVING_MEMORY
+        assert body["items"][0]["category"] == "preference"
+        assert body["next_offset"] is None
+        empty = await client.get(path, params={"category": "preference", "offset": 1})
+        assert empty.json()["total"] == 1
+        assert empty.json()["items"] == []
+        detail = await client.get(f"{path}/{SURVIVING_MEMORY}", params={"memory_type": "basic"})
+        assert detail.json()["category"] == "preference"
+        insights = await client.get(
+            path, params={"category": "preference", "memory_type": "insight"}
+        )
+        assert insights.json()["total"] == 0

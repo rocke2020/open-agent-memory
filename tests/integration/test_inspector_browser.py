@@ -95,7 +95,7 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     sources = page.get_by_role("region", name="Source messages", exact=True)
                     sources.get_by_text("Synthetic learned preferences.", exact=True).wait_for()
                     detail = page.locator("#detail")
-                    assert sources.bounding_box()["x"] > detail.bounding_box()["x"]
+                    assert sources.bounding_box()["y"] > detail.bounding_box()["y"]
                     connections.get_by_role("button", name="List", exact=True).click()
                     connections.get_by_text("Caused by", exact=True).wait_for()
                     assert connections.get_by_text(
@@ -179,7 +179,13 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     assert result["diagnostics"]["recall_level"] == "normal"
                     assert result["diagnostics"]["context_budget"]["limit"] == 4000
                     assert result["context_tokens"] > 0
-                    for asset in ("", "app.js", "styles.css", "locales.js"):
+                    for asset in (
+                        "",
+                        "app.js",
+                        "styles.css",
+                        "locales.js",
+                        "memory-constellation.js",
+                    ):
                         assert asset_statuses[address + "/ui/" + asset] == 200
                     assert errors == []
                 finally:

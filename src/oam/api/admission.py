@@ -8,7 +8,7 @@ from starlette.responses import JSONResponse
 from oam.capacity import CapacityUnavailable
 
 RETRY_AFTER_SECONDS = 1
-SEARCH_ACTIONS = {"search-many", "decompose-and-search"}
+SEARCH_ACTIONS = {"search-many", "decompose-and-search", "memory-links"}
 
 
 class RequestAdmissionMiddleware:

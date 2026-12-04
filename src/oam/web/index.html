@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/ui/styles.css">
   <script src="/ui/locales.js" defer></script>
   <script src="/ui/entity-graph.js" defer></script>
+  <script src="/ui/memory-constellation.js" defer></script>
   <script src="/ui/app.js" defer></script>
 </head>
 <body>
@@ -112,8 +113,8 @@
 
     <section id="workspace" hidden aria-label="Memory workspace" data-i18n-aria-label="Memory workspace">
       <nav class="tabs" aria-label="Inspector views" data-i18n-aria-label="Inspector views">
+        <button type="button" data-view="home" aria-pressed="false" data-i18n="Home">Home</button>
         <button type="button" data-view="memories" aria-pressed="true" data-i18n="Memories">Memories</button>
-        <button type="button" data-view="insights" aria-pressed="false" data-i18n="Insights">Insights</button>
         <button type="button" data-view="entities" aria-pressed="false" data-i18n="Entities">Entities</button>
         <button type="button" data-view="retrieve" aria-pressed="false" data-i18n="Retrieve">Retrieve</button>
         <button type="button" data-view="reflect" aria-pressed="false" data-i18n="Reflect">Reflect</button>
@@ -125,6 +126,10 @@
       </nav>
 
       <div class="workspace-body">
+        <section id="inspector-home" hidden aria-labelledby="home-title">
+          <div class="panel-heading"><h2 id="home-title" data-i18n="Home">Home</h2><button id="refresh-home" type="button" class="secondary" data-i18n="Refresh">Refresh</button></div>
+          <div id="home-content"></div>
+        </section>
         <div id="workspace-grid" class="workspace-grid">
           <section id="request-overview" hidden aria-label="Request overview" data-i18n-aria-label="Request overview">
             <p id="request-scope" class="request-scope"></p>
@@ -143,6 +148,17 @@
               <button id="refresh-list" type="button" class="secondary" data-i18n="Refresh">Refresh</button>
               <button id="add-profile" type="button" hidden data-i18n="Add Profile">Add Profile</button>
               <button id="remove-profile" type="button" class="secondary" hidden data-i18n="Remove Profile">Remove Profile</button>
+            </div>
+            <div id="memory-collections" role="group" aria-label="Memories" data-i18n-aria-label="Memories">
+              <button type="button" class="secondary" data-collection="memories" aria-pressed="true" data-i18n="From messages">From messages</button>
+              <button type="button" class="secondary" data-collection="insights" aria-pressed="false" data-i18n="Insights">Insights</button>
+            </div>
+            <div id="memory-categories" class="collection-filters" role="group" aria-label="Category" data-i18n-aria-label="Category" hidden>
+              <span data-i18n="Category">Category</span>
+              <button type="button" class="secondary" data-category="" aria-pressed="true" data-i18n="All">All</button>
+              <button type="button" class="secondary" data-category="fact" aria-pressed="false" data-i18n="Facts">Facts</button>
+              <button type="button" class="secondary" data-category="preference" aria-pressed="false" data-i18n="Preferences">Preferences</button>
+              <button type="button" class="secondary" data-category="experience" aria-pressed="false" data-i18n="Experiences">Experiences</button>
             </div>
             <p id="entity-description" class="form-note" hidden data-i18n="Explore the people, organizations and places mentioned in your memories.">Explore the people, organizations and places mentioned in your memories.</p>
             <form id="search-form" class="search-form">
@@ -185,7 +201,20 @@
               <button id="refresh-logs" type="button" class="secondary" data-i18n="Refresh">Refresh</button>
             </form>
             <p id="log-note" class="form-note" hidden data-i18n="Recent authorized requests. Duration measures response preparation; background work may finish later.">Recent authorized requests. Duration measures response preparation; background work may finish later.</p>
+            <div id="memory-layouts" role="group" aria-label="Memories" data-i18n-aria-label="Memories" hidden>
+              <button type="button" data-layout-view="table" aria-pressed="true" data-i18n="Table">Table</button>
+              <button type="button" data-layout-view="timeline" aria-pressed="false" data-i18n="Timeline">Timeline</button>
+              <button type="button" data-layout-view="links" aria-pressed="false" data-i18n="Constellation">Constellation</button>
+              <button type="button" data-layout-view="map" aria-pressed="false" data-i18n="Source map">Source map</button>
+            </div>
             <p id="list-summary" class="form-note" aria-live="polite"></p>
+            <div id="memory-link-types" class="collection-filters" role="group" aria-label="Link types" data-i18n-aria-label="Link types" hidden>
+              <span data-i18n="Link types">Link types</span>
+              <button type="button" class="secondary" data-link-kind="semantic" aria-pressed="true" data-i18n="Semantic">Semantic</button>
+              <button type="button" class="secondary" data-link-kind="temporal" aria-pressed="true" data-i18n="Temporal">Temporal</button>
+              <button type="button" class="secondary" data-link-kind="entity" aria-pressed="true" data-i18n="Entity">Entity</button>
+              <button type="button" class="secondary" data-link-kind="causal" aria-pressed="false" disabled data-i18n="Causal">Causal</button>
+            </div>
             <section id="entity-graph" class="entity-graph" aria-label="Entity relationships" data-i18n-aria-label="Entity relationships" hidden></section>
             <ul id="item-list" class="item-list" aria-label="Current items" data-i18n-aria-label="Current items"></ul>
             <ul id="saved-profile-list" class="item-list" aria-labelledby="list-title" hidden></ul>
@@ -200,6 +229,7 @@
           <section class="card detail-panel" aria-labelledby="detail-title">
             <div class="panel-heading">
               <h2 id="detail-title" data-i18n="Details">Details</h2>
+              <button id="close-memory" type="button" class="secondary" aria-label="Close details" data-i18n-aria-label="Close details" hidden>×</button>
               <div id="profile-refresh-controls" class="actions" hidden>
                 <select id="profile-refresh-mode" aria-label="Profile refresh mode" data-i18n-aria-label="Profile refresh mode">
                   <option value="incremental" data-i18n="Incremental refresh">Incremental refresh</option>

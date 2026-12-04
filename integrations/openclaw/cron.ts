@@ -87,6 +87,15 @@ export function registerCronCapture(api, config, retain, safeError) {
       input_type: 'interaction', user_id: config.userId,
       messages: [{ role:'user', learning_eligible:true, event_time:eventTime, content }],
     }, signal);
+    // Only agent turns produce assistant reports; command/script summaries are executor output.
+    if (job.payload?.kind !== 'agentTurn' || event.status !== 'ok' || text(event.error) ||
+        event.deliverySuppressionReason) return;
+    const summary = text(event.summary);
+    if (!summary || /^(?:HEARTBEAT_OK|NO_REPLY)(?:\s+(?:HEARTBEAT_OK|NO_REPLY))*$/i.test(summary)) return;
+    await capture(job, 'report', {
+      input_type: 'interaction', user_id: config.userId,
+      messages: [{ role: 'assistant', learning_eligible: true, event_time: eventTime, content: event.summary }],
+    }, signal);
   }
 
   api.on('cron_reconciled', async (_event, ctx) => {

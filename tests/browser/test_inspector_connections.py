@@ -160,6 +160,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 page.locator("#item-list .list-item").wait_for()
                 assert page.locator("#item-list .list-item").count() == 1
                 assert page.locator("#item-list .item-title").inner_text() == "Atlas 项目进展"
+                assert page.locator("#item-list").get_by_text("projects", exact=True).is_visible()
                 assert "insight-one" not in page.locator("#item-list").inner_text()
                 page.locator("#item-list .list-item").click()
                 page.locator("#detail").get_by_role(
@@ -376,7 +377,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 pending[0].fulfill(
                     status=200, content_type="application/json", body=json.dumps(detail)
                 )
-                page.locator("#list-title").get_by_text("Insights", exact=True).wait_for()
+                page.locator('[data-collection="insights"][aria-pressed="true"]').wait_for()
                 assert entities.count() == 0
                 page.get_by_role("button", name="Sign out", exact=True).click()
                 assert page.locator("#detail").get_by_text("Alice", exact=False).count() == 0

@@ -273,3 +273,26 @@ async def test_memory_source_detail_uses_authorized_evidence_route():
 
     assert response.status_code == 200
     assert response.json()["original"]["messages"][0]["content"] == "Supported source text"
+
+
+async def test_memory_category_filter_is_validated_and_forwarded():
+    class Runtime:
+        def list_memories(self, actor, user_id, *, category, **kwargs):
+            return {"items": [{"category": category}], "total": 1}
+
+    app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for category in ("fact", "preference", "experience"):
+            response = await client.get(
+                f"/v1/users/lin/memories?category={category}",
+                headers={"Authorization": "Bearer synthetic"},
+            )
+            assert response.status_code == 200
+            assert response.json()["items"][0]["category"] == category
+        invalid = await client.get(
+            "/v1/users/lin/memories?category=insight",
+            headers={"Authorization": "Bearer synthetic"},
+        )
+        assert invalid.status_code == 422

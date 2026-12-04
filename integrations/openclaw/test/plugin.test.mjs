@@ -410,6 +410,34 @@ test('cron status captures only recurring jobs and never report or diagnostic te
   }
 });
 
+test('cron successful agent reports are assistant output separate from scheduler status', async () => {
+  requests.length = 0;
+  const { hooks } = await installedPlugin({ captureCronJobs: true });
+  const event = { action: 'finished', jobId: cronJob.id, job: cronJob, runAtMs: 1780000002000, status: 'ok', summary: 'Research found three useful developments.' };
+  await hooks.cron_changed(event, {});
+  assert.equal(requests.length, 2);
+  assert.equal(requests[0].body.messages[0].role, 'user');
+  assert.equal(requests[1].body.messages[0].role, 'assistant');
+  assert.equal(requests[1].body.messages[0].content, event.summary);
+  assert.equal(requests[1].body.messages[0].event_time, new Date(event.runAtMs).toISOString());
+  const reportKey = requests[1].headers['idempotency-key'];
+  await hooks.cron_changed(event, {});
+  assert.equal(requests[3].headers['idempotency-key'], reportKey);
+  for (const patch of [
+    { summary: 'NO_REPLY' }, { summary: 'HEARTBEAT_OK' }, { summary: '' },
+    { deliverySuppressionReason: 'silent' }, { deliverySuppressionReason: 'heartbeat' },
+    { status: 'error' }, { status: 'skipped' }, { error: 'diagnostic' },
+    { job: { ...cronJob, payload: { kind: 'command' } } },
+    { job: { ...cronJob, payload: { kind: 'script' } } },
+    { job: { ...cronJob, payload: { kind: 'systemEvent' } } },
+  ]) {
+    requests.length = 0;
+    await hooks.cron_changed({ ...event, ...patch }, {});
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].body.messages[0].role, 'user');
+  }
+});
+
 test('cron definitions ignore runtime state and distinguish removed jobs', async () => {
   requests.length = 0;
   const { hooks } = await installedPlugin({ captureCronJobs: true });
@@ -462,7 +490,7 @@ test('cron capture is opt-in and rejects foreign, malformed and cancelled events
 
 test('cron status capture rejects failed or invalid acceptance receipts', async () => {
   const event = { action: 'finished', jobId: cronJob.id, job: cronJob,
-    runAtMs: 1780000002000, status: 'ok', summary: 'A completed result' };
+    runAtMs: 1780000002000, status: 'ok' };
   try {
     for (const responses of [
       { interaction: { status: 503, body: {} } },
@@ -730,7 +758,7 @@ test('authorized direct turn recalls cited context and captures exact keyed huma
   assert.match(recalled.prependContext, /Lin prefers concise answers/);
   await hooks.agent_end({ success: true, messages: [
     { role: 'user', content: 'Remember I prefer concise answers.', timestamp: 1780000000000, idempotencyKey: 'turn-1' },
-    { role: 'assistant', content: 'Sure.' },
+    { role: 'assistant', content: 'Sure.', timestamp: 1780000000900 },
   ] }, route);
   assert.deepEqual(requests.map((request) => request.path), ['/v1/recall', '/v1/retain']);
   assert.equal(requests[0].body.user_id, 'u1');
@@ -738,12 +766,70 @@ test('authorized direct turn recalls cited context and captures exact keyed huma
   assert.equal('max_tokens' in requests[0].body, false);
   assert.equal('max_context_tokens' in requests[0].body, false);
   assert.equal(requests[0].body.query, 'What does Lin prefer?');
-  assert.deepEqual(requests[1].body.messages.map(({ role, content }) => ({ role, content })), [
-    { role: 'user', content: 'Remember I prefer concise answers.' },
+  assert.deepEqual(requests[1].body.messages, [
+    { role: 'user', content: 'Remember I prefer concise answers.', event_time: '2026-05-28T20:26:40.000Z', learning_eligible: true },
+    { role: 'assistant', content: 'Sure.', event_time: '2026-05-28T20:26:40.900Z', learning_eligible: true },
   ]);
   assert.equal(requests[1].body.input_type, 'interaction');
   assert.equal(requests[1].headers.authorization, 'Bearer private-key');
   assert.ok(requests[1].headers['idempotency-key']);
+});
+
+test('only final assistant text from the current turn joins the captured user', async () => {
+  const { hooks } = await installedPlugin();
+  const user = { role: 'user', content: 'Check the schedule.', timestamp: 1780000000000, idempotencyKey: 'schedule' };
+  const assistant = { role: 'assistant', timestamp: 1780000005000, stopReason: 'stop' };
+  const final = { ...assistant, content: [
+    { type: 'thinking', thinking: 'private scratchpad' },
+    { type: 'text', text: 'Checking.', textSignature: '{"v":1,"phase":"commentary"}' },
+    { type: 'text', text: 'Confirmed for Monday.', textSignature: '{"v":1,"phase":"final_answer"}' },
+  ] };
+  const intermediate = { ...assistant, stopReason: 'toolUse', content: [{ type: 'toolCall', name: 'calendar' }] };
+  const mirror = { ...assistant, provider: 'openclaw', model: 'delivery-mirror', content: 'duplicate' };
+  const result = { role: 'toolResult', toolName: 'calendar', content: 'raw calendar' };
+  for (const [tail, expected] of [
+    [[intermediate, result, final, mirror], 'Confirmed for Monday.'],
+    [[intermediate, result], undefined], [[], undefined], [[mirror], undefined],
+    [[{ ...assistant, content: 'Working', phase: 'commentary' }], undefined],
+    [[{ ...final, stopReason: 'error' }], undefined], [[{ ...final, stopReason: 'aborted' }], undefined],
+    [[{ ...final, stopReason: 'length' }], undefined], [[{ ...final, timestamp: null }], undefined],
+    [[{ ...assistant, content: 'NO_REPLY' }], undefined],
+    [[final, { ...mirror, openclawDeliveryMirror: { kind: 'channel-final-suppressed' } }], undefined],
+  ]) {
+    requests.length = 0;
+    await hooks.agent_end({ success: true, messages: [final, user, ...tail] }, route);
+    assert.deepEqual(requests[0].body.messages.map(m => m.content), expected ? [user.content, expected] : [user.content]);
+  }
+});
+
+test('assistant learning respects control turns and document evidence returned by OAM', async () => {
+  const { hooks, tool } = await installedPlugin();
+  const user = { role: 'user', content: 'Read the schedule.', timestamp: 1780000000000, idempotencyKey: 'schedule' };
+  const assistant = { role: 'assistant', content: 'Confirmed.', timestamp: 1780000001000 };
+  const ctx = { ...route, runId: 'read-schedule' };
+  recallResponse = { context: 'Document schedule.', context_tokens: 3, items: [{ origin: 'evidence' }] };
+  try {
+    await hooks.before_prompt_build({ prompt: user.content, messages: [user] }, ctx);
+    await hooks.agent_end({ success: true, messages: [user, assistant] }, ctx);
+    assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
+    const returned = await directSearch(tool).execute('doc-search', { query: user.content });
+    const result = { role: 'toolResult', toolName: 'memory_search', ...returned };
+    await hooks.agent_end({ success: true, messages: [user, result, assistant] }, ctx);
+    assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
+    const wrapped = { role: 'toolResult', toolName: 'tool_call', details: {
+      tool: { id: 'openclaw:oam-openclaw:memory_search', name: 'memory_search' }, result: returned,
+    } };
+    await hooks.agent_end({ success: true, messages: [user, wrapped, assistant] }, ctx);
+    assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
+    for (const [question, reply, expected] of [
+      [{ ...user, content: 'memory_remove(memory_id=mem_42)' }, assistant, [false, false]],
+      [user, { ...assistant, learning_eligible: false }, [true, false]],
+      [user, assistant, [true, true]],
+    ]) {
+      await hooks.agent_end({ success: true, messages: [question, reply] }, ctx);
+      assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), expected);
+    }
+  } finally { recallResponse = undefined; }
 });
 
 test('unapproved sender cannot recall, capture, or use the tool', async () => {
@@ -1175,11 +1261,12 @@ test('default capture sends completed turns to the fixed-window server', async (
     await services[0].start();
     await hooks.agent_end({ success: true, messages: [
       { role: 'user', content: 'Preserve this turn', timestamp: 1780000000000, idempotencyKey: 'fixed-window-turn' },
+      { role: 'assistant', content: 'Saved the note.', timestamp: 1780000000300 },
     ] }, route);
     for (let attempt = 0; attempt < 100 && requests.length < 2; attempt++) await delay(10);
     assert.deepEqual(requests.map(({ path }) => path), ['/v1/capabilities', '/v1/users/u1/conversation-turns']);
     assert.match(requests[1].body.conversation_id, /^[a-f0-9]{64}$/);
-    assert.equal(requests[1].body.messages[0].content, 'Preserve this turn');
+    assert.deepEqual(requests[1].body.messages.map(m => [m.role, m.content]), [['user', 'Preserve this turn'], ['assistant', 'Saved the note.']]);
   } finally {
     defaultCapture = false;
     await services[0].stop();

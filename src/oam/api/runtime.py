@@ -45,7 +45,7 @@ from oam.contracts.credentials import (
     CredentialRevokedResponse,
 )
 from oam.contracts.debug import ReplayRequest
-from oam.contracts.memory import MemoryKind, MemoryType
+from oam.contracts.memory import MemoryCategory, MemoryKind, MemoryType
 from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
@@ -142,6 +142,8 @@ class APIRuntime(Protocol):
 
     def list_entities(self, actor, user_id, *, query="", after=None) -> dict: ...
 
+    def memory_links(self, actor, user_id, *, unit_ids) -> dict: ...
+
     def entity_graph(self, actor, user_id, *, query="") -> dict: ...
 
     def get_entity_memories(
@@ -159,6 +161,7 @@ class APIRuntime(Protocol):
         *,
         after: str | None,
         memory_type: MemoryType | None = None,
+        category: MemoryCategory | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict: ...
@@ -699,6 +702,19 @@ class DatabaseRuntime:
             raise MemoryNotFound(entity_id)
         return result
 
+    def memory_links(self, actor, user_id, *, unit_ids):
+        from oam.db.inspection_memory_links import memory_links
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            config = read_memory_settings(connection).apply(self.config)
+            return memory_links(
+                connection,
+                authority,
+                unit_ids=unit_ids,
+                enable_causal=config.index.enable_causal_graph,
+            )
+
     def entity_graph(self, actor, user_id, *, query=""):
         from oam.db.inspection_entities import entity_graph
 
@@ -713,6 +729,7 @@ class DatabaseRuntime:
         *,
         after: str | None,
         memory_type: MemoryType | None = None,
+        category: MemoryCategory | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -723,6 +740,7 @@ class DatabaseRuntime:
                 authority,
                 after=after,
                 memory_type=memory_type,
+                **({"category": category} if category is not None else {}),
                 limit=limit,
                 offset=offset,
             )

@@ -101,7 +101,11 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
                     ("retrieve", "Memory updated"),
                     ("memories", "Memory updated"),
                 ]:
-                    page.locator(f'[data-view="{view}"]').click()
+                    if view == "insights":
+                        page.locator('[data-view="memories"]').click()
+                        page.locator('[data-collection="insights"]').click()
+                    else:
+                        page.locator(f'[data-view="{view}"]').click()
                     if has_dates or view == "profiles":
                         expected = times["memories" if view == "retrieve" else view]
                         playwright.expect(header.locator("time")).to_have_attribute(

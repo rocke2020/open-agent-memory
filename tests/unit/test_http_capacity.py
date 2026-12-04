@@ -39,7 +39,13 @@ async def test_capacity_rejection_does_not_read_or_accept_request_body(method, p
 
 
 @pytest.mark.parametrize(
-    "path", ["/v1/recall", "/v1/users/u/search-many", "/v1/users/u/decompose-and-search"]
+    "path",
+    [
+        "/v1/recall",
+        "/v1/users/u/search-many",
+        "/v1/users/u/decompose-and-search",
+        "/v1/users/u/memory-links",
+    ],
 )
 @pytest.mark.parametrize("root_path", ["", "/oam"])
 async def test_post_search_uses_read_capacity_and_releases_after_response(path, root_path):

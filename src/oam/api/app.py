@@ -10,7 +10,7 @@ from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path
 from time import monotonic
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import psycopg
@@ -26,6 +26,7 @@ from fastapi import (
 )
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from starlette._utils import get_route_path
 from starlette.background import BackgroundTasks
 from starlette.concurrency import run_in_threadpool
@@ -65,6 +66,7 @@ from oam.contracts.memory import (
     MAX_MEMORY_OFFSET,
     MAX_MEMORY_PAGE_SIZE,
     MEMORY_KIND_BY_TYPE,
+    MemoryCategory,
     MemoryType,
 )
 from oam.contracts.memory_settings import MemorySettingsPatch
@@ -178,6 +180,13 @@ PUBLIC_LIMIT_SECTIONS = (
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
 OPERATOR_MONITORING = "/v1/operator/monitoring"
 OPERATOR_ROUTES = {OPERATOR_MEMORY_SETTINGS, OPERATOR_MONITORING}
+
+
+class MemoryLinksRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    unit_ids: list[
+        Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"\S")]
+    ] = Field(max_length=200)
 
 
 def _unavailable() -> None:
@@ -449,6 +458,34 @@ def create_app(
             )
         )
 
+    @app.post(
+        "/v1/users/{user_id}/memory-links",
+        tags=["Inspection"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": MemoryLinksRequest.model_json_schema()}},
+            }
+        },
+    )
+    async def memory_links(request: Request, user_id: str):
+        bounded, over_limit = _bounded_request(request, resolved.config.api.max_request_bytes)
+        try:
+            body = MemoryLinksRequest.model_validate_json(await bounded.body())
+        except (MultiPartException, StarletteHTTPException) as exc:
+            if over_limit():
+                raise HTTPException(413, detail={"code": "RequestTooLarge"}) from exc
+            raise
+        except ValueError as exc:
+            raise HTTPException(422, detail={"code": "InvalidMemoryLinksRequest"}) from exc
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).memory_links(
+                    request.state.actor, user_id, unit_ids=body.unit_ids
+                )
+            )
+        )
+
     @app.get("/v1/users/{user_id}/entities/graph", tags=["Inspection"])
     def entity_graph(request: Request, user_id: str, query: str = ""):
         return _content_call(
@@ -698,6 +735,7 @@ def create_app(
 
     @app.get("/ui/app.js", include_in_schema=False)
     @app.get("/ui/locales.js", include_in_schema=False)
+    @app.get("/ui/memory-constellation.js", include_in_schema=False)
     @app.get("/ui/entity-graph.js", include_in_schema=False)
     async def inspector_script(request: Request) -> Response:
         name = request.url.path.rsplit("/", 1)[-1]
@@ -1279,6 +1317,7 @@ def _register_reserved_routes(
         user_id: str,
         after: str | None = None,
         memory_type: MemoryType | None = None,
+        category: MemoryCategory | None = None,
         limit: int | None = Query(default=None, ge=1, le=MAX_MEMORY_PAGE_SIZE),
         offset: int = Query(default=0, ge=0, le=MAX_MEMORY_OFFSET),
     ) -> dict:
@@ -1291,6 +1330,7 @@ def _register_reserved_routes(
                 user_id,
                 after=after,
                 memory_type=memory_type,
+                **({"category": category} if category is not None else {}),
                 limit=limit,
                 offset=offset,
             ),

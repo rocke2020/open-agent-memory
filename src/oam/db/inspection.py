@@ -13,6 +13,7 @@ from oam.contracts.memory import (
     MAX_MEMORY_PAGE_SIZE,
     MEMORY_KIND_BY_TYPE,
     MEMORY_TYPE_BY_KIND,
+    MemoryCategory,
     MemoryKind,
     MemoryType,
     insight_title,
@@ -27,7 +28,7 @@ RESOURCE_PASSAGE_LIMIT = 200
 
 _MEMORY_ITEMS = """
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
-       i.subtype,u.origin,u.content_text AS text,u.locator,u.created_at,
+       i.subtype,m.category,u.origin,u.content_text AS text,u.locator,u.created_at,
        COALESCE((SELECT jsonb_agg(jsonb_build_object(
            'source_id',e.source_id,'source_version',e.source_version,
            'evidence_id',sp.evidence_id,'passage_id',sp.passage_id,'span',sp.span)
@@ -52,7 +53,9 @@ SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
              WHERE isp.tenant_id=u.tenant_id AND isp.user_id=u.user_id
              AND isp.memory_id=u.memory_id AND parent.visible_to IS NULL
              ORDER BY isp.insight_id) AS affected_insight_ids
-FROM selected u LEFT JOIN insights i ON
+FROM selected u LEFT JOIN memories m ON
+    (m.tenant_id,m.user_id,m.memory_id)=(u.tenant_id,u.user_id,u.memory_id)
+LEFT JOIN insights i ON
     (i.tenant_id,i.user_id,i.insight_id,i.revision)=
     (u.tenant_id,u.user_id,u.insight_id,u.insight_revision)
 """
@@ -323,6 +326,7 @@ class SourceInspector:
         *,
         after: str | None,
         memory_type: MemoryType | None = None,
+        category: MemoryCategory | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -333,6 +337,8 @@ class SourceInspector:
             after and offset
         ):
             raise ValueError("invalid memory type or mixed pagination")
+        if category is not None and category not in ("fact", "preference", "experience"):
+            raise ValueError("invalid memory category")
         kind = None if memory_type is None else MEMORY_KIND_BY_TYPE[memory_type]
         with connection.transaction():
             epoch = self._admit(connection, authority)
@@ -351,7 +357,11 @@ class SourceInspector:
                     f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
                     ",filtered AS MATERIALIZED (SELECT tenant_id,user_id,unit_id,created_at "
                     "FROM eligible "
-                    "WHERE kind IN ('fact','insight') AND (%s::text IS NULL OR kind=%s)),"
+                    "WHERE kind IN ('fact','insight') AND (%s::text IS NULL OR kind=%s) "
+                    "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM memories m "
+                    "WHERE (m.tenant_id,m.user_id,m.memory_id)="
+                    "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
+                    "AND m.category=%s))),"
                     "page AS (SELECT tenant_id,user_id,unit_id FROM filtered "
                     "WHERE (%s::timestamptz IS NULL OR "
                     "(created_at,unit_id)<(%s::timestamptz,%s)) "
@@ -362,7 +372,17 @@ class SourceInspector:
                     "(SELECT count(*) AS total,max(created_at) AS updated_at FROM filtered) "
                     f"totals LEFT JOIN LATERAL ({_MEMORY_ITEMS}) item ON true "
                     "ORDER BY item.created_at DESC,item.unit_id DESC",
-                    (kind, kind, cursor_time, cursor_time, after or "", page_size + 1, offset),
+                    (
+                        kind,
+                        kind,
+                        category,
+                        category,
+                        cursor_time,
+                        cursor_time,
+                        after or "",
+                        page_size + 1,
+                        offset,
+                    ),
                 )
                 rows = cursor.fetchall()
             total = rows[0]["total"]

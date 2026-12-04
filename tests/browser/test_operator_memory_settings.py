@@ -271,6 +271,7 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         assert recall_requests[-1]["recall_level"] == "deep"
 
         page.get_by_role("button", name="Memories", exact=True).click()
+        page.get_by_label("Filter loaded items").fill("Find a supported item")
         page.locator("#search-form button").click()
         detail.get_by_text("Context from fast", exact=True).wait_for()
         assert recall_requests[-1]["recall_level"] == "fast"

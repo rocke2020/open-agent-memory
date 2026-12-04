@@ -2,6 +2,7 @@
 
 from typing import Literal
 
+MemoryCategory = Literal["fact", "preference", "experience"]
 MemoryType = Literal["basic", "insight"]
 MemoryKind = Literal["fact", "insight"]
 MEMORY_KIND_BY_TYPE: dict[MemoryType, MemoryKind] = {"basic": "fact", "insight": "insight"}

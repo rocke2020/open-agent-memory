@@ -29,7 +29,7 @@
 
   const setText = (node, value) => bind(node, "textContent", value);
   const setAttribute = (node, attribute, value) => bind(node, attribute, value);
-  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
+  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { home: "Home", resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
   const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
@@ -160,6 +160,10 @@
     listRequest: 0,
     logErrorsOnly: false,
     logOffset: 0,
+    collectionLayout: "table",
+    collectionTotal: null,
+    collectionCategory: "",
+    linkRequest: null,
     entityLayout: "list",
     graphDispose: null,
     savedProfileInstruction: "",
@@ -181,6 +185,8 @@
   }
 
   function resetContent() {
+    state.linkRequest = null;
+    byId("home-content").replaceChildren();
     clearSourceMessages();
     disposeEntityGraph();
     closeEntity();
@@ -620,7 +626,8 @@
       byId("account").hidden = false;
       state.collectionUpdatedAt.resources = resources.updated_at || null;
       state.view = "memories";
-      setView("memories", memories);
+      const requestedView = personalViewFromURL();
+      setView(requestedView, ["memories", "home"].includes(requestedView) ? memories : undefined, "replace");
       loadProfileHeader();
       status(msg("Connected. Current source policy is applied to every view."));
     } catch (error) {
@@ -636,7 +643,48 @@
     status(msg("Signed out. Page-held content and credential were cleared."));
   }
 
-  function setView(view, initial) {
+  const personalViews = new Set(["home", "memories", "insights", "entities", "retrieve", "reflect", "resources", "profiles", "request-logs", "configs"]);
+
+  function personalViewFromURL() {
+    const params = new URL(window.location.href).searchParams;
+    const view = params.get("view");
+    if (view === "memories" && params.get("type") === "insight") return "insights";
+    return personalViews.has(view) ? view : "memories";
+  }
+
+  function setView(view, initial, historyMode = "push", category = "") {
+    byId("inspector-home").hidden = view !== "home";
+    byId("workspace-grid").hidden = view === "home";
+    const url = new URL(window.location.href);
+    if (historyMode === "replace") category = url.searchParams.get("category") || "";
+    const nextCategory = view === "memories" && ["fact", "preference", "experience"].includes(category) ? category : "";
+    if (nextCategory) url.searchParams.set("category", nextCategory);
+    else url.searchParams.delete("category");
+    url.searchParams.set("view", view === "insights" ? "memories" : view);
+    if (view === "insights") url.searchParams.set("type", "insight");
+    else if (url.searchParams.get("type") === "insight") url.searchParams.delete("type");
+    if (historyMode === "replace" || url.href !== window.location.href) {
+      window.history[historyMode === "replace" ? "replaceState" : "pushState"](window.history.state, "", url);
+    }
+    const collection = isMemoryCollection(view);
+    byId("workspace-grid").classList.toggle("collection-view", collection);
+    byId("memory-layouts").hidden = !collection;
+    byId("close-memory").hidden = !collection;
+    byId("memory-collections").hidden = !collection;
+    const detailPanel = document.querySelector(".detail-panel");
+    (collection ? detailPanel : byId("workspace-grid")).append(byId("source-panel"));
+    if (collection && !(view === state.view && state.collectionCategory !== nextCategory)) byId("query").value = "";
+    state.collectionCategory = nextCategory;
+    state.linkRequest = null;
+    byId("memory-categories").hidden = view !== "memories";
+    for (const tab of byId("memory-categories").querySelectorAll("button")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.category === nextCategory));
+    }
+    byId("memory-link-types").hidden = !collection || state.collectionLayout !== "links";
+    state.collectionTotal = null;
+    for (const tab of document.querySelectorAll("[data-collection]")) {
+      tab.setAttribute("aria-pressed", String(tab.dataset.collection === view));
+    }
     clearSourceMessages();
     disposeEntityGraph();
     closeEntity();
@@ -665,14 +713,16 @@
     byId("entity-description").hidden = view !== "entities";
     byId("entity-graph").hidden = view !== "entities" || state.entityLayout !== "relationships";
     byId("workspace-grid").classList.toggle("entities-view", view === "entities");
-    document.querySelector(".detail-panel").hidden = ["entities", "request-logs"].includes(view);
+    detailPanel.hidden = collection || ["entities", "request-logs"].includes(view);
+    if (collection) setText(byId("list-title"), msg("Memories"));
     if (view === "request-logs") setText(byId("list-title"), msg("Captured requests"));
     byId("workspace-grid").classList.toggle("logs-view", view === "request-logs");
-    byId("search-form").hidden = !["memories", "retrieve"].includes(view);
+    byId("search-form").hidden = !collection && view !== "retrieve";
     byId("reflect-form").hidden = view !== "reflect";
-    setText(byId("query-label"), view === "retrieve" ? msg("What would you like to retrieve?") : msg("Search current memory"));
+    setText(byId("query-label"), view === "retrieve" ? msg("What would you like to retrieve?") : msg("Filter loaded items"));
+    setAttribute(byId("query"), "placeholder", msg(collection ? "Filter by text or source" : "Ask for supporting evidence"));
     byId("retrieval-mode-field").hidden = view !== "retrieve";
-    setText(byId("search-form").querySelector("button"), view === "retrieve" ? msg("Retrieve evidence") : msg("Search"));
+    setText(byId("search-form").querySelector("button"), msg("Retrieve evidence"));
     byId("profile-form").hidden = view !== "profiles";
     byId("refresh-profile").hidden = view !== "profiles";
     byId("profile-refresh-controls").hidden = view !== "profiles";
@@ -687,7 +737,11 @@
     byId("item-list").hidden = view === "profiles" || (view === "entities" && state.entityLayout === "relationships");
     byId("refresh-list").hidden = ["profiles", "retrieve", "reflect", "request-logs"].includes(view);
     for (const tab of document.querySelectorAll("[data-view]")) {
-      tab.setAttribute("aria-pressed", String(tab.dataset.view === view));
+      tab.setAttribute("aria-pressed", String(tab.dataset.view === (view === "insights" ? "memories" : view)));
+    }
+    if (view === "home") {
+      loadHome(initial);
+      return;
     }
     if (view === "retrieve") {
       byId("detail").replaceChildren(element("p", msg("Enter a query to retrieve cited evidence. Open a result to inspect it.")));
@@ -707,12 +761,69 @@
       loadUserConfigs();
       return;
     }
-    if (initial) {
+    if (initial && !nextCategory) {
       state.collectionUpdatedAt[view] = initial.updated_at || null;
       renderCollectionUpdated();
       applyList(initial, false);
     } else {
       loadList(false).catch(showError);
+    }
+  }
+
+  let homeRequest = 0;
+  async function loadHome(initial) {
+    const request = ++homeRequest;
+    const generation = state.generation;
+    const content = byId("home-content");
+    content.replaceChildren(element("p", msg("Loading details…")));
+    try {
+      const [facts, insights] = await Promise.all([
+        initial || json(route("memories?memory_type=basic&limit=5")),
+        json(route("memories?memory_type=insight&limit=5")),
+      ]);
+      if (generation !== state.generation || request !== homeRequest || state.view !== "home") return;
+      content.replaceChildren();
+      const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
+      const totals = element("div", null, "home-totals");
+      for (const [label, data, view] of [["Individual memories", facts, "memories"], ["Insights", insights, "insights"]]) {
+        const card = element("button", null, "card home-total");
+        card.type = "button";
+        card.append(element("span", msg(label)), element("strong", () => formatCount(data.total)));
+        card.addEventListener("click", () => setView(view));
+        totals.append(card);
+      }
+      content.append(totals);
+      const overview = element("div", undefined, "home-overview");
+      const recentItems = [...(facts.items || []).slice(0, 5), ...(insights.items || []).slice(0, 5)];
+      const selectRecord = item => openMemory(item.insight_id || item.memory_id, item.kind);
+      if (recentItems.length) {
+        const mapCard = element("section", undefined, "card home-map");
+        const graph = element("div", undefined, "memory-constellation");
+        mapCard.append(element("h3", msg("Recent memory sources")), graph);
+        drawMemoryConstellation(graph, recentItems, { element, msg, setAttribute, onSelect: selectRecord });
+        overview.append(mapCard);
+      }
+      const lists = element("div", null, "home-recent");
+      for (const [title, data] of [["Recent individual memories", facts], ["Recent insights", insights]]) {
+        const section = element("section", null, "card");
+        const updated = element("p", null, "muted home-updated");
+        updated.append(element("span", msg("Last indexed")), element("span", () => data.updated_at ? displayTime(data.updated_at) : "—"));
+        section.append(element("h3", msg(title)), updated);
+        for (const item of (data.items || []).slice(0, 5)) {
+          const button = element("button", item.title || item.text || item.memory_id || item.insight_id, "home-record secondary");
+          button.type = "button";
+          button.addEventListener("click", () => selectRecord(item));
+          section.append(button);
+        }
+        if (!data.items?.length) section.append(element("p", msg("No current {view} are available.", { view: viewLabel(data === facts ? "memories" : "insights") })));
+        lists.append(section);
+      }
+      overview.append(lists);
+      content.append(overview);
+    } catch (error) {
+      if (generation !== state.generation || request !== homeRequest || state.view !== "home") return;
+      content.replaceChildren(element("p", msg("Unable to load overview.")));
+      showError(error);
     }
   }
 
@@ -1127,6 +1238,7 @@
     if (append && state.nextAfter && view !== "request-logs") params.set("after", state.nextAfter);
     if (view === "memories" || view === "insights") {
       params.set("memory_type", view === "insights" ? "insight" : "basic");
+      if (view === "memories" && state.collectionCategory) params.set("category", state.collectionCategory);
     }
     if (view === "entities") params.set("query", byId("entity-query").value.trim());
     if (view === "request-logs") {
@@ -1144,7 +1256,7 @@
     try {
       const data = await json(route(`${endpoint}${suffix}`));
       if (current(generation) && view === state.view && requestId === state.listRequest) {
-        if (!append && ["memories", "insights", "resources"].includes(view)) {
+        if (!append && !state.collectionCategory && ["memories", "insights", "resources"].includes(view)) {
           state.collectionUpdatedAt[view] = data.updated_at || null;
           renderCollectionUpdated();
         }
@@ -1171,7 +1283,147 @@
       : item.kind === "insight" ? `insight:${item.insight_id}` : `memory:${item.memory_id || item.unit_id}`;
   }
 
+  function isMemoryCollection(view = state.view) {
+    return view === "memories" || view === "insights";
+  }
+
+  function collectionDate(item, options) {
+    if (!item.created_at || !Number.isFinite(Date.parse(item.created_at))) return element("span", msg("Unavailable"));
+    const time = element("time", () => new Intl.DateTimeFormat(language, options).format(new Date(item.created_at)));
+    time.dateTime = item.created_at;
+    return time;
+  }
+
+  function applyLinkVisibility(graph) {
+    const enabled = new Set([...byId("memory-link-types").querySelectorAll('button[aria-pressed="true"]:enabled')].map(control => control.dataset.linkKind));
+    for (const line of graph.querySelectorAll(".memory-link-edge")) {
+      line.toggleAttribute("hidden", !enabled.has(line.dataset.kind));
+    }
+  }
+
+  async function renderLinkGraph(container, items) {
+    const shown = items.slice(0, 200);
+    const ids = shown.map(item => item.unit_id);
+    const cached = state.linkRequest;
+    // A complete graph contains every edge of its subsets. A truncated graph only serves its exact set.
+    if (!cached || (!cached.complete && cached.ids.size !== ids.length) || !ids.every(id => cached.ids.has(id))) {
+      const result = json(route("memory-links"), {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ unit_ids: ids }),
+      });
+      state.linkRequest = { ids: new Set(ids), result, complete: false };
+    }
+    const request = state.linkRequest;
+    container.append(element("p", msg("Loading links…"), "form-note"));
+    try {
+      const { edges, truncated } = await request.result;
+      request.complete = !truncated;
+      if (!container.isConnected || state.linkRequest !== request) return;
+      drawMemoryLinkGraph(container, shown, edges, { element, msg, setAttribute, onSelect: openItem });
+      applyLinkVisibility(container);
+      if (items.length > shown.length) container.append(element("p", msg("Showing {count} of {total} matching memories.", { count: shown.length, total: items.length }), "form-note"));
+      if (truncated) container.append(element("p", msg("Showing the first {count} links.", { count: edges.length }), "form-note"));
+    } catch (error) {
+      if (!container.isConnected || state.linkRequest !== request) return;
+      state.linkRequest = null;
+      container.replaceChildren(element("p", errorMessage(error), "form-note"));
+    }
+  }
+
+  function renderCollection() {
+    const list = byId("item-list");
+    list.replaceChildren();
+    const query = byId("query").value.trim().toLowerCase();
+    const items = state.items.filter(item => !query || [
+      item.text, insightTitle(item), ...(item.citations || []).map(c => c.source_id),
+    ].some(value => value?.toLowerCase().includes(query)));
+    const layout = state.collectionLayout;
+    byId("memory-link-types").hidden = layout !== "links";
+    for (const control of byId("memory-layouts").children) {
+      control.setAttribute("aria-pressed", String(control.dataset.layoutView === layout));
+    }
+    const count = state.items.length;
+    setText(byId("list-summary"), query ? msg("{count} matching · {loaded} loaded", { count: items.length, loaded: count })
+      : msg(state.collectionTotal == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count, total: state.collectionTotal, support: "" }));
+    const body = element("li", undefined, "collection-body");
+    list.append(body);
+    if (!items.length) {
+      body.append(element("p", query ? msg("No matching items.") : msg("No current {view} are available.", { view: viewLabel(state.view) }), "collection-empty"));
+      return;
+    }
+    if (layout === "links") {
+      const graph = element("div", undefined, "memory-link-graph");
+      body.append(graph);
+      renderLinkGraph(graph, items);
+      return;
+    }
+    if (layout === "map") {
+      const graph = element("div", undefined, "memory-constellation");
+      body.append(graph);
+      drawMemoryConstellation(graph, items, { element, msg, setAttribute, onSelect: openItem });
+      return;
+    }
+    let rows;
+    if (layout === "table") {
+      const table = element("table", undefined, "collection-table");
+      const header = table.createTHead().insertRow();
+      for (const key of ["Memory", "Source", "Indexed"]) {
+        const th = element("th", msg(key));
+        th.scope = "col";
+        header.append(th);
+      }
+      rows = table.createTBody();
+      body.append(table);
+    }
+    let previousDay = null;
+    for (const item of items) {
+      const control = button("", () => openItem(item), "list-item memory-list-item");
+      control.dataset.unitId = item.unit_id || item.memory_id || item.insight_id;
+      control.dataset.itemKey = itemKey(item);
+      control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
+      control.append(element("span", insightTitle(item) || item.text || msg("Memory"), "item-title"));
+      if (item.kind === "insight" && item.subtype) control.append(element("small", enumLabel(item.subtype)));
+      const sources = [...new Set((item.citations || []).map(c => c.source_id).filter(Boolean))];
+      if (rows) {
+        const row = rows.insertRow();
+        row.insertCell().append(control);
+        row.addEventListener("click", event => {
+          if (!event.target.closest("button")) openItem(item);
+        });
+        const source = element("span", sources.length ? sources.join(", ") : "—", "collection-source");
+        if (sources.length) source.title = sources.join(", ");
+        row.insertCell().append(source);
+        row.insertCell().append(collectionDate(item, { dateStyle: "medium" }));
+      } else {
+        const day = item.created_at ? new Date(item.created_at).toDateString() : "";
+        if (day !== previousDay) {
+          const heading = element("h3");
+          heading.append(collectionDate(item, { dateStyle: "long" }));
+          body.append(heading);
+          previousDay = day;
+        }
+        const entry = element("div", undefined, "collection-event");
+        entry.append(collectionDate(item, { timeStyle: "short" }), control);
+        body.append(entry);
+      }
+    }
+  }
+
+  function closeCollectionDetail(restoreFocus = false) {
+    const key = state.selectedItemKey;
+    state.selectedItemKey = null;
+    state.detailRequest += 1;
+    clearSourceMessages();
+    document.querySelector(".detail-panel").hidden = true;
+    byId("detail").replaceChildren();
+    renderCollection();
+    if (restoreFocus) {
+      const control = [...byId("item-list").querySelectorAll("[data-item-key]")].find(node => node.dataset.itemKey === key);
+      (control || byId("query")).focus();
+    }
+  }
+
   function applyList(data, append, updateDetail = true) {
+    state.linkRequest = null;
     state.items = append ? state.items.concat(data.items) : data.items;
     state.nextAfter = data.next_after;
     const list = byId("item-list");
@@ -1185,7 +1437,15 @@
       if (!state.items.length && updateDetail) byId("detail").replaceChildren(element("p", msg(state.view === "entities" ? "No entities found." : "No requests match these filters.")));
       return;
     }
-    const memoryList = state.view === "memories";
+    if (isMemoryCollection()) {
+      state.collectionTotal = data.total ?? (append ? state.collectionTotal : null);
+      // A fresh first page can exclude a selection from a later cursor page.
+      if (!append && updateDetail && state.selectedItemKey && !state.items.some(item => itemKey(item) === state.selectedItemKey)) {
+        closeCollectionDetail();
+      } else renderCollection();
+      byId("load-more").hidden = !state.nextAfter;
+      return;
+    }
     for (const item of state.items) {
       const resource = ["resources", "profile-data"].includes(state.view);
       const id = resource ? item.profile_data_id || item.resource_id
@@ -1193,20 +1453,18 @@
       const kind = resource ? msg(state.view === "profile-data" ? "Profile Data" : "Resource")
         : item.kind === "insight" && item.subtype ? msg("{kind} · {subtype}", { kind: enumLabel(item.kind), subtype: enumLabel(item.subtype) }) : enumLabel(item.kind);
       const row = element("li");
-      const title = resource ? id : insightTitle(item) || item.text || (memoryList ? msg("Memory") : id);
-      const control = button(title, () => openItem(item), memoryList ? "list-item memory-list-item" : "list-item");
+      const title = resource ? id : insightTitle(item) || item.text || id;
+      const control = button(title, () => openItem(item), "list-item");
       if (!resource) control.replaceChildren(element("span", title, "item-title"));
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
-      if (!memoryList) {
-        control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
-      }
+      control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
       row.append(control);
       list.append(row);
     }
     byId("load-more").hidden = !state.nextAfter;
     setText(byId("list-summary"), msg(data.total == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count: state.items.length, total: data.total, support: state.view === "insights" ? msg(" · supported by memories") : "" }));
-    if (!append && updateDetail && ["memories", "insights", "resources", "profile-data"].includes(state.view)) {
+    if (!append && updateDetail && ["resources", "profile-data"].includes(state.view)) {
       if (!state.items.length) {
         state.detailRequest += 1;
         state.selectedItemKey = null;
@@ -1426,9 +1684,15 @@
 
   async function openItem(item) {
     clearSourceMessages();
+    if (isMemoryCollection()) {
+      document.querySelector(".detail-panel").hidden = false;
+      byId("close-memory").focus({ preventScroll: true });
+      if (matchMedia("(max-width: 60rem)").matches) document.querySelector(".detail-panel").scrollIntoView({ block: "start" });
+      document.querySelector(".detail-panel").scrollTop = 0;
+    }
     state.selectedItemKey = itemKey(item);
     for (const [index, control] of [...byId("item-list").querySelectorAll(".list-item")].entries()) {
-      control.setAttribute("aria-current", String(itemKey(state.items[index]) === state.selectedItemKey));
+      control.setAttribute("aria-current", String((control.dataset.itemKey || itemKey(state.items[index])) === state.selectedItemKey));
     }
     const generation = state.generation;
     const requestId = ++state.detailRequest;
@@ -1688,13 +1952,17 @@
     detail.replaceChildren(
       element("span", item.kind === "insight" ? msg("Insight") : msg("Memory"), "badge"),
       heading,
-      element("h4", item.kind === "insight" ? msg("Insight") : msg("Extracted fact")),
+      element("h4", msg(isInsight ? "Insight" : "Memory")),
       element("p", item.text, "source-text"),
       memoryConnections(item),
       labelValue(msg("Origin"), enumLabel(item.origin)),
       labelValue(msg("Canonical ID"), targetId),
       labelValue(msg("Revision"), revision),
     );
+    if (!isInsight && item.category) {
+      const categories = { fact: "Facts", preference: "Preferences", experience: "Experiences" };
+      detail.append(labelValue(msg("Category"), msg(categories[item.category])));
+    }
     if (isInsight && item.subtype) detail.append(labelValue(msg("Subtype"), enumLabel(item.subtype)));
     detail.append(element("h4", msg("Supporting memories")));
     if (item.supports?.length) {
@@ -2009,6 +2277,7 @@
   }
 
   function showReceipt(operationId, receipt) {
+    if (isMemoryCollection()) document.querySelector(".detail-panel").hidden = false;
     clearSourceMessages();
     state.detailRequest += 1;
     const detail = byId("detail");
@@ -2080,10 +2349,11 @@
     event.preventDefault();
     const generation = state.generation;
     const view = state.view;
-    const requestId = ++state.detailRequest;
-    const listRequest = ++state.listRequest;
     const query = byId("query").value.trim();
     if (!query) return;
+    const requestId = ++state.detailRequest;
+    const listRequest = ++state.listRequest;
+    if (isMemoryCollection()) document.querySelector(".detail-panel").hidden = false;
     clearSourceMessages();
     if (view === "retrieve") {
       state.items = [];
@@ -2206,8 +2476,38 @@
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
   }
 
+  byId("query").addEventListener("keydown", event => {
+    if (isMemoryCollection() && event.key === "Enter" && !event.isComposing) event.preventDefault();
+  });
+  byId("query").addEventListener("input", () => { if (isMemoryCollection()) renderCollection(); });
+  byId("memory-categories").addEventListener("click", event => {
+    const control = event.target.closest("[data-category]");
+    if (control && control.dataset.category !== state.collectionCategory) setView("memories", undefined, "push", control.dataset.category);
+  });
+  byId("memory-link-types").addEventListener("click", event => {
+    const control = event.target.closest("button:enabled");
+    if (!control) return;
+    control.setAttribute("aria-pressed", String(control.getAttribute("aria-pressed") !== "true"));
+    applyLinkVisibility(byId("item-list"));
+  });
+  byId("memory-layouts").addEventListener("click", event => {
+    const control = event.target.closest("[data-layout-view]");
+    if (!control) return;
+    state.collectionLayout = control.dataset.layoutView;
+    renderCollection();
+  });
+  byId("close-memory").addEventListener("click", () => closeCollectionDetail(true));
+  document.querySelector(".detail-panel").addEventListener("keydown", event => {
+    if (isMemoryCollection() && event.key === "Escape") closeCollectionDetail(true);
+  });
+
   initializeLanguage();
-  capabilities().then(({ features }) => {
+  capabilities().then(({ features, limits }) => {
+    const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
+    causal.disabled = limits?.index?.enable_causal_graph !== true;
+    causal.setAttribute("aria-pressed", String(!causal.disabled));
+    if (limits?.index?.enable_causal_graph === false) setAttribute(causal, "title", msg("Causal indexing is disabled."));
+    applyLinkVisibility(byId("item-list"));
     const signIn = byId("operator-sign-in");
     if (features?.administrator_memory_settings === true) {
       setText(signIn, msg("Administrator sign-in"));
@@ -2301,7 +2601,14 @@
     byId("profile-policy-patch").value = "{}";
   });
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
+  byId("refresh-home").addEventListener("click", () => loadHome());
   byId("profile-use-default").addEventListener("click", () => refreshProfile({ reset_instruction: true }));
+  window.addEventListener("popstate", () => {
+    if (!byId("workspace").hidden) setView(personalViewFromURL(), undefined, "replace");
+  });
+  for (const tab of document.querySelectorAll("[data-collection]")) {
+    tab.addEventListener("click", () => setView(tab.dataset.collection));
+  }
   for (const tab of document.querySelectorAll("[data-view]")) {
     tab.addEventListener("click", () => setView(tab.dataset.view));
   }

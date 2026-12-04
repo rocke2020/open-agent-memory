@@ -159,6 +159,8 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                     "resources": "Content for first.",
                     "profile-data": "No current Profile Data are available.",
                 }[destination]
+                if destination == "memories":
+                    page.locator("#item-list .list-item").first.click()
                 detail.get_by_text(expected, exact=True).wait_for()
                 assert (
                     detail.get_by_role("heading", name="Durable operation", exact=True).count() == 0
@@ -459,6 +461,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert page.get_by_role("button", name="Create export", exact=True).count() == 0
                 detail = page.locator("#detail")
                 sources = page.get_by_role("region", name="Source messages", exact=True)
+                page.locator("#item-list .list-item").first.click()
                 sources.get_by_text("Please keep replies brief.").wait_for()
                 assert detail.get_by_text(memory_text, exact=True).is_visible()
                 assert detail.get_by_role("heading", name="fact-1", exact=True).is_visible()
@@ -471,7 +474,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 }""")
                 assert page.locator("#item-list .list-item").count() == 1
                 assert detail.get_by_text("Please keep replies brief.").count() == 0
-                assert sources.bounding_box()["x"] > detail.bounding_box()["x"]
+                assert sources.bounding_box()["y"] > detail.bounding_box()["y"]
                 # The source column must not squeeze short headings/actions into fragments.
                 assert page.locator("#list-title").bounding_box()["height"] < 45
                 assert page.locator("#refresh-list").bounding_box()["height"] < 55
@@ -491,7 +494,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                         name="Inspect source",
                         exact=True,
                     ).click()
-                page.locator('[data-view="insights"]').click()
+                page.locator('[data-collection="insights"]').click()
+                page.locator("#item-list .list-item").first.click()
                 detail.get_by_text("Subtype", exact=True).wait_for()
                 paused_route, payload = paused_actions[0]
                 with page.expect_response(pending_path) as pending_response:
@@ -989,7 +993,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 page.locator("#user").fill("alice")
                 page.locator("#connect-form button").click()
                 if target_kind == "insight":
-                    page.locator('[data-view="insights"]').click()
+                    page.locator('[data-collection="insights"]').click()
                 page.locator("#item-list button").first.click()
                 detail = page.locator("#detail")
                 target_id = "mem-42" if target_kind == "memory" else "insight-7"
@@ -1053,6 +1057,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 assert page.locator("#item-list button").count() == 0
                 if target_kind == "insight" and not navigate_while_removing:
                     page.locator('[data-view="memories"]').click()
+                    page.locator("#item-list .list-item").first.click()
                     page.get_by_role("region", name="Source messages", exact=True).get_by_text(
                         "Please keep replies brief.", exact=True
                     ).wait_for()

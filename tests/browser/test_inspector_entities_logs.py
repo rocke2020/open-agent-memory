@@ -383,7 +383,10 @@ def test_browse_defaults_and_selection_survive_list_updates(tmp_path, view):
                 page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
                 page.locator("#user").fill("alice")
                 page.get_by_role("button", name="Connect", exact=True).click()
-                page.locator(f'[data-view="{view}"]').click()
+                selector = "data-collection" if view in {"memories", "insights"} else "data-view"
+                page.locator(f'[{selector}="{view}"]').click()
+                if view != "resources":
+                    page.locator("#item-list .list-item").first.click()
                 detail = page.locator("#detail")
                 detail.get_by_text("Stored content for first.", exact=True).wait_for()
                 selected = page.locator('#item-list .list-item[aria-current="true"]')
@@ -416,13 +419,17 @@ def test_browse_defaults_and_selection_survive_list_updates(tmp_path, view):
 
                 visible = items[:1]
                 page.locator("#refresh-list").click()
+                if view != "resources":
+                    page.locator(".detail-panel").wait_for(state="hidden")
+                    page.locator("#item-list .list-item").first.click()
                 detail.get_by_text("Stored content for first.", exact=True).wait_for()
                 assert selected.get_attribute("data-unit-id") == (
                     "first" if view == "resources" else "unit-first"
                 )
                 visible = []
                 page.locator("#refresh-list").click()
-                detail.get_by_text(f"No current {view} are available.", exact=True).wait_for()
+                empty = detail if view == "resources" else page.locator("#item-list")
+                empty.get_by_text(f"No current {view} are available.", exact=True).wait_for()
                 assert selected.count() == 0
                 assert page.locator("#source-panel").is_hidden()
                 page.locator('[data-view="retrieve"]').click()

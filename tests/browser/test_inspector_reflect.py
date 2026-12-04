@@ -4,7 +4,7 @@ import json
 from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 import pytest
@@ -148,3 +148,66 @@ def test_leaving_reflect_clears_status_for_an_in_flight_request(reflect_page):
     with page.expect_response("**/profile/generate"):
         held.pop().fulfill(status=502, json={"detail": {"code": "ProfileGenerationUnavailable"}})
     assert page.locator("#status").inner_text() == ""
+
+
+def test_personal_view_history(reflect_page):
+    page, _ = reflect_page
+    assert "view=reflect" in page.url
+    page.evaluate("history.replaceState({marker: 7}, '', '?view=reflect&keep=yes#anchor')")
+    page.locator('[data-view="memories"]').click()
+    page.locator('[data-collection="insights"]').click()
+    assert "view=memories" in page.url and "type=insight" in page.url
+    assert "keep=yes" in page.url and page.url.endswith("#anchor")
+    assert page.evaluate("history.state.marker") == 7
+    page.go_back()
+    assert page.locator('[data-collection="memories"]').get_attribute("aria-pressed") == "true"
+    page.go_forward()
+    assert page.locator('[data-collection="insights"]').get_attribute("aria-pressed") == "true"
+
+
+@pytest.mark.parametrize(
+    "query, expected, canonical",
+    [
+        ("view=home", "home", "view=home"),
+        ("view=reflect", "reflect", "view=reflect"),
+        ("view=insights", "memories", "view=memories&type=insight"),
+        ("view=invalid", "memories", "view=memories"),
+        ("", "memories", "view=memories"),
+    ],
+)
+def test_personal_direct_links_and_reload(reflect_page, query, expected, canonical):
+    page, requests = reflect_page
+    base = page.url.split("?")[0].split("#")[0]
+    page.goto(f"{base}?{query}&keep=yes#anchor")
+    assert page.locator("#workspace").is_hidden()
+    assert requests == []
+    page.locator("#user").fill("alice")
+    page.locator("#connect-form button").click()
+    page.wait_for_function("!document.getElementById('workspace').hidden")
+    actual = parse_qs(urlparse(page.url).query)
+    assert all(actual.get(key) == value for key, value in parse_qs(canonical).items())
+    assert "keep=yes" in page.url and page.url.endswith("#anchor")
+    assert page.locator(f'[data-view="{expected}"]').get_attribute("aria-pressed") == "true"
+    page.reload()
+    assert page.locator("#workspace").is_hidden()
+    page.locator("#user").fill("alice")
+    page.locator("#connect-form button").click()
+    page.wait_for_function("!document.getElementById('workspace').hidden")
+    actual = parse_qs(urlparse(page.url).query)
+    assert all(actual.get(key) == value for key, value in parse_qs(canonical).items())
+
+
+def test_home_labels_follow_language_without_object_text(reflect_page):
+    page, _ = reflect_page
+    page.locator("#language").select_option("en")
+    page.locator('[data-view="home"]').click()
+    home = page.locator("#inspector-home")
+    home.get_by_text("Last indexed", exact=True).first.wait_for()
+    assert home.locator(".home-total").count() == 2
+    assert home.get_by_text("Memory composition", exact=True).count() == 0
+    assert "[object Object]" not in home.inner_text()
+    first = home.locator(".home-total").first
+    assert "Individual memories" in first.inner_text()
+    page.locator("#language").select_option("zh-CN")
+    home.get_by_text("最近索引时间", exact=True).first.wait_for()
+    assert "Individual memories" not in first.inner_text()

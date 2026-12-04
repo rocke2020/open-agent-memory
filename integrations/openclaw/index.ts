@@ -1,5 +1,8 @@
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
+import { createRequire } from 'node:module';
+import { realpathSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { createConversationBatcher, parseConversationBatching } from './conversation-batching.mjs';
 import { registerCronCapture } from './cron.ts';
 
@@ -192,6 +195,14 @@ function messageText(message) {
   return undefined;
 }
 
+function oamToolResult(message, name) {
+  if (message?.role !== 'toolResult') return undefined;
+  if (message.toolName === name) return message;
+  const details = message.details;
+  if (message.toolName === 'tool_call' && details?.tool?.name === name &&
+      details.tool.id === `openclaw:oam-openclaw:${name}`) return details.result ?? message;
+}
+
 function controlTurn(messages, content) {
   if (TYPED_REMOVAL_REQUEST.test(content.trim())) return true;
   if (!Array.isArray(messages)) return false;
@@ -200,16 +211,15 @@ function controlTurn(messages, content) {
   if (messageText(message) !== content) return false;
   return message.command === true || message.learning_eligible === false ||
     messages.slice(index + 1).some((item) =>
-      (item?.role === 'toolResult' && (item.toolName === 'memory_remove' ||
-        (item.toolName === 'tool_call' && item.details?.tool?.name === 'memory_remove' &&
-          item.details.tool.id === 'openclaw:oam-openclaw:memory_remove'))) ||
+      oamToolResult(item, 'memory_remove') ||
       (item?.role === 'assistant' && Array.isArray(item.content) &&
         item.content.some((block) => block?.type === 'toolCall' && block.name === 'memory_remove')));
 }
 
 function latestUserMessage(messages, fallbackKey) {
   if (!Array.isArray(messages)) return undefined;
-  const message = messages.findLast((item) => item?.role === 'user');
+  const index = messages.findLastIndex((item) => item?.role === 'user');
+  const message = messages[index];
   if (!message || (message.provenance !== undefined && message.provenance?.kind !== 'external_user') ||
       (Array.isArray(message.attachments) && message.attachments.length > 0) ||
       (Array.isArray(message.__openclaw?.media) && message.__openclaw.media.length > 0)) return undefined;
@@ -220,7 +230,51 @@ function latestUserMessage(messages, fallbackKey) {
   if (!content?.trim()) return undefined;
   const timestamp = new Date(message.timestamp);
   if (!Number.isFinite(timestamp.getTime())) return undefined;
-  return { content, event_time: timestamp.toISOString(), key, learning_eligible: !controlTurn(messages, content) };
+  return { content, event_time: timestamp.toISOString(), key, index, learning_eligible: !controlTurn(messages, content) };
+}
+
+function assistantPhase(block) {
+  if (typeof block.textSignature !== 'string' || !block.textSignature.startsWith('{')) return undefined;
+  try { return JSON.parse(block.textSignature)?.phase; } catch { return undefined; }
+}
+
+function finalText(message) {
+  if (typeof message.content === 'string') return message.phase === 'commentary' ? undefined : message.content;
+  if (!Array.isArray(message.content) || message.content.some(b => b?.type === 'toolCall')) return undefined;
+  const parts = message.content
+    .filter(b => ['text', 'input_text', 'output_text'].includes(b?.type) && typeof b.text === 'string')
+    .map(b => ({ text: b.text, phase: assistantPhase(b) }));
+  const hasFinal = parts.some(b => b.phase === 'final_answer');
+  return parts.filter(b => hasFinal ? b.phase === 'final_answer' : !b.phase && message.phase !== 'commentary')
+    .map(b => b.text).join('\n');
+}
+
+async function sanitizeReplyMarkup(content) {
+  // Resolve from the running host: separately installed plugins may not share its node_modules.
+  try {
+    const host = createRequire(realpathSync(process.argv[1]));
+    const sdk = await import(pathToFileURL(host.resolve('openclaw/plugin-sdk/text-chunking')).href);
+    return sdk.stripInlineDirectiveTagsForDisplay(sdk.sanitizeAssistantVisibleText(content)).text;
+  } catch { return undefined; }
+}
+
+async function finalAssistantMessage(turn, learningEligible) {
+  for (let index = turn.length - 1; index >= 0; index--) {
+    const message = turn[index];
+    if (message?.role !== 'assistant' || message.openclawAbort?.aborted ||
+        message.openclawDeliveryMirror?.kind === 'channel-final-suppressed') return undefined;
+    if (message.openclawDeliveryMirror || message.api === 'openclaw-transcript' ||
+        (message.provider === 'openclaw' && ['delivery-mirror', 'gateway-injected', 'automation-result'].includes(message.model))) continue;
+    if ((message.stopReason && message.stopReason !== 'stop') || message.timestamp == null) return undefined;
+    const time = new Date(message.timestamp);
+    if (!Number.isFinite(time.getTime())) return undefined;
+    let content = finalText(message);
+    if (!content?.trim()) return undefined;
+    if (/<[a-z/|]|\[\[/i.test(content)) content = await sanitizeReplyMarkup(content);
+    if (!content?.trim() || /^(?:NO_REPLY|HEARTBEAT_OK)$/i.test(content.trim())) return undefined;
+    return { role: 'assistant', content, event_time: time.toISOString(),
+      learning_eligible: learningEligible && message.learning_eligible !== false };
+  }
 }
 
 function turnKey(config, ctx, message) {
@@ -247,6 +301,7 @@ const plugin = {
   register(api) {
     const config = configured(api.pluginConfig, api.registrationMode);
     const pendingLocalTurns = new Map();
+    const documentRuns = new Set();
     let batcher;
     let batcherIdentity;
     if (api.registrationMode === 'full') {
@@ -301,7 +356,13 @@ const plugin = {
         ctx.toolAuthority.assertActive();
         ctx.hookInvocation.assertActive();
         const context = checkedRecall(result, config.maxContextTokens);
-        return context ? { prependContext: memoryContext(context) } : undefined;
+        if (!context) return undefined;
+        if (result.items.some(item => item?.origin === 'evidence')) {
+          // Keep document-backed replies out of learned memory for the lifetime of this run.
+          if (!ctx.runId || (!documentRuns.has(ctx.runId) && documentRuns.size >= MAX_PENDING_LOCAL_TURNS)) return undefined;
+          documentRuns.add(ctx.runId);
+        }
+        return { prependContext: memoryContext(context) };
       } catch (error) {
         api.logger.warn(`oam-openclaw: automatic recall ${safeError(error)}`);
         return undefined;
@@ -319,6 +380,7 @@ const plugin = {
     });
 
     api.on('agent_end', async (event, ctx) => {
+      const documentContext = documentRuns.delete(ctx?.runId);
       const state = ctx?.runId && pendingLocalTurns.get(ctx.runId);
       if (ctx?.runId) pendingLocalTurns.delete(ctx.runId);
       if (!event?.success || !hookRoute(config, ctx) || !(ctx.sessionId || ctx.sessionKey)) return;
@@ -329,6 +391,11 @@ const plugin = {
       if (!message || (local && sha256(message.content) !== state.promptHash)) return;
       const messages = [{ role: 'user', content: message.content, event_time: message.event_time,
         learning_eligible: message.learning_eligible && (!local || state.learningEligible) }];
+      const turn = event.messages.slice(message.index + 1);
+      const documentSearch = turn.some(item => oamToolResult(item, 'memory_search')?.details?.learning_eligible === false);
+      const assistant = await finalAssistantMessage(turn,
+        messages[0].learning_eligible && !documentContext && !documentSearch);
+      if (assistant) messages.push(assistant);
       const key = turnKey(config, ctx, message);
       try {
         if (batcher || config.conversationBatching) {
@@ -373,7 +440,8 @@ const plugin = {
               const result = await request(config, '/v1/recall', recallBody(config, query, params.recall_level ?? 'fast'), TOOL_RECALL_TIMEOUT_MS, undefined, signal);
               ctx.assertInvocationCurrent();
               const context = checkedRecall(result, config.maxContextTokens);
-              return { content: [{ type: 'text', text: context ? memoryContext(context) : 'No matching memory.' }] };
+              return { content: [{ type: 'text', text: context ? memoryContext(context) : 'No matching memory.' }],
+                ...(context && result.items.some(item => item?.origin === 'evidence') ? { details: { learning_eligible: false } } : {}) };
             } catch (error) {
               return { content: [{ type: 'text', text: `Memory search ${safeError(error)}.` }], isError: true };
             }
