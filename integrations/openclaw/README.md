@@ -8,11 +8,11 @@ This plugin connects one OAM user to owner-authorized local WebChat sessions of 
 
 ## Release archive installation
 
-Install OpenClaw plugin 0.0.3 from the [OAM v0.2.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.2.1) to use Fast, Normal, and Deep with OAM 0.2.1. Download `rocke-dong-oam-openclaw-0.0.3.tgz` and `SHA256SUMS` from that release. In the download directory, verify the archive before installing.
+Download the OpenClaw plugin 0.3.0 archive `rocke-dong-oam-openclaw-0.3.0.tgz` and `SHA256SUMS` from the [OAM v0.3.0 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0). Verify the archive in the download directory before installing.
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.0.3.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
 ```
 
 The install command reports the plugin directory. Use that path to configure your existing OAM user.
@@ -25,16 +25,16 @@ Read the setup and admission rules below before starting the Gateway. To remove 
 
 ## npm installation
 
-The public npm package remains at 0.0.2 with Fast and Normal support. It uses Normal when an explicit search omits the mode. No npm login is required to install it. Use the installation directory reported by OpenClaw for the setup command.
+When 0.3.0 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.0.2 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.0 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## ClawHub installation
 
-The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.0.3 package covered here, use the release archive.
+The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.0 package covered here, use the release archive.
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -60,7 +60,9 @@ The local route accepts the selected agent's default WebChat session, Dashboard 
 
 ## Conversation batching
 
-In the current source version, the plugin sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. Older servers receive immediate retain requests. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
+See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
+
+OpenClaw plugin 0.3.0 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
@@ -90,7 +92,7 @@ Each request has a stable content-derived idempotency key and validates its OAM 
 
 ## Recall and context limits
 
-Automatic recall selects `fast`. When a call to `memory_search` omits `recall_level`, plugin 0.0.3 sends `fast` and the npm package 0.0.2 sends `normal`. Plugin 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.2.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.3.0 defaults to 8,000 context tokens for Fast, 16,000 for Normal, and 24,000 for Deep.
 
 Set `maxContextTokens` to at least 24,000 to consume complete Deep results at the default service limit when the agent can accommodate them. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
 

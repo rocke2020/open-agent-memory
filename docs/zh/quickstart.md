@@ -92,6 +92,8 @@ export OAM_USER_API_KEY
 )
 ```
 
+本示例通过 `/v1/retain` 立即提交索引任务。Agent 接入也可通过独立的分批 API 提交会话轮次；会话收集窗口不会延迟本示例。
+
 ## 3. 检查结果
 
 就绪的操作返回 `status: "succeeded"`、`readiness.memory_ready: true` 和 `readiness.links_ready: true`。返回的 `context` 应有证据支持素食、乘火车出行和行程简洁三项偏好。检查每项 `citations` 中的来源标识、版本、位置和引用原文。集合中已有的相关记忆也可能返回。

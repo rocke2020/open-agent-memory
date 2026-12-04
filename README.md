@@ -77,7 +77,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-Stop if a command fails and resolve the reported error before continuing. The Compose file selects the **v0.2.1** image for Linux AMD64 or ARM64. See the [deployment guide](deploy/README.md) for ports, model servers on your host, source builds and replica setup.
+Stop if a command fails and resolve the reported error before continuing. The Compose file selects the **v0.3.0** image for Linux AMD64 or ARM64. See the [deployment guide](deploy/README.md) for ports, model servers on your host, source builds and replica setup.
 
 ### 3. Store and recall your first memory
 
@@ -112,11 +112,11 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
 
-## v0.2.1
+## v0.3.0
 
-v0.2.1 adds the configurable Fast default, three recall presets and native BM25 ranking. The English and Simplified Chinese documentation now covers the same setup, integration and operations paths.
+v0.3.0 brings everyday memory workflows together: conversation capture in a default three-minute window, saved Profiles with refresh policies, instruction-driven reflection, and administrator settings and monitoring in the Inspector. PDF indexing and page-aware evidence retrieval improve document use, while durable recovery preserves completed work after interruptions.
 
-See the [release notes](docs/releases/0.2.1.md) for upgrade instructions, verification scope and downloads. Agent integrations have independent versions.
+See the [release notes](docs/releases/0.3.0.md) for upgrade instructions, verification scope and downloads. The DSH and OpenClaw integrations accompany this release at v0.3.0; MCP retains its own package version.
 
 ## Documentation & Development
 
@@ -126,8 +126,9 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 | --- | --- |
 | Deploy or upgrade OAM | [Docker Compose](deploy/README.md) |
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
+| Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |
-| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.2.1.md) |
+| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.0.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
 Future work includes smoother onboarding, lower indexing and answer-context token usage, and shared Resource ownership. The Python SDK, hosted service, database high availability and OIDC/LDAP support remain future work. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).

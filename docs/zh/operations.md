@@ -41,6 +41,14 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 在运维 YAML 中设置 `search.default_recall_level` 及三种模式的 `search.<mode>.context_max_tokens`，作为启动默认值。**OAM 配置**可覆盖这四个字段，对所有 API 副本的新直接、批量和规划召回请求生效。显式请求选项优先。YAML 变更需重启 API。界面保存的覆盖即时生效并复用现有索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
+### 可选决策模型
+
+决策客户端默认关闭。在运维 YAML 设置 `models.decision.enabled: true` 并提供非空模型标识后才会启用。标准绑定使用 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`，独立于 VLM 设置。模型标识缺失或为空时保持关闭。启用的绑定需要有效 HTTP(S) 端点和非空凭据。预检验证所配置的路由。
+
+支持的协议为兼容 Jev 的 `system_one`：OAM 通过 Bearer 认证向 `POST {base_url}/systemone` 发送 `model`、文本 `state` 和具名 `questions`。基础 URL 已以 `/systemone` 结尾时直接使用。选择题使用标签到说明的非空映射；`noul` 返回是或否的概率；评分题使用至少两个等级的有序列表，返回从零到末级索引之间的小数。`oam.models.decision.DecisionQuestion` 定义这些输入；`RuntimeModels.decide(state, questions, timeout_seconds=...)` 返回类型化答案、服务商报告的模型来源及用量。选择和置信概率必须有限且在范围内；提供的分布不能替代服务商选定的标签。缺失用量保持未知。
+
+绑定启用时，`oam preflight` 测试已知选择、正负概率及评分判断；决策探针失败会使预检失败。启动和就绪检查验证启用配置但不推理。运行时复用既有模型期限和 LLM 容量准入，仅尝试一次传输，并将无效、缺失或拒答结果作为错误报告。调用方负责语义不确定性、回退及花费准入；直接决策调用不会自动计入来源生成预算。修改后重启 API 和工作进程。此客户端本身不会启用 L2 捷径、画像更新筛选、自动刷新或检索重排；这些策略需要独立的使用方接入及验收证据。
+
 ### 向量索引策略
 
 `database.vector_index_mode` 选择 `small`（默认，共享 HNSW）、`large`（每个租户和用户一份部分 HNSW），或 `growing`（达到 `database.vector_index_min_rows` 前共享，初始阈值为 10,000 个带向量的搜索单元）。这些物理策略与召回模式无关。修改策略保留事实、向量、内容生成身份及已完成模型检查点。向量发现使用近似最近邻搜索（ANN）；图或支持候选的有界集合仍可能用精确分数排序。在严格的归属者筛选下，共享图可能返回较少匹配，应按预期用户分布评估候选覆盖和延迟。
@@ -75,7 +83,7 @@ OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运
 
 API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型。可选的 `oam preflight` 解析 VLM 配置，并探测已配置的向量、重排和决策模型端点。
 
-必需角色包括抽取、洞察、向量、资源摘要及画像生成。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`：Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址；Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat：`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容失败。Messages 响应报告的缓存和未缓存输入 tokens 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数；未知明细为 null，总输入始终包含这些部分。OAM 不保存价格或计算费用。
+默认配置要求抽取、洞察、向量、资源摘要及画像生成。将 `resource.generate_abstract` 设为 `false` 会关闭资源摘要生成，并将该角色移出启动要求。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`。Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址。Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat。`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容的响应判定为失败。Messages 响应报告的缓存和未缓存输入 token 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数。未知明细为 `null`，输入总量始终包含这些部分。OAM 不存储价格或计算费用。
 
 用 `models.embedding` 为 OpenAI 兼容向量模型配置模型标识、端点和可选密钥。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 
@@ -83,9 +91,11 @@ API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL �
 
 ### 升级运维 YAML
 
-沿用 v0.2.0 的运维 YAML 启动 v0.2.1 前，从各模式下移除原有的 `causal_graph`、`fact_source_bodies`、`lexical_ranking`、`partial_match_gate`、`adjacent_user_context` 和 `adjacent_user_context_max_chars`，然后在 `search` 下设置所需共享值。各进程应加载同一份运维配置。旧预设值不同时，可在需要不同共享值的请求中使用 `overrides`。`entity_semantic_graph` 和数值限制仍按模式设置。Fast 跳过模型评分，运维 YAML 和 Fast 请求覆盖不再接受 `search.fast.rerank_candidates`、`search.fast.rerank_min_score` 所对应的字段。Normal 和 Deep 分别接受 `rerank_candidates`，配置了 `models.reranker` 时可调用评分模型。[权威配置](../../configs/defaults.yaml)
+升级至 v0.3.0 时，先用原版本处理完已接收工作，停止 API 和工作进程副本，使用迁移凭据应用截至 0051 的全部待处理迁移，再用同一运维配置重启各角色。既有原件及已完成的 L1/L2 投影继续可读，启动不会重新生成。画像策略迁移保留已有用户配置，并提供默认及具名画像的继承设置。迁移后检查生效策略：打包默认在索引稳定后增量自动刷新，最短间隔 24 小时。新会话采集默认使用固定 180 秒窗口；`ingest.conversation_batching.enabled: true` 选择阈值策略，不是开启采集。已保存部署级覆盖设置优先于 YAML 基准。
 
-Fast、Normal、Deep 的标准上下文上限分别为 8,000、16,000、24,000 tokens。显式 Normal `max_results` 或 `rerank_candidates` 超过默认融合候选上限 128 时，提高 `search.normal.fused_candidates` 或降低相应覆盖值。若要保留以往省略模式时的选择，设置 `search.default_recall_level: normal`，再按需分别配置上下文与候选限制。Deep 默认为 24,000 tokens 和 154 个融合候选，排序与证据策略使用 v0.2.1 的共享设置。
+对于仍使用 v0.2.0 模式的运维 YAML，从各模式下移除原有的 `causal_graph`、`fact_source_bodies`、`lexical_ranking`、`partial_match_gate`、`adjacent_user_context` 和 `adjacent_user_context_max_chars`，然后在 `search` 下设置所需共享值。各进程应加载同一份运维配置。旧预设值不同时，可在需要不同共享值的请求中使用 `overrides`。`entity_semantic_graph` 和数值限制仍按模式设置。Fast 跳过模型评分，运维 YAML 和 Fast 请求覆盖不再接受 `search.fast.rerank_candidates`、`search.fast.rerank_min_score` 所对应的字段。Normal 和 Deep 分别接受 `rerank_candidates`，配置了 `models.reranker` 时可调用评分模型。[权威配置](../../configs/defaults.yaml)
+
+Fast、Normal、Deep 的标准上下文上限分别为 8,000、16,000、24,000 tokens。显式 Normal `max_results` 或 `rerank_candidates` 超过默认融合候选上限 128 时，提高 `search.normal.fused_candidates` 或降低相应覆盖值。若要保留以往省略模式时的选择，设置 `search.default_recall_level: normal`，再按需分别配置上下文与候选限制。Deep 默认为 24,000 tokens 和 154 个融合候选，排序与证据策略由 `search` 下的共享设置管理。
 
 ## 2. 命令
 
@@ -148,4 +158,4 @@ API 在返回操作回执前提交资源修订或来源全版本排除。删除�
 
 ## 5. 当前实现状态
 
-已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（打包默认：索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。当前验证见 [v0.2.1 发布记录（英文）](../releases/0.2.1.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。
+已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（打包默认：索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。当前验证见 [v0.3.0 发布记录（英文）](../releases/0.3.0.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。

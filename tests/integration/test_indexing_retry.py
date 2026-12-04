@@ -915,13 +915,14 @@ async def test_source_budget_reuses_capacity_when_model_dispatch_never_starts(
     from oam.models.runtime import ModelDispatchUnavailable, RuntimeModels
 
     store, _ = claimed_checkpoint_store(accepted_source)
-    store.config = store.config.model_copy(
-        update={
-            "index": store.config.index.model_copy(
-                update={"generation_token_budget": 2600 if overlap else 1300}
-            )
-        }
-    )
+    # Admission uses the settings pinned when this source was accepted.
+    with store.transaction() as connection:
+        connection.execute(
+            "UPDATE operations SET stage_state=jsonb_set(stage_state,"
+            "'{indexing_settings,index_generation_token_budget}',%s::jsonb) "
+            "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+            (Jsonb(2600 if overlap else 1300), *store.key, store.claim.operation_id),
+        )
     admission_waiting, reject_dispatch = Event(), Event()
     started_requests = []
 

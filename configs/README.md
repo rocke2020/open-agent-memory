@@ -19,6 +19,8 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
 
+Conversation capture defaults to a fixed window of `ingest.conversation_batching.window_seconds: 180`. Set `ingest.conversation_batching.enabled: true` to select turn-count, idle-time and estimated-token thresholds instead. Saved deployment fields `conversation_batching_<field>` map directly to `ingest.conversation_batching.<field>` and apply when a batch opens; existing batches retain their recorded policy. The switch does not disable capture. [API and saved settings](../docs/api.md#deployment-memory-settings)
+
 ### Model protocols and reasoning
 
 The five generative **roles** are extraction, insights, abstract, profile and planner. They share `models.vlm`, which requires an endpoint that accepts both text and images. A non-null `models.reasoning_effort.<role>` enables each role. `none` keeps the role enabled. Null disables it. Extraction/embedding and enabled Insights, abstract and Profile roles must resolve at startup. Disable the corresponding feature switch when disabling one of those optional required roles. Planner defaults to null.
@@ -370,7 +372,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `ingest` | object | mapping | Nested settings. Child fields follow. |
 | `ingest.max_bytes` | integer > 0 | `131072` | Maximum combined UTF-8 message content per interaction retain request: 128 KB. Excludes JSON structure and metadata. |
 | `ingest.max_messages` | integer > 0 | `128` | Maximum messages accepted in one interaction retain request. |
-| `ingest.conversation_batching.enabled` | boolean | `false` | Selects the threshold policy when true and the fixed-window policy when false. |
+| `ingest.conversation_batching.enabled` | boolean | `false` | Selects the threshold policy when true and the fixed-window policy when false; does not disable turn capture. |
 | `ingest.conversation_batching.window_seconds` | integer > 0 | `180` | Fixed window measured from the first accepted turn in the conversation batch. |
 | `ingest.conversation_batching.max_turns` | integer > 0 | `30` | Turn count that triggers a threshold batch. |
 | `ingest.conversation_batching.idle_seconds` | integer > 0 | `1800` | Time since the last accepted turn that triggers a threshold batch. |
@@ -655,11 +657,13 @@ Enable `resource.index_page_embeddings` for Resource page projections on a fresh
 
 Page search embeds the complete query, including the configured embedding prefix. Size the embedding input allowance for these requests. When an oversized query cannot be embedded, `allow_partial: true` can preserve lexical recall with an embedding degradation diagnostic.
 
-In development after v0.2.1, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
+In v0.3.0, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
+
+PDF passage and page text-unit embeddings are batched within the configured request item and token limits. Retries reuse completed embedding checkpoints whose passage identity and text match; rendered page-image embeddings retain separate checkpoints. This batching does not change cited original text. [Embedding worker](../src/oam/workers/index_source.py) · [Page projections](../src/oam/resources/page_embeddings.py)
 
 ### Resource ranking pipeline choices
 
-In the development version after v0.2.1, these settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Set `resource.index_page_embeddings: true` and use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Markdown pages support text-only embeddings. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
+In v0.3.0, these settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Set `resource.index_page_embeddings: true` and use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Markdown pages support text-only embeddings. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
 
 All configurations start by fusing the available retrieval results, including lexical and vector matches. Set both switches below to `false` to use the fused order directly for page candidates.
 

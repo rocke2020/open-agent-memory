@@ -1,10 +1,12 @@
 # OAM decision model
 
+[Documentation](README.md) · [简体中文](zh/decision-model.md)
+
 ## Overview
 
 OAM supports an optional model that returns a bounded judgment, such as whether new evidence requires a Profile edit. The design choice is to run ordinary generation directly or to ask Jev first and generate only when needed. Jev made decisions faster than the compact DeepSeek prompt used as an evaluation control. Across the tested cases, Jev plus the generation calls that were still needed took longer than ordinary generation alone. Keep the client opt-in and defer active L2 and Profile shortcuts.
 
-This document covers the decision-model implementation on the v0.2.1 code line and the proposed consumers. A **shadow test** runs the decision on saved inputs and compares it with ordinary generation. The generator remains responsible for any published result.
+This document covers the decision-model implementation in v0.3.0 and the proposed consumers. A **shadow test** runs the decision on saved inputs and compares it with ordinary generation. The generator remains responsible for any published result.
 
 ## 1. Implemented client
 
@@ -12,7 +14,9 @@ The shared client is off in canonical YAML. Enable it with `models.decision.enab
 
 The Jev-compatible System One request carries text state and named questions. A choice returns a named label, a `noul` returns a yes/no probability, and a score selects a position on an ordered scale. OAM validates answer IDs, types, labels, score bounds and completeness. CLI preflight tests known judgments. Runtime reuses model deadlines and capacity admission and retains provider-reported usage when available. [Request and response types](../src/oam/models/decision.py) · [Runtime client](../src/oam/models/runtime.py)
 
-Current Insight consolidation and Profile refresh use their existing generators. The internal adapter returns judgments to its caller. OAM's workers own memory writes and source-budget admission. [L2 batch worker](../src/oam/indexing/batch.py) · [Profile worker](../src/oam/profiles/worker.py)
+Current Insight consolidation and Profile refresh use their existing generators. Normal Resource page ranking can use the decision client when eligible page vectors are available, the request selects page retrieval, and `resource.page_decision_enabled` is true. The decision binding remains opt-in; this retrieval consumer does not publish learned memory. [Page ranking configuration](../configs/README.md) · [Recall service](../src/oam/retrieval/service.py)
+
+The internal adapter returns judgments to its caller. OAM's workers own memory writes and source-budget admission. [L2 batch worker](../src/oam/indexing/batch.py) · [Profile worker](../src/oam/profiles/worker.py)
 
 ## 2. Candidate consumers
 
@@ -36,7 +40,7 @@ The two paths under consideration are ordinary DeepSeek Flash generation and a J
 
 **Personal Profiles.** A read-only extract from two live OAM accounts yielded two real fact-and-Profile-block pairs. One came from an older Profile because the service used full refresh for that account. The other came from an incremental refresh that preserved its Profile text. Removing the matching block produced two controls that required an edit. All three arms agreed with all four labels. On the two redundant inputs alone, Jev took 1.27 s and 1,077 tokens versus 1.91 s and 2,039 tokens for ordinary generation. The compact prompt took 2.69 s and 929 tokens. The local tests exercised the adapter in a separate process on service-derived inputs. The sample measures individual blocks and deliberate controls. Actual whole-Profile skip frequency, active publication and workload-level savings remain unverified.
 
-**Decision.** Keep optional client support. The strongest measured use was a fast no-change decision on a small, redundant Profile block. Across the personal pilot, the cases that still needed generation erased Jev's latency savings, and the LongMemEval sample had zero safe skips. To break even, the generation saved by safe skips must exceed the cost of all decision calls. Before wiring an active consumer, measure this on representative inputs, count decision failures and all generation calls, and verify that the final published Insight or Profile preserves every required claim.
+**Decision.** Keep optional client support. The strongest measured use was a fast no-change decision on a small, redundant Profile block. Across the personal pilot, the cases that still needed generation erased Jev's latency savings, and the LongMemEval sample had zero safe skips. To break even, the generation saved by safe skips must exceed the cost of all decision calls. Before wiring an active L2 or Profile consumer, measure this on representative inputs, count decision failures and all generation calls, and verify that the final published Insight or Profile preserves every required claim.
 
 ## 4. Related systems
 

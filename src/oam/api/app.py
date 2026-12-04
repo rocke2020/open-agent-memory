@@ -5,6 +5,7 @@ import os
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
 from hmac import compare_digest
+from html import escape
 from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path
@@ -31,6 +32,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
+from oam import __version__
 from oam.api.admission import RETRY_AFTER_SECONDS, RequestAdmissionMiddleware
 from oam.api.runtime import (
     APIRuntime,
@@ -672,8 +674,9 @@ def create_app(
 
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
     async def inspector() -> HTMLResponse:
+        page = files("oam.web").joinpath("index.html").read_text(encoding="utf-8")
         return HTMLResponse(
-            files("oam.web").joinpath("index.html").read_text(encoding="utf-8"),
+            page.replace("__OAM_VERSION__", escape(__version__), 1),
             headers={"Content-Security-Policy": CSP},
         )
 

@@ -42,6 +42,8 @@
 
 配对检索测试为 FTS+BM25 和纯 FTS 各进行每题三次，使用相同 8k 上限、保留索引和查询向量。四组中，包含所有轮及仅重复轮的最高组内词法 p95 为纯 FTS 的 **0.99 倍**。仅重复轮的最高端到端召回 p95 为 **1.03 倍**。首组经环回 HTTP，其余经进程内 API 路由和 PostgreSQL。耗时未包含实时向量请求。
 
+<a id="1-latest-longmemeval-s-476500-at-18k"></a>
+
 ### 11 月 17 日 Normal FTS 存档与补测
 
 11 月 17 日存档为 **476/500**，其中评判 497 份上下文，另外三个参考答案有争议的案例按错误计入。补测用原 Normal FTS 设置重新获取缺失的三份上下文，沿用原参考答案，三题通过两题。完整对照合并这三题与原先 497 题。下表为原存档数据。[11 月 17 日 OAMB 证据](https://github.com/rocke2020/open-agent-memory-benchmark/tree/e8c92db691defccbb6768bdcb110732ab74e0311/eval_results/lme500-20261117)

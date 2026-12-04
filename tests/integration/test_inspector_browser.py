@@ -2,6 +2,7 @@
 
 import json
 import socket
+from importlib.metadata import version
 from secrets import token_hex
 from threading import Thread
 from urllib.request import urlopen
@@ -69,6 +70,13 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                         database.headers["Authorization"].removeprefix("Bearer ")
                     )
                     page.locator("#connect-form button").click()
+                    product_version = page.locator(".tabs").get_by_text(
+                        f"v{version('open-agent-memory')}", exact=True
+                    )
+                    product_version.wait_for()
+                    version_bounds = product_version.bounding_box()
+                    assert version_bounds is not None
+                    assert 950 < version_bounds["y"] + version_bounds["height"] <= 1000
                     page.get_by_role("button", name="Insights", exact=True).click()
                     page.locator("#item-list .list-item").first.wait_for()
                     assert page.locator("#item-list .list-item").count() == 3
@@ -109,6 +117,7 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                         > detail.bounding_box()["y"]
                     )
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    assert product_version.is_visible()
                     page.screenshot(path=str(tmp_path / "inspector-mobile.png"), full_page=True)
                     page.locator("#language").select_option("en")
                     page.get_by_role("button", name="Retrieve", exact=True).click()

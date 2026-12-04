@@ -1,6 +1,6 @@
 {
   "name": "@rocke-dong/oam-openclaw",
-  "version": "0.0.3",
+  "version": "0.3.0",
   "description": "Open Agent Memory plugin for OpenClaw",
   "repository": {
     "type": "git",

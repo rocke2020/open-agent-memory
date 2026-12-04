@@ -4,7 +4,7 @@
 
 ## 概述
 
-启动 OAM，保存一条简单偏好，召回带引用的证据，然后在新的 Agent 会话中使用这条记忆。OAM 提供证据，你的 Agent 生成答案。本指南使用 v0.2.1 自托管镜像和演示数据，无需上传私人会话。镜像的验证与发布情况见[发布记录（英文）](../releases/0.2.1.md)。
+启动 OAM，保存一条简单偏好，召回带引用的证据，然后在新的 Agent 会话中使用这条记忆。OAM 提供证据，你的 Agent 生成答案。本指南使用 v0.3.0 自托管镜像和演示数据，无需上传私人会话。镜像的验证与发布情况见[发布记录（英文）](../releases/0.3.0.md)。
 
 ![保存偏好、在新会话召回并检查原始来源的流程](../assets/memory-across-sessions.svg)
 
@@ -19,7 +19,7 @@
 ```bash
 git clone https://github.com/rocke2020/open-agent-memory.git
 cd open-agent-memory
-docker pull ghcr.io/rocke2020/open-agent-memory:0.2.1
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.0
 cp deploy/.env.example deploy/.env
 ```
 
@@ -74,7 +74,7 @@ unset OAM_ADMIN_KEY user_body user_receipt
 
 接入 Agent 前检查结果。
 
-1. 操作返回 `status: "succeeded"`，而且 `readiness.memory_ready` 和 `readiness.links_ready` 均为 `true`。收到任务回执表示系统已经接收请求。
+1. 操作返回 `status: "succeeded"`，而且 `readiness.memory_ready` 和 `readiness.links_ready` 均为 `true`。任务接收回执只确认请求已接收，仍需检查上述就绪字段。
 2. 返回的 `context` 支持素食、乘火车旅行和行程简洁三项偏好。抽取文字可能有差异，请对照原始消息核对含义。
 3. 至少一个返回项包含来源引用。在 Inspector 中打开对应证据，阅读原文。
 
@@ -82,7 +82,7 @@ unset OAM_ADMIN_KEY user_body user_receipt
 
 ## 4. 检查 OAM 记住的内容
 
-打开 `http://127.0.0.1:17333/ui/`。使用租户 `default`、你的 `OAM_USER_ID` 和用户密钥连接。在 **Retrieve（召回）** 输入 “What are my travel and food preferences?”，选中一条返回记忆，并与 **Source messages（来源消息）** 对照。
+打开 `http://127.0.0.1:17333/ui/`。在此 Compose 部署中，使用租户 `default`、你的 `OAM_USER_ID` 和用户密钥连接。在 **Retrieve（召回）** 输入 “What are my travel and food preferences?”，选中一条返回记忆，并与 **Source messages（来源消息）** 对照。Inspector 在此处只召回证据。
 
 ![Inspector 演示：召回偏好、抽取事实和原始消息](../assets/inspect-memory.png)
 
@@ -115,4 +115,4 @@ unset OAM_ADMIN_KEY user_body user_receipt
 | 回答忽略已保存偏好 | 检查实际召回或工具结果，以及结果是否进入宿主模型输入 |
 | 用户画像为空 | 初次召回不会触发画像生成，需要时在 [Inspector 手动刷新](memory-web-ui.md#3-使用各视图) |
 
-更多运维排查见[运维](operations.md)。提交问题时提供 OAM 和客户端版本、出错步骤、操作 ID 或请求 ID 与脱敏报错。示例成功后，可以用一个真实任务在不同会话中再次验证记忆是否有帮助。
+运维错误见[运维指南](operations.md)。如需帮助，请在仓库提交 Issue，附上 OAM 与客户端版本、出错步骤、操作或请求 ID，以及脱敏后的报错。不要公开凭据或私人会话原文。合成示例验证成功后，可在实际任务中使用，并在另一个会话中重试，以此判断 OAM 是否能帮助你的 Agent。

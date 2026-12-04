@@ -416,6 +416,7 @@ label {
   padding: 0.35rem;
   position: sticky;
   top: 1rem;
+  min-height: calc(100dvh - 6rem);
   border: 1px solid var(--border);
   border-radius: 0.65rem;
   background: var(--surface);
@@ -439,6 +440,16 @@ label {
   background: var(--selected);
   border-color: var(--accent);
   color: var(--accent);
+}
+
+.sidebar-version {
+  grid-column: 1 / -1;
+  margin: auto 0 0;
+  padding: 0.65rem 0.7rem 0.35rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
 }
 
 .workspace-body {
@@ -996,6 +1007,7 @@ pre {
     display: grid;
     grid-template-columns: repeat(5, minmax(0, 1fr));
     position: static;
+    min-height: 0;
     margin-bottom: 1rem;
   }
 

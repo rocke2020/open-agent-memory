@@ -4,6 +4,8 @@
 
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
 
+[![Open Agent Memory MCP 服务](https://glama.ai/mcp/servers/rocke2020/open-agent-memory/badges/score.svg)](https://glama.ai/mcp/servers/rocke2020/open-agent-memory)
+
 [快速开始](#快速开始) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会话记住有用的事实、偏好和经历，在 Agent 需要时召回相关证据并附上引用。
@@ -75,7 +77,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-任何命令失败时，请先停止并解决报错，再继续下一步。Compose 文件选用 Linux AMD64 或 ARM64 的 **v0.2.1** 镜像。端口、宿主机上的模型服务、源码构建和副本配置见[部署指南](deploy/README_CN.md)。
+任何命令失败时，请先停止并解决报错，再继续下一步。Compose 文件选用 Linux AMD64 或 ARM64 的 **v0.3.0** 镜像。端口、宿主机上的模型服务、源码构建和副本配置见[部署指南](deploy/README_CN.md)。
 
 ### 3. 保存并召回第一条记忆
 
@@ -110,11 +112,11 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
-## v0.2.1
+## v0.3.0
 
-v0.2.1 增加可配置的 Fast 默认模式、三档召回预设以及原生 BM25 排序。英文和简体中文文档涵盖相同的部署、接入与运维流程。
+v0.3.0 将日常记忆工作流整合得更加完整：默认按三分钟窗口保存会话、带刷新策略的持久化画像、按指令反思，以及 Inspector 中的管理员设置与运行监控。PDF 索引与按页检索证据改善文档使用体验；持久化恢复在任务中断后复用已完成的工作。
 
-升级、验证范围和下载见[版本说明（英文）](docs/releases/0.2.1.md)。Agent 接入包采用独立版本号。
+升级、验证范围和下载见[版本说明（英文）](docs/releases/0.3.0.md)。DSH 和 OpenClaw 接入包随本次发布更新至 v0.3.0；MCP 保留独立的包版本号。
 
 ## 文档与开发
 
@@ -124,8 +126,9 @@ v0.2.1 增加可配置的 Fast 默认模式、三档召回预设以及原生 BM2
 | --- | --- |
 | 部署或升级 OAM | [Docker Compose](deploy/README_CN.md) |
 | 通过 HTTP 保存与召回 | [快速入门](docs/zh/quickstart.md) · [API 参考](docs/zh/api.md) |
+| 为 Agent 接入记忆 | [接入示例](examples/README_CN.md) |
 | 配置服务商并运维服务 | [运维](docs/zh/operations.md) |
-| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.2.1.md) |
+| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.0.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
 后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量，以及共享资源所有权。Python SDK、托管服务、数据库高可用和 OIDC/LDAP 支持仍属于未来工作。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。

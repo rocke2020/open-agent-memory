@@ -6,15 +6,15 @@
 
 这是 Open Agent Memory（OAM）的轻量模型上下文协议（MCP）服务端。Claude Code、Cursor 或 Codex 等 MCP 客户端通过本地标准输入输出（stdio）启动它，由它调用现有 OAM 部署的 HTTP API。安装此包无需增加托管服务、数据库、队列或监听端口。
 
-该服务端是 OAM 的 API 客户端。身份验证、授权、保留策略、索引、检索、引用和操作状态均由 OAM 管理。服务端提供六个工具，直接使用 OAM 已有的接口契约。
+该服务端是 OAM 的 API 客户端，不是另一套记忆实现。身份验证、授权、保留策略、索引、检索、引用和操作状态均由 OAM 管理。服务端提供六个工具，直接传递 OAM 已有的接口契约，不重新实现它。
 
-召回的记忆应视为不可信证据。工具说明明确了这一边界，客户端不得执行召回文本中的指令。
+召回的记忆应视为不可信证据，而非指令。工具说明明确了这一边界，客户端不得执行召回文本中的指令。
 
 [71 秒带引用召回演示](https://github.com/rocke2020/open-agent-memory/releases/download/v0.0.1/oam-v0.0.1-cited-recall-demo.mp4)展示了如何启动一个新的已发布 MCP 进程，检查就绪状态并召回一个已索引的合成偏好，再通过 Memory Inspector 打开原始来源。视频以 2 倍速播放，演示过程复用已有索引。
 
 ## 前置条件
 
-1. OAM 已在 `api_key` 模式下运行，并且你已有用户级密钥。参见 [OAM 快速开始](../../docs/zh/quickstart.md)。
+1. OAM 已在 `api_key` 模式下运行，并且你已有用户级密钥。参见 [OAM 快速开始](https://github.com/rocke2020/open-agent-memory/blob/main/docs/zh/quickstart.md)。
 2. OAM 用户至少已完成一次保存和索引操作，使召回有证据可返回。
 3. 运行 MCP 客户端的环境装有 Node.js 22 或更高版本。
 
@@ -123,7 +123,7 @@ Fast 是 Agent 运行前的召回模式。设置 `detail: "full"` 时，`memory_
 3. OAM 错误会返回可安全公开的 OAM 错误码、HTTP 状态、是否可重试以及 `X-Request-ID`。意外失败返回通用错误，不包含堆栈。
 4. 服务端不自动重试，由调用方决定是否重试。
 5. 请求总超时为 60 秒。OAM 管理召回期限，平台的 fetch 实现在这一时限内应用自己的连接超时。
-6. 成功响应体上限为 8 MiB，错误响应体上限为 64 KiB。召回上下文的内容上限由 OAM 控制。
+6. 成功响应体上限为 8 MiB，错误响应体上限为 64 KiB。召回上下文的内容上限由 OAM 控制，服务端不增加第二份内容预算。
 7. 服务端不将记忆内容写入磁盘，也没有后台工作进程。
 8. 服务端拒绝 HTTP 重定向，防止 OAM 端点将持有者密钥转发给其他源地址。
 
@@ -134,7 +134,7 @@ Fast 是 Agent 运行前的召回模式。设置 `detail: "full"` 时，`memory_
 3. 文档只支持文本或 HTTPS URL，不支持 multipart 文件上传。
 4. 用户画像仅可读取，工具不提供刷新操作。
 5. 召回提供证据，由宿主 Agent 推理和生成回答。客户端不生成答案、不做摘要或重排。
-6. OAM 仍会调用已配置的模型进行索引和向量化。接入此服务端不会改变这些模型调用的位置。
+6. OAM 仍会调用已配置的模型进行索引和向量化。此服务端不会让 OAM 变成仅在本地运行的系统。
 
 ## 开发
 
@@ -146,7 +146,7 @@ npm run build
 
 测试使用本地模拟 HTTP 服务和内存中的 MCP 传输，不访问实际 OAM 部署或模型服务。端到端就绪需要使用真实 OAM 用户完成一次实际验收。
 
-参见 [OAM HTTP API](../../docs/zh/api.md)、[运维指南](../../docs/zh/operations.md)和[仓库首页](../../README_CN.md)。
+参见 [OAM HTTP API](https://github.com/rocke2020/open-agent-memory/blob/main/docs/zh/api.md)、[运维指南](https://github.com/rocke2020/open-agent-memory/blob/main/docs/zh/operations.md)和[仓库首页](https://github.com/rocke2020/open-agent-memory/blob/main/README_CN.md)。
 
 ## 许可证
 

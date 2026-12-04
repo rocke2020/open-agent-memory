@@ -12,7 +12,9 @@ Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process en
 
 ## Conversation batching
 
-In the current source version, DSH sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. Older servers receive immediate retain requests. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
+See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
+
+DSH 0.3.0 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
 
 ```yaml
 - id: oam-memory
@@ -32,7 +34,7 @@ Set `mode: server` to require the server conversation endpoint, or `mode: immedi
 
 ## Recall and context limits
 
-Automatic recall selects `fast`. When a call to `memory_search` omits `recall_level`, plugin 0.0.3 sends `fast` and the npm package 0.0.2 sends `normal`. Plugin 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.2.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.3.0 defaults to 8,000 context tokens for Fast, 16,000 for Normal, and 24,000 for Deep.
 
 Set `maxContextTokens` to at least 24,000 to consume complete Deep responses at the default service limit when the host can accommodate them. The server's complete context must fit the plugin's `maxContextTokens` configuration (default 18,000). Oversized automatic recall results are omitted with a warning, and explicit searches return an error. The plugin never truncates a returned context.
 
@@ -48,21 +50,21 @@ Completed turns containing a native `memory_remove` tool call or an invocation o
 
 ## Release archive installation
 
-Install DSH plugin 0.0.3 from the [OAM v0.2.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.2.1) to use Fast, Normal, and Deep with OAM 0.2.1. Download `rocke-dong-oam-dsh-0.0.3.tgz` and `SHA256SUMS` from that release. In the download directory, verify the archive before installing. DSH may need network access for its own profile dependencies.
+Download the DSH plugin 0.3.0 archive `rocke-dong-oam-dsh-0.3.0.tgz` and `SHA256SUMS` from the [OAM v0.3.0 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0). Verify the archive in the download directory before installing. DSH may need network access for its profile dependencies.
 
 ```bash
-grep '  rocke-dong-oam-dsh-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.0.3.tgz
+grep '  rocke-dong-oam-dsh-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.0.tgz
 ```
 
 Select the owner-only profile you intend to use, supply the three environment variables above to that DSH process, and restart the profile. Keep the archive available because the profile's package manager may reference its local path. Use `dsh plugin --profile headless remove @rocke-dong/oam-dsh` to remove it. The package contains the plugin entrypoint and profile patch. Provide a separate running OAM service.
 
 ## npm installation
 
-The public npm package remains at 0.0.2 with Fast and Normal support and exact memory and Insight removal. It uses Normal when an explicit search omits the mode. Install it in the owner-only DSH profile.
+When 0.3.0 is available on npm, use the version-pinned install command below. Select your owner-only DSH profile.
 
 ```bash
-dsh plugin --profile headless add @rocke-dong/oam-dsh@0.0.2
+dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.0
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

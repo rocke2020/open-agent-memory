@@ -19,6 +19,8 @@
 
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
 
+会话采集默认使用 `ingest.conversation_batching.window_seconds: 180` 固定窗口。设置 `ingest.conversation_batching.enabled: true` 后改用轮次数、空闲时间及估算 token 阈值。已保存部署字段 `conversation_batching_<field>` 直接对应 `ingest.conversation_batching.<field>`，在新建批次时应用；既有批次保留记录的策略。此开关不关闭采集。[API 与已保存设置](../docs/zh/api.md#部署级记忆设置)
+
 ### 生成协议与推理语义
 
 五个生成**角色**分别为 extraction、insights、abstract、profile 和 planner。它们共用 `models.vlm`，端点必须同时支持文本和图像输入。`models.reasoning_effort.<role>` 为任意非 `null` 值时启用该角色，`none` 也保留启用状态。`null` 禁用角色。启动时必须解析提取和向量绑定，以及已开启的 Insights、摘要和 Profile 对应的角色。禁用这些受可选功能控制的必需角色时，也要关闭对应的功能开关。planner 默认为 `null`。
@@ -370,6 +372,11 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `ingest` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `ingest.max_bytes` | 整数 > 0 | `131072` | 单次 interaction retain 请求的消息正文合计最多 128 KB，按 UTF-8 字节计，排除 JSON 结构和元数据。 |
 | `ingest.max_messages` | 整数 > 0 | `128` | 单次 interaction retain 的消息条数上限。 |
+| `ingest.conversation_batching.enabled` | 布尔值 | `false` | true 选择阈值策略，false 选择固定窗口策略；不关闭轮次接收。 |
+| `ingest.conversation_batching.window_seconds` | 整数 > 0 | `180` | 从批次首个已接收轮次起计算的固定窗口秒数。 |
+| `ingest.conversation_batching.max_turns` | 整数 > 0 | `30` | 触发阈值批次的轮次数。 |
+| `ingest.conversation_batching.idle_seconds` | 整数 > 0 | `1800` | 阈值批次距最后一个已接收轮次的空闲秒数。 |
+| `ingest.conversation_batching.max_estimated_tokens` | 整数 > 0 | `100000` | 触发阈值批次的估算 token 数。 |
 
 ### `queue` 字段
 
@@ -650,11 +657,13 @@ Normal 和 Deep 可配置具有 `rerank` 能力的 `models.reranker`，在组装
 
 页面检索对包含已配置向量前缀的完整查询生成向量。请为这类请求设置足够的向量输入额度。查询超限而无法生成向量时，`allow_partial: true` 可保留词法召回，并在诊断中报告向量检索降级。
 
-v0.2.1 之后的开发版本将 `search.resource_document_guidance` 默认设为 `false`。开启后，Normal 召回可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求已配置重排模型、请求包含 chunks、请求无时间窗口，且候选均为符合条件的纯文本 Resource 段落。此检索选项可使用现有索引。
+v0.3.0 将 `search.resource_document_guidance` 默认设为 `false`。开启后，Normal 召回可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求已配置重排模型、请求包含 chunks、请求无时间窗口，且候选均为符合条件的纯文本 Resource 段落。此检索选项可使用现有索引。
+
+PDF 段落及页面文本单元的向量请求按已配置的条目数和 token 上限分批。重试复用段落标识和文本匹配的已完成向量检查点；渲染页面的图像向量保留独立检查点。分批不改变引用的原文。[向量工作进程](../src/oam/workers/index_source.py) · [页面投影](../src/oam/resources/page_embeddings.py)
 
 ### Resource 排序流水线选项
 
-在 v0.2.1 之后的开发版本中，Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。将 `resource.index_page_embeddings` 设为 `true`，并使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。Markdown 页面支持纯文本向量模型。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
+在 v0.3.0 中，Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。将 `resource.index_page_embeddings` 设为 `true`，并使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。Markdown 页面支持纯文本向量模型。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
 
 所有配置都先融合可用的检索结果，包括词法和向量匹配。将下表中的两个开关都设为 `false`，页面候选就直接使用融合后的顺序。
 

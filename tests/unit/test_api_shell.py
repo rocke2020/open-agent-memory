@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 
 import httpx
@@ -99,6 +100,14 @@ async def test_inspector_serves_its_logo_and_uses_it_as_the_favicon(client) -> N
     assert logo.headers["content-type"].startswith("image/svg+xml")
     assert "<svg" in logo.text and 'viewBox="0 0 64 64"' in logo.text
     assert "Open Agent Memory" in logo.text
+
+
+async def test_inspector_sidebar_displays_the_installed_product_version(client) -> None:
+    page = await client.get("/ui/")
+
+    assert page.status_code == 200
+    sidebar = page.text.split('<nav class="tabs"', 1)[1].split("</nav>", 1)[0]
+    assert f"v{version('open-agent-memory')}</p>" in sidebar
 
 
 @pytest.mark.parametrize("enable_features", [False, True], ids=["disabled", "enabled"])

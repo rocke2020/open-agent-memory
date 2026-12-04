@@ -92,6 +92,8 @@ Copy this block into the same Bash session. It writes a synthetic preference to 
 )
 ```
 
+This example uses `/v1/retain` for immediate indexing. Agent integrations can instead submit conversation turns to the separate batching API; its capture window does not delay this example.
+
 ## 3. Inspect the result
 
 The ready operation reports `status: "succeeded"`, `readiness.memory_ready: true` and `readiness.links_ready: true`. The returned `context` should contain the vegetarian-food, train-travel and concise-plan preferences. Check each item's `citations` for its source identity, revision, locator and supporting quote. Existing memories in the selected collection may also appear when relevant.

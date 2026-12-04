@@ -4,7 +4,7 @@ English (default) · [简体中文](zh/README.md)
 
 ## Overview
 
-Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The Compose quickstart uses the v0.2.1 release image. Use the API and configuration references to choose your recall mode and evidence limits.
+Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The Compose quickstart uses the v0.3.0 release image. Use the API and configuration references to choose your recall mode and evidence limits.
 
 ## 1. Get started
 
@@ -14,9 +14,11 @@ Open Agent Memory (OAM) stores your conversations and documents, learns supporte
 
 ## 2. Connect an agent or application
 
+- [Integration examples](../examples/README.md) show how to connect a custom agent, DSH or OpenClaw.
 - [MCP for Claude Code, Cursor and compatible clients](../integrations/mcp/README.md)
 - [OpenClaw plugin](../integrations/openclaw/README.md)
 - [DeepSeek Harness plugin](../integrations/dsh/README.md)
+- [Conversation batch indexing](conversation-batch-indexing.md) covers client and server setup, indexing timing, and delivery recovery.
 - [HTTP API reference](api.md) covers retain, recall, Profiles, Resources and administration.
 
 ## 3. Understand memory and recall

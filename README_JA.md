@@ -67,7 +67,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-コマンドが失敗した場合は、そこで止めてエラーを解決してから続けてください。Compose ファイルは Linux AMD64 または ARM64 向けの **v0.2.1** イメージを選択します。ポート、ホスト上のモデルサーバー、ソースからのビルド、レプリカ構成は[デプロイガイド](deploy/README.md)を参照してください。
+コマンドが失敗した場合は、そこで止めてエラーを解決してから続けてください。Compose ファイルは Linux AMD64 または ARM64 向けの **v0.3.0** イメージを選択します。ポート、ホスト上のモデルサーバー、ソースからのビルド、レプリカ構成は[デプロイガイド](deploy/README.md)を参照してください。
 
 ### 3. 最初のメモリを保存して検索する
 
@@ -102,11 +102,11 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 [メモリと検索の設計](docs/indexing-retrieval.md) · [アーキテクチャ](docs/architecture.md) · [設定](configs/README.md)
 
-## v0.2.1
+## v0.3.0
 
-v0.2.1 では、設定可能な Fast の既定モード、3 種類の検索プリセット、ネイティブの BM25 順位付けが利用できます。英語と簡体字中国語のドキュメントに、導入、連携、運用の手順を掲載しています。
+v0.3.0 は、既定の3分間ウィンドウでの会話保存、更新ポリシーを持つ保存済み Profile、指示に基づく振り返り、Inspector の管理者設定と稼働監視をまとめて提供します。PDF の索引作成とページ単位の証拠検索を改善し、中断後の復旧では完了済みの処理を再利用します。
 
-アップグレード手順、検証範囲、ダウンロードについては[リリースノート](docs/releases/0.2.1.md)を参照してください。エージェント連携パッケージは独立したバージョンを持ちます。
+アップグレード手順、検証範囲、ダウンロードについては[リリースノート](docs/releases/0.3.0.md)を参照してください。DSH と OpenClaw の連携パッケージも v0.3.0 に更新されます。MCP は独立したパッケージバージョンを維持します。
 
 ## ドキュメントと開発
 
@@ -114,8 +114,9 @@ v0.2.1 では、設定可能な Fast の既定モード、3 種類の検索プ�
 | --- | --- |
 | OAM のデプロイ・アップグレード | [Docker Compose](deploy/README.md) |
 | HTTP での保存と検索 | [クイックスタート](docs/quickstart.md) · [API リファレンス](docs/api.md) |
+| エージェントにメモリを追加 | [連携例（英語）](examples/README.md) |
 | プロバイダー設定とサービス運用 | [運用](docs/operations.md) |
-| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.2.1.md) |
+| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.3.0.md) |
 | ビルド・テスト・開発への参加 | [貢献ガイド](CONTRIBUTING.md) · [リリース手順](docs/releasing.md) |
 
 今後は、導入体験の改善、インデックス作成と回答コンテキストのトークン削減、Resources の共有所有権に取り組む予定です。Python SDK、ホスティングサービス、データベースの高可用性、OIDC/LDAP 対応は今後の対象です。設定や検索に関するフィードバックは [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) で共有してください。

@@ -6,6 +6,7 @@
 
 These records describe product releases. Each version links to its changes and verification evidence. Agent integrations have separate package versions.
 
+- [v0.3.0](0.3.0.md)
 - [v0.2.1](0.2.1.md)
 - [v0.2.0](0.2.0.md)
 - [v0.1.0](0.1.0.md)

@@ -8,11 +8,11 @@
 
 ## 通过发布归档安装
 
-若要搭配 OAM 0.2.1 使用 Fast、Normal 和 Deep，请安装 [OAM v0.2.1 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.2.1)上的 OpenClaw 插件 0.0.3。从该发布页下载 `rocke-dong-oam-openclaw-0.0.3.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
+从 [OAM v0.3.0 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0)下载 OpenClaw 插件 0.3.0 的归档 `rocke-dong-oam-openclaw-0.3.0.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.0.3.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
 ```
 
 安装命令会显示插件目录。用该路径配置已有的 OAM 用户。
@@ -25,16 +25,16 @@ node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 
 ## 通过 npm 安装
 
-公开 npm 包为 0.0.2，支持 Fast 和 Normal。显式搜索省略模式时使用 Normal。安装无需登录 npm。配置时使用 OpenClaw 显示的安装目录。
+当 npm 提供 0.3.0 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.0.2 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.0 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## 通过 ClawHub 安装
 
-OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.0.3 包请通过发布归档安装。
+OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.0 包请通过发布归档安装。
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -54,13 +54,15 @@ npm run setup -- --user-id '<oam-user-id>'
 
 配置脚本会在终端提示输入缺少的值。默认服务地址是 `http://127.0.0.1:17333`，密钥环境变量是 `OAM_USER_API_KEY`。可以用 `--url` 和 `--key-env` 覆盖这两项，或提供以上三个参数以非交互方式配置。使用 `--agent-id <id>` 可选择 `main` 以外的 Agent。省略时保留已有选择，无已有选择时使用插件默认值 `main`。脚本将经校验的配置一次性写入 OpenClaw，选择 OAM 作为记忆插件，禁用内置的 `memory-core` 条目以避免两个 `memory_search` 工具冲突，并为所选 Agent 启用经所有者授权的本地 WebChat 会话。脚本只保存密钥引用（SecretRef），不会保存凭据值。将密钥环境变量提供给 Gateway，例如放入它的私有环境文件，然后运行 `openclaw gateway restart --safe`。配置脚本不会启动 OAM 或 Gateway，也不会发送模型请求。
 
-如果已有非空的私聊允许列表，脚本会拒绝配置，以免将已有会话悄悄绑定到其他用户。要使用已批准的私聊，请核对用户范围，再手动设置 `plugins.entries.oam-openclaw.config.allowedDirectConversations`，明确指定渠道、聊天 ID 和发送者 ID。脚本也不会覆盖显式禁用的会话钩子。请保存原有记忆插件槽位配置和 `memory-core` 的启用状态，以便回滚。Gateway 启动后，检查插件在运行中的实际状态。离线检查可以在不解析 SecretRef 的情况下注册工具定义，运行中的 Gateway 才使用解析出的密钥。
+如果已有非空的私聊允许列表，脚本会拒绝配置，以免将已有会话悄悄绑定到其他用户。要使用已批准的私聊，请核对用户范围，再手动设置 `plugins.entries.oam-openclaw.config.allowedDirectConversations`，明确指定渠道、聊天 ID 和发送者 ID。脚本也不会覆盖显式禁用的会话钩子。请保存原有记忆插件槽位配置和 `memory-core` 的启用状态，以便回滚。Gateway 启动后，检查插件在运行中的实际状态。离线检查可以在不解析 SecretRef 的情况下注册模式定义，运行中的 Gateway 才使用解析出的密钥。
 
-本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及其他所有者的 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，建议让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
+本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及所有者的其他 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
 
 ## 会话批处理
 
-当前源码版默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。旧版服务端收到即时保存请求。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
+客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
+
+OpenClaw 插件 0.3.0 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
@@ -90,7 +92,7 @@ openclaw gateway restart --safe
 
 ## 召回与上下文上限
 
-自动召回使用 `fast`。当调用 `memory_search` 时省略 `recall_level`，0.0.3 插件会发送 `fast`，npm 包 0.0.2 会发送 `normal`。0.0.3 插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。OAM 0.2.1 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。OAM 0.3.0 的 Fast、Normal 和 Deep 默认上下文上限分别为 8,000、16,000 和 24,000 token。
 
 若 Agent 可以容纳默认 Deep 上限下的完整结果，将 `maxContextTokens` 设为至少 24,000。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
 
@@ -110,4 +112,4 @@ openclaw gateway restart --safe
 
 ## 验证
 
-在本目录运行 `npm test` 和 `npm pack --dry-run`。要验证实际接入路径，请向所选 Agent 发送一条实际的已批准私聊消息，或经所有者授权的本地 WebChat 请求。检查 OAM 的保存回执和来源就绪状态，再启动新会话，确认带引用的上下文确实传给了模型。在即时采集模式下，如果 Gateway 在 OAM 接收保存请求前崩溃，该次采集可能丢失。
+在本目录运行 `npm test` 和 `npm pack --dry-run`。仅验证包不能证明接入路径受支持；要验证实际接入路径，请向所选 Agent 发送一条实际的已批准私聊消息，或经所有者授权的本地 WebChat 请求。检查 OAM 的保存回执和来源就绪状态，再启动新会话，确认带引用的上下文确实传给了模型。在即时采集模式下，如果 Gateway 在 OAM 接收保存请求前崩溃，该次采集可能丢失。
