@@ -98,6 +98,7 @@ class SourceInspector:
     def _collection_row(item: dict, input_role: str) -> dict:
         item.pop("resource_type", None)
         if input_role == "profile_resource":
+            item.pop("labels", None)
             item["profile_data_id"] = item.pop("resource_id")
         return item
 
@@ -108,14 +109,17 @@ class SourceInspector:
         *,
         after: str | None,
         input_role: str = "evidence_resource",
+        labels: list[str] | None = None,
+        query: str | None = None,
     ) -> dict:
+        query = query.strip() or None if query is not None else None
         with connection.transaction():
             epoch = self._admit(connection, authority)
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     "WITH available AS MATERIALIZED ("
                     "SELECT s.tenant_id,s.user_id,s.source_id AS resource_id,"
-                    "s.resource_type,s.active_version,v.received_at,"
+                    "s.resource_type,s.active_version,s.labels,v.received_at,"
                     "v.media_type,v.byte_length,encode(v.content_sha256,'hex') AS sha256,"
                     "s.input_role "
                     "FROM sources s JOIN source_versions v ON "
@@ -123,10 +127,17 @@ class SourceInspector:
                     "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
                     "WHERE s.tenant_id=%s AND s.user_id=%s AND s.status='active' "
                     "AND s.input_role=%s AND v.status='active'),"
-                    "page AS (SELECT * FROM available WHERE resource_id>%s "
+                    "filtered AS (SELECT a.* FROM available a WHERE a.labels @> %s::text[] "
+                    "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM passages p "
+                    "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
+                    "WHERE e.tenant_id=a.tenant_id AND e.user_id=a.user_id "
+                    "AND e.source_id=a.resource_id AND e.source_version=a.active_version "
+                    "AND e.status='active' AND p.visible_to IS NULL "
+                    "AND strpos(lower(p.normalized_text),lower(%s::text))>0))),"
+                    "page AS (SELECT * FROM filtered WHERE resource_id>%s "
                     "ORDER BY resource_id LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
-                    "p.media_type,p.byte_length,p.sha256,"
+                    "p.media_type,p.byte_length,p.sha256,p.labels,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM (SELECT max(received_at) AS updated_at FROM available) totals "
                     "LEFT JOIN page p ON true "
@@ -140,6 +151,9 @@ class SourceInspector:
                         authority.tenant_id,
                         authority.user_id,
                         input_role,
+                        labels or [],
+                        query,
+                        query,
                         after or "",
                         INSPECTION_PAGE_SIZE + 1,
                     ),
@@ -178,7 +192,7 @@ class SourceInspector:
             epoch = self._admit(connection, authority)
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
-                    "SELECT s.source_id AS resource_id,s.resource_type,s.active_version,"
+                    "SELECT s.source_id AS resource_id,s.resource_type,s.active_version,s.labels,"
                     "v.media_type,v.byte_length,encode(v.content_sha256,'hex') AS sha256,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM sources s JOIN source_versions v ON "
@@ -450,6 +464,7 @@ class SourceInspector:
     def _resource_row(row) -> dict:
         state = row["stage_state"] or {}
         return {
+            "labels": row["labels"],
             "resource_id": row["resource_id"],
             "resource_type": row["resource_type"],
             "active_version": row["active_version"],

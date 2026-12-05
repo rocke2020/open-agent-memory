@@ -103,6 +103,10 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 向 `/v1/users/lin/resources` 提交文档时，在该租户用户下使用稳定的 `document_id`，并指定 `update_mode`。文本 `replace` 提供完整正文，`append` 提供现有文本文档的新增部分。服务逐字拼接并原子分配下一不可变版本，所需空白和分隔符须包含在追加文本中。
 
+文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。
+
+资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。正文筛选在单个段落内做不区分大小写的字面子串匹配。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
+
 ```json
 {
     "input_type": "document",

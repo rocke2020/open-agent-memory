@@ -2,6 +2,12 @@
 
 const INSPECTOR_LOCALES = {
   "zh-CN": {
+    "Labels (comma-separated)": "标签（逗号分隔）",
+    "Save labels": "保存标签",
+    "Filter labels (comma-separated)": "筛选标签（逗号分隔）",
+    "Content contains": "内容包含",
+    "Apply filters": "应用筛选",
+
     "Message role": "消息角色",
     "All messages": "所有消息",
     "User messages": "用户消息",
@@ -563,6 +569,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "当前没有可用的原始片段。"
   },
   "es": {
+    "Labels (comma-separated)": "Etiquetas (separadas por comas)",
+    "Save labels": "Guardar etiquetas",
+    "Filter labels (comma-separated)": "Filtrar etiquetas (separadas por comas)",
+    "Content contains": "El contenido contiene",
+    "Apply filters": "Aplicar filtros",
+
     "Message role": "Rol del mensaje",
     "All messages": "Todos los mensajes",
     "User messages": "Mensajes del usuario",
@@ -1049,6 +1061,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Actualmente no hay fragmentos originales disponibles."
   },
   "fr": {
+    "Labels (comma-separated)": "Étiquettes (séparées par des virgules)",
+    "Save labels": "Enregistrer les étiquettes",
+    "Filter labels (comma-separated)": "Filtrer les étiquettes (séparées par des virgules)",
+    "Content contains": "Le contenu contient",
+    "Apply filters": "Appliquer les filtres",
+
     "Message role": "Rôle du message",
     "All messages": "Tous les messages",
     "User messages": "Messages utilisateur",
@@ -1535,6 +1553,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Aucun fragment original n’est actuellement disponible."
   },
   "de": {
+    "Labels (comma-separated)": "Labels (kommagetrennt)",
+    "Save labels": "Labels speichern",
+    "Filter labels (comma-separated)": "Labels filtern (kommagetrennt)",
+    "Content contains": "Inhalt enthält",
+    "Apply filters": "Filter anwenden",
+
     "Message role": "Nachrichtenrolle",
     "All messages": "Alle Nachrichten",
     "User messages": "Benutzernachrichten",
@@ -2021,6 +2045,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Derzeit sind keine Originalabschnitte verfügbar."
   },
   "pt": {
+    "Labels (comma-separated)": "Etiquetas (separadas por vírgulas)",
+    "Save labels": "Salvar etiquetas",
+    "Filter labels (comma-separated)": "Filtrar etiquetas (separadas por vírgulas)",
+    "Content contains": "O conteúdo contém",
+    "Apply filters": "Aplicar filtros",
+
     "Message role": "Papel na mensagem",
     "All messages": "Todas as mensagens",
     "User messages": "Mensagens do usuário",
@@ -2507,6 +2537,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Nenhum trecho original está disponível no momento."
   },
   "ja": {
+    "Labels (comma-separated)": "ラベル（カンマ区切り）",
+    "Save labels": "ラベルを保存",
+    "Filter labels (comma-separated)": "ラベルで絞り込み（カンマ区切り）",
+    "Content contains": "本文に含む文字列",
+    "Apply filters": "フィルターを適用",
+
     "Message role": "メッセージの役割",
     "All messages": "すべてのメッセージ",
     "User messages": "ユーザーメッセージ",
@@ -2993,6 +3029,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "現在、元のチャンクは利用できません。"
   },
   "ko": {
+    "Labels (comma-separated)": "라벨 (쉼표로 구분)",
+    "Save labels": "라벨 저장",
+    "Filter labels (comma-separated)": "라벨 필터 (쉼표로 구분)",
+    "Content contains": "내용에 포함",
+    "Apply filters": "필터 적용",
+
     "Message role": "메시지 역할",
     "All messages": "모든 메시지",
     "User messages": "사용자 메시지",
@@ -3479,6 +3521,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다."
   },
   "zh-TW": {
+    "Labels (comma-separated)": "標籤（逗號分隔）",
+    "Save labels": "儲存標籤",
+    "Filter labels (comma-separated)": "篩選標籤（逗號分隔）",
+    "Content contains": "內容包含",
+    "Apply filters": "套用篩選",
+
     "Message role": "訊息角色",
     "All messages": "所有訊息",
     "User messages": "使用者訊息",

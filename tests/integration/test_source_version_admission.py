@@ -9,7 +9,7 @@ import pytest
 from oam.auth.credentials import AuthorizedUser
 from oam.db.context import bind_user
 from oam.db.inspection import SourceInspector
-from oam.db.sources import AcceptSource, SourceRepository, SourceVersionConflict
+from oam.db.sources import AcceptSource, SourceNotFound, SourceRepository, SourceVersionConflict
 
 pytestmark = pytest.mark.integration
 
@@ -423,3 +423,118 @@ def test_inspector_lists_newest_added_memories_across_pages(source_database, mon
     assert [item["unit_id"] for item in first["items"]] == ["m-new", "b-new"]
     assert [item["unit_id"] for item in second["items"]] == ["a-middle", "z-old"]
     assert second["next_after"] is None
+
+
+def document_command(version=1, **changes):
+    return command(
+        version,
+        input_role="evidence_resource",
+        resource_type="evidence",
+        learning_eligible=False,
+        operation_kind="index_resource",
+        **changes,
+    )
+
+
+def test_labels_survive_revision_and_can_be_cleared(source_database):
+    connection, authority = source_database
+    repository = SourceRepository()
+    initial = document_command(
+        labels=["work", "reading"],
+    )
+    repository.accept(connection, authority, initial)
+    repository.accept(
+        connection,
+        authority,
+        document_command(2, expected_active_version=1),
+    )
+    inspector = SourceInspector()
+    assert inspector.list_resources(connection, authority, after=None)["items"][0]["labels"] == [
+        "work",
+        "reading",
+    ]
+    assert repository.set_resource_labels(connection, authority, "source", []) == []
+    assert inspector.get_resource(connection, authority, "source")["labels"] == []
+
+
+def test_label_update_rejects_non_document_source(source_database):
+    connection, authority = source_database
+    repository = SourceRepository()
+    repository.accept(connection, authority, command())
+    with pytest.raises(SourceNotFound):
+        repository.set_resource_labels(connection, authority, "source", ["work"])
+
+
+def test_labels_filter_requires_all_labels(source_database):
+    connection, authority = source_database
+    SourceRepository().accept(
+        connection,
+        authority,
+        document_command(
+            labels=["work"],
+        ),
+    )
+    inspector = SourceInspector()
+    assert inspector.list_resources(connection, authority, after=None, labels=["work"])["items"]
+    assert (
+        inspector.list_resources(connection, authority, after=None, labels=["work", "other"])[
+            "items"
+        ]
+        == []
+    )
+    assert (
+        inspector.list_resources(connection, authority, after=None, query="missing")["items"] == []
+    )
+
+
+def test_content_filter_is_literal_and_ignores_withdrawn_passages(source_database):
+    connection, authority = source_database
+    SourceRepository().accept(
+        connection,
+        authority,
+        document_command(),
+    )
+    connection.execute(
+        "INSERT INTO passages(tenant_id,user_id,passage_id,evidence_id,parse_revision,"
+        "locator,normalized_text,generation_id,visible_from,visible_to) "
+        "VALUES (%s,%s,'p','evidence1',1,'{}','Mixed 100%%_ literal','generation',1,NULL)",
+        (authority.tenant_id, authority.user_id),
+    )
+    inspector = SourceInspector()
+    assert inspector.list_resources(connection, authority, after=None, query="mixed 100%_")["items"]
+    assert inspector.list_resources(connection, authority, after=None, query="100__")["items"] == []
+    connection.execute(
+        "UPDATE passages SET visible_to=2 WHERE tenant_id=%s", (authority.tenant_id,)
+    )
+    assert inspector.list_resources(connection, authority, after=None, query="mixed")["items"] == []
+
+
+def test_empty_content_filter_includes_unindexed_documents(source_database):
+    connection, authority = source_database
+    SourceRepository().accept(
+        connection,
+        authority,
+        document_command(),
+    )
+    for query in (None, "", "   "):
+        assert SourceInspector().list_resources(connection, authority, after=None, query=query)[
+            "items"
+        ]
+
+
+def test_label_update_rejects_missing_capability_and_other_user(source_database):
+    connection, authority = source_database
+    repository = SourceRepository()
+    repository.accept(connection, authority, document_command(labels=["original"]))
+    with pytest.raises(PermissionError):
+        repository.set_resource_labels(
+            connection,
+            replace(authority, capabilities=frozenset({"memory:read"})),
+            "source",
+            ["changed"],
+        )
+    with pytest.raises(SourceNotFound):
+        repository.set_resource_labels(
+            connection, replace(authority, user_id="other"), "source", ["changed"]
+        )
+    assert SourceInspector().get_resource(connection, authority, "source")["labels"] == ["original"]

@@ -1,0 +1,108 @@
+"""Resource label creation, editing and server-side filtering in real Chrome."""
+
+import json
+from urllib.parse import parse_qs, urlparse
+
+from test_inspector_languages import inspector_browser as inspector_browser
+from test_inspector_ui import stub_operator_discovery
+
+
+def test_resource_labels_and_filters(inspector_browser):
+    browser, url = inspector_browser
+    context = browser.new_context(locale="en-US")
+    page = context.new_page()
+    page.set_default_timeout(3500)
+    calls = []
+    item = {
+        "resource_id": "report",
+        "media_type": "text/html",
+        "active_version": 1,
+        "labels": ["work", "annual"],
+        "abstract_status": "ready",
+        "passages": [],
+    }
+
+    later = {**item, "resource_id": "later", "labels": []}
+
+    def respond(route):
+        request = route.request
+        parsed = urlparse(request.url)
+        calls.append((request.method, parsed.path, parse_qs(parsed.query), request.post_data))
+        if parsed.path.endswith("/labels"):
+            selected = later if parsed.path.endswith("/later/labels") else item
+            selected["labels"] = request.post_data_json["labels"]
+            body = {"labels": selected["labels"]}
+        elif parsed.path.endswith("/resources/later"):
+            body = later
+        elif parsed.path.endswith("/resources/report"):
+            body = item
+        elif parsed.path.endswith("/resources"):
+            matches = all(
+                label in item["labels"] for label in parse_qs(parsed.query).get("label", [])
+            )
+            rows = [later] if "after" in parse_qs(parsed.query) else [item]
+            body = {
+                "items": rows if matches else [],
+                "next_after": "cursor-1" if not parsed.query else None,
+            }
+        else:
+            body = {"items": [], "next_after": None}
+        route.fulfill(json=body)
+
+    page.route("**/v1/**", respond)
+    stub_operator_discovery(page)
+    try:
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="resources"]').click()
+        page.locator("#load-more").click()
+        page.locator('#item-list [data-unit-id="later"]').click()
+        page.get_by_role("heading", name="later", exact=True).wait_for()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill("reading")
+        page.get_by_role("button", name="Save labels").click()
+        page.locator('#item-list [data-unit-id="later"]').get_by_text(
+            "reading", exact=True
+        ).wait_for()
+        assert page.locator("#detail h3").inner_text() == "later"
+        assert any(query.get("after") == ["cursor-1"] for _, _, query, _ in calls)
+        page.get_by_label("Filter labels (comma-separated)").fill("work, annual")
+        page.get_by_label("Content contains").fill("Revenue")
+        page.get_by_role("button", name="Apply filters", exact=True).click()
+        page.wait_for_timeout(150)
+        assert any(
+            query == {"label": ["work", "annual"], "q": ["Revenue"]}
+            for _, path, query, _ in calls
+            if path.endswith("/resources")
+        )
+        page.get_by_label("Labels (comma-separated)", exact=True).wait_for()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill("reviewed, annual")
+        with page.expect_response("**/resources/report/labels"):
+            page.get_by_role("button", name="Save labels", exact=True).click()
+        page.wait_for_timeout(150)
+        assert item["labels"] == ["reviewed", "annual"]
+        page.locator("#detail").get_by_text("No current", exact=False).wait_for()
+        assert page.locator("#item-list button").count() == 0
+        page.locator("#language").select_option("zh-CN")
+        assert page.get_by_label("筛选标签（逗号分隔）").input_value() == "work, annual"
+        page.locator("#language").select_option("en")
+        page.get_by_role("button", name="Add Resource", exact=True).click()
+        page.get_by_label("Resource ID", exact=True).fill("created")
+        page.get_by_label("Original text", exact=True).fill("<p>New source</p>")
+        page.get_by_label("Labels (comma-separated)", exact=True).fill(" team, team, annual ")
+        with page.expect_response("**/resources"):
+            page.get_by_role("button", name="Create Resource", exact=True).click()
+        posted = [
+            json.loads(body)
+            for method, path, _, body in calls
+            if method == "POST" and path.endswith("/resources")
+        ]
+        assert posted[-1]["labels"] == ["team", "annual"]
+        page.locator("#sign-out").click()
+        page.locator("#user").fill("bob")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="resources"]').click()
+        assert page.get_by_label("Filter labels (comma-separated)").input_value() == ""
+        assert page.get_by_label("Content contains").input_value() == ""
+    finally:
+        context.close()

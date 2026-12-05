@@ -10,7 +10,7 @@ from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path
 from time import monotonic
-from typing import Annotated, Any
+from typing import Annotated, Any, TypeVar
 from uuid import uuid4
 
 import psycopg
@@ -84,6 +84,7 @@ from oam.contracts.profile import (
     ProfilePolicyPatch,
     ProfileRefreshRequest,
 )
+from oam.contracts.resources import MAX_RESOURCE_LABELS, ResourceLabel, ResourceLabelsRequest
 from oam.contracts.retain import (
     RETAIN_JSON,
     RecallRequest,
@@ -177,6 +178,8 @@ PUBLIC_LIMIT_SECTIONS = (
     "backup",
 )
 
+
+ResourceBody = TypeVar("ResourceBody", bound=BaseModel)
 
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
 OPERATOR_MONITORING = "/v1/operator/monitoring"
@@ -986,7 +989,7 @@ def _register_reserved_routes(
             )
         )
 
-    async def profile_data_body(request: Request) -> ProfileDataRequest:
+    async def bounded_resource_body(request: Request, model: type[ResourceBody]) -> ResourceBody:
         await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).authenticate(request.state.actor)
@@ -994,13 +997,13 @@ def _register_reserved_routes(
         )
         bounded, over_limit = _bounded_request(request, config.api.max_request_bytes)
         try:
-            return ProfileDataRequest.model_validate_json(await bounded.body())
+            return model.model_validate_json(await bounded.body())
         except (MultiPartException, StarletteHTTPException) as exc:
             if over_limit():
                 raise HTTPException(413, detail={"code": "RequestTooLarge"}) from exc
             raise
         except ValueError as exc:
-            raise HTTPException(422, detail={"code": "InvalidProfileDataRequest"}) from exc
+            raise HTTPException(422, detail={"code": f"Invalid{model.__name__}"}) from exc
 
     @app.post(
         "/v1/users/{user_id}/profile-data",
@@ -1022,7 +1025,7 @@ def _register_reserved_routes(
         user_id: str,
         idempotency_key: str = Header(alias="Idempotency-Key", min_length=1),
     ) -> dict:
-        body = await profile_data_body(request)
+        body = await bounded_resource_body(request, ProfileDataRequest)
         if "if-match" in request.headers:
             raise HTTPException(422, detail={"code": "InvalidProfileDataRequest"})
         return await run_in_threadpool(
@@ -1099,7 +1102,7 @@ def _register_reserved_routes(
                 )
             )
         )
-        body = await profile_data_body(request)
+        body = await bounded_resource_body(request, ProfileDataRequest)
         if body.profile_data_id != profile_data_id:
             raise HTTPException(422, detail={"code": "InvalidProfileDataRevision"})
         return await run_in_threadpool(
@@ -1149,7 +1152,7 @@ def _register_reserved_routes(
                                     "type": "string",
                                     "description": (
                                         "JSON with input_type=document, "
-                                        "document_id and update_mode=replace"
+                                        "document_id, update_mode=replace and optional labels"
                                     ),
                                 },
                                 "original": {"type": "string", "format": "binary"},
@@ -1223,10 +1226,42 @@ def _register_reserved_routes(
         )
 
     @app.get("/v1/users/{user_id}/resources", tags=["Resources"])
-    def list_resources(request: Request, user_id: str, after: str | None = None) -> dict:
+    def list_resources(
+        request: Request,
+        user_id: str,
+        after: str | None = None,
+        label: Annotated[list[ResourceLabel] | None, Query(max_length=MAX_RESOURCE_LABELS)] = None,
+        q: Annotated[str, Query(max_length=1024, pattern=r"^[^\x00]*$")] = "",
+    ) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).list_resources(
-                request.state.actor, user_id, after=after
+                request.state.actor, user_id, after=after, labels=label or [], query=q.strip()
+            )
+        )
+
+    @app.put(
+        "/v1/users/{user_id}/resources/{resource_id}/labels",
+        tags=["Resources"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/ResourceLabelsRequest"}
+                    }
+                },
+            }
+        },
+    )
+    async def set_resource_labels(
+        request: Request, user_id: str, resource_id: str
+    ) -> ResourceLabelsRequest:
+        body = await bounded_resource_body(request, ResourceLabelsRequest)
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).set_resource_labels(
+                    request.state.actor, user_id, resource_id, body.labels
+                )
             )
         )
 

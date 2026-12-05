@@ -3691,3 +3691,58 @@ async def test_markdown_term_stats_count_current_sources_and_exact_body_lexemes(
         )
         connection.execute("SET LOCAL ROLE oam_api")
         assert repository.resource_markdown_term_stats((), generation) == (1, {})
+
+
+async def test_resource_labels_survive_replay_and_filter_indexed_file_content(core_database):
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    path = "/v1/users/scope/resources"
+    labels = ["deep-learning", "algorithm"]
+    metadata = {"input_type": "document", "document_id": "paper", "update_mode": "replace"}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+
+        async def upload():
+            return await client.post(
+                path,
+                headers={"Idempotency-Key": "paper-upload"},
+                data={"metadata": json.dumps({**metadata, "labels": labels})},
+                files={
+                    "original": ("paper.html", b"<p>Attention weights are 25%.</p>", "text/html")
+                },
+            )
+
+        uploaded = await upload()
+        assert uploaded.status_code == 202, uploaded.text
+        assert (await client.get(path + "/paper")).json()["labels"] == labels
+        assert process_one(
+            load_config(ROOT / "configs/oam.yaml").config,
+            make_conninfo(dsn, options="-c role=oam_queue"),
+            make_conninfo(dsn, options="-c role=oam_content"),
+            models=SyntheticIndexModels(),
+            worker_id="labels-test",
+        )
+        filters = [("label", label) for label in labels] + [("q", "WEIGHTS ARE 25%")]
+        assert [
+            r["resource_id"] for r in (await client.get(path, params=filters)).json()["items"]
+        ] == ["paper"]
+        assert (await client.get(path, params={"q": "25_"})).json()["items"] == []
+        assert (
+            await client.put(path + "/paper/labels", json={"labels": ["reference"]})
+        ).json() == {"labels": ["reference"]}
+        assert (await upload()).json()["reused"]
+        result = (await client.get(path + "/paper")).json()
+        assert (result["labels"], result["active_version"], result["operation_id"]) == (
+            ["reference"],
+            1,
+            uploaded.json()["operation_id"],
+        )
+        assert (await client.get(path, params=filters)).json()["items"] == []
