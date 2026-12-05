@@ -14,7 +14,7 @@ DSH 调度服务可用时，插件会观察有名称的周期任务，保存精�
 
 客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
-DSH 插件 0.3.0 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，请更新 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中的 `oam-memory` 条目，并保留其他设置。下面是客户端模式的默认值。
+DSH 插件 0.3.1 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，请更新 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中的 `oam-memory` 条目，并保留其他设置。下面是客户端模式的默认值。
 
 ```yaml
 - id: oam-memory
@@ -52,21 +52,21 @@ DSH 插件 0.3.0 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从
 
 ## 通过发布归档安装
 
-从 [OAM v0.3.0 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0)下载 DSH 插件 0.3.0 的归档 `rocke-dong-oam-dsh-0.3.0.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。DSH 可能仍需联网获取配置档的依赖。
+从 [OAM 插件 0.3.1 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1)下载 DSH 插件 0.3.1 的归档 `rocke-dong-oam-dsh-0.3.1.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。DSH 可能仍需联网获取配置档的依赖。
 
 ```bash
-grep '  rocke-dong-oam-dsh-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.0.tgz
+grep '  rocke-dong-oam-dsh-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.1.tgz
 ```
 
 选择你要使用的仅所有者可访问的配置档，将上述三个环境变量提供给该 DSH 进程，并重启此配置档。请保留归档文件，因为配置档的包管理器可能会引用其本地路径。使用 `dsh plugin --profile headless remove @rocke-dong/oam-dsh` 可移除该包。包内含插件入口和配置档补丁，OAM 需另行安装和启动。
 
 ## 通过 npm 安装
 
-当 npm 提供 0.3.0 时，使用以下版本固定的安装命令。请选择仅所有者可访问的 DSH 配置档。
+当 npm 提供 0.3.1 时，使用以下版本固定的安装命令。请选择仅所有者可访问的 DSH 配置档。
 
 ```bash
-dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.0
+dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.1
 ```
 
 安装公开包无需登录 npm。设置上述 OAM 环境变量，然后重启或重新加载该配置档。如果已经安装过本地的旧版 `@rocke2020/oam-dsh`，请先通过同一配置档的插件管理器将其移除，再安装更名后的包。

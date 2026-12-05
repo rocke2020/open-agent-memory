@@ -8,11 +8,11 @@ This plugin connects one OAM user to owner-authorized local WebChat sessions of 
 
 ## Release archive installation
 
-Download the OpenClaw plugin 0.3.0 archive `rocke-dong-oam-openclaw-0.3.0.tgz` and `SHA256SUMS` from the [OAM v0.3.0 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0). Verify the archive in the download directory before installing.
+Download the OpenClaw plugin 0.3.1 archive `rocke-dong-oam-openclaw-0.3.1.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1). Verify the archive in the download directory before installing.
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.1.tgz --force --accept-capabilities
 ```
 
 The install command reports the plugin directory. Use that path to configure your existing OAM user.
@@ -25,16 +25,16 @@ Read the setup and admission rules below before starting the Gateway. To remove 
 
 ## npm installation
 
-When 0.3.0 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
+When 0.3.1 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.0 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.1 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## ClawHub installation
 
-The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.0 package covered here, use the release archive.
+The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.1 package covered here, use the release archive.
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -62,7 +62,7 @@ The local route accepts the selected agent's default WebChat session, Dashboard 
 
 See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
-OpenClaw plugin 0.3.0 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
+OpenClaw plugin 0.3.1 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json

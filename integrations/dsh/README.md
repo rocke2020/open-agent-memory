@@ -14,7 +14,7 @@ Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process en
 
 See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
-DSH 0.3.0 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
+DSH 0.3.1 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
 
 ```yaml
 - id: oam-memory
@@ -52,21 +52,21 @@ When automatic recall or `memory_search` supplies nonempty context with a struct
 
 ## Release archive installation
 
-Download the DSH plugin 0.3.0 archive `rocke-dong-oam-dsh-0.3.0.tgz` and `SHA256SUMS` from the [OAM v0.3.0 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0). Verify the archive in the download directory before installing. DSH may need network access for its profile dependencies.
+Download the DSH plugin 0.3.1 archive `rocke-dong-oam-dsh-0.3.1.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1). Verify the archive in the download directory before installing. DSH may need network access for its profile dependencies.
 
 ```bash
-grep '  rocke-dong-oam-dsh-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.0.tgz
+grep '  rocke-dong-oam-dsh-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.1.tgz
 ```
 
 Select the owner-only profile you intend to use, supply the three environment variables above to that DSH process, and restart the profile. Keep the archive available because the profile's package manager may reference its local path. Use `dsh plugin --profile headless remove @rocke-dong/oam-dsh` to remove it. The package contains the plugin entrypoint and profile patch. Provide a separate running OAM service.
 
 ## npm installation
 
-When 0.3.0 is available on npm, use the version-pinned install command below. Select your owner-only DSH profile.
+When 0.3.1 is available on npm, use the version-pinned install command below. Select your owner-only DSH profile.
 
 ```bash
-dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.0
+dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.1
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

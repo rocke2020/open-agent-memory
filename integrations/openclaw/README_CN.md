@@ -8,11 +8,11 @@
 
 ## 通过发布归档安装
 
-从 [OAM v0.3.0 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0)下载 OpenClaw 插件 0.3.0 的归档 `rocke-dong-oam-openclaw-0.3.0.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
+从 [OAM 插件 0.3.1 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1)下载 OpenClaw 插件 0.3.1 的归档 `rocke-dong-oam-openclaw-0.3.1.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.1.tgz --force --accept-capabilities
 ```
 
 安装命令会显示插件目录。用该路径配置已有的 OAM 用户。
@@ -25,16 +25,16 @@ node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 
 ## 通过 npm 安装
 
-当 npm 提供 0.3.0 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
+当 npm 提供 0.3.1 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.0 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.1 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## 通过 ClawHub 安装
 
-OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.0 包请通过发布归档安装。
+OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.1 包请通过发布归档安装。
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -62,7 +62,7 @@ npm run setup -- --user-id '<oam-user-id>'
 
 客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
-OpenClaw 插件 0.3.0 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
+OpenClaw 插件 0.3.1 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
