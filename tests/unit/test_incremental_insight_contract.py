@@ -234,6 +234,16 @@ def test_keep_text_with_retained_support_normalizes_to_no_change():
     )
     assert result.actions[0].action == "NO_CHANGE"
     assert result.actions[0].expected_revision == 1
+    request = json.loads(model.requests[0][1]["user"])
+    assert request["seed_ids"] == ["new"]
+    assert request["facts"][0]["existing_support"] is True
+
+
+def test_target_without_support_metadata_does_not_mark_offered_facts():
+    facts, _ = inputs()
+    target = {"id": "policy", "text": "Approval is required."}
+    envelope = extraction.consolidation_envelope(facts, ("new",), (target,))
+    assert all("existing_support" not in fact for fact in envelope["facts"])
 
 
 def test_no_insight_accepts_absent_inapplicable_fields():
@@ -396,7 +406,7 @@ def test_model_projection_excludes_private_state_and_omits_absent_values():
                     }
                 ],
             },
-            {"id": "old", "text": "Approval is required."},
+            {"id": "old", "text": "Approval is required.", "existing_support": True},
         ],
         "seed_ids": ["new"],
         "targets": [
@@ -517,7 +527,7 @@ def test_label_budget_matches_dispatch_and_ignores_private_source_metadata():
     expected = {
         "facts": [
             {"id": "new", "text": "The approval rule changed."},
-            {"id": "old", "text": "Approval is required."},
+            {"id": "old", "text": "Approval is required.", "existing_support": True},
         ],
         "seed_ids": ["new"],
         "targets": [

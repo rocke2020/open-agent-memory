@@ -331,6 +331,10 @@ def _fixed_target_language(retained: dict[str, str], offered: dict[str, str]) ->
 
 def consolidation_envelope(facts, seeds, targets) -> dict:
     projected, messages = _insight_fact_data(facts)
+    retained = {support["id"] for target in targets for support in target.get("supports", ())}
+    for fact_data in projected:
+        if fact_data["id"] in retained:
+            fact_data["existing_support"] = True
     offered = {
         fact.source_message_id: fact.source_language
         for fact in facts
