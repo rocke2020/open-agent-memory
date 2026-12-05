@@ -159,30 +159,11 @@ def test_direct_selection_does_not_require_message_index_or_expand_siblings():
     assert source_window_ids([rows[1]], locators, policy="l2_direct") == ["code"]
 
 
-@pytest.mark.parametrize("hard_limit", ["tokens", "results"])
-def test_incomplete_group_is_omitted_without_insight_fill_reentry(hard_limit):
-    config = CONFIG
-    options = {}
-    if hard_limit == "tokens":
-        config = CONFIG.model_copy(
-            update={
-                "search": CONFIG.search.model_copy(
-                    update={"fast": CONFIG.search.fast.model_copy(update={"context_max_tokens": 1})}
-                )
-            }
-        )
-    if hard_limit == "results":
-        config = CONFIG.model_copy(
-            update={
-                "search": CONFIG.search.model_copy(
-                    update={"fast": CONFIG.search.fast.model_copy(update={"max_results": 2})}
-                )
-            }
-        )
-    result = InsightService(config=config).search(
-        object(), SearchRequest(query="batch implementation", recall_level="fast", **options)
-    )
-    assert "insight" not in {item["unit_id"] for item in result["items"]}
+def test_cited_insight_is_omitted_when_summary_alone_exceeds_context_budget():
+    request = SearchRequest(query="batch implementation")
+    request._context_max_tokens = 1
+    result = InsightService().search(object(), request)
+    assert result["items"] == []
     assert result["diagnostics"]["l2_source_expansion"][0]["status"] == "budget_omitted"
 
 
@@ -230,6 +211,12 @@ def test_false_filters_originals_before_primary_support_seed_cap(monkeypatch, mo
             )
         }
     )
+    with_originals = InsightService(config=config).search(
+        object(), SearchRequest(query="batch implementation", recall_level=mode)
+    )
+    assert with_originals["diagnostics"]["l2_source_expansion"] == []
+    reasons = with_originals["diagnostics"]["context_budget"]["omission_reasons"]
+    assert reasons["insight"] == "insight_not_primary_seed"
     result = InsightService(config=config).search(
         object(),
         SearchRequest(query="batch implementation", recall_level=mode, include={"chunks": False}),
@@ -261,7 +248,7 @@ def test_zero_internal_share_returns_no_insight_or_original():
     assert result["context_tokens"] == 0
 
 
-def test_insight_cannot_return_only_sixteen_of_seventeen_required_facts(monkeypatch):
+def test_insight_cannot_return_with_one_required_fact_missing(monkeypatch):
     rows = evidence()
     rows[0]["supports"] = [{"memory_id": f"support{i}", "support_revision": 1} for i in range(17)]
     rows.extend(
@@ -277,13 +264,15 @@ def test_insight_cannot_return_only_sixteen_of_seventeen_required_facts(monkeypa
                 "memory_id": f"support{i}",
                 "support_revision": 1,
             }
-            for i in range(17)
+            for i in range(16)
         ][:limit]
 
     monkeypatch.setattr(InsightRepository, "insight_support_units", supports)
     result = InsightService(rows).search(object(), SearchRequest(query="batch implementation"))
     assert result["items"] == []
-    assert result["diagnostics"]["l2_source_expansion"][0]["reason"] == "support_selection_limit"
+    assert (
+        result["diagnostics"]["l2_source_expansion"][0]["reason"] == "missing_or_ineligible_support"
+    )
 
 
 def test_invalid_insight_preserves_independently_admitted_fact_and_shared_source(monkeypatch):
@@ -443,7 +432,7 @@ def test_independent_fact_window_and_insight_share_one_original_with_all_edges(m
         assert any(path["arm"] == "l2_source" for path in item["paths"])
 
 
-def test_higher_ranked_complete_group_survives_lower_group_hard_limit(monkeypatch):
+def test_ranked_insights_both_fit_before_optional_details(monkeypatch):
     rows = evidence()
     second = deepcopy(rows[0])
     second.update(unit_id="second", insight_id="second")
@@ -468,13 +457,15 @@ def test_higher_ranked_complete_group_survives_lower_group_hard_limit(monkeypatc
     result = InsightService(rows, config=config).search(
         object(), SearchRequest(query="batch implementation", recall_level="fast")
     )
-    assert {item["unit_id"] for item in result["items"]} == {"insight", "fact", "fact2", "code"}
-    assert [entry["status"] for entry in result["diagnostics"]["l2_source_expansion"]] == [
-        "included",
-        "budget_omitted",
-    ]
+    assert {item["unit_id"] for item in result["items"]} == {"insight", "second", "fact", "code"}
     for item in result["items"]:
-        assert all(path.get("insight_id") != "second" for path in item["paths"])
+        if item["kind"] == "insight":
+            assert len(item["supports"]) == 2
+            assert f"Citations: {item['insight_id']}@1" in result["context"]
+    assert [d["status"] for d in result["diagnostics"]["l2_source_expansion"]] == [
+        "included",
+        "included",
+    ]
 
 
 def test_missing_hydrated_direct_chunk_invalidates_group_even_if_locator_was_found(monkeypatch):
@@ -490,3 +481,36 @@ def test_missing_hydrated_direct_chunk_invalidates_group_even_if_locator_was_fou
         result["diagnostics"]["l2_source_expansion"][0]["reason"]
         == "missing_or_ineligible_direct_chunk"
     )
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+def test_ranked_insight_reserves_summary_and_citation_before_long_support(mode):
+    from oam.retrieval.context import context_token_count, render_context
+
+    rows = evidence()
+    rows[3]["text"] = ORIGINAL * 400
+    request = SearchRequest(query="batch implementation", recall_level=mode)
+    request._context_max_tokens = 100
+    result = InsightService(rows).search(object(), request)
+    assert result["items"][0]["unit_id"] == "insight"
+    insight = result["items"][0]
+    assert insight["text"] in result["context"]
+    assert insight["citations"] == rows[0]["citations"]
+    assert insight["supports"] == rows[0]["supports"]
+    assert "Citations: insight@1" in result["context"]
+    assert result["context"] == render_context(result["items"])
+    assert context_token_count(result["context"]) == result["context_tokens"] <= 100
+
+
+def test_budget_counts_summary_and_its_citation_reference_together():
+    from oam.retrieval.context import context_token_count, render_context
+
+    rows = evidence()
+    summary = {**rows[0], "citation_mode": "references"}
+    needed = context_token_count(render_context([summary]))
+    for budget, expected in ((needed - 1, []), (needed, ["insight"])):
+        request = SearchRequest(query="batch implementation")
+        request._context_max_tokens = budget
+        result = InsightService(rows).search(object(), request)
+        assert [item["unit_id"] for item in result["items"]] == expected
+        assert result["context_tokens"] <= budget

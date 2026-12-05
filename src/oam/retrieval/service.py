@@ -82,7 +82,7 @@ from oam.retrieval.resource_ranking import (
 )
 from oam.tokens import estimate_units, estimated_tokens
 
-SUPPORT_COMPANION_LIMIT = 16
+USER_PASSAGE_COMPANION_LIMIT = 16
 PDF_COMPANION_SECONDS = 4.75
 PDF_COMPANION_RETURN_RESERVE_SECONDS = 0.1
 RELATED_SOURCE_WINDOW_OFFSETS = (0, 1, -1, 2, -2, 3)
@@ -1510,7 +1510,7 @@ class RecallService:
                 "insight_support_units",
                 tuple(item["unit_id"] for item in primary_insights),
                 vector,
-                SUPPORT_COMPANION_LIMIT,
+                tier.max_results,
             )
             support_rows = {
                 row["unit_id"]: row
@@ -1526,10 +1526,13 @@ class RecallService:
                 }
                 links = [row for row in selected if row["insight_unit_id"] == identity]
                 facts = []
+                # Parent eligibility in both reads checks every stored support. Only displayable
+                # detail needs separate hydration when a cited summary can represent the rest.
+                expected_count = len(expected)
+                if mode in ("fast", "normal"):
+                    expected_count = min(expected_count, tier.max_results)
                 valid = (
-                    bool(expected)
-                    and len(expected) <= SUPPORT_COMPANION_LIMIT
-                    and {link["memory_id"] for link in links} == set(expected)
+                    bool(expected) and len({link["memory_id"] for link in links}) == expected_count
                 )
                 for link in links:
                     row = support_rows.get(link["unit_id"])
@@ -1562,7 +1565,7 @@ class RecallService:
                         "insight_revision": insight["insight_revision"],
                         "support_count": len(expected),
                         "selected_support_ids": [row["memory_id"] for row in facts],
-                        "support_selection_limit": SUPPORT_COMPANION_LIMIT,
+                        "support_selection_limit": tier.max_results,
                         "unselected_support_count": max(0, len(expected) - len(links)),
                         "selection": (
                             "query_vector_ranked_bounded_supports"
@@ -1574,8 +1577,8 @@ class RecallService:
                         "reason": (
                             None
                             if valid
-                            else "support_selection_limit"
-                            if len(expected) > SUPPORT_COMPANION_LIMIT
+                            else "complete_group_exceeds_hard_limit"
+                            if expected_count > tier.max_results
                             else "missing_or_ineligible_support"
                         ),
                     }
@@ -1740,7 +1743,7 @@ class RecallService:
                     and item["citations"]
                     and item["citations"][0].get("role") == "user"
                 )
-            )[:SUPPORT_COMPANION_LIMIT]
+            )[:USER_PASSAGE_COMPANION_LIMIT]
             if passage_ids:
                 existing = {item["unit_id"] for item in candidates}
                 supported = (
@@ -2041,12 +2044,12 @@ class RecallService:
                     continue
             source_omissions.append(fact["unit_id"])
         grouped_roots = {group[0]["unit_id"] for group in evidence_groups}
-        support_limit_omissions = {
+        nonprimary_insights = {
             item["unit_id"]
             for item in candidates
             if item["kind"] == "insight" and item["unit_id"] not in grouped_roots
         }
-        unavailable_roots = set(source_omissions) | support_limit_omissions
+        unavailable_roots = set(source_omissions) | nonprimary_insights
         packing_candidates = [
             item for item in candidates if item["unit_id"] not in unavailable_roots
         ]
@@ -2218,6 +2221,7 @@ class RecallService:
                 include_chunks=chunks,
                 max_results=tier.max_results,
                 evidence_groups=evidence_groups,
+                compact_insights=mode in ("fast", "normal"),
                 optional_context=optional_context,
                 resource_windows=resource_windows,
                 fact_source_bodies=admission_source_bodies,
@@ -2651,7 +2655,7 @@ class RecallService:
                     [
                         *budget_omissions,
                         *source_omissions,
-                        *sorted(support_limit_omissions),
+                        *sorted(nonprimary_insights),
                         *omitted_by_gate,
                     ]
                 )
@@ -2659,7 +2663,7 @@ class RecallService:
             "omission_reasons": {
                 **dict.fromkeys(budget_omissions, "context_or_result_limit"),
                 **dict.fromkeys(source_omissions, "missing_or_invalid_source_support"),
-                **dict.fromkeys(sorted(support_limit_omissions), "support_expansion_limit"),
+                **dict.fromkeys(sorted(nonprimary_insights), "insight_not_primary_seed"),
                 **dict.fromkeys(omitted_by_gate, "partial_match_without_local_witness"),
                 **{
                     entry["unit_id"]: entry["reason"] for entry in l2_diagnostics if entry["reason"]

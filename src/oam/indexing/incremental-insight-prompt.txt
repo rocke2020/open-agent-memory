@@ -70,3 +70,5 @@ Every Insight needs a title of at most 120 characters. Name the enduring subject
 relationship or preference in a short readable phrase. Keep the existing title exactly on UPDATE
 when its language already matches and the evidence leaves the subject unchanged. Include dates in
 the title only when they identify the subject itself. KEEP_TEXT preserves the stored title automatically.
+
+For each new or rewritten Insight body (text), aim for {summary_target_tokens} tokens or fewer. Preserve material dates, exceptions and uncertainty. Cite the evidence through support_ids.

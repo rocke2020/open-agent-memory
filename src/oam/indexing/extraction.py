@@ -24,14 +24,20 @@ from pydantic import (
     model_validator,
 )
 
-from oam.config import OAMConfig
+from oam.config import OAMConfig, TokenizerConfig
 from oam.contracts.evidence import MessageRole, TemporalAnnotation
 from oam.contracts.memory import MAX_INSIGHT_TITLE_CHARS, insight_title
 from oam.indexing.chunker import TextChunk, split_chunk_for_output_retry
 from oam.indexing.entity_names import entity_name_key
 from oam.models.runtime import UNDISPATCHED_USAGE, ModelOutputTooLongError, RuntimeModels, Usage
 from oam.quotes import unique_quote
-from oam.tokens import UNITS_PER_TOKEN, cumulative_units, estimate_units, estimated_tokens
+from oam.tokens import (
+    UNITS_PER_TOKEN,
+    cumulative_units,
+    estimate_units,
+    estimated_tokens,
+    resolve_counter,
+)
 
 NonBlank = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 InsightTitle = Annotated[
@@ -50,10 +56,22 @@ EXTRACTION_SYSTEM = (
 )
 
 
-INSIGHT_SYSTEM = files("oam.indexing").joinpath("insight-prompt.txt").read_text(encoding="utf-8")
-INCREMENTAL_INSIGHT_SYSTEM = (
-    files("oam.indexing").joinpath("incremental-insight-prompt.txt").read_text(encoding="utf-8")
-)
+INSIGHT_SUMMARY_TARGET_TOKENS = 200
+MAX_INSIGHT_SUMMARY_TOKENS = INSIGHT_SUMMARY_TARGET_TOKENS * 14 // 10
+
+
+def _insight_prompt(name):
+    return (
+        files("oam.indexing")
+        .joinpath(name)
+        .read_text(encoding="utf-8")
+        .replace("{summary_target_tokens}", str(INSIGHT_SUMMARY_TARGET_TOKENS))
+    )
+
+
+INSIGHT_SYSTEM = _insight_prompt("insight-prompt.txt")
+INCREMENTAL_INSIGHT_SYSTEM = _insight_prompt("incremental-insight-prompt.txt")
+
 
 REFERENCE_CONTEXT_INSTRUCTIONS = (
     files("oam.indexing").joinpath("extraction-reference-suffix.txt").read_text(encoding="utf-8")
@@ -349,6 +367,15 @@ def consolidation_envelope(facts, seeds, targets) -> dict:
     }
 
 
+def _validate_insight_summary(
+    text: str, usage: Usage, max_tokens: int = MAX_INSIGHT_SUMMARY_TOKENS
+) -> None:
+    if resolve_counter(TokenizerConfig(type="o200k_base")).count(text) > max_tokens:
+        raise ExtractionError(
+            f"Insight text exceeds {max_tokens} tokens", usage=usage, retryable=True
+        )
+
+
 def consolidate_insights(
     models: RuntimeModels,
     *,
@@ -393,6 +420,12 @@ def consolidate_insights(
     covered: set[str] = set()
     used_targets: set[str] = set()
     normalized = []
+    # A resumed batch uses the output policy captured with its model request.
+    summary_limit = (
+        MAX_INSIGHT_SUMMARY_TOKENS
+        if captured_request is None
+        else captured_request.get("summary_max_tokens")
+    )
     for action in result.actions:
         addressed, support = set(action.seed_ids), set(action.support_ids)
         if (
@@ -419,6 +452,8 @@ def consolidate_insights(
         if action.action in {"CREATE", "UPDATE"}:
             if not action.text or not action.title or action.subtype is None:
                 invalid("Insight requires a complete claim, title and descriptive subtype")
+            if action.text is not None and summary_limit is not None:
+                _validate_insight_summary(action.text, usage, summary_limit)
         else:
             if (
                 action.text is not None
@@ -529,6 +564,7 @@ def synthesize_insight(
             usage=usage,
             retryable=True,
         )
+    _validate_insight_summary(result.text, usage)
     return result
 
 

@@ -104,8 +104,21 @@ def l2_database(core_database):
 
 
 @pytest.mark.parametrize("mode", ["fast", "normal"])
-def test_l2_only_direct_candidate_restores_full_code_in_actual_context(l2_database, mode):
+@pytest.mark.parametrize("support_count", [2, 50])
+def test_l2_only_direct_candidate_restores_full_code_in_actual_context(
+    l2_database, mode, support_count
+):
     connection, authority = l2_database
+    extra_ids = {f"sample-{i}" for i in range(2, support_count)}
+    with connection.transaction():
+        for fact_id in sorted(extra_ids):
+            add_user_passage(
+                connection, authority, fact_id, f"Latency sample {fact_id}.", None, direction=-1.0
+            )
+            connection.execute(
+                "INSERT INTO insight_support VALUES (%s,%s,'insight',1,%s,1)",
+                (authority.tenant_id, authority.user_id, fact_id),
+            )
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
     config = config.model_copy(
         update={
@@ -132,12 +145,31 @@ def test_l2_only_direct_candidate_restores_full_code_in_actual_context(l2_databa
         "review",
         "code_passage",
         "review_passage",
+        *extra_ids,
+        *(f"{fact_id}_passage" for fact_id in extra_ids),
     }
+    assert "Shared plan" in result["context"]
     assert "joblib" not in next(
         item["text"] for item in result["items"] if item["unit_id"] == "code"
     )
     assert "message:code-message chunk:code index:3" in result["context"]
     assert "2026-09-03T12:00:00Z" in result["context"]
+    if support_count == 50:
+        compact = service.search(
+            authority,
+            SearchRequest(
+                query="shared plan",
+                recall_level=mode,
+                overrides={"context_max_tokens": 280, "max_results": 2},
+            ),
+        )
+        insight = next(item for item in compact["items"] if item["kind"] == "insight")
+        assert len(insight["supports"]) == len(insight["citations"]) == 50
+        assert {c["source_id"] for c in insight["citations"]} == {"code", "review", *extra_ids}
+        assert "Shared plan" in compact["context"]
+        assert "Citations: insight@1 [1–50]" in compact["context"]
+        assert sum(r["kind"] == "fact" for r in compact["items"]) <= 1
+        assert 0 < compact["context_tokens"] <= 280
     connection.execute("RESET ROLE")
     decisions = connection.execute(
         "SELECT decisions FROM traces WHERE trace_id=%s", (result["trace_id"],)

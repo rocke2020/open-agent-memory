@@ -155,7 +155,7 @@ def _render_compact_item(item, references, sources, passage, time_reference=None
         header += " time=source"
     rendered = header + "\n" + item["text"]
     if passage is None:
-        rendered += "\n" + _render_citations(item["citations"], sources)
+        rendered += "\n" + _item_citations(item, sources)
     if item["time_evidence"] and not inherited_time:
         rendered += "\n" + (
             f"Time: {time_reference}"
@@ -166,9 +166,7 @@ def _render_compact_item(item, references, sources, passage, time_reference=None
 
 
 def render_item(item: dict, source_id: str | None = None) -> str:
-    reference = (
-        f"Source: [{source_id}]" if source_id is not None else _render_citations(item["citations"])
-    )
+    reference = f"Source: [{source_id}]" if source_id is not None else _item_citations(item)
     marker = _text_marker(item)
     rendered = (
         f"[{item['unit_id']}] {item['kind']} {item['origin']}{marker}\n{item['text']}\n{reference}"
@@ -196,6 +194,14 @@ def _render_aliases(item: dict, sources: dict | None = None) -> str:
             f"\nAlias: {witness['quote']!r} ({_render_citations([witness['citation']], sources)})"
         )
     return rendered
+
+
+def _item_citations(item, sources=None):
+    if item.get("citation_mode") == "references" and item["kind"] == "insight":
+        count = len(item["citations"])
+        positions = "1" if count == 1 else f"1–{count}"
+        return f"Citations: {item['insight_id']}@{item['insight_revision']} [{positions}]"
+    return _render_citations(item["citations"], sources)
 
 
 def _render_citations(citations: list[dict], sources: dict | None = None) -> str:
@@ -656,6 +662,7 @@ def assemble_context(
     optional_context: dict[str, list[dict]] | None = None,
     resource_windows: dict[str, list[dict]] | None = None,
     fact_source_bodies: str = "required",
+    compact_insights: bool = False,
     ranked_original_ids: frozenset[str] = frozenset(),
     related_user_fact: tuple[str, str] | None = None,
     deadline: float = float("inf"),
@@ -673,6 +680,12 @@ def assemble_context(
     # Keep attempted groups alive while the renderer caches item blocks by identity.
     attempted_resource_windows: list[dict] = []
     renderer = _ContextRenderer()
+    # The renderer caches by object identity, so keep even omitted compact roots alive.
+    compact_roots = {
+        key: {**group[0], "citation_mode": "references"}
+        for key, group in groups.items()
+        if compact_insights and group[0]["kind"] == "insight" and group[0]["citations"]
+    }
 
     def selection(bundles):
         tentative = bundle_items(bundles)
@@ -720,11 +733,15 @@ def assemble_context(
         support_key = _fact_support_key(item, group)
         if support_key is not None and support_key in fact_support_keys:
             continue
-        representation = [
-            row
-            for row in represent_group(group, fact_source_bodies=fact_source_bodies)
-            if include_chunks or row["kind"] not in ORIGINAL_KINDS
-        ]
+        if identity in compact_roots:
+            # Reserve the cited summary at its rank before expanding support.
+            representation = [compact_roots[identity]]
+        else:
+            representation = [
+                row
+                for row in represent_group(group, fact_source_bodies=fact_source_bodies)
+                if include_chunks or row["kind"] not in ORIGINAL_KINDS
+            ]
         tentative, pools_fit, tokens_fit = selection([*admitted, representation])
         if not pools_fit or not tokens_fit:
             omissions.append(identity)
@@ -747,6 +764,41 @@ def assemble_context(
                     selected = tentative
                     selected_by_id[neighbor["unit_id"]] = neighbor
                     optional_ids.add(neighbor["unit_id"])
+    for index, admitted_group in enumerate(admitted):
+        identity = admitted_group[0]["unit_id"]
+        if identity not in compact_roots:
+            continue
+        detail = [
+            row for row in groups[identity] if include_chunks or row["kind"] not in ORIGINAL_KINDS
+        ]
+        expanded = admitted.copy()
+        expanded[index] = detail
+        tentative, _, fits = selection(expanded)
+        if fits:
+            admitted[index] = detail
+            selected = tentative
+            continue
+        # Attach each supporting fact with its requested originals, in evidence relevance order.
+        passages = {
+            row["citations"][0].get("passage_id", row["unit_id"]): row
+            for row in detail
+            if row["kind"] == "passage" and row["citations"]
+        }
+        for fact in detail[1:]:
+            if time.monotonic() >= deadline:
+                break
+            if fact["kind"] != "fact":
+                continue
+            required = (
+                dict.fromkeys(c["passage_id"] for c in fact["citations"]) if include_chunks else {}
+            )
+            if any(key not in passages for key in required):
+                continue
+            expanded[index] = [*admitted[index], fact, *(passages[key] for key in required)]
+            tentative, _, fits = selection(expanded)
+            if fits:
+                admitted[index] = expanded[index]
+                selected = tentative
     if (
         not optional_ids
         or fact_source_bodies != "required"
