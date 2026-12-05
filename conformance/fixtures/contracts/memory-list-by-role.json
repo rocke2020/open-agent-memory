@@ -1,0 +1,8 @@
+{
+  "method": "GET",
+  "path": "/v1/users/lin/memories",
+  "query": {
+    "memory_type": "basic",
+    "source_role": "assistant"
+  }
+}

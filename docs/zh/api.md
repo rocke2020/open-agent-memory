@@ -196,11 +196,12 @@ L1 列表及详情返回已存储的 `category`（`fact`、`preference` 或 `exp
 | --- | --- |
 | `memory_type` | `basic` 为 L1 事实、偏好和经历，`insight` 为 L2 洞察。省略返回两者 |
 | `category` | 可选已存储 L1 类别：`fact`、`preference` 或 `experience`。在计数及分页前筛选；省略包含所有类别。 |
+| `source_role` | 可选来源消息角色 `assistant` 或 `user`，取自 L1 记录的 `locator.role`。在计数及分页前筛选，仅返回具有该角色的 L1 记录。 |
 | `limit` | 每页数量，默认 50，范围 1–200 |
 | `offset` | 从 0 开始，最大 `9223372036854775807`，默认 0。每页 50 条时依次用 0、50、100 |
-| `after` | 可选，取自 `next_after` 的 `unit_id`，不能与非零 `offset` 合用。跨页保持 `memory_type`、`category` 及 `limit` 不变 |
+| `after` | 可选，取自 `next_after` 的 `unit_id`，不能与非零 `offset` 合用。跨页保持 `memory_type`、`category`、`source_role` 及 `limit` 不变 |
 
-响应包括 `items`、`total`、`limit`、`offset`、`next_offset`、`next_after`、`updated_at`、`policy_epoch`。`updated_at` 是所有匹配 `memory_type` 和 `category` 的当前合格记录中最新的 `created_at`，与分页无关，集合为空时为 null，描述发布时间。`total` 统计所有匹配这两个筛选条件的合格记录，即使当前页为空或超出末尾。末页或游标模式的 `next_offset` 为 null，游标模式也返回 `offset: null`。按 `created_at DESC, unit_id DESC` 排序，时间相同时有稳定顺序。同一数据库语句给出计数和本页。后续请求读取即时状态，索引、移除与修订可能使偏移变化。浏览变化中的集合可用游标，需要固定快照时使用导出。已撤回内容不会因游标保留，清理后游标可能失效。
+响应包括 `items`、`total`、`limit`、`offset`、`next_offset`、`next_after`、`updated_at`、`policy_epoch`。`updated_at` 是所有符合所选筛选条件的当前合格记录中最新的 `created_at`，与分页无关，集合为空时为 null，描述发布时间。`total` 统计所有符合所选筛选条件的合格记录，即使当前页为空或超出末尾。末页或游标模式的 `next_offset` 为 null，游标模式也返回 `offset: null`。按 `created_at DESC, unit_id DESC` 排序，时间相同时有稳定顺序。同一数据库语句给出计数和本页。后续请求读取即时状态，索引、移除与修订可能使偏移变化。浏览变化中的集合可用游标，需要固定快照时使用导出。已撤回内容不会因游标保留，清理后游标可能失效。
 
 每项包含 `memory_type`（L1 为 `basic`、L2 为 `insight`）、`unit_id`、`kind`（`fact` 或 `insight`）、规范 `memory_id` 或 `insight_id`、完整 `text`、`created_at`、`locator`、`citations`、`supports`、`affected_insight_ids`。L2 另有当前 `insight_revision` 和描述性 `subtype`。详情通过 `GET /memories/{memory_id}?memory_type=basic` 或 `GET /memories/{insight_id}?memory_type=insight` 读取，返回列表项字段和 `policy_epoch`。路径使用规范 ID，区别于检索 `unit_id`。`memory_type` 缺失或未知、分页值非法时返回 `422`。缺失、类型错误或不合格的记录返回 `404 MemoryUnavailable`，无用户权限时返回不可枚举的 `404 UserUnavailable`。读操作完成日志关联响应的 `X-Request-ID`，记录类型、分页、数量、结果和耗时，省略凭据及记忆正文。
 

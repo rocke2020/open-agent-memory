@@ -2,6 +2,12 @@
 
 const INSPECTOR_LOCALES = {
   "zh-CN": {
+    "Message role": "消息角色",
+    "All messages": "所有消息",
+    "User messages": "用户消息",
+    "Assistant messages": "助手消息",
+    "Memory mostly from an assistant message": "主要来自助手消息的记忆",
+    "Memory mostly from a user message": "主要来自用户消息的记忆",
     "From messages": "来自消息",
     "Memory relationship graph": "记忆关系图",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "滚动缩放 · 拖动平移 · 悬停查看详情 · 点击打开",
@@ -557,6 +563,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "当前没有可用的原始片段。"
   },
   "es": {
+    "Message role": "Rol del mensaje",
+    "All messages": "Todos los mensajes",
+    "User messages": "Mensajes del usuario",
+    "Assistant messages": "Mensajes del asistente",
+    "Memory mostly from an assistant message": "Recuerdo basado principalmente en un mensaje del asistente",
+    "Memory mostly from a user message": "Recuerdo basado principalmente en un mensaje del usuario",
     "From messages": "De los mensajes",
     "Memory relationship graph": "Grafo de relaciones entre recuerdos",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "Desplaza para ampliar · Arrastra para mover · Pasa el cursor para ver detalles · Haz clic para abrir",
@@ -1037,6 +1049,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Actualmente no hay fragmentos originales disponibles."
   },
   "fr": {
+    "Message role": "Rôle du message",
+    "All messages": "Tous les messages",
+    "User messages": "Messages utilisateur",
+    "Assistant messages": "Messages de l’assistant",
+    "Memory mostly from an assistant message": "Souvenir issu principalement d’un message de l’assistant",
+    "Memory mostly from a user message": "Souvenir issu principalement d’un message utilisateur",
     "From messages": "Issus des messages",
     "Memory relationship graph": "Graphe des relations entre souvenirs",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "Défiler pour zoomer · Glisser pour déplacer · Survoler pour les détails · Cliquer pour ouvrir",
@@ -1517,6 +1535,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Aucun fragment original n’est actuellement disponible."
   },
   "de": {
+    "Message role": "Nachrichtenrolle",
+    "All messages": "Alle Nachrichten",
+    "User messages": "Benutzernachrichten",
+    "Assistant messages": "Assistentennachrichten",
+    "Memory mostly from an assistant message": "Erinnerung vorwiegend aus einer Assistentennachricht",
+    "Memory mostly from a user message": "Erinnerung vorwiegend aus einer Benutzernachricht",
     "From messages": "Aus Nachrichten",
     "Memory relationship graph": "Beziehungsgraph der Erinnerungen",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "Scrollen zum Zoomen · Ziehen zum Verschieben · Details beim Überfahren · Klicken zum Öffnen",
@@ -1997,6 +2021,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Derzeit sind keine Originalabschnitte verfügbar."
   },
   "pt": {
+    "Message role": "Papel na mensagem",
+    "All messages": "Todas as mensagens",
+    "User messages": "Mensagens do usuário",
+    "Assistant messages": "Mensagens do assistente",
+    "Memory mostly from an assistant message": "Memória baseada principalmente em uma mensagem do assistente",
+    "Memory mostly from a user message": "Memória baseada principalmente em uma mensagem do usuário",
     "From messages": "Das mensagens",
     "Memory relationship graph": "Grafo de relações entre memórias",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "Role para ampliar · Arraste para mover · Passe o cursor para detalhes · Clique para abrir",
@@ -2477,6 +2507,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Nenhum trecho original está disponível no momento."
   },
   "ja": {
+    "Message role": "メッセージの役割",
+    "All messages": "すべてのメッセージ",
+    "User messages": "ユーザーメッセージ",
+    "Assistant messages": "アシスタントメッセージ",
+    "Memory mostly from an assistant message": "主にアシスタントのメッセージに基づくメモリ",
+    "Memory mostly from a user message": "主にユーザーのメッセージに基づくメモリ",
     "From messages": "メッセージから",
     "Memory relationship graph": "記憶の関係グラフ",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "スクロールでズーム · ドラッグで移動 · ホバーで詳細 · クリックで開く",
@@ -2957,6 +2993,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "現在、元のチャンクは利用できません。"
   },
   "ko": {
+    "Message role": "메시지 역할",
+    "All messages": "모든 메시지",
+    "User messages": "사용자 메시지",
+    "Assistant messages": "어시스턴트 메시지",
+    "Memory mostly from an assistant message": "주로 어시스턴트 메시지에서 가져온 메모리",
+    "Memory mostly from a user message": "주로 사용자 메시지에서 가져온 메모리",
     "From messages": "메시지에서",
     "Memory relationship graph": "기억 관계 그래프",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "스크롤로 확대 · 드래그로 이동 · 마우스를 올려 상세 보기 · 클릭하여 열기",
@@ -3437,6 +3479,12 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다."
   },
   "zh-TW": {
+    "Message role": "訊息角色",
+    "All messages": "所有訊息",
+    "User messages": "使用者訊息",
+    "Assistant messages": "助手訊息",
+    "Memory mostly from an assistant message": "主要來自助手訊息的記憶",
+    "Memory mostly from a user message": "主要來自使用者訊息的記憶",
     "From messages": "來自訊息",
     "Memory relationship graph": "記憶關係圖",
     "Scroll to zoom · Drag to pan · Hover for details · Click to open": "捲動縮放 · 拖曳平移 · 懸停查看詳情 · 點擊開啟",

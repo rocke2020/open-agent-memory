@@ -26,6 +26,7 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
     thread.start()
     times = {
         "memories": "2026-11-10T10:00:00+00:00",
+        "filtered_memories": "2026-11-09T09:00:00+00:00",
         "insights": "2026-11-11T11:00:00+00:00",
         "resources": "2026-11-12T12:00:00+00:00",
         "profiles": "2026-11-13T13:00:00+00:00",
@@ -44,9 +45,10 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
         elif url.path.endswith("/profiles"):
             data = {"items": [{"profile_id": "user", "instruction": None}]}
         elif url.path.endswith("/memories"):
-            collection = (
-                "insights" if parse_qs(url.query).get("memory_type") == ["insight"] else "memories"
-            )
+            query = parse_qs(url.query)
+            collection = "insights" if query.get("memory_type") == ["insight"] else "memories"
+            if query.get("source_role") == ["assistant"]:
+                collection = "filtered_memories"
             data = {"items": [], "updated_at": times[collection] if has_dates else None}
         elif url.path.endswith("/resources"):
             data = {"items": [], "updated_at": times["resources"] if has_dates else None}
@@ -67,9 +69,10 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
             page.route("**/v1/**", respond)
             stub_operator_discovery(page)
             try:
-                page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
+                page.goto(f"http://127.0.0.1:{server.server_port}/ui/?source_role=assistant")
                 page.locator("#user").fill("alice")
-                page.locator("#connect-form button").click()
+                with page.expect_response("**/memories?memory_type=basic&source_role=assistant"):
+                    page.locator("#connect-form button").click()
                 page.locator("#workspace").wait_for()
                 header = page.locator("#collection-updated")
                 if has_dates:

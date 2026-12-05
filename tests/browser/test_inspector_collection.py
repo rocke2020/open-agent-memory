@@ -19,10 +19,18 @@ def collection(inspector_browser, request):
         "kind": "fact",
         "origin": "chat",
         "created_at": "2026-12-02T12:00:00Z",
-        "text": "A red notebook",
+        "text": "Assistant: A red notebook",
+        "locator": {"role": "assistant"},
         "citations": [{"source_id": "meeting", "passage_id": "p1"}],
     }
-    other = {**fact, "unit_id": "u2", "memory_id": "m2", "text": "A blue folder", "citations": []}
+    other = {
+        **fact,
+        "unit_id": "u2",
+        "memory_id": "m2",
+        "text": "A blue folder",
+        "locator": {"role": "user"},
+        "citations": [],
+    }
     insight = {
         **fact,
         "unit_id": "u3",
@@ -36,14 +44,18 @@ def collection(inspector_browser, request):
     def respond(route):
         request = urlparse(route.request.url)
         if request.path.endswith("/memories"):
-            is_insight = parse_qs(request.query)["memory_type"] == ["insight"]
+            query = parse_qs(request.query)
+            is_insight = query["memory_type"] == ["insight"]
             body = {
                 "items": [insight] if is_insight else [fact, other],
                 "total": 12 if is_insight else 80,
                 "next_after": None,
             }
-            if parse_qs(request.query).get("category") == ["preference"]:
+            if query.get("category") == ["preference"]:
                 body = {"items": [other], "total": 1, "next_after": None}
+            if role := query.get("source_role"):
+                matches = [item for item in body["items"] if [item["locator"].get("role")] == role]
+                body = {"items": matches, "total": len(matches), "next_after": None}
         elif request.path.endswith("/memory-links"):
             assert route.request.post_data_json == {"unit_ids": ["u1", "u2"]}
             kinds = ["semantic", "entity", "temporal"] + (["causal"] if causal_enabled else [])
@@ -81,7 +93,8 @@ def collection(inspector_browser, request):
 def test_collection_filters_across_layouts_and_opens_the_matching_record(collection):
     page = collection
     panel = page.locator(".detail-panel")
-    page.get_by_role("button", name="A red notebook", exact=True).wait_for()
+    page.locator("#item-list .item-title").first.wait_for()
+    assert page.locator("#item-list .item-title").first.inner_text() == "A red notebook"
     assert panel.is_hidden()
     page.get_by_label("Filter loaded items").fill("meeting")
     page.get_by_label("Filter loaded items").press("Enter")
@@ -91,12 +104,74 @@ def test_collection_filters_across_layouts_and_opens_the_matching_record(collect
     page.locator("#item-list time").first.wait_for()
     page.locator("#item-list .list-item").click()
     panel.get_by_text("A red notebook", exact=True).wait_for()
+    panel.get_by_role("heading", name="Memory mostly from an assistant message").wait_for()
     page.get_by_text("Meeting evidence", exact=True).wait_for()
     page.get_by_role("button", name="Close details").click()
     assert panel.is_hidden()
     assert page.get_by_label("Filter loaded items").input_value() == "meeting"
     page.get_by_label("Filter loaded items").fill("absent")
     page.get_by_text("No matching items.", exact=True).wait_for()
+
+
+def test_desktop_list_stays_in_place_while_reading_source_details(collection):
+    page = collection
+    page.set_viewport_size({"width": 1440, "height": 900})
+    records = [
+        {"unit_id": f"extra-{i}", "memory_id": f"extra-{i}", "kind": "fact", "text": f"Note {i}"}
+        for i in range(40)
+    ]
+    records.insert(
+        32, {"unit_id": "u1", "memory_id": "m1", "kind": "fact", "text": "A red notebook"}
+    )
+    page.route(
+        "**/memories?*",
+        lambda route: route.fulfill(json={"items": records, "total": 41, "next_after": None}),
+    )
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    page.get_by_text("41 of 41 shown", exact=True).wait_for()
+    row = page.get_by_role("button", name="A red notebook", exact=True)
+    row.scroll_into_view_if_needed()
+    items = page.locator("#item-list")
+    controls = page.locator(".list-panel")
+    navigation = page.get_by_role("navigation", name="Inspector views")
+    header = page.locator(".site-header").bounding_box()
+    assert abs(navigation.bounding_box()["y"] - header["y"] - header["height"]) <= 1
+    initial_box = items.bounding_box()
+    assert navigation.bounding_box()["x"] < controls.bounding_box()["x"] < initial_box["x"]
+    assert abs(initial_box["y"] - controls.bounding_box()["y"]) <= 4
+    assert items.get_by_role("columnheader").all_text_contents() == ["Memory", "Indexed"]
+    scroll = items.evaluate("list => list.scrollTop")
+    assert scroll > 0
+
+    row.click()
+    detail = page.get_by_role("region", name="Details", exact=True)
+    detail.locator("#detail").get_by_text("meeting", exact=True).wait_for()
+    assert detail.bounding_box()["x"] < initial_box["x"]
+    assert items.bounding_box() == initial_box
+    assert items.evaluate("list => list.scrollTop") == scroll
+    detail.get_by_role("button", name="Close details").click()
+    assert controls.is_visible()
+    assert items.evaluate("list => list.scrollTop") == scroll
+    assert row.evaluate("button => button === document.activeElement")
+
+
+def test_message_role_filter_composes_with_category_and_restores_on_back(collection):
+    page = collection
+    roles = page.get_by_label("Message role", exact=True)
+    roles.select_option("assistant")
+    page.get_by_text("1 of 1 shown", exact=True).wait_for()
+    assert page.locator("#item-list .item-title").all_text_contents() == ["A red notebook"]
+    page.get_by_role("button", name="Preferences", exact=True).click()
+    assert parse_qs(urlparse(page.url).query)["source_role"] == ["assistant"]
+    page.get_by_text("0 of 0 shown", exact=True).wait_for()
+    roles.select_option("user")
+    assert parse_qs(urlparse(page.url).query)["category"] == ["preference"]
+    page.get_by_role("button", name="A blue folder", exact=True).click()
+    detail = page.locator("#detail")
+    detail.get_by_role("heading", name="Memory mostly from a user message").wait_for()
+    page.go_back()
+    assert roles.input_value() == "assistant"
+    page.get_by_text("0 of 0 shown", exact=True).wait_for()
 
 
 def test_home_totals_and_recent_insight_open_the_same_record(collection):

@@ -15,6 +15,7 @@ from oam.contracts.memory import (
     MEMORY_TYPE_BY_KIND,
     MemoryCategory,
     MemoryKind,
+    MemorySourceRole,
     MemoryType,
     insight_title,
 )
@@ -327,6 +328,7 @@ class SourceInspector:
         after: str | None,
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
+        source_role: MemorySourceRole | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -358,6 +360,7 @@ class SourceInspector:
                     ",filtered AS MATERIALIZED (SELECT tenant_id,user_id,unit_id,created_at "
                     "FROM eligible "
                     "WHERE kind IN ('fact','insight') AND (%s::text IS NULL OR kind=%s) "
+                    "AND (%s::text IS NULL OR (kind='fact' AND locator->>'role'=%s)) "
                     "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM memories m "
                     "WHERE (m.tenant_id,m.user_id,m.memory_id)="
                     "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
@@ -375,6 +378,8 @@ class SourceInspector:
                     (
                         kind,
                         kind,
+                        source_role,
+                        source_role,
                         category,
                         category,
                         cursor_time,

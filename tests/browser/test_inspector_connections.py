@@ -125,7 +125,13 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 return
             data = detail
         elif parsed.path.endswith("/memories/two"):
-            data = {**peer, "entities": [], "relationships": []}
+            data = {
+                **peer,
+                "entities": [],
+                "relationships": [
+                    {**fact, "memory_kind": "fact", "kind": "updates", "direction": "outgoing"}
+                ],
+            }
         elif parsed.path.endswith("/memories/insight-one"):
             data = {**insight, "entities": [], "relationships": []}
         elif parsed.path.endswith("/evidence/chat-one"):
@@ -166,6 +172,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 page.locator("#detail").get_by_role(
                     "heading", name="Atlas 项目进展", exact=True
                 ).wait_for()
+                page.locator("#detail").get_by_text("No stored connections.", exact=True).wait_for()
                 page.locator("#detail").get_by_text(
                     "Alice is building Atlas.", exact=True
                 ).wait_for()
@@ -238,7 +245,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 )
                 graph.get_by_role("button", name="Previous", exact=True).click()
                 graph.get_by_role("button", name="Open connected memory two", exact=True).click()
-                page.locator("#detail").get_by_text("No stored connections.", exact=True).wait_for()
+                graph.get_by_role("button", name="Open connected memory one", exact=True).wait_for()
                 page.locator("#item-list .list-item").first.click()
                 entities.get_by_role("button", name="Atlas", exact=True).wait_for()
                 connections.get_by_role("button", name="List", exact=True).click()
@@ -259,7 +266,10 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 connections.get_by_role("button", name="Causal", exact=True).click()
                 assert connections.locator(".connection-item").count() == 1
                 connections.get_by_role("button", name="Open memory two", exact=True).click()
-                page.locator("#detail").get_by_text("No stored connections.", exact=True).wait_for()
+                graph.get_by_role("button", name="Open connected memory one", exact=True).wait_for()
+                assert connections.get_by_role("button", name="Causal", exact=True).count() == 0
+                connections.get_by_role("button", name="Updates & similar", exact=True).click()
+                assert graph.get_by_role("button", name="Open connected memory one").is_visible()
                 page.locator("#item-list .list-item").first.click()
                 entities.get_by_role("button", name="Atlas", exact=True).wait_for()
                 page.set_viewport_size({"width": 390, "height": 844})

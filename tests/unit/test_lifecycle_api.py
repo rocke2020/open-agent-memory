@@ -1,5 +1,6 @@
 """Public source controls use the same user-bound runtime as retain."""
 
+import json
 from pathlib import Path
 
 import httpx
@@ -293,6 +294,33 @@ async def test_memory_category_filter_is_validated_and_forwarded():
             assert response.json()["items"][0]["category"] == category
         invalid = await client.get(
             "/v1/users/lin/memories?category=insight",
+            headers={"Authorization": "Bearer synthetic"},
+        )
+        assert invalid.status_code == 422
+
+
+async def test_memory_source_role_filter_is_validated_and_forwarded():
+    class Runtime:
+        def list_memories(self, actor, user_id, *, source_role, **kwargs):
+            return {"items": [{"locator": {"role": source_role}}], "total": 1}
+
+    fixture = ROOT / "conformance/fixtures/contracts/memory-list-by-role.json"
+    request = json.loads(fixture.read_text(encoding="utf-8"))
+    app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for query in (request["query"], {**request["query"], "source_role": "user"}):
+            response = await client.request(
+                request["method"],
+                request["path"],
+                params=query,
+                headers={"Authorization": "Bearer synthetic"},
+            )
+            assert response.status_code == 200
+            assert response.json()["items"][0]["locator"]["role"] == query["source_role"]
+        invalid = await client.get(
+            "/v1/users/lin/memories?source_role=insight",
             headers={"Authorization": "Bearer synthetic"},
         )
         assert invalid.status_code == 422

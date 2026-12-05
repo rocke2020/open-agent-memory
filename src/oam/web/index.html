@@ -173,6 +173,14 @@
               <button type="button" class="secondary" data-category="preference" aria-pressed="false" data-i18n="Preferences">Preferences</button>
               <button type="button" class="secondary" data-category="experience" aria-pressed="false" data-i18n="Experiences">Experiences</button>
             </div>
+            <div id="memory-source-filter" class="collection-filters" hidden>
+              <label for="memory-source-role" data-i18n="Message role">Message role</label>
+              <select id="memory-source-role">
+                <option value="" data-i18n="All messages">All messages</option>
+                <option value="user" data-i18n="User messages">User messages</option>
+                <option value="assistant" data-i18n="Assistant messages">Assistant messages</option>
+              </select>
+            </div>
             <p id="entity-description" class="form-note" hidden data-i18n="Explore the people, organizations and places mentioned in your memories.">Explore the people, organizations and places mentioned in your memories.</p>
             <form id="search-form" class="search-form">
               <label id="query-label" for="query" data-i18n="Search current memory">Search current memory</label>
@@ -239,6 +247,7 @@
             <button id="load-more" type="button" class="secondary" hidden data-i18n="Load more">Load more</button>
           </section>
 
+          <section id="memory-results" class="card" aria-label="Current items" data-i18n-aria-label="Current items" hidden></section>
           <section class="card detail-panel" aria-labelledby="detail-title">
             <div class="panel-heading">
               <h2 id="detail-title" data-i18n="Details">Details</h2>

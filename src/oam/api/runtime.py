@@ -45,7 +45,7 @@ from oam.contracts.credentials import (
     CredentialRevokedResponse,
 )
 from oam.contracts.debug import ReplayRequest
-from oam.contracts.memory import MemoryCategory, MemoryKind, MemoryType
+from oam.contracts.memory import MemoryCategory, MemoryKind, MemorySourceRole, MemoryType
 from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
@@ -162,6 +162,7 @@ class APIRuntime(Protocol):
         after: str | None,
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
+        source_role: MemorySourceRole | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict: ...
@@ -730,6 +731,7 @@ class DatabaseRuntime:
         after: str | None,
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
+        source_role: MemorySourceRole | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -741,6 +743,7 @@ class DatabaseRuntime:
                 after=after,
                 memory_type=memory_type,
                 **({"category": category} if category is not None else {}),
+                source_role=source_role,
                 limit=limit,
                 offset=offset,
             )

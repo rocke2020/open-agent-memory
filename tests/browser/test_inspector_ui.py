@@ -266,7 +266,9 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
     paused_resource_lists = []
     memory_text = (
         "The user prefers concise replies with a clear first sentence, "
-        "specific next steps, and enough context to make an informed decision."
+        "specific next steps, and enough context to make an informed decision. "
+        "For technical questions, include the relevant command or file, mention any open decision, "
+        "and finish with one concrete action the reader can take."
     )
 
     def respond(route):
@@ -475,7 +477,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert page.locator("#item-list .list-item").count() == 1
                 assert detail.get_by_text("Please keep replies brief.").count() == 0
                 assert sources.bounding_box()["y"] > detail.bounding_box()["y"]
-                # The source column must not squeeze short headings/actions into fragments.
+                # The compact controls must keep short headings and actions readable.
                 assert page.locator("#list-title").bounding_box()["height"] < 45
                 assert page.locator("#refresh-list").bounding_box()["height"] < 55
                 assert page.locator("#search-form button").bounding_box()["height"] < 55

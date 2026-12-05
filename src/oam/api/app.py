@@ -67,6 +67,7 @@ from oam.contracts.memory import (
     MAX_MEMORY_PAGE_SIZE,
     MEMORY_KIND_BY_TYPE,
     MemoryCategory,
+    MemorySourceRole,
     MemoryType,
 )
 from oam.contracts.memory_settings import MemorySettingsPatch
@@ -1318,6 +1319,7 @@ def _register_reserved_routes(
         after: str | None = None,
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
+        source_role: MemorySourceRole | None = None,
         limit: int | None = Query(default=None, ge=1, le=MAX_MEMORY_PAGE_SIZE),
         offset: int = Query(default=0, ge=0, le=MAX_MEMORY_OFFSET),
     ) -> dict:
@@ -1331,6 +1333,7 @@ def _register_reserved_routes(
                 after=after,
                 memory_type=memory_type,
                 **({"category": category} if category is not None else {}),
+                **({"source_role": source_role} if source_role is not None else {}),
                 limit=limit,
                 offset=offset,
             ),
