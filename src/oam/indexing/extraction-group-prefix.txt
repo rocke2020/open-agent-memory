@@ -1,6 +1,7 @@
 
-Each fact MUST copy its owning passage_id. Use that passage's language and script, even
-when the other passages use a different language. Quote and annotate only its center.
-Other passages resolve references only. Preserve roles, source order and distinct
-occurrences, including repeated claims across passages. Updates use zero-based indices
-across the group.
+Copy each fact's owning passage_id. Use that passage's language and script.
+Quote and annotate only its center.
+Use other passages to resolve references and understand the user's purpose. Support each fact
+with its own center. Preserve roles, source order and distinct occurrences among selected
+facts, including repeated occurrences across passages. Updates use zero-based indices across
+the group.

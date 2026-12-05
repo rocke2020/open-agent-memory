@@ -1559,6 +1559,107 @@ def test_interaction_preserves_assistant_attribution_at_fact_publication(resume)
     assert models.generated_roles == ([] if resume else ["extraction"])
 
 
+@pytest.mark.parametrize("broken_log", [False, True], ids=["logged", "broken-pipe"])
+def test_interaction_reports_contained_quotes_without_dropping_facts(
+    capsys, monkeypatch, broken_log
+):
+    from oam.contracts.evidence import EvidenceAppendRequest
+
+    read = "I read the manual."
+    timing = read + " The retry is immediate."
+    limit = timing + " The limit is three."
+    unrelated = "The console is available offline."
+    request = EvidenceAppendRequest(
+        source_id="document",
+        messages=[
+            {
+                "message_id": "reply",
+                "role": "assistant",
+                "content": f"{limit} {unrelated}",
+                "event_time": "2026-09-23T00:00:00Z",
+                "learning_eligible": True,
+            },
+            {
+                "message_id": "request",
+                "role": "user",
+                "content": read,
+                "event_time": "2026-09-23T00:00:01Z",
+                "learning_eligible": True,
+            },
+        ],
+    )
+    records = (
+        ("p0", read, "The assistant read the manual."),
+        ("p0", timing, "The assistant reported an immediate retry."),
+        ("p0", limit, "The assistant reported a limit of three."),
+        ("p0", unrelated, "The assistant reported offline availability."),
+        ("p1", read, "The user read the manual."),
+    )
+
+    class InteractionModels(LocalModels):
+        def generate(self, role, **kwargs):
+            assert role == "extraction"
+            return ModelResult(
+                content=json.dumps(
+                    {
+                        "outcome": "facts",
+                        "facts": [
+                            {"passage_id": owner, "quote": quote, "text": text}
+                            for owner, quote, text in records
+                        ],
+                    }
+                ),
+                usage=Usage(),
+            )
+
+        def embed(self, texts, **kwargs):
+            result = super().embed(texts, **kwargs)
+            if len(texts) == len(records):
+                return EmbeddingResult(
+                    vectors=((1.0, 0.0), (0.6, 0.8), (0.8, 0.6), (0.6, 0.8), (0.6, 0.8)),
+                    usage=Usage(),
+                )
+            return result
+
+    store = MemoryStore(content=b"", input_role="interaction")
+    config = store.config.model_copy(
+        update={"extraction": store.config.extraction.model_copy(update={"reference_max_facts": 0})}
+    )
+    models = InteractionModels()
+    if broken_log:
+
+        def broken_overlap_log(message, **kwargs):
+            if '"stage": "quote_overlap"' in message:
+                raise BrokenPipeError("diagnostic output closed")
+            print(message, **kwargs)
+
+        monkeypatch.setattr(index_source, "print", broken_overlap_log, raising=False)
+    fact_ids, _ = index_source._index_interaction(config, store, models, request)
+
+    facts = [unit for unit in store.units if unit["kind"] == "fact"]
+    assert len(fact_ids) == len(facts) == 5
+    assert [fact["locator"]["quote"] for fact in facts] == [read, timing, limit, unrelated, read]
+    assert len(models.embedding_batches) == 2
+    stdout = capsys.readouterr().out
+    reports = [
+        json.loads(line) for line in stdout.splitlines() if '"stage": "quote_overlap"' in line
+    ]
+    if broken_log:
+        assert reports == []
+        return
+    assert len(reports) == 1
+    assert reports[0] == {
+        "stage": "quote_overlap",
+        "operation_id": "operation",
+        "group_id": reports[0]["group_id"],
+        "contained_pairs": 3,
+        "top_pair": [1, 2],
+        "cosine": 0.96,
+    }
+    assert reports[0]["group_id"].startswith("extraction_group_")
+    assert read not in stdout
+
+
 @pytest.mark.parametrize("source_kind", ["interaction", "text", "native_pdf"])
 def test_existing_source_chunking_paths_prefer_embedding_counter(source_kind, monkeypatch):
     from oam.config import TokenizerConfig

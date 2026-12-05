@@ -11,8 +11,9 @@ import re
 import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+from contextlib import suppress
 from importlib.resources import files
-from itertools import groupby, islice
+from itertools import combinations, groupby, islice
 from uuid import uuid4
 
 import psycopg
@@ -315,6 +316,51 @@ def _read_inline_semantic_state(store):
         return store.semantic_seed_manifest(connection)
 
 
+def _log_quote_overlap(operation_id, group_id, singleton_id, facts, vectors):
+    if len(facts) < 2:
+        return
+
+    contained_pairs = 0
+    best = None
+    for (left, left_vector), (right, right_vector) in combinations(
+        zip(facts, vectors, strict=True), 2
+    ):
+        if left_vector is None or right_vector is None:
+            continue
+        if (left.passage_id or singleton_id) != (right.passage_id or singleton_id):
+            continue
+        # Both quotes are unique in their owning passage. Substring containment
+        # therefore means the shorter quote's entire source span is shared.
+        if left.quote not in right.quote and right.quote not in left.quote:
+            continue
+        contained_pairs += 1
+        left_norm, right_norm = math.hypot(*left_vector), math.hypot(*right_vector)
+        if not left_norm or not right_norm:
+            continue
+        cosine = sum(
+            (x / left_norm) * (y / right_norm)
+            for x, y in zip(left_vector, right_vector, strict=True)
+        )
+        if best is None or cosine > best[0]:
+            best = (cosine, left.output_index, right.output_index)
+
+    if best is None:
+        return
+    report = json.dumps(
+        {
+            "stage": "quote_overlap",
+            "operation_id": operation_id,
+            "group_id": group_id,
+            "contained_pairs": contained_pairs,
+            "top_pair": best[1:],
+            "cosine": round(best[0], 4),
+        }
+    )
+    # A lost optional log must not interrupt indexing after fact publication.
+    with suppress(OSError, ValueError):
+        print(report, flush=True)
+
+
 def _index_interaction(config, store, models, request):
     saved_passages, saved_facts, extraction_diagnostics, unfinished = store.resume_source()
     if extraction_diagnostics:
@@ -433,6 +479,9 @@ def _index_interaction(config, store, models, request):
             diagnostics=extraction_diagnostics,
             replay=replay,
             already_published=already_published,
+        )
+        _log_quote_overlap(
+            store.claim.operation_id, group_id, first_passage_id, result.facts, vectors
         )
         fact_ids.extend(published_ids)
         return published_ids
