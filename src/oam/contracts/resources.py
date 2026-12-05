@@ -1,11 +1,34 @@
 from collections.abc import Mapping
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import Field, PositiveInt
+from pydantic import AfterValidator, Field, PositiveInt, StringConstraints
 
 from oam.config import OAMConfig
-from oam.contracts.evidence import NonBlank, SourceInputMetadata, TemporalAnnotation
+from oam.contracts.evidence import FrozenContract, NonBlank, SourceInputMetadata, TemporalAnnotation
+
+MAX_RESOURCE_LABELS = 32
+
+# Commas separate labels in the Inspector. Control characters are invalid in label text.
+ResourceLabel = Annotated[
+    str,
+    StringConstraints(
+        strip_whitespace=True, min_length=1, max_length=128, pattern=r"^[^,\p{Cc}]+$"
+    ),
+]
+
+
+def _unique_labels(labels: list[str]) -> list[str]:
+    return list(dict.fromkeys(labels))
+
+
+DocumentLabels = Annotated[
+    list[ResourceLabel], Field(max_length=MAX_RESOURCE_LABELS), AfterValidator(_unique_labels)
+]
+
+
+class ResourceLabelsRequest(FrozenContract):
+    labels: DocumentLabels
 
 
 class ResourceMediaType(StrEnum):

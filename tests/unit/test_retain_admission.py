@@ -20,6 +20,10 @@ class AdmissionRuntime:
         if secret != "valid":
             raise AuthenticationFailed
 
+    def set_resource_labels(self, secret, user_id, resource_id, labels):
+        self.authenticate(secret)
+        return {"labels": labels}
+
     def retain(self, secret, body, idempotency_key, **upload):
         self.authenticate(secret)
         return {"operation_id": "accepted", "source_id": "assigned", "revision": 1}
@@ -185,3 +189,18 @@ async def test_profile_data_stream_overflow_returns_413(client, method, declared
     assert response.json()["detail"]["code"] == "RequestTooLarge"
     assert stream.consumed < len(raw)
     assert response.headers["oam-contract-version"] == "0.0.1"
+
+
+@pytest.mark.parametrize("credential,expected", [("invalid", 401), ("valid", 413)])
+async def test_label_edit_obeys_resource_request_admission(client, credential, expected):
+    raw = json.dumps({"labels": [str(n) * 100 for n in range(8)]}).encode()
+    stream = IncomingBody(raw)
+    response = await client.put(
+        "/v1/users/lin/resources/doc/labels",
+        content=stream,
+        headers={"Authorization": f"Bearer {credential}", "Content-Type": "application/json"},
+    )
+    assert response.status_code == expected
+    assert stream.consumed < len(raw)
+    if expected == 401:
+        assert stream.consumed == 0

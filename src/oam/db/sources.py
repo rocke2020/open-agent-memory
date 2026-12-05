@@ -51,6 +51,7 @@ class AcceptSource:
     expected_active_version: int | None = None
     update_mode: str = "replace"
     max_bytes: int | None = None
+    labels: list[str] | None = None
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -271,7 +272,7 @@ class SourceRepository:
                 (accepted_seq, policy_epoch, *key),
             )
             cursor.execute(
-                "UPDATE sources SET status='deleting',active_version=NULL "
+                "UPDATE sources SET status='deleting',active_version=NULL,labels='{}' "
                 "WHERE tenant_id=%s AND user_id=%s AND source_id=%s",
                 (*key, source_id),
             )
@@ -443,7 +444,7 @@ class SourceRepository:
                 ),
             )
             cursor.execute(
-                "UPDATE sources SET active_version = %s "
+                "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels) "
                 "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
                 "AND input_role = %s AND resource_type IS NOT DISTINCT FROM %s "
                 "AND status = 'active' "
@@ -452,6 +453,7 @@ class SourceRepository:
                 "RETURNING source_id",
                 (
                     command.source_version,
+                    command.labels,
                     authority.tenant_id,
                     authority.user_id,
                     command.source_id,
@@ -593,6 +595,25 @@ class SourceRepository:
             original_bytes=content,
             content_text=metadata,
         )
+
+    def set_resource_labels(
+        self, connection: Connection, authority: AuthorizedUser, resource_id: str, labels: list[str]
+    ) -> list[str]:
+        if not authority.allows("resource:write"):
+            raise PermissionError("resource:write is required")
+        with connection.transaction():
+            cursor = connection.cursor()
+            bind_user(cursor, authority)
+            cursor.execute(
+                "UPDATE sources SET labels=%s::text[] WHERE tenant_id=%s AND user_id=%s "
+                "AND source_id=%s AND input_role='evidence_resource' AND status='active' "
+                "RETURNING labels",
+                (labels, authority.tenant_id, authority.user_id, resource_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SourceNotFound(resource_id)
+            return list(row[0])
 
     def read_original(
         self,

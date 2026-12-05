@@ -146,6 +146,17 @@ def test_pdf_parser_extracts_page_text_and_optional_render_metadata() -> None:
     assert parsed.pages[0].rendering.height_pixels == 792
 
 
+def test_pdf_inspection_preserves_text_around_unrepresentable_nul_glyph() -> None:
+    original = OriginalDescriptor.from_bytes(
+        ResourceMediaType.PDF, _pdf_bytes(("First line\nValue A\x00B.",))
+    )
+
+    (page,) = inspect_pdf(original, _limits(max_bytes=10_000))
+
+    assert page.text == "First line\nValue A\ufffdB."
+    assert not page.needs_vision
+
+
 def test_pdf_parser_rejects_page_limit_before_text_extraction() -> None:
     original = OriginalDescriptor.from_bytes(
         ResourceMediaType.PDF,

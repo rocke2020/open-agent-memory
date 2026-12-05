@@ -70,7 +70,8 @@ def parse_pdf(
 
 
 def _normalize_text(value: str) -> str:
-    return value.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+    # Some PDF font mappings yield U+0000, which PostgreSQL cannot store in text.
+    return value.replace("\x00", "\ufffd").replace("\r\n", "\n").replace("\r", "\n").strip("\n")
 
 
 def native_text_usable(text: str) -> bool:

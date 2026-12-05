@@ -132,7 +132,13 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, profile_data_id: str
     ) -> tuple[bytes, str]: ...
 
-    def list_resources(self, actor: RequestActor, user_id: str, *, after: str | None) -> dict: ...
+    def list_resources(
+        self, actor: RequestActor, user_id: str, *, after: str | None, labels: list[str], query: str
+    ) -> dict: ...
+
+    def set_resource_labels(
+        self, actor: RequestActor, user_id: str, resource_id: str, labels: list[str]
+    ) -> dict: ...
 
     def get_resource(self, actor: RequestActor, user_id: str, resource_id: str) -> dict: ...
 
@@ -648,10 +654,24 @@ class DatabaseRuntime:
             raise SourceNotFound(profile_data_id)
         return result
 
-    def list_resources(self, actor: RequestActor, user_id: str, *, after: str | None) -> dict:
+    def list_resources(
+        self, actor: RequestActor, user_id: str, *, after: str | None, labels: list[str], query: str
+    ) -> dict:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-            return SourceInspector().list_resources(connection, authority, after=after)
+            return SourceInspector().list_resources(
+                connection, authority, after=after, labels=labels, query=query
+            )
+
+    def set_resource_labels(
+        self, actor: RequestActor, user_id: str, resource_id: str, labels: list[str]
+    ) -> dict:
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "resource:write")
+            saved = SourceRepository().set_resource_labels(
+                connection, authority, resource_id, labels
+            )
+            return {"labels": saved}
 
     def get_resource(self, actor: RequestActor, user_id: str, resource_id: str) -> dict:
         with self.pool.connection() as connection:
@@ -964,7 +984,8 @@ class DatabaseRuntime:
                 )
                 return self._retain_response(connection, authority, receipt)
 
-        caller = body.model_dump(mode="json")
+        # Preserve the request hash for unlabeled documents admitted before labels existed.
+        caller = body.model_dump(mode="json", exclude={"labels"} if body.labels is None else set())
         if expected_active_version is not None:
             caller = {**caller, "expected_active_version": expected_active_version}
         identifier = secrets.token_hex(16)
@@ -1081,6 +1102,7 @@ class DatabaseRuntime:
                     expected_active_version=expected_active_version,
                     update_mode=update_mode,
                     max_bytes=max_bytes,
+                    labels=body.labels,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
                 indexing_config=self.config,

@@ -204,6 +204,8 @@
     state.selectedItemKey = null;
     state.nextAfter = null;
     state.draftKey = null;
+    state.resourceLabels = []; state.resourceQuery = "";
+    byId("resource-filters").reset();
     state.profileRequest += 1;
     state.profilePolicyRequest += 1;
     state.profileId = "user";
@@ -732,6 +734,7 @@
     setText(byId("list-title"), view === "profiles" ? msg("Saved Profiles") : viewLabel(view, true));
     byId("new-resource").hidden = !["resources", "profile-data"].includes(view);
     setText(byId("new-resource"), msg(view === "profile-data" ? "Add Profile Data" : "Add Resource"));
+    byId("resource-filters").hidden = view !== "resources";
     byId("entity-search-form").hidden = view !== "entities";
     byId("log-filter-form").hidden = view !== "request-logs";
     byId("log-note").hidden = true;
@@ -1256,6 +1259,8 @@
     }
   }
 
+  const parseLabels = value => [...new Set(value.split(",").map(label => label.trim()).filter(Boolean))];
+
   async function loadList(append, updateDetail = true) {
     const view = state.view;
     if (!["memories", "insights", "resources", "profile-data", "entities", "request-logs"].includes(view)) return;
@@ -1268,6 +1273,10 @@
       params.set("memory_type", view === "insights" ? "insight" : "basic");
       if (view === "memories" && state.collectionCategory) params.set("category", state.collectionCategory);
       if (view === "memories" && state.collectionRole) params.set("source_role", state.collectionRole);
+    }
+    if (view === "resources") {
+      for (const label of state.resourceLabels || []) params.append("label", label);
+      if (state.resourceQuery) params.set("q", state.resourceQuery);
     }
     if (view === "entities") params.set("query", byId("entity-query").value.trim());
     if (view === "request-logs") {
@@ -1495,6 +1504,7 @@
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
       control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
+      if (state.view === "resources" && item.labels?.length) control.append(element("small", item.labels.join(", ")));
       row.append(control);
       list.append(row);
     }
@@ -2148,6 +2158,31 @@
       if (!item.mapped_fields?.length) detail.append(element("p", msg("No current mapped fields. Check the operation status.")));
       detail.append(element("p", msg("Profile Data changes require an explicit User Profile refresh."), "form-note"));
     } else detail.append(labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+    if (!item.profile_data_id) {
+      const form = element("form", undefined, "search-form");
+      const labels = element("input"); labels.value = (item.labels || []).join(", ");
+      const save = element("button", msg("Save labels")); save.type = "submit";
+      form.append(field(msg("Labels (comma-separated)"), labels), save);
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const generation = state.generation, view = state.view, requestId = state.detailRequest;
+        save.disabled = true;
+        try {
+          const result = await json(route(`${resourcePath(item)}/labels`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels: parseLabels(labels.value) }) });
+          if (!currentDetail(generation, view, requestId)) return;
+          if (state.resourceLabels.some(label => !result.labels.includes(label))) {
+            await loadList(false);
+            return;
+          }
+          item.labels = result.labels;
+          const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, labels: result.labels } : row);
+          applyList({ items: rows, next_after: state.nextAfter }, false, false);
+          showResource(item);
+        } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+        finally { save.disabled = false; }
+      });
+      detail.append(form);
+    }
     if (item.abstract) detail.append(element("p", item.abstract, "source-text"));
     const actions = element("div", undefined, "actions");
     actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
@@ -2225,6 +2260,7 @@
     const detail = byId("detail");
     const form = element("form", undefined, "resource-form");
     const id = element("input"); id.required = true; id.value = existing ? resourceId(existing) : ""; id.readOnly = !!existing;
+    const labels = element("input"); labels.value = (existing?.labels || []).join(", ");
     const evidenceInputs = element("div", undefined, "resource-inputs");
     const method = element("select");
     for (const value of ["text", "url", "file"]) {
@@ -2271,6 +2307,7 @@
       element("h3", existing ? msg("Revise {id} (expected version {version})", { id: resourceId(existing), version: existing.active_version }) : msg(profileData ? "Add Profile Data" : "Add Resource")),
       field(msg(profileData ? "Profile Data ID" : "Resource ID"), id), profileData ? structured : evidenceInputs,
     );
+    if (!profileData) form.append(field(msg("Labels (comma-separated)"), labels));
     update();
     const submit = element("button", existing ? msg("Create immutable revision") : msg(profileData ? "Create Profile Data" : "Create Resource"));
     submit.type = "submit";
@@ -2286,6 +2323,10 @@
       if (existing) headers["If-Match"] = String(existing.active_version);
       let body;
       const metadata = { input_type: "document", document_id: id.value.trim(), update_mode: "replace" };
+      const editedLabels = parseLabels(labels.value);
+      if (!profileData && JSON.stringify(editedLabels) !== JSON.stringify(existing?.labels || [])) {
+        metadata.labels = editedLabels;
+      }
       if (existing) metadata.user_id = state.user;
       if (profileData) {
         let content;
@@ -2590,6 +2631,19 @@
   byId("new-resource").addEventListener("click", () => showResourceForm());
   byId("search-form").addEventListener("submit", search);
   byId("reflect-form").addEventListener("submit", reflect);
+  byId("resource-filters").addEventListener("submit", event => {
+    event.preventDefault();
+    state.resourceLabels = parseLabels(byId("resource-filter-labels").value);
+    state.resourceQuery = byId("resource-filter-query").value.trim();
+    state.nextAfter = null;
+    state.items = [];
+    state.selectedItemKey = null;
+    state.detailRequest += 1;
+    byId("item-list").replaceChildren();
+    byId("detail").replaceChildren();
+    byId("load-more").hidden = true;
+    loadList(false).catch(showError);
+  });
   for (const id of ["entity-search-form", "log-filter-form"]) {
     byId(id).addEventListener("submit", event => {
       event.preventDefault();

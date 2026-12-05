@@ -14,7 +14,7 @@ from oam.contracts.evidence import (
     SourceText,
     TemporalAnnotation,
 )
-from oam.contracts.resources import ResourceTemporalAnnotation
+from oam.contracts.resources import DocumentLabels, ResourceTemporalAnnotation
 from oam.contracts.search import RecallLevel, SearchIncludeOptions, SearchRequest
 
 RANKED_EVIDENCE_DEFAULT_TOKENS = 8000
@@ -58,12 +58,16 @@ class RetainInteraction(RetainMetadata):
             raise ValueError("interaction exceeds byte limit")
 
 
-class RetainTextDocument(RetainMetadata):
-    input_type: Literal["document"]
+class DocumentMetadata(RetainMetadata):
     document_id: NonBlank = Field(max_length=256)
+    labels: DocumentLabels | None = None
+    temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)
+
+
+class RetainTextDocument(DocumentMetadata):
+    input_type: Literal["document"]
     update_mode: Literal["replace", "append"]
     text: SourceText
-    temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)
 
     def validate_limits(self, config: OAMConfig) -> None:
         if len(self.text.encode("utf-8")) > config.resource.max_bytes:
@@ -72,20 +76,16 @@ class RetainTextDocument(RetainMetadata):
             raise ValueError("document text must not be blank")
 
 
-class RetainFileDocument(RetainMetadata):
+class RetainFileDocument(DocumentMetadata):
     input_type: Literal["document"]
-    document_id: NonBlank = Field(max_length=256)
     update_mode: Literal["replace"]
-    temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)
 
 
-class RetainURLDocument(RetainMetadata):
+class RetainURLDocument(DocumentMetadata):
     input_type: Literal["document_url"]
-    document_id: NonBlank = Field(max_length=256)
     update_mode: Literal["replace"]
     media_type: Literal["text/html", "application/pdf", "image/png", "image/jpeg"]
     url: str = Field(min_length=1, max_length=2048)
-    temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)
 
     def validate_limits(self, config: OAMConfig) -> None:
         """The fetched original receives the Resource limits after URL admission."""
