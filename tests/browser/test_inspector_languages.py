@@ -105,7 +105,7 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
         credentials.append(route.request.headers.get("authorization"))
         if route.request.url.endswith("/recall"):
             request = RecallRequest.model_validate_json(route.request.post_data)
-            assert request.query == "Original query stays unchanged"
+            assert request.query == "Original user content"
             data = {
                 "items": [fact],
                 "context": "Original cited evidence [1].",
@@ -139,15 +139,15 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
         page.locator("#user").fill("alice")
         page.locator("#credential").fill("synthetic-local-only")
         page.locator("#connect-form button").click()
+        page.locator("#query").fill("Original user content")
         page.locator("#item-list .list-item").first.click()
         page.locator("#detail").get_by_text(fact["text"], exact=True).wait_for()
-        page.locator("#query").fill("Original query stays unchanged")
         request_count = len(calls)
         for locale, _, memories in LANGUAGES:
             page.locator("#language").select_option(locale)
             assert page.locator("html").get_attribute("lang") == locale
             assert page.locator('[data-view="memories"]').inner_text() == memories
-            assert page.locator("#query").input_value() == "Original query stays unchanged"
+            assert page.locator("#query").input_value() == "Original user content"
             assert page.locator("#detail").get_by_text(fact["text"], exact=True).is_visible()
             assert page.locator("#credential").input_value() == ""
             assert len(calls) == request_count

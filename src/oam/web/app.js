@@ -1330,6 +1330,17 @@
     }
   }
 
+  function updateGraphSelection(container) {
+    const nodes = container.querySelectorAll('svg [role="button"]');
+    if (!nodes.length) return;
+    const item = state.items.find(record => itemKey(record) === state.selectedItemKey);
+    for (const node of nodes) {
+      const selected = item && (node.hasAttribute("data-unit-id") ? node.dataset.unitId === item.unit_id
+        : node.dataset.memoryId === (item.memory_id || item.insight_id));
+      node.setAttribute("aria-current", String(Boolean(selected)));
+    }
+  }
+
   async function renderLinkGraph(container, items) {
     const shown = items.slice(0, 200);
     const ids = shown.map(item => item.unit_id);
@@ -1348,6 +1359,7 @@
       request.complete = !truncated;
       if (!container.isConnected || state.linkRequest !== request) return;
       drawMemoryLinkGraph(container, shown, edges, { element, msg, setAttribute, onSelect: openItem });
+      updateGraphSelection(container);
       applyLinkVisibility(container);
       if (items.length > shown.length) container.append(element("p", msg("Showing {count} of {total} matching memories.", { count: shown.length, total: items.length }), "form-note"));
       if (truncated) container.append(element("p", msg("Showing the first {count} links.", { count: edges.length }), "form-note"));
@@ -1389,6 +1401,7 @@
       const graph = element("div", undefined, "memory-constellation");
       body.append(graph);
       drawMemoryConstellation(graph, items, { element, msg, setAttribute, onSelect: openItem });
+      updateGraphSelection(graph);
       return;
     }
     let rows;
@@ -1434,7 +1447,7 @@
   }
 
   function closeCollectionDetail(restoreFocus = false) {
-    const control = byId("item-list").querySelector('.list-item[aria-current="true"]');
+    const control = byId("item-list").querySelector('[aria-current="true"]');
     state.selectedItemKey = null;
     state.detailRequest += 1;
     clearSourceMessages();
@@ -1705,15 +1718,20 @@
     await loadPage(null);
   }
 
+  function openCollectionReader() {
+    if (!isMemoryCollection()) return;
+    const panel = document.querySelector(".detail-panel");
+    panel.hidden = false;
+    byId("close-memory").focus({ preventScroll: true });
+    panel.scrollTop = 0;
+    if (matchMedia("(max-width: 60rem)").matches) panel.scrollIntoView({ block: "start" });
+  }
+
   async function openItem(item) {
     clearSourceMessages();
-    if (isMemoryCollection()) {
-      document.querySelector(".detail-panel").hidden = false;
-      byId("close-memory").focus({ preventScroll: true });
-      if (matchMedia("(max-width: 60rem)").matches) document.querySelector(".detail-panel").scrollIntoView({ block: "start" });
-      document.querySelector(".detail-panel").scrollTop = 0;
-    }
+    openCollectionReader();
     state.selectedItemKey = itemKey(item);
+    updateGraphSelection(byId("item-list"));
     for (const [index, control] of [...byId("item-list").querySelectorAll(".list-item")].entries()) {
       control.setAttribute("aria-current", String((control.dataset.itemKey || itemKey(state.items[index])) === state.selectedItemKey));
     }
@@ -2103,6 +2121,7 @@
         }
       }
       status(msg("Current source {id} opened.", { id: sourceId }));
+      openCollectionReader();
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
   }
 
@@ -2380,7 +2399,7 @@
     if (!query) return;
     const requestId = ++state.detailRequest;
     const listRequest = ++state.listRequest;
-    if (isMemoryCollection()) document.querySelector(".detail-panel").hidden = false;
+    openCollectionReader();
     clearSourceMessages();
     if (view === "retrieve") {
       state.items = [];
@@ -2500,6 +2519,7 @@
         element("pre", JSON.stringify(trace.decisions || {}, null, 2), "source-text"),
       );
       status(msg("Trace {status}.", { status: enumLabel(trace.status) }));
+      openCollectionReader();
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
   }
 

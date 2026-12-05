@@ -93,6 +93,11 @@ def collection(inspector_browser, request):
 def test_collection_filters_across_layouts_and_opens_the_matching_record(collection):
     page = collection
     panel = page.locator(".detail-panel")
+    field = page.get_by_label("Filter loaded items").bounding_box()
+    action = page.get_by_role("button", name="Retrieve evidence", exact=True).bounding_box()
+    assert field["width"] >= page.locator("#search-form").bounding_box()["width"] - 1
+    assert field["height"] >= 52
+    assert action["y"] >= field["y"] + field["height"]
     page.locator("#item-list .item-title").first.wait_for()
     assert page.locator("#item-list .item-title").first.inner_text() == "A red notebook"
     assert panel.is_hidden()
@@ -113,7 +118,25 @@ def test_collection_filters_across_layouts_and_opens_the_matching_record(collect
     page.get_by_text("No matching items.", exact=True).wait_for()
 
 
-def test_desktop_list_stays_in_place_while_reading_source_details(collection):
+@pytest.mark.parametrize("width", [390, 1920])
+def test_inspector_views_keep_the_memories_left_alignment(collection, width):
+    page = collection
+    page.set_viewport_size({"width": width, "height": 900})
+    navigation = page.get_by_role("navigation", name="Inspector views")
+    content = page.locator(".workspace-body")
+    page.locator("#item-list .item-title").first.wait_for()
+    nav_left = navigation.bounding_box()["x"]
+    content_left = content.bounding_box()["x"]
+    assert 0 <= nav_left <= 8
+
+    for tab in navigation.locator("button[data-view]").all():
+        tab.click()
+        assert tab.get_attribute("aria-pressed") == "true"
+        assert navigation.bounding_box()["x"] == nav_left, tab.inner_text()
+        assert content.bounding_box()["x"] == content_left, tab.inner_text()
+
+
+def test_desktop_details_open_in_the_largest_right_pane_and_restore_the_list(collection):
     page = collection
     page.set_viewport_size({"width": 1440, "height": 900})
     records = [
@@ -146,13 +169,76 @@ def test_desktop_list_stays_in_place_while_reading_source_details(collection):
     row.click()
     detail = page.get_by_role("region", name="Details", exact=True)
     detail.locator("#detail").get_by_text("meeting", exact=True).wait_for()
-    assert detail.bounding_box()["x"] < initial_box["x"]
-    assert items.bounding_box() == initial_box
-    assert items.evaluate("list => list.scrollTop") == scroll
+    reader = detail.bounding_box()
+    results = items.bounding_box()
+    assert reader["x"] >= results["x"] + results["width"]
+    assert abs(reader["y"] - initial_box["y"]) <= 4
+    assert reader["width"] > max(results["width"], controls.bounding_box()["width"])
+    assert reader["height"] > 700
+    assert page.locator('[data-collection="insights"]').evaluate("""tab => {
+        const label = document.createRange();
+        label.selectNodeContents(tab);
+        return label.getClientRects().length === 1;
+    }""")
     detail.get_by_role("button", name="Close details").click()
     assert controls.is_visible()
+    assert detail.is_hidden()
+    assert items.bounding_box() == initial_box
     assert items.evaluate("list => list.scrollTop") == scroll
     assert row.evaluate("button => button === document.activeElement")
+
+
+@pytest.mark.parametrize("width", [390, 1024])
+def test_narrow_detail_uses_workspace_width_and_returns_to_the_selected_memory(collection, width):
+    page = collection
+    page.set_viewport_size({"width": width, "height": 844})
+    row = page.get_by_role("button", name="A red notebook", exact=True)
+    row.click()
+    detail = page.get_by_role("region", name="Details", exact=True)
+    detail.get_by_text("Meeting evidence", exact=True).wait_for()
+    assert page.locator("#memory-results").is_hidden()
+    assert detail.bounding_box()["width"] == page.locator(".workspace-body").bounding_box()["width"]
+    page.keyboard.press("Escape")
+    assert detail.is_hidden()
+    assert row.evaluate("button => button === document.activeElement")
+
+
+@pytest.mark.parametrize("layout", ["Constellation", "Source map"])
+def test_closing_a_memory_returns_keyboard_focus_to_its_graph_node(collection, layout):
+    page = collection
+    page.get_by_role("button", name=layout, exact=True).click()
+    node = page.locator('#item-list svg [role="button"]').first
+    node.press("Enter")
+    page.locator("#detail .source-text").first.wait_for()
+    page.keyboard.press("Escape")
+    assert node.evaluate("node => node === document.activeElement")
+
+    node.press("Enter")
+    page.get_by_label("Filter loaded items").fill("red notebook")
+    node.wait_for()
+    page.get_by_role("button", name="Close details").click()
+    assert node.evaluate("node => node === document.activeElement")
+
+
+def test_inspect_source_opens_at_the_start_of_the_original(collection):
+    page = collection
+    page.route(
+        "**/evidence/meeting",
+        lambda route: route.fulfill(
+            json={
+                "original": {"messages": [{"role": "user", "content": "Meeting notes\n" * 150}]},
+                "passages": [{"text": "A retained passage. " * 500, "locator": {}}],
+            }
+        ),
+    )
+    page.get_by_role("button", name="A red notebook", exact=True).click()
+    panel = page.get_by_role("region", name="Details", exact=True)
+    button = panel.get_by_role("button", name="Inspect source", exact=True)
+    button.scroll_into_view_if_needed()
+    assert panel.evaluate("p => p.scrollTop") > 0
+    button.click()
+    panel.get_by_text("Source Evidence", exact=True).wait_for()
+    assert panel.evaluate("p => p.scrollTop") == 0
 
 
 def test_message_role_filter_composes_with_category_and_restores_on_back(collection):

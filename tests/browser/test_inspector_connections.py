@@ -378,6 +378,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 ).wait_for()
                 assert page.locator("#item-list .list-item").count() == 2
                 assert not errors
+                page.set_viewport_size({"width": 1440, "height": 900})
                 page.get_by_role("button", name="Memories", exact=True).click()
                 page.locator("#item-list .list-item").first.wait_for()
                 pause_detail = True
