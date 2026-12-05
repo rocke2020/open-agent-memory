@@ -838,17 +838,19 @@ def validate_fact_output(
                 quote = raw.get("quote")
                 matches = (
                     [key for key, candidate in chunks.items() if quote in candidate.text]
-                    if None not in chunks and isinstance(quote, str) and quote.strip()
+                    if isinstance(quote, str) and quote.strip()
                     else []
                 )
                 if len(matches) == 1 and unique_quote(chunks[matches[0]].text, quote):
                     owner = matches[0]
                     raw["passage_id"] = owner
-                    diagnostics.append(
-                        ExtractionDiagnostic(
-                            output_index=index, field="passage_id", code="recovered_passage"
+                    # A singleton already has an implicit owner; only grouped calls repair a label.
+                    if owner is not None:
+                        diagnostics.append(
+                            ExtractionDiagnostic(
+                                output_index=index, field="passage_id", code="recovered_passage"
+                            )
                         )
-                    )
                 else:
                     diagnostics.append(
                         ExtractionDiagnostic(

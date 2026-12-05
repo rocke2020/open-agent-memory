@@ -231,8 +231,7 @@ def test_group_rejects_ambiguous_missing_and_context_only_ownership(texts, quote
     assert [(d.output_index, d.code) for d in result.diagnostics] == [(0, "invalid_passage")]
 
 
-def test_recovered_owner_still_validates_fact_metadata_and_singleton_ownership():
-    from oam.indexing.extraction import extract_facts
+def test_recovered_group_owner_still_validates_fact_metadata():
     from oam.indexing.grouping import extract_group
 
     reply = {
@@ -271,20 +270,38 @@ def test_recovered_owner_still_validates_fact_metadata_and_singleton_ownership()
         "recovered_passage",
         "invalid_fact",
     ]
-    singleton_reply = {
-        "outcome": "facts",
-        "facts": [
-            {"text": "Valid.", "quote": "I prefer tea."},
-            {"passage_id": "foreign", "text": "Invalid.", "quote": "I prefer tea."},
-        ],
-    }
-    with extraction_models(singleton_reply) as (models, config):
+
+
+def test_singleton_uses_its_own_passage_for_an_exact_quote():
+    from oam.indexing.extraction import extract_facts
+
+    report = "The nightly inventory sync timed out on 2026-11-10."
+    chunk = TextChunk(report, 0, len(report), "Yesterday's backup succeeded.", 15)
+    fact = {"text": report, "quote": report}
+    with extraction_models({"outcome": "facts", "facts": [{**fact, "passage_id": "p0"}]}) as (
+        models,
+        config,
+    ):
         result = extract_facts(
-            models,
-            chunk=passage("a", "I prefer tea.", 0).chunk,
-            config=config,
-            message_role="user",
-            timeout_seconds=1,
+            models, chunk=chunk, config=config, message_role="user", timeout_seconds=1
         )
-    assert [(f.output_index, f.passage_id) for f in result.facts] == [(0, None)]
-    assert [d.code for d in result.diagnostics] == ["invalid_passage"]
+    assert [(f.passage_id, f.text, f.quote) for f in result.facts] == [(None, report, report)]
+    assert result.outcome == "facts"
+
+
+@pytest.mark.parametrize("quote", ["Timeout.", "Yesterday's backup succeeded.", " ", ""])
+def test_singleton_rejects_ambiguous_missing_or_blank_quotes_with_an_unoffered_id(quote):
+    from oam.indexing.extraction import extract_facts
+
+    text = "Timeout. Timeout."
+    chunk = TextChunk(text, 0, len(text), "Yesterday's backup succeeded.", 8)
+    reply = {
+        "outcome": "facts",
+        "facts": [{"passage_id": "foreign", "text": "The sync failed.", "quote": quote}],
+    }
+    with extraction_models(reply) as (models, config):
+        result = extract_facts(
+            models, chunk=chunk, config=config, message_role="user", timeout_seconds=1
+        )
+    assert result.facts == ()
+    assert result.outcome == "partial"
