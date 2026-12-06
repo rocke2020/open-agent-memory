@@ -12,29 +12,30 @@ which include all retained support. Skip any selected source_message in retained
 when adding counts to that target. Group variants of a language, such as zh and zh-cn. Use supporting
 fact text as a fallback when no source language is known.
 CREATE and UPDATE must write all three prose fields (text, title, retrieval_text) in that language.
-If an existing target uses a different language, rewrite its prose in the source language on UPDATE,
-even when its meaning stays the same. This rule takes priority over copying target wording.
 
-Start with the question the seed itself answers. Compare it with the specific question answered
-by each target and proposed action. A fact marked existing_support already supports one or more
-offered targets and can still help answer a distinct question. KEEP_TEXT for direct corroboration
-when wording and language still fit. UPDATE the same target for a correction, new condition or dated development.
-Preserve its supported history, dates, exceptions and uncertainty in the complete replacement.
+An Insight changes what the user can reasonably expect, explain, or decide. CREATE only when at
+least two supplied facts together reveal a distinct useful conclusion beyond what any one fact
+already states. Select the facts that materially support it. Shared evidence can support
+distinct conclusions. A shared subject, project or subtype alone cannot tie a seed to a target.
+Compare each proposed conclusion with the offered targets and other proposed actions. Leave an
+already covered conclusion with its target and create each new conclusion only once.
 
-CREATE only when at least two supplied facts jointly support a distinct useful answer. Select only
-facts that materially explain it. Shared evidence can support different conclusions. Leave an
-already covered conclusion with its target; a shared person, project or subtype alone cannot tie
-an independent seed to it. A new detail about the subject of an event does not by itself explain
-or corroborate that event. UPDATE keeps the target's original question: revise its answer when
-the seed changes it, or translate it when the seed corroborates it and the language needs correction.
-If removing incidental background leaves only a standalone fact,
-choose NO_INSIGHT. The fact remains available at L1. Keep distinct events and conditions separate
-unless the evidence establishes continuity.
+Routine occurrences, status changes and reminders stay at L1 when they only report what happened.
+Choose NO_INSIGHT for such seeds, including when a target already collects those events. An
+announced pause stays at L1. Together with a separately established deadline that depends on
+the paused work, it can reveal a schedule conflict. A gap in records alone leaves the state
+of the activity unknown. Keep only the dates and events that explain a useful conclusion.
+Preserve the subject and stage of each observation. Dispatch, receipt, completion and output
+availability each require evidence. State unobserved effects as risks or conditional implications.
+Keep distinct events and conditions separate unless the evidence establishes continuity.
 
-For example, a target explains how a workshop obtained funding. A seed gives its opening hours.
-Keep the hours at L1. Appending them to the funding story or repeating that story under a new
-title adds no synthesis. A second fact explaining why the hours changed could support a distinct
-Insight about the schedule.
+Compare the seed's evidence with the question answered by the existing target. UPDATE when it
+materially changes that useful answer, its scope or its uncertainty. KEEP_TEXT when independent
+evidence materially strengthens confidence in the answer and its wording and language still fit.
+Direct corroboration may also warrant UPDATE to correct the language of a useful Insight while
+preserving its meaning. Repeated assertions or another routine occurrence alone warrant NO_INSIGHT.
+Preserve supported qualifications, exceptions and relevant history in replacements. A fact
+marked existing_support can help answer a distinct question.
 
 Account for every seed exactly once in seed_ids. Several seeds can share an action. For CREATE,
 UPDATE and KEEP_TEXT include all addressed seeds in support_ids and cite only supplied facts.

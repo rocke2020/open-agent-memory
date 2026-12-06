@@ -662,14 +662,11 @@ async def test_saved_no_insight_expiry_retry_preserves_known_usage(batch_runtime
     from oam.operations.repository import OperationRepository
 
     r = batch_runtime
-    operation = await ready_source(
-        r,
-        "saved-no-insight",
-        [
-            "Production Atlas owned by Lin rolls back at 5 percent failures.",
-            "Production Atlas rollback requires manual approval.",
-        ],
-    )
+    facts = [
+        "Production Atlas preview was delivered at 18:08 UTC.",
+        "I paused Production Atlas previews for one week.",
+    ]
+    operation = await ready_source(r, "saved-no-insight", facts)
     batch_id = operation["stage_state"]["consolidation_operation_id"]
     calls = []
 
@@ -747,6 +744,13 @@ async def test_saved_no_insight_expiry_retry_preserves_known_usage(batch_runtime
         r.config, r.queue, r.content, models=r.models, worker_id="no-insight-resumed"
     )
     assert len(calls) == 1
+    path = "/v1/users/scope/memories"
+    memories = await r.client.get(path, params={"memory_type": "basic"})
+    assert memories.status_code == 200, memories.text
+    assert {item["text"] for item in memories.json()["items"]} == set(facts)
+    insights = await r.client.get(path, params={"memory_type": "insight"})
+    assert insights.status_code == 200, insights.text
+    assert insights.json()["total"] == 0
     with psycopg.connect(r.dsn) as connection:
         status, state = connection.execute(
             "SELECT status,stage_state FROM operations WHERE operation_id='no-insight-retry'"
