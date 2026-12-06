@@ -137,7 +137,7 @@ def test_named_registry_instruction_survives_retraction_and_explicit_reset(monke
 
 
 @pytest.mark.parametrize("existing_profile", [False, True])
-def test_refresh_enqueues_profile_after_preparing_failed_and_pending_inputs(
+def test_refresh_prepares_pending_inputs_without_requiring_failed_insights(
     monkeypatch, existing_profile
 ):
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
@@ -154,7 +154,6 @@ def test_refresh_enqueues_profile_after_preparing_failed_and_pending_inputs(
         [],
         set(),
         0,
-        failed_source_ids=("failed",),
     )
     snapshot = None
     if existing_profile:
@@ -219,8 +218,12 @@ def test_refresh_enqueues_profile_after_preparing_failed_and_pending_inputs(
 
     monkeypatch.setattr(service, "prepare_profile_dependencies", prepare)
     result = service.ProfileService(config, pool).refresh(authority)
+    if existing_profile:
+        assert result["status"] == "unchanged"
+        assert not prepared
+        return
     assert result["status"] == "accepted"
-    assert prepared == [("failed",) if existing_profile else ("pending", "failed")]
+    assert prepared == [("pending",)]
     profile_work = next(
         params for query, params in calls if query.startswith("INSERT INTO work_units")
     )

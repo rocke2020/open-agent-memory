@@ -88,18 +88,21 @@ def test_new_server_policy_ignores_obsolete_full_deferral():
 
 
 @pytest.mark.parametrize(
-    "active,ready,age,freshness,eligible,expected",
+    "active,ready,age,freshness,eligible,failed_insights,expected",
     [
-        (True, True, 7200, "dirty", True, False),
-        (False, False, 7200, "dirty", True, False),
-        (False, True, 300, "dirty", True, False),
-        (False, True, 7200, "dirty", True, True),
-        (False, True, 7200, "missing", False, False),
-        (False, True, 7200, "stale", False, True),
+        (True, True, 7200, "dirty", True, 0, False),
+        (False, False, 7200, "dirty", True, 0, False),
+        (False, True, 300, "dirty", True, 0, False),
+        (False, True, 7200, "dirty", True, 0, True),
+        (False, True, 7200, "missing", False, 0, False),
+        (False, True, 7200, "stale", False, 0, True),
+        (False, True, 7200, "missing", True, 1, True),
+        (False, False, 7200, "dirty", True, 1, False),
+        (False, True, 7200, "partial", True, 1, False),
     ],
 )
 def test_admission_uses_server_policy_and_eligible_changes(
-    monkeypatch, active, ready, age, freshness, eligible, expected
+    monkeypatch, active, ready, age, freshness, eligible, failed_insights, expected
 ):
     from oam.config import load_config
     from oam.profiles import scheduling
@@ -156,8 +159,8 @@ def test_admission_uses_server_policy_and_eligible_changes(
             assert age >= 3600, "cooling-down users should skip the evidence scan"
             return {
                 "updated_at": None,
-                "pending_inputs": 0 if ready else 1,
-                "failed_inputs": 0,
+                "pending_inputs": failed_insights + (0 if ready else 1),
+                "failed_inputs": failed_insights,
                 "blocked_inputs": 0,
                 "freshness": freshness,
             }, eligible

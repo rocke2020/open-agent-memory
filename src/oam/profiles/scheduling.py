@@ -325,9 +325,10 @@ def admit_scheduled_profile(
         view, eligible = service.read_with_eligibility(
             authority, config.profile.max_response_tokens, profile_id=profile_id
         )
-        ready = not (view["pending_inputs"] or view["failed_inputs"] or view["blocked_inputs"])
+        # The pending count includes terminal Insight failures.
+        ready = view["pending_inputs"] == view["failed_inputs"]
         # Uncovered unchanged inputs do not cause repeated generation.
-        changed = view["freshness"] in {"missing", "dirty", "stale", "partial"}
+        changed = view["freshness"] in {"missing", "dirty", "stale"}
         mode = schedule_decision(settings, state, now, changed=changed, ready=ready)
         if view["freshness"] == "missing" and not eligible:
             mode = None

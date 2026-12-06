@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import time
+from dataclasses import replace
 
 import httpx
 import psycopg
@@ -147,17 +148,23 @@ def process_profile_claim(
             bind_user(connection.cursor(), authority)
             _guard(connection, claim, worker_id)
             generation = claim_generation(connection, claim)
-            digest, dependencies, scope_identity, instruction, requested_mode, profile_id = (
-                connection.execute(
-                    "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
-                    "o.stage_state->>'instruction',o.stage_state->>'mode',"
-                    f"{PROFILE_REFRESH_ID_SQL} "  # noqa: S608
-                    "FROM work_units w JOIN operations o "
-                    "USING(tenant_id,user_id,operation_id) "
-                    "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
-                    (*key, claim.work_unit_id),
-                ).fetchone()
-            )
+            (
+                digest,
+                dependencies,
+                scope_identity,
+                instruction,
+                requested_mode,
+                profile_id,
+                principal_id,
+            ) = connection.execute(
+                "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
+                "o.stage_state->>'instruction',o.stage_state->>'mode',"
+                f"{PROFILE_REFRESH_ID_SQL},o.principal_id "  # noqa: S608
+                "FROM work_units w JOIN operations o "
+                "USING(tenant_id,user_id,operation_id) "
+                "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
+                (*key, claim.work_unit_id),
+            ).fetchone()
             if profile_id != "user" and scope_identity is None:
                 raise StaleProfileWork("Named Profile retry requires a fresh refresh request")
             baseline = _latest_snapshot(connection, authority, profile_id)
@@ -173,10 +180,10 @@ def process_profile_claim(
             requested_mode = "incremental" if requested_mode in {None, "auto"} else requested_mode
             if scope_identity is not None and scope_identity != inputs.scope_identity.hex():
                 raise StaleProfileWork("Profile source scope changed before generation")
-            source_ids = inputs.waiting_source_ids + inputs.failed_source_ids
+            source_ids = inputs.waiting_source_ids
             if dependencies and source_ids:
                 next_dependencies = prepare_profile_dependencies(
-                    connection, authority, config, source_ids
+                    connection, replace(authority, principal_id=principal_id), config, source_ids
                 )
                 connection.execute(
                     "UPDATE work_units SET status='queued',dependency_ids=%s,"

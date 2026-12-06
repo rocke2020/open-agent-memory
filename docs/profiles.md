@@ -4,17 +4,23 @@
 
 ## Overview
 
-OAM stores a default personal Profile and optional named saved Profiles per user. It can be refreshed explicitly or through inherited automatic-refresh settings. A separate API generates a custom view, such as a work profile, and returns it without saving its instruction or generated content. Ordinary recall remains non-generative and separate from both Profile APIs.
+OAM supports multiple saved Profiles per user. The built-in Default Profile summarizes durable personal context for personalization. Additional named Profiles can each answer a question you want to keep up to date. Each saved Profile has its own revisions and can refresh on demand or through inherited automatic refresh settings. The Reflect API returns a one-time answer, and ordinary recall returns evidence without generation.
 
-## 1. Stored personal Profile
+## 1. Saved Profiles
 
 `GET /v1/users/{user_id}/profile` reads the stored supported document without generating. `POST /v1/users/{user_id}/profile/refresh` accepts the existing optional instruction and `mode` (`incremental`, the default, or `full`). An unchanged incremental request returns `200` with zero generation calls; accepted work returns `202` with an operation ID. Follow that operation and read the Profile after successful publication.
 
 Profile reads include `refresh_operation` when a refresh has been recorded. It gives the operation ID and stored status, with the error and validation detail when available. The Inspector tracks pending refreshes while the Profile is open and shows the result.
 
-Each user owns a built-in Profile with ID `user` and can register additional saved Profiles with distinct IDs and their own instructions. All Profiles use the same eligible user evidence; each Profile can draw only on its user's evidence. The singular `/profile` and `/profile/refresh` routes continue to address the saved `user` Profile. Transient `/profile/generate` remains separate and saves no Profile.
+Create and Refresh prepare unfinished source indexing and advance queued Insights. Eligible failed source indexing can be retried once, using the principal recorded at refresh admission. When an Insight reaches terminal failure, the Profile can still publish from ready facts, eligible Insights and Profile Data. Its read shows failed Insight counts and partial coverage. Insight processing can continue after a Profile failure. Linked removal repairs use their original removal operation's recovery route. [Removal recovery](api.md#4-source-control-debugging-and-export)
+
+Named Profiles serve the same purpose as Hindsight Pages. Give a Profile a name and a question to keep up to date. For example, name it **Product priorities** and ask “What are our current priorities, and why?” OAM builds a saved answer from eligible memory and includes references to the supporting evidence. With the packaged defaults, changed inputs can trigger an automatic refresh after required indexing and configured Insight work settle, subject to a minimum 24-hour interval between automatic refreshes. [Hindsight Pages](https://docs.hindsight.ai/enterprise/pages/)
+
+Each user has a built-in Profile with ID `user` and can register additional saved Profiles with distinct IDs and their own instructions. Each Profile draws only on its user's eligible evidence. The singular `/profile` and `/profile/refresh` routes address the built-in Profile.
 
 Without a custom instruction, a saved Profile summarizes the user's durable context. With an instruction, the worker uses its full text to rank evidence and uses the [focused generation prompt](../src/oam/profiles/reflect-prompt.txt) to follow the requested topic and format. References list the evidence selected to support the response.
+
+Saved Profile refresh and one-time generation both use complete Insight bodies when they fit the configured input and memory token budgets. OAM can omit quoted source excerpts while preserving their citation metadata. If a complete Insight still exceeds the remaining budget, OAM counts it as omitted from the generation input. A full refresh can reconsider Insights already examined by a saved Profile.
 
 | HTTP route under `/v1/users/{user_id}` | Purpose |
 | --- | --- |
@@ -30,13 +36,13 @@ Without a custom instruction, a saved Profile summarizes the user's durable cont
 
 A name can contain 1–128 Unicode characters. OAM trims surrounding whitespace and assigns a stable `profile_id` when you register by name. Names are case-sensitive and unique within a user, including canonically equivalent spellings and IDs used as labels by existing Profiles. A duplicate returns `409 ProfileAlreadyExists`. Use the ID returned by registration for subsequent reads, refreshes and policy changes.
 
-In the Inspector, select a named Profile under **User Profile**, click **Remove Profile**, and confirm. Removal cancels any active refresh, clears the Profile's schedule and saved revisions, and withdraws retained exports that may contain it. The source evidence and built-in Default Profile remain available. The API requires `source:delete` and `memory:append` and returns `204` for removal or a repeated request. To try a named Profile refresh again, call its `/refresh` route.
+In the Inspector, select a named Profile under **Profiles**, click **Remove Profile**, and confirm. Removal cancels any active refresh, clears the Profile's schedule and saved revisions, and withdraws retained exports that may contain it. The source evidence and built-in Default Profile remain available. The API requires `source:delete` and `memory:append` and returns `204` for removal or a repeated request. To try a named Profile refresh again, call its `/refresh` route.
 
 Automatic settings inherit from global `profile` configuration to user-level overrides to Profile-level overrides. Global ordinary mode is `profile.refresh_mode`, default `incremental`; the policy API uses `mode`. The packaged defaults enable settled-indexing refresh with `refresh_after_consolidation: true`, `refresh_mode: incremental` and `min_refresh_interval_seconds: 86400` (24 hours). User and Profile policies inherit these settings unless explicitly overridden. Both cron schedules default to `null`. Policy responses include effective `policy` and explicit `overrides`, plus applicable refresh status. Reading requires `memory:read`; updates require read and append authority.
 
 PATCH fields omitted from the request retain their explicit values; `null` clears an override and resumes inheritance. `false` and `0` are explicit values. An empty cron string disables an inherited schedule. Ordinary `refresh_cron` and `refresh_after_consolidation` are mutually exclusive: activating one at a narrower level takes precedence over the inherited alternative. The independent `full_refresh_cron` may accompany either ordinary trigger.
 
-The packaged configuration refreshes changed, ready inputs incrementally, with a minimum 24-hour automatic interval for inheriting Profiles:
+The packaged configuration requests incremental refresh of changed, ready inputs, with a minimum 24-hour automatic interval for inheriting Profiles. Profiles with custom instructions rebuild from the current evidence.
 
 ```yaml
 profile:
@@ -55,7 +61,7 @@ The full schedule uses the last successful full publication rather than the last
 
 The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), discovering at most `profile.schedule_batch_size` Profiles per batch (100 by default). Discovery includes users without prior policy or Profile state and advances fairly through bounded batches, skipping paused Profiles and inactive users. Creating a first Profile requires eligible memory or Profile Data. A schedule is an eligibility time, not a completion deadline. Active explicit work is never cancelled by a timer. `pending_mode` is informational: admission recomputes due work from current effective policy and current inputs, so old pending state cannot override a changed or disabled policy.
 
-The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Pending/failed prerequisite inputs remain visible and prevent automatic generation until ready; explicit Create/Refresh retains its bounded prerequisite recovery behavior. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
+The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Automatic generation waits for unfinished prerequisites. Terminal Insight failures still appear in coverage and allow the Profile to refresh from eligible evidence. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
 
 ## 2. Custom generation without persistence
 

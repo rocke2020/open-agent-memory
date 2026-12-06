@@ -168,7 +168,7 @@ def test_creation_language_hint_counts_messages_instead_of_facts():
 def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, legacy_recall_config):
     facts, target = inputs()
     stored_target = {**target, "vector": [1.0, 0.0]}
-    body = "fact" + " fact" * 280 if legacy_recall_config else "Approval is required."
+    body = "fact" + " fact" * 280
     model = Reply([update(text=body)])
     store = MagicMock(config=CONFIG, generation_id="generation", batch_id="batch")
     store.claim.operation_id = "batch"
@@ -176,12 +176,13 @@ def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, leg
     saved["batch_config"] = CONFIG.model_dump(mode="json")
     saved["batch_config"]["index"]["insight_max_output_tokens"] = 2048
     if legacy_recall_config:
-        assert saved.pop("summary_max_tokens") == 280
-        saved["system"] = (
-            "Synthesize L2 Insights using the previous worker's recorded instructions."
-        )
+        saved.pop("summary_max_tokens", None)
         saved["batch_config"]["search"].pop("deep")
         saved["batch_config"]["recall"].pop("deep_deadline_seconds")
+    else:
+        saved["summary_max_tokens"] = 280
+    saved["system"] = "Synthesize L2 Insights using the previous worker's recorded instructions."
+    saved_digest = consolidation.input_digest(saved)
     connection = store.transaction.return_value.__enter__.return_value
     connection.execute.return_value.fetchone.side_effect = [
         (saved,),
@@ -209,6 +210,7 @@ def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, leg
     assert model.requests[0][1]["max_output_tokens"] == 2048
     assert model.requests[0][1]["system"] == saved["system"]
     assert json.loads(model.requests[0][1]["user"]) == saved["envelope"]
+    assert consolidation.input_digest(saved) == saved_digest
 
 
 def test_keep_text_with_retained_support_normalizes_to_no_change():
@@ -562,7 +564,7 @@ def test_label_budget_matches_dispatch_and_ignores_private_source_metadata():
 
 @pytest.mark.parametrize("size", [200, 280, 281])
 @pytest.mark.parametrize("incremental", [True, False])
-def test_insight_summary_token_bound(size, incremental):
+def test_insight_summary_token_target_is_advisory(size, incremental):
     from oam.retrieval.context import context_token_count
 
     text = "fact" + " fact" * (size - 1)
@@ -589,35 +591,8 @@ def test_insight_summary_token_bound(size, incremental):
                 model, facts=facts, config=CONFIG, timeout_seconds=1
             ).text
 
-    if size <= 280:
-        assert generate() == text
-        prompt = (
-            model.requests[0][1]["system"]
-            if incremental
-            else model.generate.call_args.kwargs["system"]
-        )
-        assert "200 tokens" in prompt
-    else:
-        with pytest.raises(extraction.ExtractionError, match="280") as error:
-            generate()
-        assert error.value.retryable
-
-
-def test_frozen_request_enforces_its_recorded_summary_limit():
-    facts, target = inputs()
-    frozen = consolidation._group_inputs(
-        MagicMock(config=CONFIG, generation_id="generation"), facts, ("new",), (target,), []
+    assert generate() == text
+    prompt = (
+        model.requests[0][1]["system"] if incremental else model.generate.call_args.kwargs["system"]
     )
-    assert frozen["summary_max_tokens"] == 280
-    frozen["summary_max_tokens"] = 200
-    model = Reply([update(text="fact" + " fact" * 200)])
-    with pytest.raises(extraction.ExtractionError, match="200"):
-        extraction.consolidate_insights(
-            model,
-            facts=facts,
-            seeds=("new",),
-            targets=(target,),
-            config=CONFIG,
-            timeout_seconds=10,
-            captured_request=frozen,
-        )
+    assert "280 tokens" in prompt

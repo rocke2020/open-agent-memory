@@ -99,7 +99,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             page.goto(f"http://127.0.0.1:{server.server_port}/ui/")
             page.locator("#user").fill("synthetic")
             page.locator("#connect-form button").click()
-            page.locator('[data-view="profiles"]').click()
+            page.get_by_role("button", name="Profiles", exact=True).click(timeout=1000)
             page.get_by_text("Default saved Profile", exact=True).wait_for()
             profiles = page.locator("#saved-profile-list")
             profiles.locator('button[data-profile-id="user"]').click()

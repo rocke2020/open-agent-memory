@@ -10,7 +10,7 @@ Open Agent Memory (OAM) stores your conversations and documents, learns supporte
 
 - [Store and recall your first memory](start-here.md) walks through installation, user creation, cited recall, source inspection and a fresh agent session.
 - [Retain and recall over HTTP](quickstart.md) gives you a copyable example for an existing service and user key.
-- [Memory Inspector](memory-web-ui.md) shows how to connect, browse memories and sources, manage documents and refresh a User Profile.
+- [Memory Inspector](memory-web-ui.md) shows how to connect, browse memories and sources, manage documents and create and refresh named Profiles.
 
 ## 2. Connect an agent or application
 

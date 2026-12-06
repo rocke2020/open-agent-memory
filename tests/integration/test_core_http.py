@@ -2984,10 +2984,18 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
     content_dsn = make_conninfo(dsn, options="-c role=oam_content")
 
     class ProfileModels(SyntheticIndexModels):
+        fail_insight = insight_failure
+        fail_profile = False
+
         def generate(self, role, **kwargs):
-            if role == "insights" and insight_failure:
+            if role == "insights" and self.fail_insight:
                 self.generation_calls.append(role)
-                raise ValueError("synthetic Insight failure")
+                return ModelResult(
+                    content="synthetic malformed Insight response",
+                    usage=Usage(
+                        input_tokens=20, output_tokens=10, total_tokens=30, coverage="complete"
+                    ),
+                )
             if role != "profile":
                 return super().generate(role, **kwargs)
             self.generation_calls.append(role)
@@ -3001,7 +3009,7 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
                 content=json.dumps(
                     {
                         "content": "The user prefers brief replies [1].",
-                        "support_ids": [support["id"]],
+                        "support_ids": ["unavailable" if self.fail_profile else support["id"]],
                     }
                 ),
                 usage=Usage(
@@ -3085,7 +3093,7 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
         again = await client.post("/v1/users/scope/profile/refresh", json={})
         assert again.json()["operation_id"] == requested.json()["operation_id"]
         if insight_failure:
-            with pytest.raises(ValueError, match="synthetic Insight failure"):
+            with pytest.raises(ValueError, match="output is not valid JSON"):
                 process_one(
                     config, queue_dsn, content_dsn, models=models, worker_id="profile-l2-first"
                 )
@@ -3099,12 +3107,9 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
         assert after_insight.status_code == 202, after_insight.text
         assert after_insight.json()["operation_id"] == requested.json()["operation_id"]
         if insight_failure:
-            from oam.operations.repository import RetryRequiresReconciliation
-            from oam.profiles.preparation import InputsPreparationUnavailable
-
-            with pytest.raises(InputsPreparationUnavailable) as preparation_error:
-                process_one(config, queue_dsn, content_dsn, models=models, worker_id="profile-next")
-            assert isinstance(preparation_error.value.__cause__, RetryRequiresReconciliation)
+            assert process_one(
+                config, queue_dsn, content_dsn, models=models, worker_id="profile-next"
+            )
         else:
             with psycopg.connect(queue_dsn) as connection:
                 claim = claim_one(
@@ -3157,30 +3162,53 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
             f"/v1/users/scope/operations/{requested.json()['operation_id']}"
         )
         assert operation.json()["stage_state"]["pending_inputs"] == (1 if insight_failure else 0)
-        assert operation.json()["status"] == ("partial" if insight_failure else "succeeded")
+        assert operation.json()["status"] == "succeeded"
         assert operation.json()["readiness"]["profile_current"] is not insight_failure
         profile = await client.get("/v1/users/scope/profile")
         assert profile.status_code == 200, profile.text
         assert profile.json()["freshness"] == ("partial" if insight_failure else "current")
         assert profile.json()["pending_inputs"] == (1 if insight_failure else 0)
         assert profile.json()["failed_inputs"] == (1 if insight_failure else 0)
-        if insight_failure:
-            assert (
-                profile.json()["content"]
-                == "## Main content\n\nOld\n\n## References\n\nNo references yet."
-            )
-            assert profile.json()["references"] == []
-        else:
-            assert "brief" in profile.json()["content"]
-            assert profile.json()["references"][0]["kind"] == "insight"
+        assert "brief" in profile.json()["content"]
+        assert profile.json()["references"][0]["kind"] == ("fact" if insight_failure else "insight")
         unchanged = await client.post("/v1/users/scope/profile/refresh", json={})
+        assert unchanged.status_code == 200, unchanged.text
+        assert unchanged.json()["status"] == "unchanged"
+        assert models.generation_calls.count("profile") == 1
+
         if insight_failure:
-            assert unchanged.status_code == 409, unchanged.text
-            assert unchanged.json()["detail"]["code"] == "ProfileInputsNotReady"
-        else:
-            assert unchanged.status_code == 200, unchanged.text
-            assert unchanged.json()["status"] == "unchanged"
-        assert models.generation_calls.count("profile") == (0 if insight_failure else 1)
+            models.fail_profile = True
+            failed = await client.post("/v1/users/scope/profile/refresh", json={"mode": "full"})
+            assert failed.status_code == 202, failed.text
+            with pytest.raises(ValueError, match="unsupported input"):
+                process_one(config, queue_dsn, content_dsn, models=models, worker_id="bad-profile")
+            profile_operation = f"/v1/users/scope/operations/{failed.json()['operation_id']}"
+            assert (await client.get(profile_operation)).json()["status"] == "partial"
+
+            source_operation = await client.get(
+                f"/v1/users/scope/operations/{retained.json()['operation_id']}"
+            )
+            consolidation = source_operation.json()["stage_state"]["consolidation_operation_id"]
+            recovery = await client.post(
+                f"/v1/users/scope/operations/{consolidation}/retry",
+                headers={"Idempotency-Key": "retry-insight-after-profile-failure"},
+            )
+            assert recovery.status_code == 201, recovery.text
+            models.fail_insight = False
+            assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="retry-l2")
+            recovered = await client.get(
+                f"/v1/users/scope/operations/{recovery.json()['operation_id']}"
+            )
+            assert recovered.json()["status"] == "succeeded"
+            assert recovered.json()["readiness"]["insights_ready"] is True
+            insights = await client.get("/v1/users/scope/memories?memory_type=insight")
+            assert insights.status_code == 200, insights.text
+            assert len(insights.json()["items"]) == 1
+            assert (await client.get(profile_operation)).json()["status"] == "partial"
+            dirty = (await client.get("/v1/users/scope/profile")).json()
+            assert dirty["freshness"] == "dirty"
+            assert dirty["profile_revision"] == profile.json()["profile_revision"]
+            assert dirty["content"] == profile.json()["content"]
 
 
 @pytest.mark.parametrize(

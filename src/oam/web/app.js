@@ -29,7 +29,7 @@
 
   const setText = (node, value) => bind(node, "textContent", value);
   const setAttribute = (node, attribute, value) => bind(node, attribute, value);
-  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { home: "Home", resources: "Resources", "profile-data": "Profile Data", profiles: "User Profile", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
+  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { home: "Home", resources: "Resources", "profile-data": "Profile Data", profiles: "Profiles", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
   const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };

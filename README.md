@@ -47,7 +47,7 @@ OAM's document retrieval reached **88.45% character Recall@5**, compared with Hi
 - **Remember across sessions.** Retain useful preferences, decisions and experiences so your agent can use them in a new conversation.
 - **Check the evidence.** Recalled memories link back to original source messages. Browse and remove memory through the Memory Inspector.
 - **Search conversations and documents together.** Recall relevant learned memory alongside text, HTML, PDF and image Resources; documents stay separate from learned personal memory.
-- **Build a useful personal Profile.** Refresh a stored User Profile manually or on a schedule, or generate a custom Profile for a specific purpose.
+- **Keep multiple saved Profiles.** Use the Default Profile for personalization and add named Profiles that answer ongoing questions from memory. Refresh them manually or automatically. [Profiles guide](docs/profiles.md)
 - **Own your data and models.** Self-host with PostgreSQL/pgvector, configure your own endpoints, and control the recall context budget.
 
 ## Quick Start
@@ -102,11 +102,11 @@ Start the service and create a user key first. Client packages connect to OAM; t
 
 ![Memory Inspector showing recalled evidence and its original source](docs/assets/inspect-memory.png)
 
-The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources, and refresh your User Profile. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md).
+The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
 
 ## How Memory Works
 
-OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). A stored, refreshable User Profile (**L3**) helps the agent personalize its behavior. Text, HTML, PDF and image **Resources** remain separate evidence and can be retrieved alongside learned memory.
+OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. Text, HTML, PDF and image **Resources** remain separate evidence and can be retrieved alongside learned memory.
 
 Recall defaults to **Fast** and returns cited context for your agent to use. Fast, Normal and Deep have default context limits of **8,000**, **16,000** and **24,000** tokens. Set `search.default_recall_level` in YAML to `fast`, `normal` or `deep` for API requests that omit `recall_level`. An explicit request mode takes precedence.
 

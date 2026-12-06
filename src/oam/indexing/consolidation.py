@@ -15,7 +15,6 @@ from oam.db.ann import configure_ann
 from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE
 from oam.indexing.extraction import (
     INCREMENTAL_INSIGHT_SYSTEM,
-    MAX_INSIGHT_SUMMARY_TOKENS,
     ConsolidationResult,
     InsightInput,
     consolidate_insights,
@@ -814,7 +813,6 @@ def _group_inputs(store, facts, seeds, targets, private_targets, *, config=None)
     return {
         "recipe": INSIGHT_MODEL_RECIPE,
         "system": INCREMENTAL_INSIGHT_SYSTEM,
-        "summary_max_tokens": MAX_INSIGHT_SUMMARY_TOKENS,
         "envelope": consolidation_envelope(facts, seeds, targets),
         "private_facts": [fact.model_dump(mode="json") for fact in facts],
         "private_targets": private_targets,

@@ -18,7 +18,7 @@ PROFILE_INPUT_SCHEMA_VERSION = 8
 MAX_PROMPT_UNITS = 64
 MAX_PASSAGES_PER_MEMORY = 4
 MAX_PASSAGES_PER_UNIT = 8
-MAX_UNIT_TEXT_CHARS = 2000
+MAX_FACT_TEXT_CHARS = 2000
 MAX_PASSAGE_TEXT_CHARS = 1000
 
 ELIGIBLE_PROFILE_UNITS_SQL = f"""
@@ -182,7 +182,6 @@ class ProfileInputs:
     uncovered_inputs: int
     stored_support_inputs: list[dict[str, Any]] = dataclass_field(default_factory=list)
     manifest: dict[str, Any] = dataclass_field(default_factory=dict)
-    failed_source_ids: tuple[str, ...] = ()
 
 
 def _identity(payload: dict[str, Any]) -> bytes:
@@ -277,11 +276,12 @@ def _prompt_inputs(cursor, authority: AuthorizedUser, units: list[dict], *, limi
         if not source_passages:
             raise ValueError("Profile input lost its eligible source passages")
         full_text = row["content_text"]
+        text = full_text[:MAX_FACT_TEXT_CHARS] if row["kind"] == "fact" else full_text
         item = {
             "kind": row["kind"],
             "id": row["unit_id"],
-            "text": full_text[:MAX_UNIT_TEXT_CHARS],
-            "text_truncated": len(full_text) > MAX_UNIT_TEXT_CHARS,
+            "text": text,
+            "text_truncated": len(text) < len(full_text),
             "support_memory_ids": support_memory_ids,
             "source_passages": source_passages[:MAX_PASSAGES_PER_UNIT],
             "source_passages_truncated": len(source_passages) > MAX_PASSAGES_PER_UNIT,
@@ -470,9 +470,6 @@ def load_profile_inputs(
         exact_fields=exact_fields,
         pending_inputs=len(pending),
         failed_inputs=sum(row["coverage_state"] == "failed" for row in pending),
-        failed_source_ids=tuple(
-            row["source_id"] for row in pending if row["coverage_state"] == "failed"
-        ),
         blocked_inputs=sum(row["coverage_state"] == "blocked" for row in pending),
         waiting_source_ids=tuple(
             row["source_id"] for row in pending if row["coverage_state"] in {"pending", "blocked"}

@@ -186,11 +186,7 @@ def _view(
         freshness = "stale" if snapshot["policy_epoch"] < inputs.policy_epoch else "missing"
     elif not supported:
         freshness = "stale"
-    elif inputs.waiting_source_ids:
-        freshness = "dirty"
-    elif inputs.failed_inputs:
-        freshness = "partial"
-    elif bytes(snapshot["input_identity"]) != profile_identity(
+    elif inputs.waiting_source_ids or bytes(snapshot["input_identity"]) != profile_identity(
         inputs.identity,
         snapshot["instruction"],
         config.profile.max_input_tokens,
@@ -199,6 +195,8 @@ def _view(
         config.profile.max_memory_tokens,
     ):
         freshness = "dirty"
+    elif inputs.failed_inputs:
+        freshness = "partial"
     elif uncovered:
         freshness = "uncovered"
     else:
@@ -410,7 +408,6 @@ class ProfileService:
                     snapshot.get("input_manifest") or {}, inputs.manifest
                 )
                 and not inputs.waiting_source_ids
-                and not inputs.failed_source_ids
                 and not _has_pending_delta(snapshot)
                 and not (mode == "incremental" and not snapshot.get("input_manifest"))
             ):
@@ -471,7 +468,7 @@ class ProfileService:
                 connection.cursor(), authority, self.config.queue.max_pending_per_user
             )
             dependencies: list[str] = []
-            source_ids = inputs.waiting_source_ids + inputs.failed_source_ids
+            source_ids = inputs.waiting_source_ids
             if source_ids:
                 try:
                     dependencies = prepare_profile_dependencies(

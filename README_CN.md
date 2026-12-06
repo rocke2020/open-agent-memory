@@ -47,7 +47,7 @@ OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果
 - **跨会话记忆。** 保存有用的偏好、决定和经历，让 Agent 在新会话中继续使用。
 - **核对原始证据。** 召回的记忆可以追溯到原始消息。在 Memory Inspector 中浏览和删除记忆。
 - **一起搜索会话与文档。** 同时召回相关的学习记忆以及文本、HTML、PDF 和图片资源；文档与学习得到的个人记忆保持分离。
-- **构建实用的个人画像。** 手动或定时刷新已保存的用户画像，也可为特定用途按需生成自定义画像。
+- **保存多份画像。** 默认画像用于个性化，额外的具名画像根据记忆回答需要持续更新的问题。每份画像可手动或自动刷新。[画像指南](docs/zh/profiles.md)
 - **掌控数据与模型。** 使用 PostgreSQL/pgvector 自托管，配置自己的模型端点，并控制召回上下文预算。
 
 ## 快速开始
@@ -102,11 +102,11 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 ![Memory Inspector 展示召回证据及其原始来源](docs/assets/inspect-memory.png)
 
-Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、管理资源，以及刷新用户画像。截图使用合成演示数据。[Inspector 指南](docs/zh/memory-web-ui.md)。
+Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、管理资源，以及创建和刷新具名画像。截图使用合成演示数据。[Inspector 指南](docs/zh/memory-web-ui.md)
 
 ## 记忆如何工作
 
-OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**），再根据相关事实构建有证据支持的洞察（**L2**）。可刷新的持久化用户画像（**L3**）帮助 Agent 提供个性化行为。文本、HTML、PDF 和图片**资源（Resources）**作为独立证据保留，可与学习记忆一起检索。
+OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**），再根据相关事实构建有证据支持的洞察（**L2**）。已保存的**画像（L3）**记录长期个人信息，并持续更新特定问题的答案。文本、HTML、PDF 和图片**资源（Resources）**作为独立证据保留，可与学习记忆一起检索。
 
 召回默认使用 **Fast**，并将带引用的上下文返回给 Agent。Fast、Normal 和 Deep 的默认上下文上限分别为 **8,000**、**16,000** 和 **24,000** tokens。可在 YAML 中将 `search.default_recall_level` 设为 `fast`、`normal` 或 `deep`，用于未指定 `recall_level` 的 API 请求。显式指定的模式优先。
 

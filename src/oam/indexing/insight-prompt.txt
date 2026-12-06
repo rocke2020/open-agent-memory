@@ -48,4 +48,4 @@ Every Insight needs a concise human-readable title of at most 120 characters nam
 subject, project, relationship or preference. Keep occurrence dates, delivery histories and temporary
 status in the body unless they identify the subject itself.
 
-For each new or rewritten Insight body (text), aim for {summary_target_tokens} tokens or fewer. Preserve material dates, exceptions and uncertainty. Cite the evidence through support_ids.
+Aim for an Insight body (text) of {summary_target_tokens} tokens. Use more space when needed for supported detail. Preserve material dates, exceptions and uncertainty. Cite the evidence through support_ids.

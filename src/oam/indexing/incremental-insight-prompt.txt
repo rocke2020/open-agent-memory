@@ -64,4 +64,4 @@ Use a short source-supported subject or purpose label for retrieval_text. Name t
 in the title (120 characters maximum). Include a date only if it identifies the subject. Preserve
 the exact title on UPDATE when its language and subject still fit.
 
-For each new or rewritten Insight body (text), aim for {summary_target_tokens} tokens or fewer. Preserve material dates, exceptions and uncertainty. Cite the evidence through support_ids.
+For each new or rewritten Insight body (text), aim for {summary_target_tokens} tokens. Use more space when needed for supported detail. Preserve material dates, exceptions and uncertainty. Cite the evidence through support_ids.

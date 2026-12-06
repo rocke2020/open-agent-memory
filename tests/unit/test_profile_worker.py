@@ -39,6 +39,7 @@ from oam.workers.claims import ClaimedWork
         "pending",
         "baseline_scrubbed",
         "prepare_inputs",
+        "failed_insight",
         "initial_guard_failure",
     ],
 )
@@ -71,6 +72,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         )
     if mode == "prepare_inputs":
         inputs = replace(inputs, pending_inputs=1, waiting_source_ids=("s",))
+    if mode == "failed_insight":
+        inputs = replace(inputs, pending_inputs=1, failed_inputs=1)
     baseline: dict[str, Any] | None = None
     if mode in {
         "invalid_incremental_document",
@@ -157,6 +160,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert baseline is not None
         baseline["content"] = baseline["content"].replace("sailing", "sailing " * 1000)
     rank_scopes = []
+    admitted_principal = "delegated-profile-requester"
     clock = {"now": 0, "expires": 0, "cancelled": False}
     target = profile_identity(
         inputs.identity,
@@ -199,12 +203,14 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
             elif "SELECT w.input_digest" in query:
                 self.row = (
                     target,
-                    ["initial"] if mode == "prepare_inputs" else [],
+                    ["initial"] if mode in {"prepare_inputs", "failed_insight"} else [],
                     inputs.scope_identity.hex() if profile_id else None,
                     instruction,
                     "auto",
                     profile_id or "user",
                 )
+                if "o.principal_id" in query:
+                    self.row += (admitted_principal,)
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params
                 self.row = ("w",)
@@ -247,9 +253,14 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
     monkeypatch.setattr(worker, "_latest_snapshot", latest_snapshot)
     monkeypatch.setattr(worker, "claim_generation", lambda *_: "gen")
     monkeypatch.setattr(worker, "load_profile_inputs", lambda *a, **k: inputs)
-    monkeypatch.setattr(
-        worker, "prepare_profile_dependencies", lambda *a, **k: ["consolidate"], raising=False
-    )
+
+    def prepare_dependencies(connection_arg, authority, config_arg, source_ids):
+        assert authority.principal_id == admitted_principal
+        assert (authority.tenant_id, authority.user_id) == (claim.tenant_id, claim.user_id)
+        assert authority.capabilities == frozenset({"memory:read", "memory:append"})
+        return ["consolidate"]
+
+    monkeypatch.setattr(worker, "prepare_profile_dependencies", prepare_dependencies)
 
     def rank_candidates(*args, **kwargs):
         rank_scopes.append(kwargs.get("candidate_ids"))
@@ -433,6 +444,10 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         return
     assert connection.inserted is not None
     assert connection.inserted[2] == (profile_id or "user")
+    if mode == "failed_insight":
+        assert connection.stage["failed_inputs"] == 1
+        assert connection.stage["generation_calls"] == 1
+        assert connection.deferred is None
     if instruction:
         prefix = config.models.embedding.query_prefix if config.models.embedding else ""
         assert models.query == prefix + instruction

@@ -7,7 +7,10 @@ from pathlib import Path
 import pytest
 
 from oam.auth.credentials import AuthorizedUser
+from oam.config import TokenizerConfig
 from oam.profiles.inputs import PENDING_PROFILE_INPUTS_SQL
+from oam.profiles.selection import pack_profile_request
+from oam.tokens import resolve_counter
 
 
 def _create_batch_tables(connection: sqlite3.Connection) -> None:
@@ -400,6 +403,49 @@ def test_loader_returns_supported_memory_exact_fields_and_cited_prompt_inputs() 
     assert "u.origin='memory'" in eligible_sql
     assert "JOIN insights i" in eligible_sql
     assert all("accepted_seq" not in query for query, _ in connection.calls)
+
+
+def test_profile_request_keeps_a_long_insight_whole_or_omits_it() -> None:
+    connection = ProfileConnection()
+    body = "The pilot is operating in the first region with manual monitoring. " * 75
+    body += "The July rollout applies only after the reliability review passes."
+    connection.units[1]["content_text"] = body
+    connection.insight_links.append({**connection.insight_links[0], "memory_id": "fact_2"})
+    connection.passages.append(
+        {
+            **connection.passages[0],
+            "memory_id": "fact_2",
+            "passage_id": "passage_2",
+            "normalized_text": "The rollout requires passing the reliability review.",
+        }
+    )
+    result = load(connection)
+    counter = resolve_counter(TokenizerConfig(type="o200k_base"))
+    request = {
+        "exact_fields": result.exact_fields,
+        "instruction": "When will the pilot roll out, and under what conditions?",
+        "system": "Answer with citations.",
+        "max_input_tokens": 4096,
+        "counter": counter,
+    }
+
+    packed = pack_profile_request(result.prompt_inputs, max_memory_tokens=4096, **request)
+    _, insight = json.loads(packed.user)["inputs"]
+    assert insight["text"] == body
+    assert insight["text_truncated"] is False
+    assert insight["support_memory_ids"] == ["fact_1", "fact_2"]
+    assert [passage["passage_id"] for passage in insight["source_passages"]] == [
+        "passage_1",
+        "passage_2",
+    ]
+    assert packed.uncovered == 0
+    assert packed.memory_tokens <= 4096
+    assert packed.input_tokens <= 4096
+
+    limited = pack_profile_request(result.prompt_inputs[::-1], max_memory_tokens=500, **request)
+    assert [item["id"] for item in json.loads(limited.user)["inputs"]] == ["fact_unit_1"]
+    assert limited.uncovered == 1
+    assert limited.memory_tokens <= 500
 
 
 def test_evidence_only_change_does_not_dirty_profile_identity_but_coverage_does() -> None:
