@@ -13,6 +13,8 @@
 | LegalBench-RAG mini | 在 776 条查询上达到 **88.45% 字符级 Recall@5** | [11 月 25 日评测（英文）](../benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | Markdown 的 nDCG@10 / Recall@10 为 **72.61% / 75.66%**，PDF 为 **74.77% / 79.10%** | [11 月 29 日评测（英文）](../benchmarks/vidore-v3-finance-en-20261129.md) |
 
+选择本地向量模型时，可参考 EmbeddingGemma 2 和 Qwen3-Embedding-0.6B 在相同运行环境下的 BF16 文本对比，涵盖英文、简体中文及跨语言检索。[向量模型对比（英文）](../benchmarks/gemma-2-qwen3-embedding-bf16.md)
+
 ## 1. LongMemEval S 的 8k 与 18k 结果
 
 <a id="1-latest-longmemeval-s-476500-at-18k"></a>

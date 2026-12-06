@@ -13,6 +13,8 @@ Each benchmark report records the measured results, configuration used, and avai
 | LegalBench-RAG mini | **88.45% character Recall@5** across 776 queries | [November 25 evaluation](benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | **72.61% / 75.66%** nDCG@10 / Recall@10 for Markdown and **74.77% / 79.10%** for PDF | [November 29 evaluation](benchmarks/vidore-v3-finance-en-20261129.md) |
 
+For choosing a local embedding model, see the same-runtime BF16 text comparison of EmbeddingGemma 2 and Qwen3-Embedding-0.6B. It covers English, Simplified Chinese and cross-language retrieval. [Embedding model comparison](benchmarks/gemma-2-qwen3-embedding-bf16.md)
+
 ## 1. LongMemEval S at 8k and 18k
 
 <a id="1-latest-longmemeval-s-476500-at-18k"></a>

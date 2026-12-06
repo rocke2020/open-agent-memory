@@ -1,0 +1,271 @@
+{
+  "corpus": "handwritten-translated-short-text-v1",
+  "passages": {
+    "library-a": {
+      "en": "The Riverside library lends power adapters for two hours at the ground-floor help desk.",
+      "zh": "河畔图书馆一楼服务台提供电源适配器，最多可借两小时。"
+    },
+    "library-b": {
+      "en": "The Riverside library loans portable Wi-Fi hotspots for a week through its website.",
+      "zh": "河畔图书馆的随身无线网络设备可在网站预约，借期一周。"
+    },
+    "library-c": {
+      "en": "The Hilltop library lends adapters for one day, but borrowers must show a student card.",
+      "zh": "山顶图书馆的电源适配器可借一天，借用时需出示学生证。"
+    },
+    "transit-a": {
+      "en": "The airport bus leaves from Bay 6 on Saturdays after the station renovation.",
+      "zh": "车站翻修以后，周六的机场大巴改在六号站台发车。"
+    },
+    "transit-b": {
+      "en": "The airport bus uses Bay 2 before noon on weekdays.",
+      "zh": "工作日中午之前，去机场的大巴停靠二号站台。"
+    },
+    "transit-c": {
+      "en": "The airport train leaves from Platform 6 every Saturday; bus tickets are not valid on it.",
+      "zh": "机场快线列车每周六在六号站台发车，不接受大巴车票。"
+    },
+    "allergy-a": {
+      "en": "Mina brings rice crackers to school because the class party is nut-free.",
+      "zh": "班级聚会不能带坚果，所以米娜带了米饼去学校。"
+    },
+    "allergy-b": {
+      "en": "Mina serves almond cookies at the family party at home, where there are no nut restrictions.",
+      "zh": "家里的家庭聚会不限制坚果，米娜用杏仁饼干招待大家。"
+    },
+    "allergy-c": {
+      "en": "Mina packed oatmeal cookies for the class party last year, before the nut-free rule began.",
+      "zh": "学校还没禁止坚果的那一年，米娜给班级聚会带了燕麦饼干。"
+    },
+    "printer-a": {
+      "en": "The office printer produces blank pages because the protective strip is still on the new toner cartridge.",
+      "zh": "办公室打印机印出来全是白纸，因为新墨粉盒上的保护条没有撕掉。"
+    },
+    "printer-b": {
+      "en": "The front desk printer leaves black streaks when dust builds up on its drum.",
+      "zh": "前台打印机的硒鼓积灰后，会在纸上留下黑色条纹。"
+    },
+    "printer-c": {
+      "en": "The office printer reports a paper jam when a torn envelope blocks the rear feed.",
+      "zh": "信封碎片堵住后进纸口时，办公室打印机会报告卡纸。"
+    },
+    "pets-a": {
+      "en": "Jun's indoor cat gets wet food in the evening because it rarely drinks from the bowl.",
+      "zh": "小俊家的猫不爱喝碗里的水，所以晚上喂罐头来补充水分。"
+    },
+    "pets-b": {
+      "en": "Jun gives his foster cat dry kibble at breakfast as instructed by the shelter.",
+      "zh": "小俊按照收容所的要求，早饭给寄养猫喂干粮。"
+    },
+    "pets-c": {
+      "en": "Jun's cat uses the water fountain in the kitchen, but the fountain is unplugged overnight.",
+      "zh": "小俊家的猫会用厨房的饮水机，不过饮水机夜里会拔掉电源。"
+    },
+    "refund-a": {
+      "en": "Unused yoga class passes can be refunded by email within seven days of purchase.",
+      "zh": "没用过的瑜伽课次卡可在购买后七天内通过电子邮件申请退款。"
+    },
+    "refund-b": {
+      "en": "Unused climbing passes must be refunded in person at the gym desk within fourteen days.",
+      "zh": "未使用的攀岩次卡须在十四天内去健身房柜台办理退款。"
+    },
+    "refund-c": {
+      "en": "A yoga pass that has been used for even one class can be transferred but cannot be refunded.",
+      "zh": "瑜伽次卡只要上过一次课，就只能转给别人，不能退款。"
+    },
+    "pickup-a": {
+      "en": "Nora picks up Leo at the east entrance on rainy days because it has a covered walkway.",
+      "zh": "下雨时诺拉在东门接利奥，因为那里有遮雨走廊。"
+    },
+    "pickup-b": {
+      "en": "When the weather is clear, Nora meets Leo at the playground gate after school.",
+      "zh": "天晴时，诺拉放学后在操场门口等利奥。"
+    },
+    "pickup-c": {
+      "en": "Leo's soccer coach collects equipment at the east entrance, regardless of the weather.",
+      "zh": "不管天气如何，利奥的足球教练都在东门收器材。"
+    },
+    "backup-a": {
+      "en": "The apartment alarm stores its backup code on a paper card inside the first-aid kit.",
+      "zh": "公寓报警器的备用密码写在纸卡上，纸卡放在急救箱里。"
+    },
+    "backup-b": {
+      "en": "The office alarm backup code is in the sealed envelope in the manager's drawer.",
+      "zh": "办公室报警器的备用密码放在经理抽屉里的密封信封中。"
+    },
+    "backup-c": {
+      "en": "An old alarm code was taped to the apartment's fuse panel, but it no longer works.",
+      "zh": "公寓的配电箱上贴着一个旧报警密码，已经失效。"
+    },
+    "garden-a": {
+      "en": "The balcony basil is watered at dawn when the soil feels dry below the surface.",
+      "zh": "阳台上的罗勒要等表层下面的土也干了，才在清晨浇水。"
+    },
+    "garden-b": {
+      "en": "The balcony rosemary is watered in the evening only after its pot becomes noticeably light.",
+      "zh": "阳台上的迷迭香要等花盆明显变轻后，才在傍晚浇水。"
+    },
+    "garden-c": {
+      "en": "The basil on the kitchen shelf sits in water and does not follow the balcony watering routine.",
+      "zh": "厨房架子上的罗勒是水培，不按阳台的浇水安排护理。"
+    },
+    "meeting-a": {
+      "en": "The design review moved from Monday to Thursday, but it is still in Room Cedar.",
+      "zh": "设计评审从周一挪到了周四，地点仍是雪松会议室。"
+    },
+    "meeting-b": {
+      "en": "The budget review remains on Monday but moved from Room Cedar to Room Birch.",
+      "zh": "预算评审仍定在周一，不过从雪松会议室改到了白桦会议室。"
+    },
+    "meeting-c": {
+      "en": "The customer review was canceled; an old Thursday invitation may still be visible.",
+      "zh": "客户评审已经取消，不过日历里可能还显示过去的周四邀请。"
+    },
+    "repair-a": {
+      "en": "Aiko's red bicycle needs a new brake cable because the lever no longer stops the rear wheel.",
+      "zh": "爱子的红自行车后轮刹不住，修车师傅说要换刹车线。"
+    },
+    "repair-b": {
+      "en": "Aiko's blue bicycle needs a new chain because the pedals slip under load.",
+      "zh": "爱子的蓝自行车用力踩时会打滑，需要换链条。"
+    },
+    "repair-c": {
+      "en": "The shop already changed the red bicycle's tires last week; both tires still hold air.",
+      "zh": "修车店上周给红自行车换过轮胎，两条胎都没有漏气。"
+    },
+    "payment-a": {
+      "en": "The April rent was paid by bank transfer on the third and was confirmed by the landlord.",
+      "zh": "四月份房租在三号通过银行转账付清，房东已经确认。"
+    },
+    "payment-b": {
+      "en": "The May rent is scheduled for a bank transfer on the third, but it has not been sent yet.",
+      "zh": "五月份房租安排在三号转账，现在还没有汇出。"
+    },
+    "payment-c": {
+      "en": "The March parking charge was paid in cash on the third.",
+      "zh": "三月份的停车费在三号用现金付了。"
+    }
+  },
+  "queries": {
+    "library-a": {
+      "en": "Where can I ask for a charger during a short visit to Riverside?",
+      "zh": "去河畔图书馆临时给电脑充电，我该找哪里？",
+      "gold": "library-a"
+    },
+    "library-b": {
+      "en": "How long can I keep the pocket internet device borrowed from Riverside?",
+      "zh": "从河畔图书馆借的便携上网设备能在手里留多久？",
+      "gold": "library-b"
+    },
+    "transit-a": {
+      "en": "Which stand should I wait at for the weekend coach to the airport?",
+      "zh": "周六坐大巴赶飞机，应该去哪个口等车？",
+      "gold": "transit-a"
+    },
+    "transit-b": {
+      "en": "Where does the airport shuttle pick up on a Tuesday morning?",
+      "zh": "星期二上午坐机场大巴，要到几号站台？",
+      "gold": "transit-b"
+    },
+    "allergy-a": {
+      "en": "What snack did Mina choose for this year's school celebration with the allergy rule?",
+      "zh": "今年学校的庆祝活动有过敏限制，米娜选了什么吃的？",
+      "gold": "allergy-a"
+    },
+    "allergy-b": {
+      "en": "What does Mina put out for relatives at her house?",
+      "zh": "亲戚来家里聚会时，米娜准备了什么点心？",
+      "gold": "allergy-b"
+    },
+    "printer-a": {
+      "en": "Why does the office printer output sheets with nothing on them after the refill?",
+      "zh": "办公室的打印机刚换了耗材，为什么纸上一个字也没有？",
+      "gold": "printer-a"
+    },
+    "printer-b": {
+      "en": "What makes the reception printer put dark lines on copies?",
+      "zh": "接待处印出来的纸总有黑线，原因是什么？",
+      "gold": "printer-b"
+    },
+    "pets-a": {
+      "en": "What does Jun feed his own cat at night to help it get more water?",
+      "zh": "为了让自家的猫多摄入水分，小俊晚饭会给它吃什么？",
+      "gold": "pets-a"
+    },
+    "pets-b": {
+      "en": "What's the morning meal for the cat Jun is temporarily looking after?",
+      "zh": "小俊临时代养的那只猫一早吃什么？",
+      "gold": "pets-b"
+    },
+    "refund-a": {
+      "en": "How do I get my money back on a yoga pass I've never used?",
+      "zh": "瑜伽次卡一节课也没上过，要怎么退钱？",
+      "gold": "refund-a"
+    },
+    "refund-b": {
+      "en": "Where do I go to cancel an unused climbing pass for a refund?",
+      "zh": "没用过的攀岩卡想退费，必须跑一趟哪里？",
+      "gold": "refund-b"
+    },
+    "pickup-a": {
+      "en": "If it's pouring after school, where will Nora meet the child under shelter?",
+      "zh": "放学时雨下得很大，诺拉会在学校哪个有遮挡的地方接孩子？",
+      "gold": "pickup-a"
+    },
+    "pickup-b": {
+      "en": "What's the usual meeting spot for Nora and Leo when it isn't raining?",
+      "zh": "天气好的时候，诺拉通常在哪儿接利奥？",
+      "gold": "pickup-b"
+    },
+    "backup-a": {
+      "en": "Where is the still-valid fallback PIN for the flat's alarm?",
+      "zh": "家里的报警器临时要用应急口令，现在有效的那份放哪儿？",
+      "gold": "backup-a"
+    },
+    "backup-b": {
+      "en": "Where would the manager look for the alternative passcode for the workplace alarm?",
+      "zh": "办公场所的报警器要用备用口令，该从经理那里找什么位置？",
+      "gold": "backup-b"
+    },
+    "garden-a": {
+      "en": "What tells me the outdoor basil is ready for its morning drink?",
+      "zh": "阳台的罗勒清早要不要浇水，主要看什么？",
+      "gold": "garden-a"
+    },
+    "garden-b": {
+      "en": "How can I tell when to water the rosemary on the balcony?",
+      "zh": "阳台的迷迭香什么时候需要补水，有什么信号？",
+      "gold": "garden-b"
+    },
+    "meeting-a": {
+      "en": "Which day should I put down for the rescheduled design discussion?",
+      "zh": "设计方案那场评审改期以后，应该记在星期几？",
+      "gold": "meeting-a"
+    },
+    "meeting-b": {
+      "en": "Which room do I go to for the finance review that kept its original date?",
+      "zh": "日期没改的预算评审现在要去哪个房间开？",
+      "gold": "meeting-b"
+    },
+    "repair-a": {
+      "en": "What part fixes the stopping problem on Aiko's red bike?",
+      "zh": "爱子的红车后轮制动失灵，要换哪个零件？",
+      "gold": "repair-a"
+    },
+    "repair-b": {
+      "en": "What should the shop replace to stop the blue bike from slipping when pedaled hard?",
+      "zh": "蓝车一使劲踩就踩空，修车店该换什么？",
+      "gold": "repair-b"
+    },
+    "payment-a": {
+      "en": "Which rent payment has the property owner already acknowledged receiving?",
+      "zh": "哪一个月的房租房东已经确认到账？",
+      "gold": "payment-a"
+    },
+    "payment-b": {
+      "en": "Which month's rent still needs to go out even though a transfer is arranged?",
+      "zh": "哪一个月的房租虽然已经安排转账，但现在还欠着？",
+      "gold": "payment-b"
+    }
+  }
+}
