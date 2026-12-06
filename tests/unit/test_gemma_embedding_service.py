@@ -1,7 +1,9 @@
 import base64
 import runpy
+import sys
 from io import BytesIO
 from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -14,9 +16,41 @@ from oam.models.runtime import ImageEmbeddingInput, RuntimeModels
 
 
 @pytest.fixture(scope="module")
-def create_app():
+def gemma_service():
     script = Path(__file__).parents[2] / "tools/serve_gemma_embeddings.py"
-    return runpy.run_path(str(script))["create_app"]
+    return runpy.run_path(str(script))
+
+
+@pytest.fixture(scope="module")
+def create_app(gemma_service):
+    return gemma_service["create_app"]
+
+
+@pytest.mark.parametrize(
+    ("requested_device", "expected_device", "expected_dtype"),
+    [("mps", "mps", "bfloat16"), (None, "mps", "bfloat16"), ("cpu", "cpu", "float32")],
+)
+def test_gemma_checkpoint_precision_matches_device(
+    gemma_service, monkeypatch, tmp_path, requested_device, expected_device, expected_dtype
+):
+    def load(checkpoint, *, device, local_files_only, model_kwargs):
+        assert checkpoint == str(tmp_path)
+        assert device == expected_device
+        assert local_files_only
+        assert model_kwargs["torch_dtype"] == expected_dtype
+        return [SimpleNamespace(processor=SimpleNamespace(image_processor=object()))]
+
+    monkeypatch.setitem(
+        sys.modules, "torch", SimpleNamespace(bfloat16="bfloat16", float32="float32")
+    )
+    monkeypatch.setitem(
+        sys.modules,
+        "sentence_transformers",
+        SimpleNamespace(
+            SentenceTransformer=load, util=SimpleNamespace(get_device_name=lambda: "mps")
+        ),
+    )
+    gemma_service["local_encoder"](tmp_path, requested_device)
 
 
 def test_gemma_service_embeds_complete_text_and_titled_png_in_one_space(create_app):

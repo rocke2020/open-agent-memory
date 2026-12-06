@@ -120,11 +120,14 @@ def create_app(encode: Encode, *, model: str) -> FastAPI:
 def local_encoder(checkpoint: Path, device: str | None) -> Encode:
     sentence_transformers = import_module("sentence_transformers")
     torch = import_module("torch")
+    if device is None:
+        device = sentence_transformers.util.get_device_name()
+    dtype = torch.bfloat16 if device.partition(":")[0] == "mps" else torch.float32
     encoder = sentence_transformers.SentenceTransformer(
         str(checkpoint),
         device=device,
         local_files_only=True,
-        model_kwargs={"torch_dtype": torch.float32},
+        model_kwargs={"torch_dtype": dtype},
     )
     processor = encoder[0].processor.image_processor
     lock = Lock()
