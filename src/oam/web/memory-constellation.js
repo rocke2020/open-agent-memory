@@ -6,7 +6,7 @@
   }
 
 /* A line joins a learned record to a source it cites. */
-window.drawMemoryConstellation = (container, items, { element, msg, setAttribute, onSelect }) => {
+window.drawMemoryConstellation = (container, items, { element, msg, setAttribute, onSelect, description }) => {
   const shown = items.slice(0, 200);
   const sources = new Map();
   const edges = [];
@@ -21,7 +21,8 @@ window.drawMemoryConstellation = (container, items, { element, msg, setAttribute
   });
   const visibleSources = [...sources.values()].filter(node => node.visible);
   const note = element("p");
-  note.append(element("span", msg("Memories shown")), ` · ${shown.length} / ${items.length} · `,
+  if (description) note.append(element("span", description));
+  else note.append(element("span", msg("Memories shown")), ` · ${shown.length} / ${items.length} · `,
     element("span", msg("Lines connect memories to their cited sources")));
   if (visibleSources.length < sources.size) {
     note.append(" · ", element("span", msg("Sources shown")), ` · ${visibleSources.length} / ${sources.size}`);

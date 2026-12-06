@@ -253,6 +253,29 @@ async def test_inspection_reads_current_resources_memories_and_original_bytes():
     assert memories.json()["items"][0]["kind"] == "fact"
 
 
+async def test_home_stats_requires_bearer_and_returns_scoped_counts():
+    class Runtime:
+        def memory_stats(self, actor, user_id):
+            assert user_id == "lin"
+            return {
+                "memory_categories": {"fact": 5, "preference": 2, "experience": 1},
+                "link_types": {"semantic": 4, "temporal": 1, "entity": 3, "causal": 0},
+                "resource_count": 2,
+            }
+
+    app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        headers = {"Authorization": "Bearer synthetic"}
+        stats = await client.get("/v1/users/lin/memory-stats", headers=headers)
+        unauthenticated = await client.get("/v1/users/lin/memory-stats")
+
+    assert stats.status_code == 200
+    assert stats.json()["memory_categories"]["preference"] == 2
+    assert unauthenticated.status_code == 401
+
+
 async def test_memory_source_detail_uses_authorized_evidence_route():
     class Runtime:
         def get_evidence(self, actor, user_id, source_id):

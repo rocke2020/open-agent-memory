@@ -203,11 +203,11 @@ def test_home_labels_follow_language_without_object_text(reflect_page):
     page.locator('[data-view="home"]').click()
     home = page.locator("#inspector-home")
     home.get_by_text("Last indexed", exact=True).first.wait_for()
-    assert home.locator(".home-total").count() == 2
-    assert home.get_by_text("Memory composition", exact=True).count() == 0
+    assert home.locator(".home-total").count() == 4
+    assert home.get_by_text("Memory composition", exact=True).count() == 1
     assert "[object Object]" not in home.inner_text()
     first = home.locator(".home-total").first
-    assert "Individual memories" in first.inner_text()
+    assert "Memories from messages" in first.inner_text()
     page.locator("#language").select_option("zh-CN")
     home.get_by_text("最近索引时间", exact=True).first.wait_for()
-    assert "Individual memories" not in first.inner_text()
+    assert "来自消息的记忆" in first.inner_text()

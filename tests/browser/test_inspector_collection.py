@@ -56,6 +56,12 @@ def collection(inspector_browser, request):
             if role := query.get("source_role"):
                 matches = [item for item in body["items"] if [item["locator"].get("role")] == role]
                 body = {"items": matches, "total": len(matches), "next_after": None}
+        elif request.path.endswith("/memory-stats"):
+            body = {
+                "resource_count": 7,
+                "memory_categories": {"fact": 50, "preference": 20, "experience": 10},
+                "link_types": {"temporal": 4, "semantic": 3, "entity": 2, "causal": 1},
+            }
         elif request.path.endswith("/memory-links"):
             assert route.request.post_data_json == {"unit_ids": ["u1", "u2"]}
             kinds = ["semantic", "entity", "temporal"] + (["causal"] if causal_enabled else [])
@@ -262,11 +268,27 @@ def test_message_role_filter_composes_with_category_and_restores_on_back(collect
 
 def test_home_totals_and_recent_insight_open_the_same_record(collection):
     page = collection
+    page.set_viewport_size({"width": 1440, "height": 900})
     page.locator('[data-view="home"]').click()
     home = page.locator("#inspector-home")
     home.locator(".home-total").get_by_text("80", exact=True).wait_for()
     home.locator(".home-total").get_by_text("12", exact=True).wait_for()
     recent_map = home.get_by_role("group", name="Memory source constellation")
+    assert home.get_by_role("heading", level=3).all_text_contents() == [
+        "Memory composition",
+        "Link types",
+        "Source map",
+        "Recent 5 memories from messages",
+    ]
+    cards = home.locator(".home-overview > section.card")
+    left, right = [card.bounding_box() for card in cards.all()]
+    assert left["y"] == right["y"] and left["height"] == right["height"]
+    assert abs(left["width"] - right["width"]) <= 1
+    page.set_viewport_size({"width": 390, "height": 844})
+    left, right = [card.bounding_box() for card in cards.all()]
+    assert right["y"] >= left["y"] + left["height"]
+    assert right["x"] >= 0 and right["x"] + right["width"] <= 390
+    assert home.locator(".home-record").all_text_contents() == ["A red notebook", "A blue folder"]
     recent_map.get_by_role("button", name="Keeps paper records.", exact=True).press("Enter")
     page.locator("#detail").get_by_text("Keeps paper records.", exact=True).wait_for()
     assert parse_qs(urlparse(page.url).query) == {"view": ["memories"], "type": ["insight"]}
@@ -337,3 +359,119 @@ def test_filtering_a_truncated_constellation_requests_the_visible_pairs(collecti
     page.locator(".memory-link-svg .memory-link-edge").wait_for(state="attached")
     assert page.locator(".memory-link-node").count() == 2
     assert page.get_by_text("Showing the first 1 links.", exact=True).count() == 0
+
+
+def test_home_summary_uses_full_scope_counts_and_csp_safe_segments(collection):
+    page = collection
+    page.evaluate("""() => {
+        const meta = document.createElement('meta');
+        meta.httpEquiv = 'Content-Security-Policy';
+        meta.content = "style-src 'self'";
+        document.head.append(meta);
+    }""")
+    page.locator('[data-view="home"]').click()
+    summary = page.locator(".home-summary")
+    summary.get_by_role("heading", name="Memory composition", exact=True).wait_for()
+    assert summary.locator(".home-total strong").all_text_contents() == ["80", "12", "7", "10"]
+    composition = summary.get_by_role("region", name="Memory composition", exact=True)
+    assert composition.locator(".home-distribution-row").all_text_contents() == [
+        "Facts5062.5%",
+        "Preferences2025%",
+        "Experiences1012.5%",
+    ]
+    segments = composition.locator("svg rect")
+    assert segments.count() == 3
+    assert segments.first.get_attribute("width") == "62.5%"
+    assert segments.first.evaluate("node => getComputedStyle(node).fill") != "rgb(0, 0, 0)"
+    links = summary.get_by_role("region", name="Link types", exact=True)
+    assert links.locator(".home-distribution-row").all_text_contents() == [
+        "Temporal440%",
+        "Semantic330%",
+        "Entity220%",
+        "Causal110%",
+    ]
+    summary.get_by_role("button", name="Resources 7", exact=True).click()
+    assert parse_qs(urlparse(page.url).query)["view"] == ["resources"]
+
+
+@pytest.mark.parametrize("stats_state", ["zero", "failed", "malformed"])
+def test_home_stats_zero_or_unavailable_preserves_recent_memories(collection, stats_state):
+    page = collection
+    payload = {
+        "resource_count": 0,
+        "memory_categories": {"fact": 0, "preference": 0, "experience": 0},
+        "link_types": {"temporal": 0, "semantic": 0, "entity": 0, "causal": 0},
+    }
+    page.route(
+        "**/memory-stats",
+        lambda route: route.fulfill(
+            status=503 if stats_state == "failed" else 200,
+            json={} if stats_state == "malformed" else payload,
+        ),
+    )
+    page.locator('[data-view="home"]').click()
+    home = page.locator("#inspector-home")
+    home.get_by_role("heading", name="Memory composition", exact=True).wait_for()
+    assert home.locator(".home-record").all_text_contents() == ["A red notebook", "A blue folder"]
+    if stats_state == "zero":
+        assert home.get_by_text("No memory links yet.", exact=True).is_visible()
+        assert home.get_by_text("No memories from messages yet.", exact=True).is_visible()
+        assert home.locator(".home-total strong").all_text_contents() == ["0", "12", "0", "0"]
+    else:
+        assert home.locator(".home-total strong").all_text_contents() == ["80", "12", "—", "—"]
+        assert home.get_by_text("Unavailable", exact=True).count() == 2
+    assert "NaN" not in home.inner_text()
+    assert "Infinity" not in home.inner_text()
+
+
+def test_home_previews_are_usable_before_statistics_return(collection):
+    page = collection
+    pending = []
+    page.route("**/memory-stats", lambda route: pending.append(route))
+    page.locator('[data-view="home"]').click()
+    home = page.locator("#inspector-home")
+    home.locator("button.home-record").get_by_text("A red notebook", exact=True).wait_for()
+    assert len(pending) == 1
+    pending[0].fulfill(
+        json={
+            "resource_count": 7,
+            "memory_categories": {"fact": 50, "preference": 20, "experience": 10},
+            "link_types": {"temporal": 4, "semantic": 3, "entity": 2, "causal": 1},
+        }
+    )
+    home.get_by_role("button", name="Resources 7", exact=True).wait_for()
+
+
+@pytest.mark.parametrize("scheme", ["light", "dark"])
+def test_home_summary_stacks_without_overflow_and_keeps_chart_contrast(collection, scheme):
+    page = collection
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.emulate_media(color_scheme=scheme)
+    page.locator('[data-view="home"]').click()
+    summary = page.locator(".home-summary")
+    summary.get_by_role("heading", name="Memory composition", exact=True).wait_for()
+    sections = summary.locator(".home-distribution").all()
+    first, second = [section.bounding_box() for section in sections]
+    assert second["y"] >= first["y"] + first["height"]
+    assert summary.bounding_box()["width"] <= 390
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert summary.locator("svg rect").first.evaluate(
+        """node => getComputedStyle(node).fill !==
+            getComputedStyle(document.querySelector('.home-summary')).backgroundColor"""
+    )
+    for language, heading in [
+        ("zh-CN", "记忆构成"),
+        ("zh-TW", "記憶組成"),
+        ("es", "Composición de recuerdos"),
+        ("pt", "Composição das memórias"),
+        ("ja", "メモリの構成"),
+        ("ko", "기억 구성"),
+        ("de", "Zusammensetzung der Erinnerungen"),
+        ("fr", "Composition des souvenirs"),
+        ("en", "Memory composition"),
+    ]:
+        page.locator("#language").select_option(language)
+        assert summary.get_by_role("heading", name=heading, exact=True).is_visible()
+        assert summary.get_by_role("region", name=heading, exact=True).is_visible()
+        assert "[object Object]" not in summary.inner_text()
+        assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

@@ -150,6 +150,8 @@ class APIRuntime(Protocol):
 
     def memory_links(self, actor, user_id, *, unit_ids) -> dict: ...
 
+    def memory_stats(self, actor, user_id) -> dict: ...
+
     def entity_graph(self, actor, user_id, *, query="") -> dict: ...
 
     def get_entity_memories(
@@ -722,6 +724,16 @@ class DatabaseRuntime:
         if result is None:
             raise MemoryNotFound(entity_id)
         return result
+
+    def memory_stats(self, actor, user_id):
+        from oam.db.inspection_memory_links import memory_stats
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            config = read_memory_settings(connection).apply(self.config)
+            return memory_stats(
+                connection, authority, enable_causal=config.index.enable_causal_graph
+            )
 
     def memory_links(self, actor, user_id, *, unit_ids):
         from oam.db.inspection_memory_links import memory_links

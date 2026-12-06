@@ -802,57 +802,123 @@
   }
 
   let homeRequest = 0;
+  const homePreviewLimit = 5;
   async function loadHome(initial) {
     const request = ++homeRequest;
     const generation = state.generation;
+    const current = () => generation === state.generation && request === homeRequest && state.view === "home";
     const content = byId("home-content");
     content.replaceChildren(element("p", msg("Loading details…")));
     try {
+      const statsRequest = json(route("memory-stats")).catch(() => null);
       const [facts, insights] = await Promise.all([
-        initial || json(route("memories?memory_type=basic&limit=5")),
-        json(route("memories?memory_type=insight&limit=5")),
+        initial || json(route(`memories?memory_type=basic&limit=${homePreviewLimit}`)),
+        json(route(`memories?memory_type=insight&limit=${homePreviewLimit}`)),
       ]);
-      if (generation !== state.generation || request !== homeRequest || state.view !== "home") return;
+      if (!current()) return;
       content.replaceChildren();
-      const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
-      const totals = element("div", null, "home-totals");
-      for (const [label, data, view] of [["Individual memories", facts, "memories"], ["Insights", insights, "insights"]]) {
-        const card = element("button", null, "card home-total");
-        card.type = "button";
-        card.append(element("span", msg(label)), element("strong", () => formatCount(data.total)));
-        card.addEventListener("click", () => setView(view));
-        totals.append(card);
-      }
-      content.append(totals);
       const overview = element("div", undefined, "home-overview");
-      const recentItems = [...(facts.items || []).slice(0, 5), ...(insights.items || []).slice(0, 5)];
+      const recentMemories = (facts.items || []).slice(0, homePreviewLimit).map(memoryDisplayItem);
+      const recentItems = [...recentMemories, ...(insights.items || []).slice(0, homePreviewLimit)];
       const selectRecord = item => openMemory(item.insight_id || item.memory_id, item.kind);
       if (recentItems.length) {
         const mapCard = element("section", undefined, "card home-map");
         const graph = element("div", undefined, "memory-constellation");
-        mapCard.append(element("h3", msg("Recent memory sources")), graph);
-        drawMemoryConstellation(graph, recentItems, { element, msg, setAttribute, onSelect: selectRecord });
+        mapCard.append(element("h3", msg("Source map")), graph);
+        drawMemoryConstellation(graph, recentItems, {
+          element, msg, setAttribute, onSelect: selectRecord,
+          description: msg("Lines show sources cited by the most recently indexed memories from messages and insights (up to {limit} of each).", { limit: homePreviewLimit }),
+        });
         overview.append(mapCard);
       }
-      const lists = element("div", null, "home-recent");
-      for (const [title, data] of [["Recent individual memories", facts], ["Recent insights", insights]]) {
-        const section = element("section", null, "card");
-        const updated = element("p", null, "muted home-updated");
-        updated.append(element("span", msg("Last indexed")), element("span", () => data.updated_at ? displayTime(data.updated_at) : "—"));
-        section.append(element("h3", msg(title)), updated);
-        for (const item of (data.items || []).slice(0, 5)) {
-          const button = element("button", item.title || item.text || item.memory_id || item.insight_id, "home-record secondary");
-          button.type = "button";
-          button.addEventListener("click", () => selectRecord(item));
-          section.append(button);
-        }
-        if (!data.items?.length) section.append(element("p", msg("No current {view} are available.", { view: viewLabel(data === facts ? "memories" : "insights") })));
-        lists.append(section);
+      const section = element("section", null, "card");
+      const updated = element("p", null, "muted home-updated");
+      updated.append(element("span", msg("Last indexed")), element("span", () => facts.updated_at ? displayTime(facts.updated_at) : "—"));
+      section.append(element("h3", msg("Recent {limit} memories from messages", { limit: homePreviewLimit })), updated);
+      for (const item of recentMemories) {
+        const row = button(undefined, () => selectRecord(item), "home-record secondary");
+        row.append(element("span", item.text || item.memory_id));
+        section.append(row);
       }
-      overview.append(lists);
+      if (!recentMemories.length) section.append(element("p", msg("No current {view} are available.", { view: viewLabel("memories") })));
+      overview.append(section);
       content.append(overview);
+      const stats = await statsRequest;
+      if (!current()) return;
+      const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
+      const validCount = value => Number.isSafeInteger(value) && value >= 0;
+      const categories = ["fact", "preference", "experience"];
+      const linkKinds = ["temporal", "semantic", "entity", "causal"];
+      const countsFor = (group, keys) => keys.every(key => validCount(group?.[key])) ? keys.map(key => group[key]) : null;
+      const memoryCounts = countsFor(stats?.memory_categories, categories);
+      const linkCounts = countsFor(stats?.link_types, linkKinds);
+      const totalOf = counts => counts?.reduce((sum, count) => sum + count, 0);
+      const summary = element("div", undefined, "card home-summary");
+      const totals = element("div", undefined, "home-totals");
+      for (const [label, count, view] of [
+        ["Memories from messages", totalOf(memoryCounts) ?? facts.total, "memories"], ["Insights", insights.total, "insights"],
+        ["Resources", validCount(stats?.resource_count) ? stats.resource_count : null, "resources"],
+        ["Memory links", totalOf(linkCounts), null],
+      ]) {
+        const card = element(view && count != null ? "button" : "div", undefined, "home-total");
+        if (card.tagName === "BUTTON") {
+          card.type = "button";
+          card.addEventListener("click", () => setView(view));
+        }
+        card.append(element("span", msg(label)), element("strong", () => formatCount(count)));
+        totals.append(card);
+      }
+      const distributions = element("div", undefined, "home-distributions");
+      const distribution = (title, keys, labels, counts, totalLabel, emptyLabel) => {
+        const section = element("section", undefined, "home-distribution");
+        setAttribute(section, "aria-label", msg(title));
+        section.append(element("h3", msg(title)));
+        if (!counts) {
+          section.append(element("p", msg("Unavailable"), "muted"));
+          return section;
+        }
+        const total = totalOf(counts);
+        section.append(element("p", msg(totalLabel, { count: () => formatCount(total) }), "home-distribution-total muted"));
+        if (!total) {
+          section.append(element("p", msg(emptyLabel), "muted"));
+          return section;
+        }
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("class", "home-distribution-bar");
+        svg.setAttribute("width", "100%");
+        svg.setAttribute("height", "12");
+        svg.setAttribute("aria-hidden", "true");
+        let offset = 0;
+        counts.forEach((count, index) => {
+          const segment = document.createElementNS(svg.namespaceURI, "rect");
+          segment.setAttribute("x", `${offset / total * 100}%`);
+          segment.setAttribute("width", `${count / total * 100}%`);
+          segment.setAttribute("height", "12");
+          segment.setAttribute("class", `home-color-${keys[index]}`);
+          svg.append(segment);
+          offset += count;
+        });
+        section.append(svg);
+        const legend = element("ul", undefined, "home-distribution-legend");
+        counts.forEach((count, index) => {
+          const row = element("li", undefined, "home-distribution-row");
+          const swatch = element("span", undefined, `home-swatch home-color-${keys[index]}`);
+          swatch.setAttribute("aria-hidden", "true");
+          row.append(swatch, element("span", msg(labels[index])), element("span", () => formatCount(count)),
+            element("span", () => new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 }).format(count / total), "muted"));
+          legend.append(row);
+        });
+        section.append(legend);
+        return section;
+      };
+      distributions.append(
+        distribution("Memory composition", categories, ["Facts", "Preferences", "Experiences"], memoryCounts, "{count} memories from messages", "No memories from messages yet."),
+        distribution("Link types", linkKinds, ["Temporal", "Semantic", "Entity", "Causal"], linkCounts, "{count} memory links", "No memory links yet."),
+      );
+      summary.append(totals, distributions);
+      content.prepend(summary);
     } catch (error) {
-      if (generation !== state.generation || request !== homeRequest || state.view !== "home") return;
+      if (!current()) return;
       content.replaceChildren(element("p", msg("Unable to load overview.")));
       showError(error);
     }
