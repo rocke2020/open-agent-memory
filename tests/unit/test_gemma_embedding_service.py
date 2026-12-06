@@ -4,6 +4,7 @@ import sys
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -26,31 +27,27 @@ def create_app(gemma_service):
     return gemma_service["create_app"]
 
 
-@pytest.mark.parametrize(
-    ("requested_device", "expected_device", "expected_dtype"),
-    [("mps", "mps", "bfloat16"), (None, "mps", "bfloat16"), ("cpu", "cpu", "float32")],
-)
-def test_gemma_checkpoint_precision_matches_device(
-    gemma_service, monkeypatch, tmp_path, requested_device, expected_device, expected_dtype
+@pytest.mark.parametrize("device", ["cpu", "mps", None])
+def test_gemma_encoder_keeps_bfloat16_through_encoding(
+    gemma_service, monkeypatch, tmp_path, device
 ):
-    def load(checkpoint, *, device, local_files_only, model_kwargs):
-        assert checkpoint == str(tmp_path)
-        assert device == expected_device
-        assert local_files_only
-        assert model_kwargs["torch_dtype"] == expected_dtype
-        return [SimpleNamespace(processor=SimpleNamespace(image_processor=object()))]
+    encoder = MagicMock()
+    encoder.encode.return_value.tolist.return_value = [[1.0]]
+    load = MagicMock(return_value=encoder)
+    monkeypatch.setitem(
+        sys.modules, "sentence_transformers", SimpleNamespace(SentenceTransformer=load)
+    )
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(bfloat16="bfloat16"))
 
-    monkeypatch.setitem(
-        sys.modules, "torch", SimpleNamespace(bfloat16="bfloat16", float32="float32")
+    encode = gemma_service["local_encoder"](tmp_path, device)
+    assert encode(["a passage"], None) == [[1.0]]
+    load.assert_called_once_with(
+        str(tmp_path),
+        device=device,
+        local_files_only=True,
+        model_kwargs={"torch_dtype": "bfloat16"},
     )
-    monkeypatch.setitem(
-        sys.modules,
-        "sentence_transformers",
-        SimpleNamespace(
-            SentenceTransformer=load, util=SimpleNamespace(get_device_name=lambda: "mps")
-        ),
-    )
-    gemma_service["local_encoder"](tmp_path, requested_device)
+    assert encoder.encode.call_args.kwargs.get("convert_to_tensor") is True
 
 
 def test_gemma_service_embeds_complete_text_and_titled_png_in_one_space(create_app):

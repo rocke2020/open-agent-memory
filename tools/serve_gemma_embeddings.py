@@ -1,4 +1,4 @@
-"""Serve a local EmbeddingGemma 2 checkpoint through the text and PNG embedding API.
+"""Serve a local BF16 EmbeddingGemma 2 checkpoint through the text and PNG embedding API.
 
 The input array accepts text strings and PNG messages in the same request. Each
 array item gets one vector. The single-image messages envelope is also accepted.
@@ -120,14 +120,11 @@ def create_app(encode: Encode, *, model: str) -> FastAPI:
 def local_encoder(checkpoint: Path, device: str | None) -> Encode:
     sentence_transformers = import_module("sentence_transformers")
     torch = import_module("torch")
-    if device is None:
-        device = sentence_transformers.util.get_device_name()
-    dtype = torch.bfloat16 if device.partition(":")[0] == "mps" else torch.float32
     encoder = sentence_transformers.SentenceTransformer(
         str(checkpoint),
         device=device,
         local_files_only=True,
-        model_kwargs={"torch_dtype": dtype},
+        model_kwargs={"torch_dtype": torch.bfloat16},
     )
     processor = encoder[0].processor.image_processor
     lock = Lock()
@@ -142,7 +139,11 @@ def local_encoder(checkpoint: Path, device: str | None) -> Encode:
                     image_tokens or DEFAULT_IMAGE_TOKENS
                 )
                 encoded = encoder.encode(
-                    batch, batch_size=len(batch), normalize_embeddings=True, show_progress_bar=False
+                    batch,
+                    batch_size=len(batch),
+                    normalize_embeddings=True,
+                    show_progress_bar=False,
+                    convert_to_tensor=True,
                 )
                 vectors.extend(encoded.tolist())
         return vectors
