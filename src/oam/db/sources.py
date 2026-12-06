@@ -484,8 +484,8 @@ class SourceRepository:
                     raise SourceVersionConflict(command.source_id)
             else:
                 cursor.execute(
-                    "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels), "
-                    "title = COALESCE(%s, title) "
+                    "UPDATE sources SET active_version = %s, "
+                    "labels = COALESCE(%s::text[], labels), title = COALESCE(%s, title) "
                     "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
                     "AND input_role = %s AND resource_type IS NOT DISTINCT FROM %s "
                     "AND status = 'active' "
