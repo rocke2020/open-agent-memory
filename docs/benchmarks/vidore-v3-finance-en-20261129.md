@@ -19,9 +19,20 @@ OAM timing runs from offered arrival to receipt of the complete native response.
 
 ## 2. OAM retrieval settings
 
-Both formats use EmbeddingGemma 2 and BM25 to find candidate pages, Jev 1.14.0 to rerank complete indexed page text, and optional Qwen3-VL-Rerank scores when they arrive within the deadline. PDF search uses page images and extracted text. The tested Normal recall sent `include.ranked_pages: true` to `POST /v1/recall`. It returned ordered page references and attached up to 8,000 tokens of evidence after ranking. The evaluated build SHA-256 was `40b89b71ddb2111b525f43f3d97075345508845ba685efc1b0e52833cca4e41f`. [OAM recall API](https://github.com/rocke2020/open-agent-memory/blob/7ba196927bf765fe9548666050981719596f5dac/docs/api.md#recall)
+Both formats use EmbeddingGemma 2 and BM25 to find candidate pages, Jev 1.14.0 to rerank complete indexed page text, and optional Qwen3-VL-Rerank scores when they arrive within the deadline. PDF search uses page images and extracted text. The tested Normal recall sent `include.ranked_pages: true` to `POST /v1/recall`. It returned ordered page references and attached up to 8,000 tokens of evidence after ranking. The evaluated build SHA-256 was `40b89b71ddb2111b525f43f3d97075345508845ba685efc1b0e52833cca4e41f`. Both formats used that build. A matching public OAM commit remains unverified. [OAM recall API reference](https://github.com/rocke2020/open-agent-memory/blob/7ba196927bf765fe9548666050981719596f5dac/docs/api.md#recall)
 
-All 618 recalls completed on their first attempt, each with at least ten distinct ranked references. The evaluation used existing indexes and measured page retrieval, with zero answer or judge calls.
+| Recorded setting | Value |
+| --- | --- |
+| Entry point | Normal `POST /v1/recall`, `include.ranked_pages: true` |
+| Models | `google/embeddinggemma-2`, `jev-1.14.0`, `qwen3-vl-rerank` |
+| Limits | Default 8,000 evidence tokens; runtime Normal deadline 16 s |
+| Offered arrivals | Markdown every 10 s; PDF every 9 s |
+| Index and coverage | Retained indexes; 2,942 page slots, including 19 blank Markdown slots |
+| Receipt reuse | 16 development receipts reused and 293 new receipts per format |
+
+The non-development cohort contains the other 293 queries, which earlier experiments also inspected. A fresh rerun requires the evaluated runtime and compatible source indexes. The OAMB report provides an offline scorer for the recorded results. The ranked-page result and attached evidence have separate limits: the scorer reads the first ten distinct page references, while the 8,000-token cap bounds attached evidence. [Dated OAMB report](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/vidore-v3-finance-en-20261129/report.md) · [Run configuration](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/vidore-v3-finance-en-20261129/run-config.json) · [Per-query artifacts](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+
+The evaluation used existing indexes and 32 matching development receipts. The other 586 recalls completed on their first attempt. Each of the 618 saved results returned at least ten distinct ranked references. The run measured page retrieval, with zero answer or judge calls.
 
 ## 3. Cohort breakdown
 

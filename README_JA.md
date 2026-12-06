@@ -20,25 +20,25 @@ OAM は同じ問題と評価指標で、LongMemEval S と BEAM-10M の両方で�
 
 ### LongMemEval S (LME-500)
 
-OAM は **8,000 トークンの上限**で **476/500 問（95.2%）** に正答しました。OAM の Fast 全文検索（FTS）と BM25 の評価で保存済みコンテキストは平均 **7,990** トークン、Hindsight の公開結果 **473/500（94.6%）** では **43,125** トークンでした。OAM の 18k Normal FTS 評価は **478/500（95.6%）** でした。8k の評価はアダプター経由で既存の L1 インデックスを再利用し、平均コンテキストは 18k の評価より **29.8% 少なく**なりました。[LME-500 の評価方法と結果](docs/benchmarks.md#1-longmemeval-s-at-8k-and-18k)
+OAM は **8,000 トークンの上限**で **476/500 問（95.2%）** に正答しました。OAM の Fast 全文検索（FTS）と BM25 の評価で保存済みコンテキストは平均 **7,990** トークン、Hindsight の公開結果 **473/500（94.6%）** では **43,125** トークンでした。OAM の 18k Normal FTS 評価は **478/500（95.6%）** でした。8k の評価はアダプター経由で既存の L1 インデックスを再利用し、平均コンテキストは 18k の評価より **29.8% 少なく**なりました。[LME-500 の評価方法と結果](docs/benchmarks/lme500-20261122.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/lme500-20261122)
 
 ### BEAM-10M
 
-OAM は **12,000 トークンの検索コンテキスト上限**で **平均評価点 85.24%**、**179/200 問合格**を達成しました。11 月 27 日の評価は、1,000 万トークン規模の会話 10 件にわたる全 200 問を対象としています。OAM の Normal 検索を使用し、評価プログラムに原文を補う実験的な処理を加えました。[BEAM-10M の評価方法と結果](docs/benchmarks.md#3-beam-10m)
+OAM は **12,000 トークンの検索コンテキスト上限**で **平均評価点 85.24%**、**179/200 問合格**を達成しました。11 月 27 日の評価は、1,000 万トークン規模の会話 10 件にわたる全 200 問を対象としています。OAM の Normal 検索を使用し、評価プログラムに原文を補う実験的な処理を加えました。[BEAM-10M の評価方法と結果](docs/benchmarks/beam10m-20261127.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
 OAM は、Past.dev の公開比較表で最高の **85.03%** を上回り、Hindsight の公開スコア **64.08%** より **21.16 ポイント高く、合格数も 32 問多く**なりました。検索コンテキストの平均は OAM が **11,973** トークン、Hindsight が **27,373** トークンで、OAM は **56.26% 少ない**結果でした。3 件の評価はすべて同じ 200 問を対象としています。OAM は Past.dev のプロンプトと採点ルールを使用しました。[Past.dev の比較表](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md)
 
-**Past.dev との同条件での再評価**では、双方に同じ 12,000 トークンの上限とプロンプトを適用し、MiniMax M3.1 Flash の adaptive モードで回答と判定を行いました。OAM は **85.49%（180/200 問合格）**、Past.dev の保存済み検索結果は **80.54%（172/200 問合格）** で、OAM が **4.95 ポイント**上回りました。平均コンテキストはそれぞれ **11,973** トークンと **10,142** トークンでした。[再評価の詳細](docs/benchmarks.md#beam-10m-matched-replay)
+**Past.dev との同条件での再評価**では、双方に同じ 12,000 トークンの上限とプロンプトを適用し、MiniMax M3.1 Flash の adaptive モードで回答と判定を行いました。OAM は **85.49%（180/200 問合格）**、Past.dev の保存済み検索結果は **80.54%（172/200 問合格）** で、OAM が **4.95 ポイント**上回りました。平均コンテキストはそれぞれ **11,973** トークンと **10,142** トークンでした。[再評価の詳細](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
-回答・判定モデルを再実行すると、スコアが変わることがあります。[同じ入力を使った MiniMax の実例](docs/benchmarks.md#answer-and-judge-variability)では、一方の回答は正解、もう一方は不正解でした。これは観測された変動の例であり、その発生頻度を示すものではありません。
+回答・判定モデルを再実行すると、スコアが変わることがあります。[同じ入力を使った MiniMax の実例](docs/benchmarks/lme500-20261122.md#answer-and-judge-variability)では、一方の回答は正解、もう一方は不正解でした。これは観測された変動の例であり、その発生頻度を示すものではありません。
 
 ### ViDoRe V3 Finance English
 
-**2,942 ページ**を対象に、各形式で全 **309 クエリ**を評価しました。OAM の **nDCG@10 / Recall@10** は、Markdown で **72.61% / 75.66%**、PDF で **74.77% / 79.10%** でした。2 指標の合計は、Hindsight の公開結果を Markdown で **0.609 ポイント**、PDF で **0.526 ポイント**上回りました。呼び出し側の p95 レイテンシーは、Markdown で **2.205 秒対 5.005 秒**、PDF で **4.631 秒対 6.206 秒**でした。OAM はページを順位付けするネイティブの Resource 検索を使用し、返却する根拠の上限を **8,000 トークン**に設定しました。[ViDoRe V3 Finance English の評価方法と結果](docs/benchmarks/vidore-v3-finance-en-20261129.md)
+**2,942 ページ**を対象に、各形式で全 **309 クエリ**を評価しました。OAM の **nDCG@10 / Recall@10** は、Markdown で **72.61% / 75.66%**、PDF で **74.77% / 79.10%** でした。2 指標の合計は、Hindsight の公開結果を Markdown で **0.609 ポイント**、PDF で **0.526 ポイント**上回りました。呼び出し側の p95 レイテンシーは、Markdown で **2.205 秒対 5.005 秒**、PDF で **4.631 秒対 6.206 秒**でした。OAM はページを順位付けするネイティブの Resource 検索を使用し、返却する根拠の上限を **8,000 トークン**に設定しました。[ViDoRe V3 Finance English の評価方法と結果](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
 ### LegalBench-RAG mini
 
-OAM の文書検索の文字単位 **Recall@5 は 88.45%**、Hindsight の公開結果は **87.22%** でした。全 **776 クエリ**と **714 文書**を対象に、上位 5 件で取得できた正解根拠の文字の割合を平均しました。Agent Memory Benchmark の形式で計測した平均コンテキストは、OAM が **3,702** トークン、Hindsight が **3,821** トークンでした。OAM は文書単位の候補選定を組み込んだ Normal 検索を使い、OAM 本体のコンテキスト上限は **4,096 トークン**でした。[LegalBench-RAG mini の評価方法と結果](docs/benchmarks.md#legalbench-rag-mini)
+OAM の文書検索の文字単位 **Recall@5 は 88.45%**、Hindsight の公開結果は **87.22%** でした。全 **776 クエリ**と **714 文書**を対象に、上位 5 件で取得できた正解根拠の文字の割合を平均しました。Agent Memory Benchmark の形式で計測した平均コンテキストは、OAM が **3,702** トークン、Hindsight が **3,821** トークンでした。OAM は文書単位の候補選定を組み込んだ Normal 検索を使い、OAM 本体のコンテキスト上限は **4,096 トークン**でした。[LegalBench-RAG mini の評価方法と結果](docs/benchmarks/legalbench-ragmini-20261125.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/legalbench-ragmini-20261125)
 
 [評価結果と方法](docs/benchmarks.md) · [OAMB の評価結果一覧](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
 
