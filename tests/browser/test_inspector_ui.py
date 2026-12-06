@@ -1,13 +1,11 @@
-"""Browser check for the same-origin Inspector, using the existing debug Chrome."""
+"""Browser check for the same-origin Inspector in headless Chromium."""
 
 import json
-import socket
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
 import pytest
 
@@ -33,11 +31,6 @@ def stub_operator_discovery(page):
 @pytest.mark.parametrize("revise", [False, True])
 @pytest.mark.parametrize("destination", ["selection", "memories", "resources"])
 def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destination):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -92,8 +85,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
         route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.set_default_timeout(3000)
@@ -179,11 +171,6 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
 
 
 def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -215,8 +202,7 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
         route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.set_default_timeout(3000)
@@ -253,11 +239,6 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
 
 
 def test_memory_source_messages_and_profile_create_flow(tmp_path):
-    with socket.socket() as probe:
-        if probe.connect_ex(("127.0.0.1", 9222)):
-            pytest.skip("Existing debug Chrome is unavailable")
-    with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-        websocket_url = json.load(response)["webSocketDebuggerUrl"]
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -441,8 +422,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
         route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket_url)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.route("**/v1/**", respond)
@@ -853,7 +833,6 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert page.locator("#language").input_value() == "en"
             finally:
                 context.close()
-                browser.close()
     finally:
         server.shutdown()
         thread.join()
@@ -865,11 +844,6 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
 def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
     tmp_path, target_kind, navigate_while_removing
 ):
-    with socket.socket() as probe:
-        if probe.connect_ex(("127.0.0.1", 9222)):
-            pytest.skip("Existing debug Chrome is unavailable")
-    with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-        websocket_url = json.load(response)["webSocketDebuggerUrl"]
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -980,8 +954,7 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
         fulfill(route, data)
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket_url)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.set_default_timeout(5000)
@@ -1076,7 +1049,6 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                     ).wait_for()
             finally:
                 context.close()
-                browser.close()
     finally:
         server.shutdown()
         thread.join()

@@ -5,7 +5,6 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
 import pytest
 from test_inspector_ui import WEB, QuietHandler, playwright, stub_operator_discovery
@@ -13,11 +12,6 @@ from test_inspector_ui import WEB, QuietHandler, playwright, stub_operator_disco
 
 @pytest.fixture
 def reflect_page(tmp_path):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket_url = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -68,8 +62,7 @@ def reflect_page(tmp_path):
         route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket_url)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="zh-CN")
             try:
                 page = context.new_page()

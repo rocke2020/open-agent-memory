@@ -5,7 +5,6 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs, urlparse
-from urllib.request import urlopen
 
 import pytest
 from test_inspector_ui import WEB, QuietHandler, stub_operator_discovery
@@ -15,11 +14,6 @@ playwright = pytest.importorskip("playwright.sync_api")
 
 @pytest.mark.parametrize("has_dates", [True, False])
 def test_header_uses_collection_time_across_navigation_search_and_language(tmp_path, has_dates):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
@@ -59,8 +53,7 @@ def test_header_uses_collection_time_across_navigation_search_and_language(tmp_p
         route.fulfill(status=200, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.set_default_timeout(3000)

@@ -22,11 +22,6 @@ playwright = pytest.importorskip("playwright.sync_api")
 def test_browser_reads_insights_connections_and_retrieval_from_public_api(
     removal_database, tmp_path, monkeypatch
 ):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket_url = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     database = removal_database
     with _content(database.dsn, database.tenant) as connection:
         connection.execute(
@@ -48,8 +43,7 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
         try:
             with urlopen(address + "/ui/", timeout=10) as response:
                 assert "Memory Inspector" in response.read().decode()
-            with playwright.sync_playwright() as api:
-                browser = api.chromium.connect_over_cdp(websocket_url)
+            with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
                 context = browser.new_context(
                     locale="en-US", viewport={"width": 1440, "height": 1000}
                 )
@@ -190,7 +184,6 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     assert errors == []
                 finally:
                     context.close()
-                    browser.close()
         finally:
             server.should_exit = True
             thread.join(timeout=10)

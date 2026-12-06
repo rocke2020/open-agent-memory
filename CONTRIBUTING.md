@@ -15,6 +15,13 @@ uv run ruff format --check .
 
 Use isolated synthetic fixtures. Do not read private `.env`, call paid providers, write/delete real service data, or run destructive container cleanup in default tests.
 
+Run the Inspector browser tests with Playwright’s headless Chromium. Each test uses a temporary browser profile. Install the matching browser once, then run the suite.
+
+```bash
+uv run --with playwright playwright install --only-shell chromium
+uv run --with playwright pytest -q tests/browser
+```
+
 ## Documentation consistency
 
 Run `python tools/check_docs.py` from the repository root. The checker scans regular Git-tracked Markdown, MDX, reStructuredText and AsciiDoc files. It matches `_CN` and `_JA` files and files under `docs/zh/` and `docs/ja/` to their English counterparts. Existing translations must have equal physical line counts and matching Markdown structure. English-only documents can be checked before translations exist.

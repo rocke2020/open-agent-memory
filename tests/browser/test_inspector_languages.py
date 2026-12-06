@@ -1,10 +1,9 @@
-"""Language selection through the bundled Inspector in the existing debug Chrome."""
+"""Language selection through the bundled Inspector in headless Chromium."""
 
 import json
 from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
-from urllib.request import urlopen
 
 import pytest
 from test_inspector_ui import WEB, QuietHandler, playwright, stub_operator_discovery
@@ -26,18 +25,15 @@ LANGUAGES = [
 
 @pytest.fixture
 def inspector_browser(tmp_path):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket_url = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     thread = Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        with playwright.sync_playwright() as driver:
-            browser = driver.chromium.connect_over_cdp(websocket_url)
+        with (
+            playwright.sync_playwright() as driver,
+            driver.chromium.launch(headless=True) as browser,
+        ):
             yield browser, f"http://127.0.0.1:{server.server_port}/ui/"
     finally:
         server.shutdown()

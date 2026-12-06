@@ -5,7 +5,6 @@ from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import urlparse
-from urllib.request import urlopen
 
 import pytest
 from test_inspector_ui import WEB, QuietHandler
@@ -14,11 +13,6 @@ playwright = pytest.importorskip("playwright.sync_api")
 
 
 def test_named_profile_create_select_refresh_and_late_read(tmp_path):
-    try:
-        with urlopen("http://127.0.0.1:9222/json/version", timeout=5) as response:
-            websocket = json.load(response)["webSocketDebuggerUrl"]
-    except OSError:
-        pytest.skip("Existing debug Chrome is unavailable")
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     server = ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path)))
     Thread(target=server.serve_forever, daemon=True).start()
@@ -90,8 +84,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
         route.fulfill(status=status, content_type="application/json", body=json.dumps(data))
 
     try:
-        with playwright.sync_playwright() as api:
-            browser = api.chromium.connect_over_cdp(websocket)
+        with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
             context = browser.new_context(locale="en-US")
             page = context.new_page()
             page.set_default_timeout(3000)
