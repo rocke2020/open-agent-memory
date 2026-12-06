@@ -185,7 +185,7 @@ async def test_embedded_runner_accepts_indexes_and_recalls_both_origins(
                 "metadata": json.dumps(
                     {
                         "input_type": "document",
-                        "document_id": "lab",
+                        "title": "lab",
                         "update_mode": "replace",
                     }
                 )

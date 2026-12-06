@@ -28,7 +28,8 @@ export interface AddInput {
 
 export type AddDocumentInput =
   | {
-      documentId: string;
+      documentId?: string;
+      title?: string;
       updateMode: 'replace' | 'append';
       text: string;
       url?: never;
@@ -36,7 +37,8 @@ export type AddDocumentInput =
       idempotencyKey?: string;
     }
   | {
-      documentId: string;
+      documentId?: string;
+      title?: string;
       updateMode: 'replace';
       url: string;
       mediaType: 'text/html' | 'application/pdf' | 'image/png' | 'image/jpeg';
@@ -199,13 +201,15 @@ export function createOamClient(options: OamClientOptions): OamClient {
         'text' in input && input.text !== undefined
           ? {
               input_type: 'document',
-              document_id: input.documentId,
+              ...(input.documentId ? { document_id: input.documentId } : {}),
+              ...(input.title ? { title: input.title } : {}),
               update_mode: input.updateMode,
               text: input.text,
             }
           : {
               input_type: 'document_url',
-              document_id: input.documentId,
+              ...(input.documentId ? { document_id: input.documentId } : {}),
+              ...(input.title ? { title: input.title } : {}),
               update_mode: input.updateMode,
               media_type: input.mediaType,
               url: input.url,

@@ -41,19 +41,20 @@ async def test_profile_data_collection_crud_and_resource_boundary(core_database,
             "/v1/users/lin/resources",
             json={
                 "input_type": "document",
-                "document_id": "report",
+                "title": "report",
                 "update_mode": "replace",
                 "text": "Report.",
             },
             headers={"Idempotency-Key": "report"},
         )
         assert document.status_code == 202, document.text
+        document_id = document.json()["source_id"]
         listing = await client.get("/v1/users/lin/profile-data")
         assert listing.status_code == 200, listing.text
         assert [item["profile_data_id"] for item in listing.json()["items"]] == ["basic"]
         assert "resource_type" not in listing.json()["items"][0]
         resources = await client.get("/v1/users/lin/resources")
-        assert [item["resource_id"] for item in resources.json()["items"]] == ["report"]
+        assert [item["resource_id"] for item in resources.json()["items"]] == [document_id]
         detail = await client.get("/v1/users/lin/profile-data/basic")
         assert detail.status_code == 200, detail.text
         assert detail.json()["mapped_fields"][0]["value"] == "1990-05-10"
@@ -63,11 +64,11 @@ async def test_profile_data_collection_crud_and_resource_boundary(core_database,
         for path in (
             "resources/basic",
             "resources/basic/original",
-            "profile-data/report",
-            "profile-data/report/original",
+            f"profile-data/{document_id}",
+            f"profile-data/{document_id}/original",
         ):
             assert (await client.get(f"/v1/users/lin/{path}")).status_code == 404
-        for path in ("resources/basic", "profile-data/report"):
+        for path in ("resources/basic", f"profile-data/{document_id}"):
             assert (await client.delete(f"/v1/users/lin/{path}")).status_code == 404
         revised = {**original, "content": {"date_of_birth": "1991-05-10"}}
         missing_version = await client.put(
@@ -104,7 +105,7 @@ async def test_profile_data_collection_crud_and_resource_boundary(core_database,
         deleted = await client.delete("/v1/users/lin/profile-data/basic")
         assert deleted.status_code == 202, deleted.text
         assert (await client.get("/v1/users/lin/profile-data/basic")).status_code == 404
-        assert (await client.get("/v1/users/lin/resources/report")).status_code == 200
+        assert (await client.get(f"/v1/users/lin/resources/{document_id}")).status_code == 200
 
 
 async def test_profile_resource_delete_excludes_exact_field_and_reuses_cleanup_receipt(
@@ -251,7 +252,7 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         body = {
             "user_id": "lin",
             "input_type": "document",
-            "document_id": "withdrawn",
+            "title": "withdrawn",
             "update_mode": "replace",
             "text": "Synthetic private report.",
         }
@@ -261,6 +262,8 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
             headers={"Idempotency-Key": "v1"},
         )
         assert retained.status_code == 202, retained.text
+        withdrawn_id = retained.json()["source_id"]
+        body["document_id"] = withdrawn_id
         with psycopg.connect(dsn) as connection:
             connection.execute(
                 "UPDATE operations SET stage_state=%s WHERE tenant_id=%s AND user_id='lin' "
@@ -274,7 +277,7 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         lin_key = client.headers["Authorization"]
         for method, path in (
             ("GET", "/v1/users/lin/resources"),
-            ("DELETE", "/v1/users/lin/resources/withdrawn"),
+            ("DELETE", f"/v1/users/lin/resources/{withdrawn_id}"),
             ("POST", "/v1/users/lin/exports"),
         ):
             denied = await client.request(method, path, headers=headers)
@@ -289,7 +292,7 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         client.headers["Authorization"] = lin_key
         body["text"] = "Revised synthetic report."
         revised = await client.put(
-            "/v1/users/lin/resources/withdrawn",
+            f"/v1/users/lin/resources/{withdrawn_id}",
             json=body,
             headers={"Idempotency-Key": "v2", "If-Match": "1"},
         )
@@ -301,14 +304,16 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         assert "withdrawn secret marker" not in prior_operation.text
         exported = await client.post("/v1/users/lin/exports")
         assert exported.status_code == 202, exported.text
-        deleted = await client.delete("/v1/users/lin/resources/withdrawn")
+        deleted = await client.delete(f"/v1/users/lin/resources/{withdrawn_id}")
         assert deleted.status_code == 202, deleted.text
         old_operation = await client.get(
             f"/v1/users/lin/operations/{retained.json()['operation_id']}"
         )
         assert old_operation.status_code == 200
         assert "withdrawn secret marker" not in old_operation.text
-        assert (await client.get("/v1/users/lin/resources/withdrawn/original")).status_code == 404
+        assert (
+            await client.get(f"/v1/users/lin/resources/{withdrawn_id}/original")
+        ).status_code == 404
         assert (
             await client.get(f"/v1/users/lin/exports/{exported.json()['export_id']}")
         ).status_code == 409
@@ -326,21 +331,23 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         )
         assert operation.status_code == 200
         assert operation.json()["status"] == "succeeded"
-        body.update(document_id="independent", text="Synthetic independent report.")
+        body.pop("document_id")
+        body.update(title="Independent report", text="Synthetic independent report.")
         other = await client.post(
             "/v1/users/lin/resources",
             json={**{k: v for k, v in body.items() if k != "user_id"}},
             headers={"Idempotency-Key": "other"},
         )
         assert other.status_code == 202, other.text
+        independent_id = other.json()["source_id"]
         listing = await client.get("/v1/users/lin/resources")
-        assert [item["resource_id"] for item in listing.json()["items"]] == ["independent"]
-        original = await client.get("/v1/users/lin/resources/independent/original")
+        assert [item["resource_id"] for item in listing.json()["items"]] == [independent_id]
+        original = await client.get(f"/v1/users/lin/resources/{independent_id}/original")
         assert original.content == b"Synthetic independent report."
         metadata = {
             "user_id": "lin",
             "input_type": "document",
-            "document_id": "scan",
+            "title": "scan",
             "update_mode": "replace",
         }
         first_png = (ROOT / "conformance/fixtures/medical/bilingual/en-report.png").read_bytes()
@@ -358,8 +365,10 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
             headers={"Idempotency-Key": "scan-v1"},
         )
         assert created_file.status_code == 202, created_file.text
+        scan_id = created_file.json()["source_id"]
+        metadata["document_id"] = scan_id
         revised_file = await client.put(
-            "/v1/users/lin/resources/scan",
+            f"/v1/users/lin/resources/{scan_id}",
             data={"metadata": json.dumps(metadata)},
             files={"original": ("zh-report.png", second_png, "image/png")},
             headers={"Idempotency-Key": "scan-v2", "If-Match": "1"},
@@ -367,13 +376,13 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         assert revised_file.status_code == 202, revised_file.text
         assert revised_file.json()["revision"] == 2
         stale_file = await client.put(
-            "/v1/users/lin/resources/scan",
+            f"/v1/users/lin/resources/{scan_id}",
             data={"metadata": json.dumps(metadata)},
             files={"original": ("en-report.png", first_png, "image/png")},
             headers={"Idempotency-Key": "scan-stale", "If-Match": "1"},
         )
         assert stale_file.status_code == 409
-        current_file = await client.get("/v1/users/lin/resources/scan/original")
+        current_file = await client.get(f"/v1/users/lin/resources/{scan_id}/original")
         assert current_file.content == second_png
         chat = await client.post(
             "/v1/retain",
@@ -410,8 +419,8 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
         assert (
             connection.execute(
                 "SELECT byte_length FROM source_versions WHERE tenant_id=%s AND user_id='lin' "
-                "AND source_id='withdrawn'",
-                (tenant,),
+                "AND source_id=%s",
+                (tenant, withdrawn_id),
             ).fetchone()[0]
             == 0
         )

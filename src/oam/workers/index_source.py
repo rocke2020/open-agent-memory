@@ -865,7 +865,9 @@ def _resource_passage_vectors(
 
 
 def _resource(store, models):
-    from oam.contracts.resources import ResourceMediaType
+    from pydantic import ValidationError
+
+    from oam.contracts.resources import MAX_RESOURCE_TITLE_CHARS, RESOURCE_TITLE, ResourceMediaType
     from oam.resources.html import parse_html
     from oam.resources.images import prepare_image_for_vision
     from oam.resources.limits import enforce_byte_limit
@@ -1320,6 +1322,26 @@ def _resource(store, models):
         raise
     with store.transaction() as connection:
         store.guard(connection)
+        try:
+            title = RESOURCE_TITLE.validate_python(value.get("title"))
+        except ValidationError:
+            first_line = next(
+                line.strip() for line in value["abstract"].splitlines() if line.strip()
+            )
+            title = first_line[:MAX_RESOURCE_TITLE_CHARS].rstrip()
+        if store.source.get("stage_state", {}).get("resource_candidate"):
+            store.readiness(connection, candidate_title=title)
+        else:
+            connection.execute(
+                "UPDATE sources SET title=%s WHERE tenant_id=%s AND user_id=%s "
+                "AND source_id=%s AND active_version=%s AND title IS NULL",
+                (
+                    title,
+                    *store.key,
+                    store.source["source_id"],
+                    store.source["source_version"],
+                ),
+            )
         store.readiness(
             connection,
             abstract_state="current",

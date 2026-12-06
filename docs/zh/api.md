@@ -101,22 +101,22 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 ### 文本或文件文档
 
-向 `/v1/users/lin/resources` 提交文档时，在该租户用户下使用稳定的 `document_id`，并指定 `update_mode`。文本 `replace` 提供完整正文，`append` 提供现有文本文档的新增部分。服务逐字拼接并原子分配下一不可变版本，所需空白和分隔符须包含在追加文本中。
+向 `/v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。未提供的标题与摘要在同一次调用中生成。在等待摘要生成、已关闭生成或生成失败时，标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
 
 ```json
 {
     "input_type": "document",
-  "document_id": "checkup-2026",
+  "title": "Annual checkup",
   "update_mode": "replace",
   "text": "Checkup date: 2026-09-20."
 }
 ```
 
-文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。
+文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。在检查器的“添加资料”表单中，标签可用英文逗号（`,`）或中文逗号（`，`）分隔。
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。正文筛选在单个段落内做不区分大小写的字面子串匹配。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
 
-文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","document_id":"report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。PowerPoint Open XML 格式保留软换行。
+文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。PowerPoint Open XML 格式保留软换行。
 
 | 原件 | 可检索的位置 |
 | --- | --- |
@@ -128,13 +128,13 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 按引文中的 `source_version` 请求 `GET /v1/users/{user_id}/resources/{resource_id}/original?version=N`。若引文是图像单元，再传入定位信息中经 URL 编码的 `asset` 即可获得对应 PNG。目标版本不可用时返回 404。不传这两个参数时读取当前原件。
 
-单个公开 HTTPS 文件可通过 JSON 提交，例如 `{"input_type":"document_url","document_id":"report","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/report.pdf"}`。声明的媒体类型必须与受支持的格式匹配。抓取会校验目标、字节上限与返回内容。单文件请求拒绝重定向，已提交的相同请求复用回执。
+单个公开 HTTPS 文件可通过 JSON 提交，例如 `{"input_type":"document_url","title":"Report","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/report.pdf"}`。声明的媒体类型必须与受支持的格式匹配。抓取会校验目标、字节上限与返回内容。单文件请求拒绝重定向，已提交的相同请求复用回执。
 
 将文件夹打包为 ZIP，携带 `Content-Type: application/zip` 和 `Idempotency-Key`，将字节发送到 `POST /v1/users/{user_id}/resource-collections/{collection_id}/imports`。同一路由支持含 `source_url`、`mode` 与可选 `options` 的 JSON。单页使用 `web`，递归抓取使用 `crawl`，站点地图或 RSS/Atom 使用 `site`，固定 GitHub、GitLab 或 Bitbucket 快照使用 `git`。例如 `{"source_url":"https://github.com/example/project","mode":"git","options":{"ref":"main"}}` 会一次性解析引用。其他托管平台可由客户端打包后上传。轮询 `GET /v1/users/{user_id}/resource-collection-imports/{operation_id}` 查看各成员结果。未变更的成员可复用，已变更的成员在候选版本就绪后替换旧的可检索版本。
 
 云文档使用提交者的提供方身份导入。导出文件可在 multipart 元数据中携带 `cloud_source`，包含 `provider`、无凭证的 HTTPS `source_url`、`object_id`、带时区的 `fetched_at` 和可选的 `revision`。引文包含这些快照信息及摘要。授权获取方式、导出格式和集合选项见[云文档导入客户端](../../integrations/resource-import/README.md)。
 
-保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，匹配 `user_id` 和 `document_id`，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试复用回执。文档始终属于证据资源。
+保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，请求体中 `user_id` 必须匹配，`document_id` 可省略（由路径标识资源）或提供匹配值，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试复用回执。文档始终属于证据资源。
 
 ### 召回
 

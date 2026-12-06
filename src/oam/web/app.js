@@ -1564,9 +1564,9 @@
       const kind = resource ? msg(state.view === "profile-data" ? "Profile Data" : "Resource")
         : item.kind === "insight" && item.subtype ? msg("{kind} · {subtype}", { kind: enumLabel(item.kind), subtype: enumLabel(item.subtype) }) : enumLabel(item.kind);
       const row = element("li");
-      const title = resource ? id : insightTitle(item) || item.text || id;
-      const control = button(title, () => openItem(item), "list-item");
-      if (!resource) control.replaceChildren(element("span", title, "item-title"));
+      const title = resource ? resourceTitle(item) : insightTitle(item) || item.text || id;
+      const control = button("", () => openItem(item), "list-item");
+      control.append(element("span", title, resource ? "resource-title" : "item-title"));
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
       control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
@@ -2202,13 +2202,14 @@
   }
 
   const resourceId = (item) => item.profile_data_id || item.resource_id;
+  const resourceTitle = (item) => item.profile_data_id || item.title || msg("Untitled resource");
   const resourcePath = (item) => `${item.profile_data_id ? "profile-data" : "resources"}/${encodeURIComponent(resourceId(item))}`;
 
   function showResource(item) {
     const detail = byId("detail");
     detail.replaceChildren(
       element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"),
-      element("h3", resourceId(item)),
+      element("h3", resourceTitle(item), "resource-title"),
       labelValue(msg("Media type"), item.media_type),
       labelValue(msg("Active version"), item.active_version),
       labelValue(msg("Original bytes"), item.byte_length),
@@ -2254,7 +2255,7 @@
     actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
     actions.append(button(msg("Download original"), () => downloadOriginal(item)));
     actions.append(button(msg("Revise"), () => showResourceForm(item)));
-    actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources")));
+    actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
     if (item.passages?.length) {
@@ -2334,7 +2335,11 @@
     }
     const detail = byId("detail");
     const form = element("form", undefined, "resource-form");
-    const id = element("input"); id.required = true; id.value = existing ? resourceId(existing) : ""; id.readOnly = !!existing;
+    const name = element("input");
+    name.required = profileData;
+    name.readOnly = profileData && !!existing;
+    name.value = (profileData ? existing?.profile_data_id : existing?.title) || "";
+    const initialName = name.value;
     const labels = element("input"); labels.value = (existing?.labels || []).join(", ");
     const evidenceInputs = element("div", undefined, "resource-inputs");
     const method = element("select");
@@ -2376,10 +2381,13 @@
     method.addEventListener("change", update);
     form.addEventListener("input", () => { state.draftKey = null; });
     form.append(
-      element("h3", existing ? msg("Revise {id} (expected version {version})", { id: resourceId(existing), version: existing.active_version }) : msg(profileData ? "Add Profile Data" : "Add Resource")),
-      field(msg(profileData ? "Profile Data ID" : "Resource ID"), id), profileData ? structured : evidenceInputs,
+      element("h3", existing ? msg("Revise {id} (expected version {version})", { id: resourceTitle(existing), version: existing.active_version }) : msg(profileData ? "Add Profile Data" : "Add Resource")),
+      field(msg(profileData ? "Profile Data ID" : "Title (optional)"), name), profileData ? structured : evidenceInputs,
     );
-    if (!profileData) form.append(field(msg("Labels (comma-separated)"), labels));
+    if (!profileData) {
+      if (!existing) setAttribute(labels, "placeholder", msg("Use , or ， between labels"));
+      form.append(field(msg("Labels (optional, comma-separated)"), labels));
+    }
     update();
     const submit = element("button", existing ? msg("Create immutable revision") : msg(profileData ? "Create Profile Data" : "Create Resource"));
     submit.type = "submit";
@@ -2394,10 +2402,11 @@
       const headers = { "Idempotency-Key": state.draftKey };
       if (existing) headers["If-Match"] = String(existing.active_version);
       let body;
-      const metadata = { input_type: "document", document_id: id.value.trim(), update_mode: "replace" };
-      const editedLabels = parseLabels(labels.value);
-      if (!profileData && JSON.stringify(editedLabels) !== JSON.stringify(existing?.labels || [])) {
-        metadata.labels = editedLabels;
+      const metadata = { input_type: "document", update_mode: "replace" };
+      const title = name.value.trim();
+      if (!profileData && title && title !== initialName) metadata.title = title;
+      if (!profileData && labels.value !== (existing?.labels || []).join(", ")) {
+        metadata.labels = parseLabels(existing ? labels.value : labels.value.replaceAll("，", ","));
       }
       if (existing) metadata.user_id = state.user;
       if (profileData) {
@@ -2406,7 +2415,7 @@
         catch (_) { status(msg("Enter a JSON object for the structured values."), true); return; }
         if (!content || typeof content !== "object" || Array.isArray(content)) { status(msg("Enter a JSON object for the structured values."), true); return; }
         headers["Content-Type"] = "application/json";
-        body = JSON.stringify({ profile_data_id: id.value.trim(), subtype: subtype.value, content,
+        body = JSON.stringify({ profile_data_id: name.value.trim(), subtype: subtype.value, content,
           source_revision: revision.value.trim() || null, as_of: asOf.value.trim() || null });
       } else if (method.value === "file") {
         if (!file.files.length) { status(msg("Select an original file."), true); return; }
@@ -2432,7 +2441,7 @@
       } catch (error) { if (current(generation)) showError(error); }
     });
     detail.replaceChildren(form);
-    id.focus();
+    name.focus();
   }
 
   function showReceipt(operationId, receipt) {
@@ -2473,9 +2482,9 @@
     }
   }
 
-  async function deleteSource(sourceId, collection) {
+  async function deleteSource(sourceId, collection, displayName = sourceId) {
     const type = collection === "profile-data" ? msg("Profile Data") : collection ? msg("Resource") : msg("chat source");
-    const target = msg("{type} {id}", { type, id: sourceId });
+    const target = msg("{type} {id}", { type, id: displayName });
     const prompt = collection === "profile-data" ? "Delete {target}? All versions and dependent User Profile fields become unavailable immediately. Cleanup is tracked separately."
       : collection === "resources" ? "Delete {target}? All versions and dependent Evidence become unavailable immediately. Cleanup is tracked separately."
       : "Delete {target}? All versions and dependent passages, memories, Insights, and User Profile fields become unavailable immediately. Cleanup is tracked separately.";

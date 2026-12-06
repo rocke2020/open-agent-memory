@@ -39,6 +39,7 @@ async def test_indexing_edits_preserve_completed_and_queued_sources(
     models = SyntheticIndexModels()
     text = "The original report describes a durable indexing setting. " * 40
     receipts = {}
+    sources = {}
     async with _client(config_path, models=models) as client:
         created = await client.post("/v1/users", headers=administrator, json={"user_id": "scope"})
         assert created.status_code == 201, created.text
@@ -50,13 +51,14 @@ async def test_indexing_edits_preserve_completed_and_queued_sources(
                 headers={**user, "Idempotency-Key": name},
                 json={
                     "input_type": "document",
-                    "document_id": name,
+                    "title": name,
                     "update_mode": "replace",
                     "text": text,
                 },
             )
             assert result.status_code == 202, result.text
             receipts[name] = result.json()["operation_id"]
+            sources[name] = result.json()["source_id"]
 
         def work():
             assert process_one(
@@ -105,13 +107,13 @@ async def test_indexing_edits_preserve_completed_and_queued_sources(
                     (tenant,),
                 ).fetchall()
             )
-            assert snapshots["completed"]["revision"] == 0
-            assert snapshots["queued"]["chunk_ingestion_max_estimated_tokens"] == 4096
-            assert snapshots["queued"]["index_generation_token_budget"] is None
-            assert snapshots["retry"]["revision"] == 0
-            assert snapshots["retry"]["index_generation_token_budget"] is None
-            assert snapshots["new"]["revision"] == 1
-            assert snapshots["new"]["index_generation_token_budget"] == 200000
+            assert snapshots[sources["completed"]]["revision"] == 0
+            assert snapshots[sources["queued"]]["chunk_ingestion_max_estimated_tokens"] == 4096
+            assert snapshots[sources["queued"]]["index_generation_token_budget"] is None
+            assert snapshots[sources["retry"]]["revision"] == 0
+            assert snapshots[sources["retry"]]["index_generation_token_budget"] is None
+            assert snapshots[sources["new"]]["revision"] == 1
+            assert snapshots[sources["new"]]["index_generation_token_budget"] == 200000
             counts = dict(
                 connection.execute(
                     "SELECT e.source_id,count(*) FROM passages p JOIN evidence e "
@@ -120,10 +122,15 @@ async def test_indexing_edits_preserve_completed_and_queued_sources(
                     (tenant,),
                 ).fetchall()
             )
-            assert counts["completed"] == counts["queued"] == counts["retry"] == 1
-            assert counts["new"] > counts["queued"]
+            assert (
+                counts[sources["completed"]]
+                == counts[sources["queued"]]
+                == counts[sources["retry"]]
+                == 1
+            )
+            assert counts[sources["new"]] > counts[sources["queued"]]
         for name in receipts:
-            document = await client.get(f"/v1/users/scope/resources/{name}", headers=user)
+            document = await client.get(f"/v1/users/scope/resources/{sources[name]}", headers=user)
             assert document.status_code == 200, document.text
             assert document.json()["operation_status"] == "succeeded"
             assert document.json()["source_searchable"] is True

@@ -71,13 +71,15 @@ async def test_retain_interaction_assigns_identity_and_reuses_exact_logical_requ
 
 async def test_concurrent_document_appends_and_retry_do_not_lose_or_duplicate_text(retain_client):
     client, dsn, tenant = retain_client
-    base = {"input_type": "document", "document_id": "report"}
+    base = {"input_type": "document"}
     first = await client.post(
         "/v1/users/lin/resources",
-        json={**base, "update_mode": "replace", "text": "First."},
+        json={**base, "title": "Report", "update_mode": "replace", "text": "First."},
         headers={"Idempotency-Key": "base"},
     )
     assert first.status_code == 202, first.text
+
+    base["document_id"] = first.json()["source_id"]
 
     async def append(text, key):
         return await client.post(
@@ -139,3 +141,65 @@ async def test_invalid_database_credential_is_rejected_before_upload(retain_clie
     assert response.status_code == 401
     assert response.json()["detail"]["code"] == "AuthenticationFailed"
     assert not consumed
+
+
+@pytest.mark.parametrize(
+    "title,expected", [("  Trip   notes  ", "Trip   notes"), ("   ", None), (None, None)]
+)
+async def test_resource_title_and_generated_identity(retain_client, title, expected):
+    client, _, _ = retain_client
+    path = "/v1/users/lin/resources"
+    body = {"input_type": "document", "text": "Train schedule"}
+    if title is not None:
+        body["title"] = title
+    first, retry, duplicate = [
+        await client.post(path, json=body, headers={"Idempotency-Key": key})
+        for key in ("first", "first", "duplicate")
+    ]
+    assert first.status_code == 202, first.text
+    assert retry.status_code == duplicate.status_code == 202
+    identifier = first.json()["source_id"]
+    assert identifier and identifier != expected
+    assert retry.json()["source_id"] == identifier
+    assert retry.json()["operation_id"] == first.json()["operation_id"]
+    assert duplicate.json()["source_id"] != identifier
+    listing = (await client.get(path)).json()["items"]
+    assert {row["resource_id"]: row["title"] for row in listing} == {
+        identifier: expected,
+        duplicate.json()["source_id"]: expected,
+    }
+    detail = await client.get(f"{path}/{identifier}")
+    assert detail.json()["title"] == expected
+    updated = await client.put(
+        f"{path}/{identifier}",
+        json={"input_type": "document", "user_id": "lin", "text": "Later train"},
+        headers={"Idempotency-Key": "revision", "If-Match": "1"},
+    )
+    assert updated.status_code == 202, updated.text
+    assert updated.json()["source_id"] == identifier
+    assert (await client.get(f"{path}/{identifier}")).json()["title"] == expected
+
+
+async def test_create_cannot_allocate_client_selected_id(retain_client):
+    client, _, _ = retain_client
+    response = await client.post(
+        "/v1/users/lin/resources",
+        json={
+            "input_type": "document",
+            "text": "Train",
+            "document_id": "chosen",
+            "update_mode": "replace",
+        },
+        headers={"Idempotency-Key": "custom-id"},
+    )
+    assert response.status_code == 404, response.text
+
+
+async def test_resource_title_with_nul_rejected_before_storage(retain_client):
+    client, _, _ = retain_client
+    response = await client.post(
+        "/v1/users/lin/resources",
+        json={"input_type": "document", "title": "bad\x00title", "text": "Train schedule"},
+        headers={"Idempotency-Key": "invalid-title"},
+    )
+    assert response.status_code == 422, response.text

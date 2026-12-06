@@ -45,6 +45,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
     resources = [
         {
             "resource_id": name,
+            "title": f"{name}\nnotes",
             "media_type": "text/html",
             "active_version": 1,
             "abstract": f"Content for {name}.",
@@ -126,10 +127,14 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                     detail.get_by_role("button", name="Revise", exact=True).click()
                 else:
                     page.get_by_role("button", name="Add Resource", exact=True).click()
-                    page.get_by_label("Resource ID", exact=True).fill("new-resource")
+                    page.get_by_label("Title (optional)", exact=True).fill("new-resource")
                 page.get_by_label("Original text", exact=True).fill("Updated content.")
-                with page.expect_request(lambda request: request.method in {"POST", "PUT"}):
+                with page.expect_request(
+                    lambda request: request.method in {"POST", "PUT"}
+                ) as write:
                     page.locator(".resource-form button[type=submit]").click()
+                if revise:
+                    assert "title" not in write.value.post_data_json
                 if destination == "selection":
                     hold_detail = True
                     with page.expect_request("**/resources/second"):
@@ -185,7 +190,12 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
     thread.start()
     pending = []
     deleted = False
-    resource = {"resource_id": "first", "media_type": "text/html", "active_version": 1}
+    resource = {
+        "resource_id": "first",
+        "title": "First",
+        "media_type": "text/html",
+        "active_version": 1,
+    }
 
     def respond(route):
         nonlocal deleted
@@ -222,7 +232,7 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
                 with page.expect_request("**/resources"):
                     page.get_by_role("button", name="Delete Resource", exact=True).click()
                 page.get_by_role("button", name="Add Resource", exact=True).click()
-                draft = page.get_by_label("Resource ID", exact=True)
+                draft = page.get_by_label("Title (optional)", exact=True)
                 draft.fill("unsaved-owner-input")
                 with page.expect_response("**/resources") as refreshed:
                     pending.pop().fulfill(
@@ -339,7 +349,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 data = {
                     "items": [
                         {
-                            "resource_id": "report",
+                            "resource_id": "res_internal",
+                            "title": "report",
                             "media_type": "text/html",
                             "active_version": resource_version,
                         }
@@ -353,7 +364,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                     return
             else:
                 data = {
-                    "resource_id": "report",
+                    "resource_id": "res_internal",
+                    "title": "report",
                     "media_type": "text/html",
                     "active_version": resource_version,
                     "abstract_status": "ready",
@@ -530,7 +542,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 page.get_by_role("button", name="Add Resource", exact=True).click()
                 assert page.get_by_label("Resource type", exact=True).count() == 0
                 assert page.get_by_label("Date of birth", exact=True).count() == 0
-                page.get_by_label("Resource ID", exact=True).fill("report")
+                page.get_by_label("Title (optional)", exact=True).fill("report")
                 page.get_by_label("Original text", exact=True).fill("The first report.")
                 pending_list, empty_list = paused_resource_lists.pop()
                 pause_resource_list = False
@@ -540,7 +552,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                     )
                 assert page.locator(".resource-form").is_visible()
                 page.locator("#language").select_option("zh-CN")
-                assert page.locator(".resource-form input[required]").input_value() == "report"
+                assert page.locator(".resource-form label input").first.input_value() == "report"
                 assert page.locator(".resource-form textarea").input_value() == "The first report."
                 page.locator("#language").select_option("en")
                 page.get_by_role("button", name="Create Resource", exact=True).click()
@@ -564,7 +576,6 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert [call[0] for call in writes] == ["POST", "PUT"]
                 assert json.loads(writes[-1][2]) == {
                     "input_type": "document",
-                    "document_id": "report",
                     "user_id": "alice",
                     "update_mode": "replace",
                     "text": "The revised report.",

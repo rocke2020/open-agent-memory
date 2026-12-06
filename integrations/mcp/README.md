@@ -105,7 +105,7 @@ Other MCP clients use the same stdio command, arguments, and environment variabl
 |---|---|---|---|
 | `memory_recall` | `POST /v1/recall` | `query`; optional `recall_level` (`fast` by default, `normal`, or `deep` on MCP 0.0.2 with a compatible service), `include_chunks` (default true), `detail` (`context` by default or `full`) | Rendered `context` with citations and `trace_id`; `full` adds typed `items` and diagnostics |
 | `memory_add` | `POST /v1/retain` | `content`; optional timezone-aware `event_time`, `learning_eligible` (default true), `idempotency_key` | Durable operation ID and source ID |
-| `memory_add_document` | `POST /v1/users/{user_id}/resources` | `document_id`, `update_mode`, either `text` alone or `url` with `media_type`, and optional `idempotency_key` | Source receipt and operation state |
+| `memory_add_document` | `POST /v1/users/{user_id}/resources` | Optional `title`, optional existing-resource `document_id`, `update_mode` (defaults to `replace`), either `text` alone or `url` with `media_type`, and optional `idempotency_key` | Source receipt and operation state |
 | `memory_operation` | `GET /v1/users/{user_id}/operations/{operation_id}` | `operation_id` | Readiness, stage state, and safe failure details |
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | None | Stored Profile content, references, and freshness; never generates |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` or `/insights/{id}` | `memory_id`, `memory_type` (`basic` or `insight`) | Removal operation receipt |

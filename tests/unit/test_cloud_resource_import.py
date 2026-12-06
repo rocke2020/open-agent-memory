@@ -74,7 +74,8 @@ def test_dws_acquires_actual_file_and_save_resume_preserves_snapshot(tmp_path):
     assert module.load_snapshot(tmp_path / "saved") == snapshot
 
 
-def test_submission_retains_cloud_source_and_owner_token_separately():
+@pytest.mark.parametrize("document_id", [None, "existing"])
+def test_submission_retains_cloud_source_and_owner_token_separately(document_id):
     snapshot = module.Snapshot(
         b"body",
         "document.txt",
@@ -92,6 +93,7 @@ def test_submission_retains_cloud_source_and_owner_token_separately():
         assert b'"user_id"' not in request.content
         assert request.headers["Authorization"] == "Bearer oam-owner"
         assert request.headers["Idempotency-Key"] == "stable-key"
+        assert (b'"document_id": "existing"' in request.content) == (document_id is not None)
         assert b"cloud_source" in request.content
         assert b'"object_id": "o"' in request.content
         assert b"cloud-user-token" not in request.content
@@ -105,7 +107,7 @@ def test_submission_retains_cloud_source_and_owner_token_separately():
                 target="http://127.0.0.1:8080",
                 oam_token="oam-owner",
                 user_id="u",
-                document_id="d",
+                document_id=document_id,
                 idempotency_key="stable-key",
             )["operation_id"]
             == "operation"

@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictBool, TypeAdapter, model_validator
+from pydantic import Field, StrictBool, TypeAdapter, field_validator, model_validator
 
 from oam.config import OAMConfig
 from oam.contracts.evidence import (
@@ -19,6 +19,7 @@ from oam.contracts.resources import (
     DocumentLabels,
     ResourceMediaType,
     ResourceTemporalAnnotation,
+    ResourceTitle,
 )
 from oam.contracts.search import RecallLevel, SearchIncludeOptions, SearchRequest
 
@@ -64,14 +65,25 @@ class RetainInteraction(RetainMetadata):
 
 
 class DocumentMetadata(RetainMetadata):
-    document_id: NonBlank = Field(max_length=256)
+    document_id: NonBlank | None = Field(
+        default=None, max_length=256, description="ID of an existing resource to update."
+    )
+    title: ResourceTitle | None = Field(
+        default=None,
+        description="Optional title. OAM names untitled resources during abstract generation.",
+    )
     labels: DocumentLabels | None = None
     temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)
+
+    @field_validator("title", mode="before")
+    @classmethod
+    def trim_title(cls, value):
+        return (value.strip() or None) if isinstance(value, str) else value
 
 
 class RetainTextDocument(DocumentMetadata):
     input_type: Literal["document"]
-    update_mode: Literal["replace", "append"]
+    update_mode: Literal["replace", "append"] = "replace"
     text: SourceText
 
     def validate_limits(self, config: OAMConfig) -> None:
@@ -84,12 +96,12 @@ class RetainTextDocument(DocumentMetadata):
 class RetainFileDocument(DocumentMetadata):
     cloud_source: CloudSource | None = None
     input_type: Literal["document"]
-    update_mode: Literal["replace"]
+    update_mode: Literal["replace"] = "replace"
 
 
 class RetainURLDocument(DocumentMetadata):
     input_type: Literal["document_url"]
-    update_mode: Literal["replace"]
+    update_mode: Literal["replace"] = "replace"
     media_type: ResourceMediaType
     url: str = Field(min_length=1, max_length=2048)
 

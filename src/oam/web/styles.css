@@ -915,6 +915,8 @@ button:disabled {
   color: var(--muted);
 }
 
+.resource-title { white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .list-item small {
   color: var(--muted);
   font-weight: 400;

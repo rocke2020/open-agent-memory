@@ -303,3 +303,41 @@ def test_user_key_migration_refuses_existing_principal_name_collision(tmp_path) 
             ).fetchone()[0]
             == 0
         )
+
+
+def test_resource_title_upgrade_requires_visibility_of_existing_sources(tmp_path) -> None:
+    dsn = _isolated_dsn()
+    database = "oam_title_upgrade_" + uuid4().hex
+    with psycopg.connect(dsn, autocommit=True) as administrator:
+        administrator.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database)))
+    target = make_conninfo(dsn, dbname=database)
+    migrations = Path(__file__).parents[2] / "migrations"
+    previous = tmp_path / "before_titles"
+    previous.mkdir()
+    for path in migrations.glob("*.sql"):
+        if int(path.name[:4]) < 57:
+            shutil.copy2(path, previous / path.name)
+    apply_migrations(target, previous)
+    previous_version = max(m.version for m in load_migrations(previous))
+    with psycopg.connect(target) as connection:
+        connection.execute("ALTER TABLE sources OWNER TO oam_api")
+        connection.execute("INSERT INTO tenants(tenant_id,state) VALUES ('t','active')")
+        connection.execute(
+            "INSERT INTO users(tenant_id,user_id,subject,namespace,lifetime) "
+            "VALUES ('t','u','test','test','persistent')"
+        )
+        connection.execute(
+            "INSERT INTO sources(tenant_id,user_id,source_id,input_role,resource_type,status) "
+            "VALUES ('t','u','Legacy title','evidence_resource','evidence','active')"
+        )
+        connection.execute("GRANT SELECT, INSERT ON schema_migrations TO oam_api")
+    with pytest.raises(psycopg.errors.InsufficientPrivilege, match="row-level security"):
+        apply_migrations(make_conninfo(target, options="-c role=oam_api"), migrations)
+    with psycopg.connect(target) as connection:
+        assert connection.execute("SELECT max(version) FROM schema_migrations").fetchone() == (
+            previous_version,
+        )
+
+    assert apply_migrations(target, migrations) >= 1
+    with psycopg.connect(target) as connection:
+        assert connection.execute("SELECT title FROM sources").fetchall() == [("Legacy title",)]

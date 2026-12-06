@@ -53,6 +53,8 @@ class AcceptSource:
     max_bytes: int | None = None
     labels: list[str] | None = None
     stage_candidate: bool = False
+    title: str | None = None
+    require_existing: bool = False
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -273,7 +275,7 @@ class SourceRepository:
                 (accepted_seq, policy_epoch, *key),
             )
             cursor.execute(
-                "UPDATE sources SET status='deleting',active_version=NULL,labels='{}' "
+                "UPDATE sources SET status='deleting',active_version=NULL,labels='{}',title=NULL "
                 "WHERE tenant_id=%s AND user_id=%s AND source_id=%s",
                 (*key, source_id),
             )
@@ -482,7 +484,8 @@ class SourceRepository:
                     raise SourceVersionConflict(command.source_id)
             else:
                 cursor.execute(
-                    "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels) "
+                    "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels), "
+                    "title = COALESCE(%s, title) "
                     "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
                     "AND input_role = %s AND resource_type IS NOT DISTINCT FROM %s "
                     "AND status = 'active' "
@@ -494,6 +497,7 @@ class SourceRepository:
                     (
                         command.source_version,
                         command.labels,
+                        command.title,
                         authority.tenant_id,
                         authority.user_id,
                         command.source_id,
@@ -618,11 +622,13 @@ class SourceRepository:
             "LEFT JOIN source_versions v ON "
             "(v.tenant_id,v.user_id,v.source_id,v.source_version)="
             "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
-            "WHERE s.tenant_id=%s AND s.user_id=%s AND s.source_id=%s",
-            (authority.tenant_id, authority.user_id, command.source_id),
+            "WHERE s.tenant_id=%s AND s.user_id=%s AND s.source_id=%s AND s.input_role=%s",
+            (authority.tenant_id, authority.user_id, command.source_id, command.input_role),
         )
         active = cursor.fetchone()
         previous = int(active[0]) if active and active[0] is not None else None
+        if command.require_existing and previous is None:
+            raise SourceNotFound(command.source_id)
         if (
             command.expected_active_version is not None or command.input_role == "profile_resource"
         ) and previous != command.expected_active_version:
@@ -717,10 +723,11 @@ def activate_resource_candidate(connection, tenant_id: str, user_id: str, operat
     if not state.get("source_searchable"):
         raise SourceVersionConflict("candidate detail is not ready")
     activated = connection.execute(
-        "UPDATE sources SET active_version=%s WHERE tenant_id=%s AND user_id=%s "
+        "UPDATE sources SET active_version=%s, title=COALESCE(title,%s) "
+        "WHERE tenant_id=%s AND user_id=%s "
         "AND source_id=%s AND status='active' "
         "AND active_version IS NOT DISTINCT FROM %s RETURNING source_id",
-        (version, tenant_id, user_id, source_id, predecessor),
+        (version, state.get("candidate_title"), tenant_id, user_id, source_id, predecessor),
     ).fetchone()
     if activated is None:
         raise SourceVersionConflict("candidate predecessor changed")

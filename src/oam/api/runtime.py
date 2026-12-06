@@ -1099,11 +1099,15 @@ class DatabaseRuntime:
                 )
                 return self._retain_response(connection, authority, receipt)
 
-        # Preserve the request hash for unlabeled documents admitted before labels existed.
-        omit_request = {"labels"} if body.labels is None else set()
+        # Keep existing request hashes replayable, and generated IDs out of the caller hash.
+        omitted = {
+            name for name in ("labels", "title", "document_id") if getattr(body, name) is None
+        }
         if isinstance(body, RetainFileDocument) and body.cloud_source is None:
-            omit_request.add("cloud_source")
-        caller = body.model_dump(mode="json", exclude=omit_request)
+            omitted.add("cloud_source")
+        caller = body.model_dump(mode="json", exclude=omitted)
+        if body.update_mode == "append" and body.document_id is None:
+            raise ValueError("append requires an existing document ID")
         if expected_active_version is not None:
             caller = {**caller, "expected_active_version": expected_active_version}
         identifier = secrets.token_hex(16)
@@ -1137,25 +1141,26 @@ class DatabaseRuntime:
                 timeout_seconds=self.config.resource.url_fetch_timeout_seconds,
             )
             metadata_fields["source_url"] = source_url
-        source_id = body.document_id
+        source_id = body.document_id or f"res_{identifier}"
+        default_filename = body.document_id or "document"
         if isinstance(body, RetainTextDocument):
             body.validate_limits(self.config)
             original, stored_media_type = body.text.encode(), ResourceMediaType.TEXT.value
-            stored_filename = body.document_id
+            stored_filename = default_filename
         elif isinstance(body, RetainURLDocument):
             original, stored_media_type = content, body.media_type
             from pathlib import PurePosixPath
             from urllib.parse import unquote, urlsplit
 
             stored_filename = (
-                PurePosixPath(unquote(urlsplit(body.url).path)).name or body.document_id
+                PurePosixPath(unquote(urlsplit(body.url).path)).name or default_filename
             )
         else:
             if not isinstance(body, RetainFileDocument) or content is None:
                 raise ValueError("document original is required")
             if not content or len(content) > self.config.resource.max_bytes:
                 raise ValueError("document exceeds byte limit or is empty")
-            stored_filename = filename or body.document_id
+            stored_filename = filename or default_filename
             original = content
             stored_media_type = upload_media_type(content, stored_filename, media_type).value
         accepted_resource = AcceptedEvidenceResource(
@@ -1211,7 +1216,7 @@ class DatabaseRuntime:
                 authority,
                 AcceptSource(
                     source_id=source_id,
-                    source_version=None,
+                    source_version=1 if body.document_id is None else None,
                     input_role=input_role,
                     resource_type=resource_type,
                     media_type=stored_media_type,
@@ -1232,6 +1237,8 @@ class DatabaseRuntime:
                     update_mode=update_mode,
                     max_bytes=max_bytes,
                     labels=body.labels,
+                    title=body.title,
+                    require_existing=body.document_id is not None,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
                 indexing_config=self.config,
@@ -1248,12 +1255,16 @@ class DatabaseRuntime:
         expected_version: int,
         **upload,
     ) -> dict:
-        if body.user_id != user_id or body.document_id != resource_id:
+        if body.user_id != user_id or body.document_id not in (None, resource_id):
             raise PermissionError("resource identity does not match the authorized path")
         if body.update_mode != "replace":
             raise ValueError("Resource revision requires replace")
         return self.retain(
-            actor, body, idempotency_key, expected_active_version=expected_version, **upload
+            actor,
+            body.model_copy(update={"document_id": resource_id}),
+            idempotency_key,
+            expected_active_version=expected_version,
+            **upload,
         )
 
     def delete_source(

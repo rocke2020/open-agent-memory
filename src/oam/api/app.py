@@ -1161,7 +1161,7 @@ def _register_reserved_routes(
                                     "type": "string",
                                     "description": (
                                         "JSON with input_type=document, "
-                                        "document_id, update_mode=replace and optional labels"
+                                        "optional title and labels. OAM assigns the resource ID."
                                     ),
                                 },
                                 "original": {"type": "string", "format": "binary"},

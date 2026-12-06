@@ -93,7 +93,7 @@ async def test_root_creates_user_key_but_cannot_read_personal_operations(core_da
             "/v1/users/alice/resources",
             json={
                 "input_type": "document",
-                "document_id": "root-attempt",
+                "title": "root-attempt",
                 "update_mode": "replace",
                 "text": "must not be accepted",
             },
@@ -104,7 +104,7 @@ async def test_root_creates_user_key_but_cannot_read_personal_operations(core_da
             "/v1/users/alice/resources",
             json={
                 "input_type": "document",
-                "document_id": "private",
+                "title": "private",
                 "update_mode": "replace",
                 "text": "Alice's private document",
             },
@@ -497,7 +497,7 @@ async def test_html_upload_is_searchable_evidence_without_learned_facts(core_dat
     )
     metadata = {
         "input_type": "document",
-        "document_id": "report",
+        "title": "report",
         "update_mode": "replace",
     }
     async with (
@@ -598,7 +598,7 @@ async def test_public_pdf_and_image_retain_to_cited_recall(
     models = SyntheticIndexModels()
     metadata = {
         "input_type": "document",
-        "document_id": "report",
+        "title": "report",
         "update_mode": "replace",
     }
     async with (
@@ -812,7 +812,7 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                 "metadata": json.dumps(
                     {
                         "input_type": "document",
-                        "document_id": "structured-native",
+                        "title": "structured-native",
                         "update_mode": "replace",
                     }
                 )
@@ -859,7 +859,7 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
             selected = next(item for item in payload["items"] if target in item["text"])
             citation = selected["citations"][0]
             assert selected["origin"] == "evidence"
-            assert citation["document_id"] == "structured-native"
+            assert citation["document_id"] == uploaded.json()["source_id"]
             assert citation["page"] == 2 and citation["parse_revision"] == 2
             assert ("resource_page_dense" in payload["diagnostics"]["executed_arms"]) is index_pages
             assert (
@@ -1113,7 +1113,7 @@ async def test_mixed_native_and_image_pdf_keeps_both_cited_details(core_database
                 "metadata": json.dumps(
                     {
                         "input_type": "document",
-                        "document_id": "mixed-report",
+                        "title": "mixed-report",
                         "update_mode": "replace",
                     }
                 )
@@ -1179,7 +1179,7 @@ async def test_failed_url_fetch_does_not_reserve_the_idempotency_key(core_databa
 
     request = {
         "input_type": "document_url",
-        "document_id": "retry-report",
+        "title": "retry-report",
         "update_mode": "replace",
         "media_type": "text/html",
         "url": "https://reports.example.test/retry-report.html",
@@ -1243,7 +1243,7 @@ async def test_bilingual_report_public_retain_to_cited_recall(core_database, lan
     app = create_app(ROOT / "configs/oam.yaml")
     metadata = {
         "input_type": "document",
-        "document_id": "report",
+        "title": "report",
         "update_mode": "replace",
     }
     async with (
@@ -1274,7 +1274,7 @@ async def test_bilingual_report_public_retain_to_cited_recall(core_database, lan
         item = recalled.json()["items"][0]
         assert item["origin"] == "evidence"
         citation = item["citations"][0]
-        assert citation["document_id"] == "report"
+        assert citation["document_id"] == uploaded.json()["source_id"]
         if kind in {"native_pdf", "scanned_pdf"}:
             assert citation["page"] == 1
         if kind == "allergy_pdf":
@@ -1320,7 +1320,7 @@ async def test_public_url_evidence_fetches_once_and_reuses_the_stored_original(
 
     request = {
         "input_type": "document_url",
-        "document_id": "url-report",
+        "title": "url-report",
         "update_mode": "replace",
         "media_type": media_type,
         "url": url,
@@ -1372,7 +1372,10 @@ async def test_public_url_evidence_fetches_once_and_reuses_the_stored_original(
         )
         assert recalled.status_code == 200, recalled.text
         assert "92 mg/dL" in recalled.json()["context"]
-        assert recalled.json()["items"][0]["citations"][0]["document_id"] == "url-report"
+        assert (
+            recalled.json()["items"][0]["citations"][0]["document_id"]
+            == accepted.json()["source_id"]
+        )
         assert "synthetic-private-token" not in recalled.text
     with psycopg.connect(dsn) as connection:
         stored = connection.execute(
@@ -1419,7 +1422,7 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
     models = FailedVision()
     metadata = {
         "input_type": "document",
-        "document_id": "partial-report",
+        "title": "partial-report",
         "update_mode": "replace",
     }
     async with (
@@ -1514,7 +1517,6 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(
             headers={"Idempotency-Key": "abstract-disabled"},
             json={
                 "input_type": "document",
-                "document_id": "abstract-disabled",
                 "update_mode": "replace",
                 "text": original,
             },
@@ -1547,7 +1549,7 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(
             [(page, kind, ordinal, dimensions, generation, current, source, revision)] = projected
             assert (page, kind, ordinal) == (0, "text", 0)
             assert dimensions == config.index.embedding_dimensions and generation == current
-            assert (source, revision) == ("abstract-disabled", 1)
+            assert (source, revision) == (uploaded.json()["source_id"], 1)
             assert ("title: none | text: " + original,) in models.embedding_batches
         else:
             assert projected == []
@@ -1557,7 +1559,10 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(
         )
         assert recalled.status_code == 200, recalled.text
         assert evidence in recalled.json()["context"]
-        assert recalled.json()["items"][0]["citations"][0]["document_id"] == "abstract-disabled"
+        assert (
+            recalled.json()["items"][0]["citations"][0]["document_id"]
+            == uploaded.json()["source_id"]
+        )
         diagnostics = recalled.json()["diagnostics"]
         assert ("resource_page_dense" in diagnostics["executed_arms"]) is index_pages
         assert ("resource_page_lexical" in diagnostics["executed_arms"]) is index_pages
@@ -1629,7 +1634,7 @@ async def test_chat_and_html_report_share_one_cited_recall_budget(core_database)
                 "metadata": json.dumps(
                     {
                         "input_type": "document",
-                        "document_id": "synthetic-report",
+                        "title": "synthetic-report",
                         "update_mode": "replace",
                     }
                 )
@@ -1661,7 +1666,7 @@ async def test_chat_and_html_report_share_one_cited_recall_budget(core_database)
             assert {item["origin"] for item in payload["items"]} == {"memory", "evidence"}
             assert any(
                 item["origin"] == "evidence"
-                and item["citations"][0]["document_id"] == "synthetic-report"
+                and item["citations"][0]["document_id"] == retained_report.json()["source_id"]
                 for item in payload["items"]
             )
             assert "Lin prefers brief explanations" in payload["context"]
@@ -1954,6 +1959,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
     class ProfileModels(SyntheticIndexModels):
         fail_profile = False
         timeout_profile = False
+        report_source_id = ""
 
         def generate(self, role, **kwargs):
             if role == "insights":
@@ -1977,7 +1983,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
             insight = next(
                 item for item in prompt["inputs"] if "brief explanations" in item["text"]
             )
-            support_id = "report-only" if self.fail_profile else insight["id"]
+            support_id = self.report_source_id if self.fail_profile else insight["id"]
             support_ids = [support_id]
             if prompt["instruction"]:
                 support_ids.append(birth_date["id"])
@@ -2064,13 +2070,14 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
             "/v1/users/scope/resources",
             json={
                 "input_type": "document",
-                "document_id": "report-only",
+                "title": "report-only",
                 "update_mode": "replace",
                 "text": "Report-only glucose 9 mg/dL.",
             },
             headers={"Idempotency-Key": "profile-report"},
         )
         assert report.status_code == 202, report.text
+        models.report_source_id = report.json()["source_id"]
         assert process_one(
             config, queue_dsn, content_dsn, models=models, worker_id="profile-report"
         )
@@ -2295,7 +2302,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
             "/v1/users/scope/resources",
             json={
                 "input_type": "document",
-                "document_id": "second-report",
+                "title": "second-report",
                 "update_mode": "replace",
                 "text": "Independent report evidence.",
             },
@@ -3663,7 +3670,7 @@ async def test_markdown_term_stats_count_current_sources_and_exact_body_lexemes(
                 headers={"Idempotency-Key": f"markdown-stats-{index}"},
                 json={
                     "input_type": "document",
-                    "document_id": f"page-{index}",
+                    "title": f"page-{index}",
                     "update_mode": "replace",
                     "text": text,
                 },
@@ -3729,7 +3736,7 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
     app = create_app(ROOT / "configs/oam.yaml")
     path = "/v1/users/scope/resources"
     labels = ["deep-learning", "algorithm"]
-    metadata = {"input_type": "document", "document_id": "paper", "update_mode": "replace"}
+    metadata = {"input_type": "document", "title": "paper", "update_mode": "replace"}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -3750,7 +3757,8 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
 
         uploaded = await upload()
         assert uploaded.status_code == 202, uploaded.text
-        assert (await client.get(path + "/paper")).json()["labels"] == labels
+        resource_id = uploaded.json()["source_id"]
+        assert (await client.get(path + f"/{resource_id}")).json()["labels"] == labels
         assert process_one(
             load_config(ROOT / "configs/oam.yaml").config,
             make_conninfo(dsn, options="-c role=oam_queue"),
@@ -3761,13 +3769,13 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
         filters = [("label", label) for label in labels] + [("q", "WEIGHTS ARE 25%")]
         assert [
             r["resource_id"] for r in (await client.get(path, params=filters)).json()["items"]
-        ] == ["paper"]
+        ] == [resource_id]
         assert (await client.get(path, params={"q": "25_"})).json()["items"] == []
         assert (
-            await client.put(path + "/paper/labels", json={"labels": ["reference"]})
+            await client.put(path + f"/{resource_id}/labels", json={"labels": ["reference"]})
         ).json() == {"labels": ["reference"]}
         assert (await upload()).json()["reused"]
-        result = (await client.get(path + "/paper")).json()
+        result = (await client.get(path + f"/{resource_id}")).json()
         assert (result["labels"], result["active_version"], result["operation_id"]) == (
             ["reference"],
             1,

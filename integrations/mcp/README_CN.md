@@ -105,7 +105,7 @@ claude mcp add oam \
 |---|---|---|---|
 | `memory_recall` | `POST /v1/recall` | `query`，以及可选的 `recall_level`（默认 `fast`，可选 `normal`，MCP 0.0.2 搭配兼容服务时支持 `deep`）、`include_chunks`（默认 true）和 `detail`（默认 `context`，可选 `full`） | 带引用的已渲染 `context` 和 `trace_id`，`full` 还返回带类型的 `items` 和诊断信息 |
 | `memory_add` | `POST /v1/retain` | `content`，以及可选的带时区 `event_time`、`learning_eligible`（默认 true）和 `idempotency_key` | 持久化操作 ID 和来源 ID |
-| `memory_add_document` | `POST /v1/users/{user_id}/resources` | `document_id`、`update_mode`，仅提供 `text` 或同时提供 `url` 和 `media_type`，以及可选的 `idempotency_key` | 来源回执和操作状态 |
+| `memory_add_document` | `POST /v1/users/{user_id}/resources` | 可选 `title`、用于更新已有资源的可选 `document_id`、默认 `replace` 的 `update_mode`，仅提供 `text` 或同时提供 `url` 和 `media_type`，以及可选的 `idempotency_key` | 来源回执和操作状态 |
 | `memory_operation` | `GET /v1/users/{user_id}/operations/{operation_id}` | `operation_id` | 就绪状态、阶段状态及可安全公开的失败详情 |
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | 无 | 已保存的用户画像内容、引用和新鲜度，读取不触发生成 |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` 或 `/insights/{id}` | `memory_id`、`memory_type`（`basic` 或 `insight`） | 移除操作回执 |

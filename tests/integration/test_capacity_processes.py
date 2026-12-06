@@ -222,7 +222,7 @@ async def test_process_topology_indexes_and_recalls_during_imports(
                         "metadata": json.dumps(
                             {
                                 "input_type": "document",
-                                "document_id": kind,
+                                "title": kind,
                                 "update_mode": "replace",
                             }
                         )
@@ -269,7 +269,7 @@ async def test_process_topology_indexes_and_recalls_during_imports(
                                 "metadata": json.dumps(
                                     {
                                         "input_type": "document",
-                                        "document_id": kind,
+                                        "title": kind,
                                         "update_mode": "replace",
                                     }
                                 )

@@ -165,7 +165,7 @@ async def test_http_overflow_consumes_all_source_spans_and_keeps_role_budgets(
                             "metadata": json.dumps(
                                 {
                                     "input_type": "document",
-                                    "document_id": "image",
+                                    "title": "image",
                                     "update_mode": "replace",
                                 }
                             )

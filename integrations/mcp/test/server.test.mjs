@@ -350,3 +350,23 @@ test('invalid tool input is rejected before an OAM request', async () => {
     assert.equal(fake.calls.length, 0);
   });
 });
+
+test('memory_add_document creates with optional title and no caller identifier', async () => {
+  const fake = fakeClient();
+  await withServer(fake, async (client) => {
+    for (const args of [{ text: 'Evidence', title: '  Trip   notes  ' }, { text: 'Evidence', title: '' }, { text: 'Evidence' }]) {
+      const result = await client.callTool({ name: 'memory_add_document', arguments: args });
+      assert.equal(result.isError ?? false, false);
+    }
+    assert.equal(fake.calls[0].input.title, 'Trip   notes');
+    assert.equal(fake.calls[0].input.documentId, undefined);
+    assert.equal(fake.calls[0].input.updateMode, 'replace');
+    assert.equal(fake.calls[2].input.title, undefined);
+    const result = await client.callTool({
+      name: 'memory_add_document',
+      arguments: { text: 'More', update_mode: 'append' },
+    });
+    assert.equal(result.isError, true);
+    assert.equal(fake.calls.length, 3);
+  });
+});

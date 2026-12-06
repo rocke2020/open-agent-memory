@@ -128,7 +128,7 @@ async def test_local_trusted_identity_registers_user_without_key_and_cannot_swit
             headers={**alice_headers, "Idempotency-Key": "trusted-alice"},
             json={
                 "input_type": "document",
-                "document_id": "private",
+                "title": "private",
                 "update_mode": "replace",
                 "text": "Alice's private content",
             },
@@ -145,7 +145,7 @@ async def test_local_trusted_identity_registers_user_without_key_and_cannot_swit
                 headers={**alice_headers, "Idempotency-Key": "user-mismatch"},
                 json={
                     "input_type": "document",
-                    "document_id": "wrong-user",
+                    "title": "wrong-user",
                     "update_mode": "replace",
                     "text": "must not be accepted",
                 },
@@ -250,7 +250,7 @@ async def test_dev_mode_accepts_local_identity_without_key_and_disables_admin(
             headers={**headers, "Idempotency-Key": "dev-alice"},
             json={
                 "input_type": "document",
-                "document_id": "private",
+                "title": "private",
                 "update_mode": "replace",
                 "text": "development content",
             },
@@ -303,7 +303,7 @@ async def test_nonlocal_trusted_data_requires_root_key_for_asserted_tenant(
     headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
     body = {
         "input_type": "document",
-        "document_id": "private",
+        "title": "private",
         "update_mode": "replace",
         "text": "nonlocal trusted content",
     }

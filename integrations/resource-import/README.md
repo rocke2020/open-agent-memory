@@ -4,7 +4,7 @@ This client fetches a snapshot with the submitting owner's cloud identity, saves
 
 1. Set `OAM_API_KEY` locally for the explicit OAM target. For Feishu/Lark, also set `CLOUD_USER_ACCESS_TOKEN` to the owner's authorized OAuth user access token; the client does not mint application or tenant credentials.
 2. Run the command below with an unused private snapshot directory. DingTalk uses `--provider dingtalk` and its authorized document URL. Lark uses `--provider lark`.
-3. Follow the returned OAM operation receipt to completion before treating the Resource as searchable. An accepted submission is not indexing success.
+3. For a single file, omit `--document-id` to create a resource. To update it later, pass the returned `source_id` as `--document-id`. Follow the returned OAM operation receipt to completion before treating the Resource as searchable. An accepted submission is not indexing success.
 4. Retry OAM submission with `--resume` and the same snapshot directory, target, owner, document and idempotency key. The client reuses the exact original, fetched timestamp and submission identity without another cloud fetch.
 
 ```sh
@@ -12,14 +12,14 @@ uv run python integrations/resource-import/cloud_import.py \
   --provider feishu --source-url https://tenant.feishu.cn/wiki/NODE \
   --snapshot-dir /private/path/new-snapshot \
   --target http://127.0.0.1:8000 --user-id owner \
-  --document-id cloud-document --idempotency-key stable-import-key
+  --idempotency-key stable-import-key
 ```
 
 ```sh
 uv run python integrations/resource-import/cloud_import.py \
   --resume --snapshot-dir /private/path/new-snapshot \
   --target http://127.0.0.1:8000 --user-id owner \
-  --document-id cloud-document --idempotency-key stable-import-key
+  --idempotency-key stable-import-key
 ```
 
 DingTalk uses `dws doc +export --node URL --export-format markdown --output ./snapshot.md --format json` in an isolated directory and requires `ok=true`, `complete=true`, `status=success` plus a nonempty downloaded file. On December 6, 2026, the authorized local connector sample observed this response shape with `data.jobId`, `data.localPath` and `data.sizeBytes`. The client does not log document titles, body text or connector payloads.
@@ -38,7 +38,7 @@ uv run python integrations/resource-import/cloud_import.py \
   --media-type application/vnd.openxmlformats-officedocument.spreadsheetml.sheet \
   --snapshot-dir /private/path/new-snapshot \
   --target http://127.0.0.1:8000 --user-id owner \
-  --document-id cloud-sheet --idempotency-key stable-sheet-key
+  --idempotency-key stable-sheet-key
 ```
 
 This exported-file path accepts supported original formats from Docx, Sheets, Bitable, Mindnote, Slides, Drive and DingTalk, preserving the exact bytes and owner-supplied provenance. It also permits individual files downloaded from a selected folder. Explicit Drive folders and opt-in Wiki descendants use the bounded collection flow below. Native Mindnote/Slides acquisition requires an authorized owner export.

@@ -48,9 +48,11 @@ def test_candidate_activation_requires_detail_and_cas_before_retiring_old_versio
     with pytest.raises(SourceVersionConflict, match="predecessor"):
         activate_resource_candidate(raced, "t", "u", "op")
     assert not any("UPDATE source_versions" in sql for sql, _ in raced.calls)
-    ready = ActivationConnection([("s", 6, 2, {"source_searchable": True}), ("s",)])
+    ready = ActivationConnection(
+        [("s", 6, 2, {"source_searchable": True, "candidate_title": "New title"}), ("s",)]
+    )
     assert activate_resource_candidate(ready, "t", "u", "op")
-    assert ready.calls[1][1] == (6, "t", "u", "s", 2)
+    assert ready.calls[1][1] == (6, "New title", "t", "u", "s", 2)
     assert ready.calls[2][1] == ("t", "u", "s", 2)
 
 

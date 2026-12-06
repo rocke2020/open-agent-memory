@@ -95,9 +95,11 @@ export function createOamMcpServer(client: OamClient): McpServer {
       description:
         'Retain a text document or an HTTPS HTML/PDF/image original as a searchable OAM Resource. Resources remain evidence and do not become learned facts.',
       inputSchema: {
-        document_id: z.string().min(1).describe('Stable document identifier within this OAM user.'),
+        document_id: z.string().min(1).optional().describe('Existing resource identifier to update; omit to create a new resource.'),
+        title: z.string().trim().optional().describe('Optional display title. OAM generates a missing title with the abstract.'),
         update_mode: z
           .enum(['replace', 'append'])
+          .default('replace')
           .describe('Replace the document body or append text to an existing text document.'),
         text: z.string().min(1).optional().describe('Text document body.'),
         url: z
@@ -129,6 +131,9 @@ export function createOamMcpServer(client: OamClient): McpServer {
       if (hasUrl && args.media_type === undefined) {
         return toolFailure('InvalidArguments', 'media_type is required with url.');
       }
+      if (args.update_mode === 'append' && !args.document_id) {
+        return toolFailure('InvalidArguments', 'append requires an existing document_id.');
+      }
       if (hasUrl && args.update_mode !== 'replace') {
         return toolFailure('InvalidArguments', 'append is only supported for text documents.');
       }
@@ -139,7 +144,8 @@ export function createOamMcpServer(client: OamClient): McpServer {
         : {};
       if (hasText) {
         input = {
-          documentId: args.document_id,
+          ...(args.document_id ? { documentId: args.document_id } : {}),
+          ...(args.title ? { title: args.title } : {}),
           updateMode: args.update_mode,
           text: args.text as string,
           ...idempotencyKey,
@@ -149,7 +155,8 @@ export function createOamMcpServer(client: OamClient): McpServer {
           return toolFailure('InvalidArguments', 'url must be a valid HTTPS URL.');
         }
         input = {
-          documentId: args.document_id,
+          ...(args.document_id ? { documentId: args.document_id } : {}),
+          ...(args.title ? { title: args.title } : {}),
           updateMode: 'replace',
           url: args.url as string,
           mediaType: args.media_type as AddDocumentInput['mediaType'],

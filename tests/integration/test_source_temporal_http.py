@@ -336,7 +336,7 @@ async def test_html_annotations_stay_evidence_and_validate_before_models(
         annotation["quote"] = "2024"
     metadata = {
         "input_type": "document",
-        "document_id": "report",
+        "title": "report",
         "update_mode": "replace",
         "source_created_at": "2023-06-01T00:00:00Z",
         "temporal_annotations": [annotation],
@@ -380,7 +380,7 @@ async def test_document_replace_immediately_hides_old_projection(temporal_client
     app.state.runtime.models = models
     base = {
         "input_type": "document",
-        "document_id": "garden",
+        "title": "garden",
         "update_mode": "replace",
     }
     first = await client.post(
@@ -389,6 +389,11 @@ async def test_document_replace_immediately_hides_old_projection(temporal_client
         headers={"Idempotency-Key": "v1"},
     )
     assert first.status_code == 202
+    base = {
+        "input_type": "document",
+        "document_id": first.json()["source_id"],
+        "update_mode": "replace",
+    }
     assert process(config, dsn, models)
     second = await client.post(
         "/v1/users/scope/resources",

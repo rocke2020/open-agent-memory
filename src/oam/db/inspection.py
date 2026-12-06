@@ -99,6 +99,7 @@ class SourceInspector:
         item.pop("resource_type", None)
         if input_role == "profile_resource":
             item.pop("labels", None)
+            item.pop("title", None)
             item["profile_data_id"] = item.pop("resource_id")
         return item
 
@@ -119,7 +120,7 @@ class SourceInspector:
                 cursor.execute(
                     "WITH available AS MATERIALIZED ("
                     "SELECT s.tenant_id,s.user_id,s.source_id AS resource_id,"
-                    "s.resource_type,s.active_version,s.labels,v.received_at,"
+                    "s.resource_type,s.active_version,s.labels,s.title,v.received_at,"
                     "v.media_type,v.byte_length,encode(v.content_sha256,'hex') AS sha256,"
                     "s.input_role "
                     "FROM sources s JOIN source_versions v ON "
@@ -137,7 +138,7 @@ class SourceInspector:
                     "page AS (SELECT * FROM filtered WHERE resource_id>%s "
                     "ORDER BY resource_id LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
-                    "p.media_type,p.byte_length,p.sha256,p.labels,"
+                    "p.media_type,p.byte_length,p.sha256,p.labels,p.title,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM (SELECT max(received_at) AS updated_at FROM available) totals "
                     "LEFT JOIN page p ON true "
@@ -192,8 +193,9 @@ class SourceInspector:
             epoch = self._admit(connection, authority)
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
-                    "SELECT s.source_id AS resource_id,s.resource_type,s.active_version,s.labels,"
-                    "v.media_type,v.byte_length,encode(v.content_sha256,'hex') AS sha256,"
+                    "SELECT s.source_id AS resource_id,s.resource_type,s.active_version,"
+                    "s.labels,s.title,v.media_type,v.byte_length,"
+                    "encode(v.content_sha256,'hex') AS sha256,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM sources s JOIN source_versions v ON "
                     "(v.tenant_id,v.user_id,v.source_id,v.source_version)="
@@ -473,6 +475,7 @@ class SourceInspector:
         state = row["stage_state"] or {}
         return {
             "labels": row["labels"],
+            "title": row["title"],
             "resource_id": row["resource_id"],
             "resource_type": row["resource_type"],
             "active_version": row["active_version"],

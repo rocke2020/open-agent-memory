@@ -2391,3 +2391,48 @@ def test_uploaded_file_embedding_uses_selected_title_recipe():
     index_source._resource(store, models)
     assert models.embedded == ["title: digest.py | text: run on Fridays\n"]
     assert store.units[0]["text"] == "run on Fridays\n"
+
+
+def test_resource_generates_trimmed_title_in_existing_abstract_call():
+    class TitledModels(LocalModels):
+        def generate(self, role, **kwargs):
+            result = super().generate(role, **kwargs)
+            return result.model_copy(
+                update={
+                    "content": json.dumps({"abstract": "Summary", "title": "  Annual  report  "})
+                }
+            )
+
+    store = MemoryStore(content=b"Annual report: revenue increased.")
+    models = TitledModels()
+    index_source._resource(store, models)
+    writes = [
+        (query, parameters)
+        for query, parameters in store.statements
+        if query.startswith("UPDATE sources SET title=")
+    ]
+    assert len(writes) == 1
+    assert writes[0][1] == ("Annual  report", "tenant", "scope", "document", 3)
+    assert "title IS NULL" in writes[0][0]
+    assert models.generated_roles == ["abstract"]
+    assert store.stages["abstract_state"] == "current"
+
+
+def test_resource_abstract_only_cached_shape_still_names_resource():
+    store = MemoryStore(content=b"Annual report.")
+    index_source._resource(store, LocalModels())
+    writes = [
+        parameters
+        for query, parameters in store.statements
+        if query.startswith("UPDATE sources SET title=")
+    ]
+    assert writes[0][0] == "A document summary."
+    assert store.stages["abstract_state"] == "current"
+
+
+def test_collection_candidate_defers_generated_title_until_activation():
+    store = MemoryStore(content=b"Annual report.")
+    store.source["stage_state"] = {"resource_candidate": True}
+    index_source._resource(store, LocalModels())
+    assert store.stages["candidate_title"] == "A document summary."
+    assert not any(sql.startswith("UPDATE sources SET title=") for sql, _ in store.statements)

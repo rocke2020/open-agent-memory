@@ -423,7 +423,7 @@ def submit(
     target: str,
     oam_token: str,
     user_id: str,
-    document_id: str,
+    document_id: str | None,
     idempotency_key: str,
 ):
     parsed = urlsplit(target)
@@ -439,6 +439,8 @@ def submit(
     if parsed.scheme == "http" and parsed.hostname not in {"localhost", "127.0.0.1", "::1"}:
         raise ImportFailure("remote OAM target must use HTTPS")
     if snapshot.media_type == "application/vnd.oam.cloud-collection+zip":
+        if not document_id:
+            raise ImportFailure("collection import requires --document-id")
         response = client.post(
             target.rstrip("/")
             + f"/v1/users/{quote(user_id, safe='')}/resource-collections/"
@@ -455,7 +457,7 @@ def submit(
         metadata = {
             "input_type": "document",
             "update_mode": "replace",
-            "document_id": document_id,
+            **({"document_id": document_id} if document_id is not None else {}),
             "cloud_source": snapshot.cloud_source,
         }
         response = client.post(
@@ -489,7 +491,7 @@ def main():
     parser.add_argument("--max-depth", type=int, default=3)
     parser.add_argument("--target", required=True)
     parser.add_argument("--user-id", required=True)
-    parser.add_argument("--document-id", required=True)
+    parser.add_argument("--document-id", help="Existing resource to update, or collection ID")
     parser.add_argument("--idempotency-key", required=True)
     args = parser.parse_args()
     try:
@@ -514,6 +516,8 @@ def main():
                     args.include_descendants
                     or source_parts(args.source_url, args.provider)[0] == "folder"
                 ):
+                    if not args.document_id:
+                        parser.error("collection import requires --document-id")
                     from cloud_collection import fetch_collection
 
                     snapshot = fetch_collection(
@@ -539,6 +543,11 @@ def main():
                         )
                     )
                 save_snapshot(snapshot, args.snapshot_dir)
+            if (
+                snapshot.media_type == "application/vnd.oam.cloud-collection+zip"
+                and not args.document_id
+            ):
+                parser.error("collection import requires --document-id")
             identity = {
                 "target": args.target,
                 "user_id": args.user_id,

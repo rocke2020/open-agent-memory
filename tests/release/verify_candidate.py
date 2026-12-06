@@ -204,7 +204,7 @@ def main() -> None:
                         "metadata": json.dumps(
                             {
                                 "input_type": "document",
-                                "document_id": "candidate-" + kind,
+                                "title": "Candidate report " + kind,
                                 "update_mode": "replace",
                             }
                         )
