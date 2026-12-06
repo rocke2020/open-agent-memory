@@ -15,6 +15,7 @@ from oam.contracts.evidence import (
     TemporalAnnotation,
 )
 from oam.contracts.resources import (
+    AUDIO_ALIASES,
     CloudSource,
     DocumentLabels,
     ResourceMediaType,
@@ -104,6 +105,11 @@ class RetainURLDocument(DocumentMetadata):
     update_mode: Literal["replace"] = "replace"
     media_type: ResourceMediaType
     url: str = Field(min_length=1, max_length=2048)
+
+    @field_validator("media_type", mode="before")
+    @classmethod
+    def normalize_audio_alias(cls, value: object) -> object:
+        return AUDIO_ALIASES.get(value, value) if isinstance(value, str) else value
 
     def validate_limits(self, config: OAMConfig) -> None:
         """The fetched original receives the Resource limits after URL admission."""

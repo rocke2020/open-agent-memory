@@ -261,6 +261,7 @@
   }
 
   function clearSourceMessages() {
+    closeAudioClip();
     byId("source-panel").hidden = true;
     byId("source-messages").replaceChildren();
     byId("workspace-grid").classList.remove("with-memory");
@@ -1826,7 +1827,11 @@
           start: item.excerpt.start + 1, end: item.excerpt.end, total: item.excerpt.original_length,
         }), "form-note"));
         for (const citation of item.citations || []) {
-          byId("detail").append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Passage"), citation.passage_id));
+          const detail = byId("detail");
+          detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Passage"), citation.passage_id));
+          if (citation.source_id && citation.source_version) {
+            appendAudioClip(detail, { resource_id: citation.source_id, active_version: citation.source_version }, citation);
+          }
         }
       } else {
         const isInsight = item.kind === "insight";
@@ -2264,6 +2269,7 @@
         const row = element("div", undefined, "citation");
         row.append(labelValue(msg("Locator"), JSON.stringify(passage.locator)));
         row.append(element("p", passage.text, "source-text"));
+        appendAudioClip(row, item, passage.locator);
         if (passage.locator?.asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, passage.locator.asset)));
         detail.append(row);
       }
@@ -2271,11 +2277,54 @@
     if (item.passages_truncated) detail.append(element("p", msg("More passages exist than this detail view displays.")));
   }
 
-  function originalPath(item, asset) {
+  let audioPreview = null;
+
+  function closeAudioClip() {
+    if (!audioPreview) return;
+    const { player, url } = audioPreview;
+    audioPreview = null;
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+    player.parentElement?.remove();
+    if (url) URL.revokeObjectURL(url);
+  }
+
+  function appendAudioClip(row, item, locator) {
+    if (!item.active_version || !Number.isInteger(locator?.start_ms) || !Number.isInteger(locator.end_ms) ||
+        locator.start_ms < 0 || locator.end_ms <= locator.start_ms) return;
+    const interval = `${locator.start_ms / 1000}–${locator.end_ms / 1000} s`;
+    row.append(element("span", interval), button(msg("Open audio clip"), async () => {
+      closeAudioClip();
+      const player = element("audio");
+      player.controls = true;
+      player.preload = "metadata";
+      const preview = element("div");
+      preview.append(player);
+      row.append(preview);
+      audioPreview = { player, url: null };
+      try {
+        const response = await request(route(originalPath(item, { audioStartMs: locator.start_ms })));
+        const blob = await response.blob();
+        if (audioPreview?.player !== player || !player.isConnected) return;
+        const url = URL.createObjectURL(blob);
+        audioPreview.url = url;
+        player.src = url;
+      } catch (error) {
+        if (audioPreview?.player === player && player.isConnected) {
+          closeAudioClip();
+          showError(error);
+        }
+      }
+    }));
+  }
+
+  function originalPath(item, { asset, audioStartMs } = {}) {
     const path = `${resourcePath(item)}/original`;
     if (item.profile_data_id || !item.active_version) return path;
     const params = new URLSearchParams({ version: String(item.active_version) });
     if (asset) params.set("asset", asset);
+    if (audioStartMs !== undefined) params.set("audio_start_ms", String(audioStartMs));
     return `${path}?${params}`;
   }
 
@@ -2302,7 +2351,7 @@
     const view = state.view;
     const requestId = state.detailRequest;
     try {
-      const response = await request(route(originalPath(item, asset)));
+      const response = await request(route(originalPath(item, { asset })));
       const blob = await response.blob();
       if (!currentDetail(generation, view, requestId)) return;
       const url = URL.createObjectURL(blob);

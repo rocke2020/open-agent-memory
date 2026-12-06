@@ -58,6 +58,10 @@ PdfParser = Literal["builtin", "mineru"]
 
 class ResourceConfig(FrozenModel):
     generate_abstract: StrictBool = True
+    asr_endpoint_env: str = Field(default="VLM_BASE_URL", min_length=1)
+    asr_api_key_env: str = Field(default="VLM_API_KEY", min_length=1)
+    max_audio_seconds: PositiveInt = 3600
+    audio_decode_timeout_seconds: PositiveInt = 60
     pdf_parser: PdfParser = "builtin"
     plain_text_embedding_opening: StrictBool = False
     passage_embedding_format: Literal["plain", "title_text"] = "plain"

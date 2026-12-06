@@ -2436,3 +2436,36 @@ def test_collection_candidate_defers_generated_title_until_activation():
     index_source._resource(store, LocalModels())
     assert store.stages["candidate_title"] == "A document summary."
     assert not any(sql.startswith("UPDATE sources SET title=") for sql, _ in store.statements)
+
+
+@pytest.mark.parametrize("transcript", ["The blue folder is on shelf seven.", ""])
+def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(monkeypatch, transcript):
+    from oam.resources import audio_passages
+
+    class AudioModels(LocalModels):
+        def transcribe_audio(self, wav_bytes, **kwargs):
+            assert wav_bytes == b"decoded wav"
+            return {"text": transcript, "duration_ms": 1800}
+
+    store = MemoryStore(content=b"original audio", media_type="audio/wav")
+    metadata = store.resource_metadata().model_copy(
+        update={"filename": "meeting.wav", "file_upload": True}
+    )
+    store.resource_metadata = lambda: metadata
+    monkeypatch.setattr(
+        audio_passages, "audio_clips", lambda *args: iter(((0, 2400, b"decoded wav"),))
+    )
+    models = AudioModels()
+    index_source._resource(store, models)
+    assert store.stages["parse_coverage"] == "complete"
+    assert store.stages["source_searchable"] == bool(transcript)
+    assert models.embedded == ([transcript] if transcript else [])
+    if transcript:
+        unit = store.units[0]
+        assert unit["kind"] == "resource_passage"
+        assert unit["locator"]["source_version"] == 3
+        assert unit["locator"]["start_ms"] == 0
+        assert unit["locator"]["end_ms"] == 2400
+    else:
+        assert store.stages["abstract_state"] == "skipped"
+        assert not store.units

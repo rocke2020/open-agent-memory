@@ -203,3 +203,21 @@ async def test_resource_title_with_nul_rejected_before_storage(retain_client):
         headers={"Idempotency-Key": "invalid-title"},
     )
     assert response.status_code == 422, response.text
+
+
+async def test_multipart_resource_requires_owner_write_access_before_probing(
+    retain_client, monkeypatch
+):
+    client, _, _ = retain_client
+    probes = []
+    monkeypatch.setattr("oam.resources.formats.validate_audio", lambda *_: probes.append(True))
+    response = await client.post(
+        "/v1/users/other-user/resources",
+        files={
+            "metadata": (None, '{"input_type":"document","update_mode":"replace"}'),
+            "original": ("recording.wav", b"recording", "audio/wav"),
+        },
+        headers={"Idempotency-Key": "wrong-owner"},
+    )
+    assert response.status_code == 404
+    assert not probes

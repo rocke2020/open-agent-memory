@@ -134,6 +134,7 @@ from oam.profiles.generation import (
 )
 from oam.profiles.scheduling import ProfileAlreadyExists
 from oam.profiles.service import ProfileInputsNotReady, ProfileNotFound, ProfileRefreshUnresolved
+from oam.resources.audio import AUDIO_CLIP_MS
 from oam.resources.url_fetch import ResourceFetchUnavailable
 from oam.retrieval.service import RecallUnavailable
 from oam.startup import validate_model_environment
@@ -146,6 +147,7 @@ CSP = "; ".join(
         "style-src 'self'",
         "connect-src 'self'",
         "img-src 'self' data:",
+        "media-src 'self' blob:",
         "object-src 'none'",
         "base-uri 'none'",
         "frame-ancestors 'none'",
@@ -593,6 +595,8 @@ def create_app(
             section: getattr(config, section).model_dump(mode="json")
             for section in PUBLIC_LIMIT_SECTIONS
         }
+        limits["resource"].pop("asr_api_key_env")
+        limits["resource"].pop("asr_endpoint_env")
         limits["auth"] = config.auth.model_dump(
             mode="json", exclude={"mode", "root_key_env", "memory_settings_administrator"}
         )
@@ -1289,24 +1293,32 @@ def _register_reserved_routes(
         resource_id: str,
         version: int | None = Query(default=None, ge=1),
         asset: str | None = Query(default=None, min_length=1, max_length=500),
+        audio_start_ms: int | None = Query(default=None, ge=0, multiple_of=AUDIO_CLIP_MS),
     ) -> Response:
         if asset is not None and version is None:
             raise HTTPException(status_code=422, detail="asset opening requires version")
+        if audio_start_ms is not None and (version is None or asset is not None):
+            raise HTTPException(
+                status_code=422, detail="audio opening requires version without asset"
+            )
         options = {}
         if version is not None:
             options["version"] = version
         if asset is not None:
             options["asset"] = asset
+        if audio_start_ms is not None:
+            options["audio_start_ms"] = audio_start_ms
         content, media_type = _content_call(
             lambda: _require_runtime(runtime).get_resource_original(
                 request.state.actor, user_id, resource_id, **options
             )
         )
+        filename = "clip.wav" if audio_start_ms is not None else "original"
         return Response(
             content=content,
             media_type=media_type,
             headers={
-                "Content-Disposition": 'attachment; filename="original"',
+                "Content-Disposition": f'attachment; filename="{filename}"',
                 "X-Content-Type-Options": "nosniff",
             },
         )

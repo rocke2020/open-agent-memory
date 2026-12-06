@@ -3,6 +3,13 @@
 resource:
   # Generate optional abstract metadata in each Resource indexing operation.
   generate_abstract: true
+  # DeepSeek speech recognition for audio Resources. Set the URL and key on the worker.
+  asr_endpoint_env: VLM_BASE_URL
+  asr_api_key_env: VLM_API_KEY
+  # Maximum decoded playback duration per recording, in seconds.
+  max_audio_seconds: 3600
+  # Total time allowed for local audio probing and decoding in the worker.
+  audio_decode_timeout_seconds: 60
   # Parser for newly accepted PDFs: builtin or local MinerU.
   pdf_parser: builtin
   # For new index generations, add the original document opening to plain-text embedding inputs.

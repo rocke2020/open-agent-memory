@@ -96,6 +96,10 @@ Fields by group
 | --- | --- | --- | --- |
 | `resource` | object | mapping | Nested settings. Child fields follow. |
 | `resource.generate_abstract` | boolean | `true` | Generate optional abstract metadata in each Resource indexing operation. |
+| `resource.asr_endpoint_env` | environment variable name | `VLM_BASE_URL` | DeepSeek ASR base URL, for example `https://api.deepseek.com`. A trailing `/v1` is accepted. |
+| `resource.asr_api_key_env` | environment variable name | `VLM_API_KEY` | Worker credential for the ASR endpoint. For a separate transcription provider, set both ASR variable names. In Compose, pass the corresponding values through the service environment of each worker, including an API with an embedded worker. |
+| `resource.max_audio_seconds` | integer > 0 | `3600` | Maximum decoded duration per recording. ASR receives clips of up to 120 seconds. |
+| `resource.audio_decode_timeout_seconds` | integer > 0 | `60` | Wall-clock limit for probing and decoding an audio original in the worker. |
 | `resource.pdf_parser` | `builtin`, `mineru` | `builtin` | Choose how workers extract pages from newly accepted PDF uploads and PDF URLs. |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | Use `title_text` for Resource passages formatted as `title: TITLE &#124; text: PASSAGE`; this changes the index recipe. Set the matching query prefix on the embedding binding. Quoted evidence retains the original text. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | For new index generations, add the original document opening to plain-text embedding inputs. |

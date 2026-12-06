@@ -589,3 +589,14 @@ def test_disabled_resource_abstract_does_not_require_abstract_model():
         update={"resource": config.resource.model_copy(update={"generate_abstract": False})}
     )
     assert "abstract" not in config.required_model_roles()
+
+
+def test_audio_asr_uses_configured_environment_names(tmp_path):
+    path = tmp_path / "audio.yaml"
+    path.write_text(
+        "resource:\n  asr_endpoint_env: AUDIO_URL\n  asr_api_key_env: AUDIO_KEY\n"
+        "  max_audio_seconds: 245\n"
+    )
+    resource = load_config(path).config.resource
+    assert (resource.asr_endpoint_env, resource.asr_api_key_env) == ("AUDIO_URL", "AUDIO_KEY")
+    assert resource.max_audio_seconds == 245

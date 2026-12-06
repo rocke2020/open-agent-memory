@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 from collections.abc import Callable
+from contextlib import closing
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -165,6 +166,7 @@ class APIRuntime(Protocol):
         *,
         version: int | None = None,
         asset: str | None = None,
+        audio_start_ms: int | None = None,
     ) -> tuple[bytes, str]: ...
 
     def list_entities(self, actor, user_id, *, query="", after=None) -> dict: ...
@@ -712,13 +714,34 @@ class DatabaseRuntime:
         *,
         version: int | None = None,
         asset: str | None = None,
+        audio_start_ms: int | None = None,
     ) -> tuple[bytes, str]:
+        if audio_start_ms is not None and (version is None or asset is not None):
+            raise ValueError("audio opening requires version without asset")
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
             result = SourceInspector().get_original(
                 connection, authority, resource_id, expected_version=version
             )
         if result is None:
+            raise SourceNotFound(resource_id)
+        if audio_start_ms is not None:
+            from oam.resources.audio import AUDIO_TYPES, audio_clips
+            from oam.resources.types import ResourceParseError
+
+            content, media_type = result
+            if (
+                media_type not in AUDIO_TYPES.values()
+                or audio_start_ms >= self.config.resource.max_audio_seconds * 1000
+            ):
+                raise SourceNotFound(resource_id)
+            try:
+                with closing(audio_clips(content, media_type, self.config.resource)) as clips:
+                    for start_ms, _, clip in clips:
+                        if start_ms == audio_start_ms:
+                            return clip, "audio/wav"
+            except ResourceParseError as exc:
+                raise SourceNotFound(resource_id) from exc
             raise SourceNotFound(resource_id)
         if asset is not None:
             if version is None:
@@ -1162,6 +1185,9 @@ class DatabaseRuntime:
                 raise ValueError("document exceeds byte limit or is empty")
             stored_filename = filename or default_filename
             original = content
+            # Probing can start an external decoder. Check the target scope before that work.
+            with self.pool.connection() as connection:
+                self._authorize(connection, actor, body.user_id, "resource:write")
             stored_media_type = upload_media_type(content, stored_filename, media_type).value
         accepted_resource = AcceptedEvidenceResource(
             resource_id=source_id,

@@ -636,3 +636,65 @@ def test_failed_embedding_identity_survives_a_successful_sibling():
         store.checkpoint("insight_embed", "A", fail)
     store.checkpoint("insight_embed", "B", lambda: {"vectors": [[1]], "usage": {}})
     assert len(store._unsettled_model_stages) == 1
+
+
+@pytest.mark.parametrize(
+    ("case", "retrying"), [("missing_config", True), ("rate_limited", True), ("malformed", False)]
+)
+def test_asr_failures_settle_attempt_and_record_retry(case, retrying):
+    from contextlib import contextmanager
+
+    import httpx
+
+    from oam.config import load_config
+    from oam.models.runtime import ModelDispatchUnavailable, ModelOutputError, RuntimeModels
+
+    config = load_config("configs/defaults.yaml").config
+    statements = []
+
+    class Connection:
+        def execute(self, sql, params=()):
+            statements.append((sql, params))
+            return SimpleNamespace(fetchone=lambda: ("queued" if retrying else "failed_terminal",))
+
+    @contextmanager
+    def transaction():
+        yield Connection()
+
+    def respond(request):
+        if case == "missing_config":
+            pytest.fail("ASR without a configured endpoint reached HTTP")
+        if case == "rate_limited":
+            return httpx.Response(429, headers={"Retry-After": "1"})
+        return httpx.Response(200, json={"text": "Missing duration."})
+
+    environment = (
+        {}
+        if case == "missing_config"
+        else {"VLM_BASE_URL": "https://test.invalid", "VLM_API_KEY": "fake-key"}
+    )
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        models = RuntimeModels(config, environment, client)
+        with pytest.raises(
+            (ModelDispatchUnavailable, ModelOutputError, httpx.HTTPStatusError)
+        ) as error:
+            models.transcribe_audio(b"wav", resource=config.resource, timeout_seconds=5)
+
+    store = guarded_store("index_source")
+    store.claim.attempt_id = "attempt"
+    store.transaction = transaction
+    store.summarize_usage = lambda connection: None
+    store._unsettled_model_stages = {"asr:0001"}
+    store._model_stage_failures = {"asr:0001": error.value}
+    store.fail(error.value)
+    assert (
+        next(params for sql, params in statements if sql.startswith("UPDATE work_units"))[0]
+        is retrying
+    )
+    attempt_update = next(sql for sql, _ in statements if sql.startswith("UPDATE attempts SET"))
+    assert "disposition='failed'" in attempt_update
+    assert "finished_at=clock_timestamp()" in attempt_update
+    operation_status = next(
+        params[0] for sql, params in statements if sql.startswith("UPDATE operations")
+    )
+    assert operation_status == ("running" if retrying else "partial_failed")

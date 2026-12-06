@@ -6,7 +6,7 @@ import base64
 import logging
 import math
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC
@@ -19,7 +19,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from oam.capacity import CapacityUnavailable, PostgresCapacity
-from oam.config import OAMConfig
+from oam.config import OAMConfig, ResourceConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.embedding_inputs import EmbeddingInputLimitError, configured_embedding_admission
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
@@ -176,6 +176,38 @@ class RuntimeModels:
             - (config.provider.embedding_search_reserved if background else 0)
         )
         self._rerank_slots = BoundedSemaphore(config.provider.rerank_concurrency)
+
+    def transcribe_audio(
+        self, wav_bytes: bytes, *, resource: ResourceConfig, timeout_seconds: float
+    ) -> dict[str, str | int]:
+        from oam.resources.asr import asr_url, parse_asr_response
+        from oam.resources.types import ResourceParseError
+
+        endpoint = self._environment.get(resource.asr_endpoint_env, "").strip()
+        api_key = self._environment.get(resource.asr_api_key_env, "").strip()
+        if not endpoint or not api_key:
+            raise ModelDispatchUnavailable("ASR requires a configured endpoint and API key")
+        try:
+            url = asr_url(endpoint)
+        except ResourceParseError as exc:
+            raise ModelDispatchUnavailable(str(exc)) from exc
+        response = self._dispatch(
+            "asr",
+            "deepseek",
+            {"Authorization": f"Bearer {api_key}"},
+            timeout_seconds,
+            lambda headers, remaining: self._http.post(
+                url,
+                headers=headers,
+                files={"file": ("clip.wav", wav_bytes, "audio/wav")},
+                timeout=remaining,
+                follow_redirects=False,
+            ),
+        )
+        try:
+            return parse_asr_response(response)
+        except ResourceParseError as exc:
+            raise ModelOutputError(str(exc), usage=Usage()) from exc
 
     @property
     def decision_configured(self) -> bool:
@@ -477,97 +509,20 @@ class RuntimeModels:
         headers: dict[str, str] | None = None,
         call_id: str | None = None,
     ) -> dict[str, Any]:
-        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
-            raise ValueError("model timeout must be positive and finite")
         if headers is None:
             headers = {"content-type": "application/json"}
             if binding._api_key is not None:
                 headers["authorization"] = f"Bearer {binding._api_key}"
-        deadline = time.monotonic() + timeout_seconds
-        kind = "embedding" if binding.role == "embedding" else "llm"
-        slots = (
-            self._rerank_slots
-            if binding.role == "reranker"
-            else self._embedding_slots
-            if kind == "embedding"
-            else self._llm_slots
+        response = self._dispatch(
+            binding.role,
+            binding.protocol,
+            headers,
+            timeout_seconds,
+            lambda headers, remaining: self._http.post(
+                f"{binding.endpoint}{path}", headers=headers, json=payload, timeout=remaining
+            ),
+            call_id=call_id,
         )
-        acquired = False
-        permit = None
-        sent = False
-
-        def remaining_time():
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or (self._stop_event is not None and self._stop_event.is_set()):
-                raise ModelDispatchUnavailable("model dispatch deadline expired or worker stopped")
-            return remaining
-
-        try:
-            if not slots.acquire(timeout=remaining_time()):
-                raise ModelDispatchUnavailable("model capacity wait expired before dispatch")
-            acquired = True
-            if self._admission is not None and binding.role != "reranker":
-                permit = self._admission.acquire_model(
-                    kind, background=self._background, timeout=remaining_time()
-                )
-                permit.dispatched()
-                headers["X-Request-ID"] = str(permit.permit_id)
-            remaining = remaining_time()
-            started = time.monotonic()
-            try:
-                sent = True
-                response = self._http.post(
-                    f"{binding.endpoint}{path}", headers=headers, json=payload, timeout=remaining
-                )
-            except httpx.TransportError as exc:
-                logger.error(
-                    "model_dispatch protocol=%s role=%s outcome=%s duration_ms=%.0f call_id=%s "
-                    "local_call_finished=true response_usage=unknown",
-                    binding.protocol,
-                    binding.role,
-                    type(exc).__name__,
-                    (time.monotonic() - started) * 1000,
-                    call_id,
-                )
-                if permit is not None:
-                    permit.complete()
-                raise
-            except BaseException as exc:
-                logger.info(
-                    "model_dispatch protocol=%s role=%s outcome=%s duration_ms=%.0f call_id=%s",
-                    binding.protocol,
-                    binding.role,
-                    type(exc).__name__,
-                    (time.monotonic() - started) * 1000,
-                    call_id,
-                )
-                if permit is not None:
-                    permit.uncertain()
-                raise
-            else:
-                logger.log(
-                    logging.INFO if response.is_success else logging.ERROR,
-                    "model_dispatch protocol=%s role=%s status=%s duration_ms=%.0f call_id=%s",
-                    binding.protocol,
-                    binding.role,
-                    response.status_code,
-                    (time.monotonic() - started) * 1000,
-                    call_id,
-                )
-                if permit is not None:
-                    permit.complete()
-        except CapacityUnavailable as exc:
-            if not sent:
-                raise ModelDispatchUnavailable(str(exc)) from exc
-            raise
-        finally:
-            try:
-                if permit is not None and not sent:
-                    with suppress(CapacityUnavailable):
-                        permit.complete()
-            finally:
-                if acquired:
-                    slots.release()
         response.raise_for_status()
         try:
             body = response.json()
@@ -587,6 +542,103 @@ class RuntimeModels:
             call_id,
         )
         raise ModelOutputError(reason) from cause
+
+    def _dispatch(
+        self,
+        role: str,
+        protocol: str,
+        headers: dict[str, str],
+        timeout_seconds: float,
+        send: Callable[[dict[str, str], float], httpx.Response],
+        *,
+        call_id: str | None = None,
+    ) -> httpx.Response:
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise ValueError("model timeout must be positive and finite")
+        deadline = time.monotonic() + timeout_seconds
+        kind = "embedding" if role == "embedding" else "llm"
+        slots = (
+            self._rerank_slots
+            if role == "reranker"
+            else self._embedding_slots
+            if kind == "embedding"
+            else self._llm_slots
+        )
+        acquired = False
+        permit = None
+        sent = False
+
+        def remaining_time():
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or (self._stop_event is not None and self._stop_event.is_set()):
+                raise ModelDispatchUnavailable("model dispatch deadline expired or worker stopped")
+            return remaining
+
+        try:
+            if not slots.acquire(timeout=remaining_time()):
+                raise ModelDispatchUnavailable("model capacity wait expired before dispatch")
+            acquired = True
+            if self._admission is not None and role != "reranker":
+                permit = self._admission.acquire_model(
+                    kind, background=self._background, timeout=remaining_time()
+                )
+                permit.dispatched()
+                headers["X-Request-ID"] = str(permit.permit_id)
+            remaining = remaining_time()
+            started = time.monotonic()
+            try:
+                sent = True
+                response = send(headers, remaining)
+            except httpx.TransportError as exc:
+                logger.error(
+                    "model_dispatch protocol=%s role=%s outcome=%s duration_ms=%.0f call_id=%s "
+                    "local_call_finished=true response_usage=unknown",
+                    protocol,
+                    role,
+                    type(exc).__name__,
+                    (time.monotonic() - started) * 1000,
+                    call_id,
+                )
+                if permit is not None:
+                    permit.complete()
+                raise
+            except BaseException as exc:
+                logger.info(
+                    "model_dispatch protocol=%s role=%s outcome=%s duration_ms=%.0f call_id=%s",
+                    protocol,
+                    role,
+                    type(exc).__name__,
+                    (time.monotonic() - started) * 1000,
+                    call_id,
+                )
+                if permit is not None:
+                    permit.uncertain()
+                raise
+            else:
+                logger.log(
+                    logging.INFO if response.is_success else logging.ERROR,
+                    "model_dispatch protocol=%s role=%s status=%s duration_ms=%.0f call_id=%s",
+                    protocol,
+                    role,
+                    response.status_code,
+                    (time.monotonic() - started) * 1000,
+                    call_id,
+                )
+                if permit is not None:
+                    permit.complete()
+        except CapacityUnavailable as exc:
+            if not sent:
+                raise ModelDispatchUnavailable(str(exc)) from exc
+            raise
+        finally:
+            try:
+                if permit is not None and not sent:
+                    with suppress(CapacityUnavailable):
+                        permit.complete()
+            finally:
+                if acquired:
+                    slots.release()
+        return response
 
 
 def _generation_result(body: dict[str, Any]) -> ModelResult:

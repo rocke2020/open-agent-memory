@@ -31,7 +31,7 @@ def accept_archive(connection, authority, config, collection_id, content, idempo
     prepared = []
     for child in entries:
         try:
-            media = upload_media_type(child.content, child.key, None).value
+            media = upload_media_type(child.content, child.key, None, allow_audio=False).value
             error = None
         except ValueError:
             media, error = "application/octet-stream", "unsupported_format"
@@ -53,7 +53,9 @@ def accept_cloud_package(connection, authority, config, collection_id, content, 
         error = child["error"]
         if child["outcome"] == "pending":
             try:
-                media = upload_media_type(child["content"], child["filename"], None).value
+                media = upload_media_type(
+                    child["content"], child["filename"], None, allow_audio=False
+                ).value
             except ValueError:
                 media, error = "application/octet-stream", "unsupported_format"
                 child["outcome"] = "unsupported"
@@ -125,7 +127,9 @@ def _prepare_remote_children(children, request):
             else child.media_type
         )
         try:
-            media = upload_media_type(child.content, child.filename, declared).value
+            media = upload_media_type(
+                child.content, child.filename, declared, allow_audio=False
+            ).value
             error = None
         except ValueError:
             media, error = "application/octet-stream", "unsupported_format"

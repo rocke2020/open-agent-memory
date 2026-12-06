@@ -96,6 +96,10 @@ models:
 | --- | --- | --- | --- |
 | `resource` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `resource.generate_abstract` | 布尔值 | `true` | 每次 Resource 索引操作可生成摘要元数据。 |
+| `resource.asr_endpoint_env` | 环境变量名 | `VLM_BASE_URL` | DeepSeek ASR 基础地址，例如 `https://api.deepseek.com`。允许带 `/v1` 后缀。 |
+| `resource.asr_api_key_env` | 环境变量名 | `VLM_API_KEY` | 工作进程调用 ASR 所用凭证。聊天与转写使用不同提供方时，请同时设置两个 ASR 变量名。使用 Compose 时，通过服务环境将对应变量传给每个工作进程，包括启用了内嵌工作进程的 API。 |
+| `resource.max_audio_seconds` | 整数 > 0 | `3600` | 每份录音允许的最长解码时长。每个 ASR 片段最长 120 秒。 |
+| `resource.audio_decode_timeout_seconds` | 整数 > 0 | `60` | 工作进程探测并解码单份音频原件的总超时秒数。 |
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | 使用 `title_text` 为 Resource 文本嵌入添加标题和正文前缀，并在嵌入绑定上配置匹配的查询前缀。此参数影响索引版本，证据原文保留。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新索引代次的纯文本向量输入加入文档原文的开头。 |

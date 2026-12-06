@@ -85,6 +85,32 @@ class ResourceMediaType(StrEnum):
     RTF = "application/rtf"
     XLS = "application/vnd.ms-excel"
     XLSB = "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+    MP3 = "audio/mpeg"
+    WAV = "audio/wav"
+    OGG = "audio/ogg"
+    FLAC = "audio/flac"
+    AAC = "audio/aac"
+    M4A = "audio/mp4"
+    OPUS = "audio/opus"
+    AC3 = "audio/ac3"
+
+
+AUDIO_ALIASES = {
+    "audio/mp3": "audio/mpeg",
+    "audio/x-mp3": "audio/mpeg",
+    "audio/x-wav": "audio/wav",
+    "audio/wave": "audio/wav",
+    "audio/vnd.wave": "audio/wav",
+    "application/ogg": "audio/ogg",
+    "audio/x-flac": "audio/flac",
+    "audio/x-aac": "audio/aac",
+    "audio/aacp": "audio/aac",
+    "audio/m4a": "audio/mp4",
+    "audio/x-m4a": "audio/mp4",
+    "application/mp4": "audio/mp4",
+    "audio/x-opus+ogg": "audio/opus",
+    "audio/x-ac3": "audio/ac3",
+}
 
 
 class CloudSource(FrozenContract):

@@ -71,3 +71,23 @@ def test_url_identity_preserves_query_and_rejects_unsafe_targets():
         collection_url_identity("http://127.0.0.1/a")
     with pytest.raises(ValueError):
         collection_url_identity("https://user:secret@example.org/a")
+
+
+def test_archive_leaves_audio_members_unsupported_without_probing(monkeypatch):
+    from oam.resources import collection_imports, formats
+
+    def unexpected_probe(*args):
+        pytest.fail("Collection admission started audio probing")
+
+    monkeypatch.setattr(formats, "validate_audio", unexpected_probe)
+    monkeypatch.setattr(collection_imports, "_accept_prepared", lambda *args: args[6])
+    audio_header = b"RIFF\x00\x00\x00\x00WAVE"
+    content = archive(
+        [("note.wav", audio_header), ("no-extension", audio_header), ("readme.md", b"# Keep me")]
+    )
+    received = collection_imports.accept_archive(None, None, None, "mixed", content, None)
+    assert {entry.key: (media, error) for entry, media, error in received} == {
+        "note.wav": ("application/octet-stream", "unsupported_format"),
+        "no-extension": ("application/octet-stream", "unsupported_format"),
+        "readme.md": ("text/plain", None),
+    }

@@ -868,6 +868,7 @@ def _resource(store, models):
     from pydantic import ValidationError
 
     from oam.contracts.resources import MAX_RESOURCE_TITLE_CHARS, RESOURCE_TITLE, ResourceMediaType
+    from oam.resources.audio import AUDIO_TYPES
     from oam.resources.html import parse_html
     from oam.resources.images import prepare_image_for_vision
     from oam.resources.limits import enforce_byte_limit
@@ -901,7 +902,21 @@ def _resource(store, models):
     )
     processing_error = None
     processing_error_stage = None
-    if original.media_type is ResourceMediaType.TEXT and metadata.file_upload:
+    is_audio = original.media_type.value in AUDIO_TYPES.values()
+    if is_audio:
+        from oam.resources.audio_passages import audio_passages
+
+        blocks, spans = audio_passages(
+            store,
+            models,
+            original,
+            metadata.filename,
+            saved_passages,
+            counter=_ingestion_counter(store.config, models),
+            fits=fit,
+        )
+        source_text = "\n".join(block.text for block in blocks)
+    elif original.media_type is ResourceMediaType.TEXT and metadata.file_upload:
         from oam.resources.text_files import text_file_blocks
 
         enforce_byte_limit(original, store.config.resource)
@@ -1100,6 +1115,18 @@ def _resource(store, models):
         source_text = "\n".join(
             block.text for block in blocks if block.locator not in visual_inputs
         )
+    if is_audio and not blocks and not saved_passages:
+        metadata.validate_source_quotes({})
+        with store.transaction() as connection:
+            store.guard(connection)
+            store.readiness(
+                connection,
+                source_searchable=False,
+                parse_coverage="complete",
+                abstract_state="skipped",
+                abstract_coverage="none",
+            )
+        return
     if not blocks:
         with store.transaction() as connection:
             store.guard(connection)
