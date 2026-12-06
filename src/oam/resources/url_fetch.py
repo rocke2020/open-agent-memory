@@ -57,6 +57,31 @@ def _validate_url(raw_url: str):
     return parsed
 
 
+def require_public_file_url(raw_url: str) -> None:
+    parsed = _validate_url(raw_url)
+    host = parsed.hostname or ""
+    is_lark = any(
+        host.endswith("." + domain) or host == domain for domain in ("larksuite.com", "feishu.cn")
+    )
+    if (
+        is_lark
+        and parsed.path.startswith(
+            (
+                "/wiki/",
+                "/docx/",
+                "/docs/",
+                "/sheets/",
+                "/base/",
+                "/slides/",
+                "/mindnotes/",
+                "/drive/folder/",
+                "/file/",
+            )
+        )
+    ) or (host == "alidocs.dingtalk.com" and parsed.path.startswith("/i/nodes/")):
+        raise ResourceURLRejected("cloud document links require an owner-authorized export")
+
+
 def safe_source_url(raw_url: str) -> str:
     parsed = _validate_url(raw_url)
     return urlunsplit((parsed.scheme, parsed.netloc, parsed.path, "", ""))
@@ -85,20 +110,22 @@ def _resolve_public_address(host: str, port: int) -> str:
 def _validate_content(content: bytes, expected_media_type: str, max_bytes: int) -> bytes:
     if not content or len(content) > max_bytes:
         raise ResourceURLRejected("Evidence URL content is empty or exceeds the byte limit")
-    if content.startswith(b"%PDF-"):
-        actual = "application/pdf"
-    elif content.startswith(b"\x89PNG\r\n\x1a\n"):
-        actual = "image/png"
-    elif content.startswith(b"\xff\xd8\xff"):
-        actual = "image/jpeg"
-    elif b"<html" in content[:1024].lower() or content[:1024].lstrip().lower().startswith(
-        b"<!doctype html"
-    ):
-        actual = "text/html"
-    else:
-        actual = None
-    if actual != expected_media_type:
-        raise ResourceURLRejected("Evidence URL content does not match the declared media type")
+    from oam.resources.formats import upload_media_type
+
+    try:
+        if (
+            expected_media_type == "text/html"
+            and b"<html" not in content[:1024].lower()
+            and not content[:1024].lstrip().lower().startswith(b"<!doctype html")
+        ):
+            raise ValueError("missing HTML document")
+        actual = upload_media_type(content, "", expected_media_type)
+        if actual != expected_media_type:
+            raise ValueError("inconsistent media type")
+    except ValueError as exc:
+        raise ResourceURLRejected(
+            "Evidence URL content does not match the declared media type"
+        ) from exc
     return content
 
 
@@ -182,7 +209,7 @@ def fetch_resource_url(
     raw_url: str, expected_media_type: str, *, max_bytes: int, timeout_seconds: float
 ) -> bytes:
     """Run the network fetch in a killable child so DNS and body time share one deadline."""
-    _validate_url(raw_url)
+    require_public_file_url(raw_url)
     request = json.dumps(
         {
             "url": raw_url,

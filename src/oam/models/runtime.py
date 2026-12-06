@@ -361,6 +361,14 @@ class RuntimeModels:
             binding = self._binding("embedding", capability)
         elif binding.role != "embedding" or capability not in binding.capabilities:
             raise ValueError(f"embedding binding requires {capability} capability")
+        if images:
+            admission.validate_token_counts(
+                tuple(admission.counter.count(text) for text in texts)
+                + tuple(
+                    image.image_tokens + admission.counter.count(image.text or "")
+                    for image in images
+                )
+            )
         if not images:
             payload: dict[str, Any] = {"input": list(texts)}
         elif len(inputs) == 1:
@@ -373,12 +381,6 @@ class RuntimeModels:
                 raise EmbeddingInputLimitError(
                     "embedding batch requires one shared image-token budget"
                 )
-            admission.validate_token_counts(
-                tuple(admission.counter.count(text) for text in texts)
-                + tuple(
-                    admission.counter.count(image.text or "") + image_tokens for image in images
-                )
-            )
             prepared = iter(texts)
             payload = {
                 "input": [

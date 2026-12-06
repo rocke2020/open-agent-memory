@@ -2263,10 +2263,19 @@
         const row = element("div", undefined, "citation");
         row.append(labelValue(msg("Locator"), JSON.stringify(passage.locator)));
         row.append(element("p", passage.text, "source-text"));
+        if (passage.locator?.asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, passage.locator.asset)));
         detail.append(row);
       }
     }
     if (item.passages_truncated) detail.append(element("p", msg("More passages exist than this detail view displays.")));
+  }
+
+  function originalPath(item, asset) {
+    const path = `${resourcePath(item)}/original`;
+    if (item.profile_data_id || !item.active_version) return path;
+    const params = new URLSearchParams({ version: String(item.active_version) });
+    if (asset) params.set("asset", asset);
+    return `${path}?${params}`;
   }
 
   async function inspectOriginal(item) {
@@ -2278,7 +2287,7 @@
         status(msg("This original is binary. Use Download original to inspect it in a local viewer."));
         return;
       }
-      const response = await request(route(`${resourcePath(item)}/original`));
+      const response = await request(route(originalPath(item)));
       const text = await response.text();
       if (!currentDetail(generation, view, requestId)) return;
       const preview = element("pre", text, "original-preview");
@@ -2287,18 +2296,18 @@
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
   }
 
-  async function downloadOriginal(item) {
+  async function downloadOriginal(item, asset = null) {
     const generation = state.generation;
     const view = state.view;
     const requestId = state.detailRequest;
     try {
-      const response = await request(route(`${resourcePath(item)}/original`));
+      const response = await request(route(originalPath(item, asset)));
       const blob = await response.blob();
       if (!currentDetail(generation, view, requestId)) return;
       const url = URL.createObjectURL(blob);
       const anchor = document.createElement("a");
       anchor.href = url;
-      anchor.download = "original";
+      anchor.download = asset ? "figure.png" : (item.metadata?.filename || "original");
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       status(msg("Original download started."));
@@ -2335,11 +2344,8 @@
     }
     const text = element("textarea"); text.rows = 7;
     const url = element("input"); url.type = "url"; url.placeholder = "https://example.org/report.pdf";
-    const media = element("select");
-    for (const value of ["text/html", "application/pdf", "image/png", "image/jpeg"]) {
-      const option = element("option", value); option.value = value; media.append(option);
-    }
-    const file = element("input"); file.type = "file"; file.accept = ".html,.pdf,.png,.jpg,.jpeg";
+    const media = element("input"); media.value = "text/html"; media.placeholder = "application/pdf";
+    const file = element("input"); file.type = "file";
     const textField = field(msg("Original text"), text);
     const urlField = field(msg("HTTPS URL"), url);
     const mediaField = field(msg("Declared media type"), media);

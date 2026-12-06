@@ -13,6 +13,8 @@ The locked runtime graph includes MIT, BSD, Apache-2.0, MPL-2.0, LGPL-3.0-only, 
 | Component | License and notice location |
 |---|---|
 | Extraction overflow splitting and retry | MIT; Copyright (c) 2025 Vectorize AI, Inc. The adapted source notice is included as `third_party_licenses/extraction-split-MIT.txt`. |
+| `firecrawl-anydoc` | MIT. The bundled upstream license for the legacy Office parser is in `third_party_licenses/anydoc-MIT.txt`. |
+| Apache POI legacy document fixtures | The public test fixtures, provenance, license and NOTICE are in `tests/fixtures/legacy/`. |
 | `croniter` | MIT. The installed wheel carries the license under its `.dist-info/licenses/` directory. |
 | `jieba` | MIT; its upstream license is included as `third_party_licenses/jieba-MIT.txt` because the installed package has no license file. |
 | `pycld2` | Apache-2.0. The installed wheel includes the license for the Python binding and Compact Language Detector 2 under `.dist-info/licenses/`. |

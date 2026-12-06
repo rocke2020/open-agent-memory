@@ -135,6 +135,26 @@ def process_one(
         )
     if claim is None:
         return False
+    if claim.stage in {"schedule_collection", "discover_collection"}:
+        from oam.resources.collection_imports import process_collection, process_remote_collection
+
+        store = IndexStore(
+            content_dsn,
+            config,
+            claim,
+            worker_id,
+            index_generation(config, os.environ),
+            pool=content_pool,
+        )
+        try:
+            if claim.stage == "discover_collection":
+                process_remote_collection(store)
+            else:
+                process_collection(store)
+        except BaseException as error:
+            store.fail(error)
+            raise
+        return True
     if claim.stage == "consolidate_batch":
         from oam.indexing.batch import BatchStore, run_batch
 
@@ -782,7 +802,9 @@ def _resource_embedding_batch(store, models, batch):
     return store.checkpoint(stage, texts, embed)["vectors"]
 
 
-def _resource_passage_vectors(store, models, passages, *, plain_text_source: str | None):
+def _resource_passage_vectors(
+    store, models, passages, *, plain_text_source: str | None, title: str = ""
+):
     cached = {}
     for stage, digest, output in store.resource_embedding_checkpoints():
         members = output.get("resource_passages")
@@ -820,6 +842,9 @@ def _resource_passage_vectors(store, models, passages, *, plain_text_source: str
                 text = admission.counter.truncate(text, input_limit)
                 if not text[len(opening) :].strip():
                     text = block.text
+        if store.config.resource.passage_embedding_format == "title_text":
+            text = f"title: {title or 'none'} | text: {text}"
+            admission.validate((text,))
         digest = input_digest(text).hex()
         saved = cached.get((passage_id, digest))
         tokens = admission.counter.count(text) if max_tokens is not None and saved is None else 0
@@ -853,16 +878,41 @@ def _resource(store, models):
     metadata = store.resource_metadata()
     saved_passages = store.resource_passages()
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
+    fit = _embedding_fits(store.config, models)
+    if fit is not None and store.config.resource.passage_embedding_format == "title_text":
+        admission = _embedding_admission(store.config, models)
+
+        def fit(text):
+            return admission.fits(f"title: {metadata.filename or 'none'} | text: {text}")
+
     spans = {}
+    visual_inputs = {}
+    partial_file = False
     pages = ()
     rendered_pixels = 0
     pdf_page_embeddings = (
         store.config.pdf_page_embeddings_enabled
         and not store.generation_id.endswith(TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
     )
+    legacy_image = original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG} and (
+        not metadata.file_upload or not store.config.pdf_page_embeddings_enabled
+    )
     processing_error = None
     processing_error_stage = None
-    if original.media_type is ResourceMediaType.TEXT:
+    if original.media_type is ResourceMediaType.TEXT and metadata.file_upload:
+        from oam.resources.text_files import text_file_blocks
+
+        enforce_byte_limit(original, store.config.resource)
+        source_text = content.decode("utf-8")
+        blocks, spans = text_file_blocks(
+            source_text,
+            metadata.filename,
+            saved_passages,
+            store.config.chunk.ingestion,
+            counter=_ingestion_counter(store.config, models),
+            embedding_fits=fit,
+        )
+    elif original.media_type is ResourceMediaType.TEXT:
         enforce_byte_limit(original, store.config.resource)
         source_text = content.decode("utf-8")
         published = [saved_passages.get(f"text:{index}") for index in range(len(saved_passages))]
@@ -875,7 +925,7 @@ def _resource(store, models):
                 published,
                 store.config.chunk.ingestion,
                 counter=_ingestion_counter(store.config, models),
-                embedding_fits=_embedding_fits(store.config, models),
+                embedding_fits=fit,
             )
             if chunk.text.strip()
         )
@@ -939,7 +989,7 @@ def _resource(store, models):
                             [text for _, text in saved_spans],
                             store.config.chunk.ingestion,
                             counter=_ingestion_counter(store.config, models),
-                            embedding_fits=_embedding_fits(store.config, models),
+                            embedding_fits=fit,
                         )
                         if chunk.text.strip()
                     )
@@ -1007,7 +1057,10 @@ def _resource(store, models):
                 spans[block.locator] = visual_spans[block.locator]
         blocks = tuple(blocks)
         source_text = "\n".join(block.text for block in blocks)
-    elif original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}:
+    elif original.media_type is ResourceMediaType.HTML:
+        blocks = parse_html(original, store.config.resource).blocks
+        source_text = "\n".join(block.text for block in blocks)
+    elif legacy_image:
         vision_content = prepare_image_for_vision(original, store.config.resource)
         generated = store.checkpoint(
             "vision:image:0001",
@@ -1031,8 +1084,20 @@ def _resource(store, models):
         blocks, spans = _visual_blocks(generated["content"], "image:0001", {"image": 1})
         source_text = "\n".join(block.text for block in blocks)
     else:
-        blocks = parse_html(original, store.config.resource).blocks
-        source_text = "\n".join(block.text for block in blocks)
+        from oam.resources.file_passages import file_passages
+
+        blocks, spans, visual_inputs, partial_file = file_passages(
+            original,
+            metadata.filename,
+            store.config,
+            saved_passages,
+            counter=_ingestion_counter(store.config, models),
+            fits=fit,
+            include_images=store.config.pdf_page_embeddings_enabled,
+        )
+        source_text = "\n".join(
+            block.text for block in blocks if block.locator not in visual_inputs
+        )
     if not blocks:
         with store.transaction() as connection:
             store.guard(connection)
@@ -1060,13 +1125,34 @@ def _resource(store, models):
         (stable_id("resource_passage", evidence_id, block.locator), block) for block in blocks
     ]
     plain_text_source = source_text if original.media_type is ResourceMediaType.TEXT else None
+    batch_text = original.media_type is not ResourceMediaType.HTML and not legacy_image
+    text_passages = [(key, block) for key, block in passages if block.locator not in visual_inputs]
     batched_vectors = (
-        _resource_passage_vectors(store, models, passages, plain_text_source=plain_text_source)
-        if original.media_type in {ResourceMediaType.TEXT, ResourceMediaType.PDF}
+        _resource_passage_vectors(
+            store,
+            models,
+            text_passages,
+            plain_text_source=plain_text_source,
+            title=metadata.filename,
+        )
+        if batch_text or store.config.resource.passage_embedding_format == "title_text"
         else None
     )
     for ordinal, (passage_id, block) in enumerate(passages):
-        if batched_vectors is None:
+        if block.locator in visual_inputs:
+            from oam.models.runtime import ImageEmbeddingInput
+            from oam.resources.page_embeddings import PDF_IMAGE_TOKENS
+
+            png = visual_inputs[block.locator]
+            vector = store.checkpoint(
+                "passage:asset:" + passage_id,
+                {"sha256": hashlib.sha256(png).hexdigest(), "image_tokens": PDF_IMAGE_TOKENS},
+                lambda png=png: models.embed(
+                    (ImageEmbeddingInput(png, PDF_IMAGE_TOKENS),),
+                    timeout_seconds=store.config.model.attempt_timeout_seconds,
+                ),
+            )["vectors"][0]
+        elif batched_vectors is None:
             vector = store.checkpoint(
                 "passage:" + passage_id,
                 block.text,
@@ -1083,6 +1169,26 @@ def _resource(store, models):
             "revision": store.source["source_version"],
             "block": block.locator,
             **spans.get(block.locator, {}),
+            **(
+                {
+                    "collection_source": metadata.collection_source.model_dump(
+                        mode="json", exclude_none=True
+                    ),
+                    "snapshot_sha256": metadata.sha256,
+                }
+                if metadata.collection_source
+                else {}
+            ),
+            **(
+                {
+                    "cloud_source": metadata.cloud_source.model_dump(
+                        mode="json", exclude_none=True
+                    ),
+                    "snapshot_sha256": metadata.sha256,
+                }
+                if metadata.cloud_source
+                else {}
+            ),
         }
         with store.transaction() as connection:
             store.guard(connection)
@@ -1178,8 +1284,8 @@ def _resource(store, models):
         )
     with store.transaction() as connection:
         store.guard(connection)
-        store.readiness(connection, parse_coverage="complete")
-        if not store.config.resource.generate_abstract:
+        store.readiness(connection, parse_coverage="partial" if partial_file else "complete")
+        if not store.config.resource.generate_abstract or not source_text.strip():
             store.readiness(connection, abstract_state="skipped", abstract_coverage="none")
             return
     texts = _select_abstract_passages(

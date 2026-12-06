@@ -93,6 +93,8 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
     if config.resource.plain_text_embedding_opening:
         identity["plain_text_embedding"] = f"source-opening-{PLAIN_TEXT_OPENING_WORDS}-words-v1"
         generation_prefix = PLAIN_TEXT_OPENING_GENERATION_PREFIX
+    if config.resource.passage_embedding_format != "plain":
+        identity["passage_embedding_format"] = config.resource.passage_embedding_format
     generation_suffix = ""
     if config.resource.index_page_embeddings:
         if not config.pdf_page_embeddings_enabled:

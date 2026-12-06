@@ -97,6 +97,7 @@ models:
 | `resource` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `resource.generate_abstract` | 布尔值 | `true` | 每次 Resource 索引操作可生成摘要元数据。 |
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
+| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | 使用 `title_text` 为 Resource 文本嵌入添加标题和正文前缀，并在嵌入绑定上配置匹配的查询前缀。此参数影响索引版本，证据原文保留。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新索引代次的纯文本向量输入加入文档原文的开头。 |
 | `resource.index_page_embeddings` | 布尔值 | `false` | 为派生的页面内容建立向量索引。PDF 页面向量需要具备 `image_embeddings` 能力的绑定。 |
 | `resource.pdf_layout_embeddings` | 布尔值 | `false` | 为 PDF 版面单元建立向量。需要在符合条件的新索引代次中启用页面向量和 `image_embeddings`。 |
@@ -467,6 +468,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 写入容量必须小于请求容量，写入会占用请求名额。为搜索预留的向量并发数必须小于向量总并发数。连接池最小值不能超过 API 或 worker 的最大值，获取连接的超时必须有限。连接池大小按进程计算。请求与索引准入以及 LLM 与向量调用的并发名额在副本之间共享。重排并发上限按客户端计算。
 
 切段目标大小不能超过最大值。每个预设的 `max_results` 和非 `null` 的 `rerank_candidates` 都不能超过 `fused_candidates`。四个 FTS 权重必须为 [0, 1] 区间内的有限数值，按 D/C/B/A 排列。各检索通道的权重必须为正值。通过开关禁用相应的图检索路径。
+
+使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，启用文本和图像两种嵌入能力，并设置 `resource.index_page_embeddings: true` 以索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 

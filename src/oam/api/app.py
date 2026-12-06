@@ -755,6 +755,9 @@ def create_app(
             headers={"Content-Security-Policy": CSP},
         )
 
+    from oam.api.resource_collections import register_collection_routes
+
+    register_collection_routes(app, runtime, resolved.config)
     _register_reserved_routes(app, runtime, resolved.config)
     # These endpoints dispatch their own bounded bodies; publish their tagged
     # schemas explicitly for OpenAPI clients.
@@ -1280,10 +1283,23 @@ def _register_reserved_routes(
         )
 
     @app.get("/v1/users/{user_id}/resources/{resource_id}/original", tags=["Resources"])
-    def get_resource_original(request: Request, user_id: str, resource_id: str) -> Response:
+    def get_resource_original(
+        request: Request,
+        user_id: str,
+        resource_id: str,
+        version: int | None = Query(default=None, ge=1),
+        asset: str | None = Query(default=None, min_length=1, max_length=500),
+    ) -> Response:
+        if asset is not None and version is None:
+            raise HTTPException(status_code=422, detail="asset opening requires version")
+        options = {}
+        if version is not None:
+            options["version"] = version
+        if asset is not None:
+            options["asset"] = asset
         content, media_type = _content_call(
             lambda: _require_runtime(runtime).get_resource_original(
-                request.state.actor, user_id, resource_id
+                request.state.actor, user_id, resource_id, **options
             )
         )
         return Response(

@@ -52,6 +52,7 @@ class AcceptSource:
     update_mode: str = "replace"
     max_bytes: int | None = None
     labels: list[str] | None = None
+    stage_candidate: bool = False
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -354,6 +355,26 @@ class SourceRepository:
             operation_id=str(existing[0]), accepted_seq=int(existing[2]), reused=True
         )
 
+    def accept_candidate(
+        self,
+        connection: Connection,
+        authority: AuthorizedUser,
+        command: AcceptSource,
+        *,
+        max_pending_per_user: int | None = None,
+        indexing_config: OAMConfig | None = None,
+    ) -> AcceptanceReceipt:
+        """Retain an unpublished Resource revision while its predecessor stays searchable."""
+        if command.input_role != "evidence_resource" or command.source_version is not None:
+            raise ValueError("candidate requires an allocated Evidence Resource revision")
+        return self.accept(
+            connection,
+            authority,
+            replace(command, stage_candidate=True),
+            max_pending_per_user=max_pending_per_user,
+            indexing_config=indexing_config,
+        )
+
     def accept(
         self,
         connection: Connection,
@@ -399,7 +420,7 @@ class SourceRepository:
                     reused=True,
                 )
 
-            stage_state = {}
+            stage_state = {"resource_candidate": True} if command.stage_candidate else {}
             if indexing_config is not None:
                 from oam.db.memory_settings import read_memory_settings
 
@@ -443,41 +464,60 @@ class SourceRepository:
                     command.resource_type,
                 ),
             )
-            cursor.execute(
-                "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels) "
-                "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
-                "AND input_role = %s AND resource_type IS NOT DISTINCT FROM %s "
-                "AND status = 'active' "
-                "AND active_version IS NOT DISTINCT FROM %s "
-                "AND %s = COALESCE(active_version, 0) + 1 "
-                "RETURNING source_id",
-                (
-                    command.source_version,
-                    command.labels,
-                    authority.tenant_id,
-                    authority.user_id,
-                    command.source_id,
-                    command.input_role,
-                    command.resource_type,
-                    command.expected_active_version,
-                    command.source_version,
-                ),
-            )
-            if cursor.fetchone() is None:
-                raise SourceVersionConflict(command.source_id)
-            cursor.execute(
-                "UPDATE source_versions SET status = 'superseded' "
-                "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
-                "AND status = 'active'",
-                (authority.tenant_id, authority.user_id, command.source_id),
-            )
-            if command.expected_active_version is not None:
-                self._withdraw_prior_operations(
-                    cursor,
-                    (authority.tenant_id, authority.user_id),
-                    command.source_id,
-                    "source_superseded",
+            if command.stage_candidate:
+                cursor.execute(
+                    "SELECT source_id FROM sources WHERE tenant_id=%s AND user_id=%s "
+                    "AND source_id=%s AND status='active' AND input_role='evidence_resource' "
+                    "AND active_version IS NOT DISTINCT FROM %s "
+                    "AND resource_type IS NOT DISTINCT FROM %s FOR UPDATE",
+                    (
+                        authority.tenant_id,
+                        authority.user_id,
+                        command.source_id,
+                        command.expected_active_version,
+                        command.resource_type,
+                    ),
                 )
+                if cursor.fetchone() is None:
+                    raise SourceVersionConflict(command.source_id)
+            else:
+                cursor.execute(
+                    "UPDATE sources SET active_version = %s, labels = COALESCE(%s::text[], labels) "
+                    "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
+                    "AND input_role = %s AND resource_type IS NOT DISTINCT FROM %s "
+                    "AND status = 'active' "
+                    "AND active_version IS NOT DISTINCT FROM %s "
+                    "AND %s = COALESCE((SELECT max(v.source_version) FROM source_versions v "
+                    "WHERE (v.tenant_id,v.user_id,v.source_id)="
+                    "(sources.tenant_id,sources.user_id,sources.source_id)),0) + 1 "
+                    "RETURNING source_id",
+                    (
+                        command.source_version,
+                        command.labels,
+                        authority.tenant_id,
+                        authority.user_id,
+                        command.source_id,
+                        command.input_role,
+                        command.resource_type,
+                        command.expected_active_version,
+                        command.source_version,
+                    ),
+                )
+                if cursor.fetchone() is None:
+                    raise SourceVersionConflict(command.source_id)
+                cursor.execute(
+                    "UPDATE source_versions SET status = 'superseded' "
+                    "WHERE tenant_id = %s AND user_id = %s AND source_id = %s "
+                    "AND status = 'active'",
+                    (authority.tenant_id, authority.user_id, command.source_id),
+                )
+                if command.expected_active_version is not None:
+                    self._withdraw_prior_operations(
+                        cursor,
+                        (authority.tenant_id, authority.user_id),
+                        command.source_id,
+                        "source_superseded",
+                    )
             content_sha256 = hashlib.sha256(command.original_bytes).digest()
             cursor.execute(
                 "INSERT INTO source_versions "
@@ -548,6 +588,19 @@ class SourceRepository:
                     command.attempts_remaining,
                 ),
             )
+            if command.stage_candidate:
+                cursor.execute(
+                    "INSERT INTO resource_candidates(tenant_id,user_id,source_id,source_version,"
+                    "predecessor_version,operation_id) VALUES (%s,%s,%s,%s,%s,%s)",
+                    (
+                        authority.tenant_id,
+                        authority.user_id,
+                        command.source_id,
+                        command.source_version,
+                        command.expected_active_version,
+                        command.operation_id,
+                    ),
+                )
             return AcceptanceReceipt(
                 operation_id=command.operation_id,
                 accepted_seq=accepted_seq,
@@ -558,7 +611,10 @@ class SourceRepository:
     def _assign_revision(cursor: Cursor, authority: AuthorizedUser, command: AcceptSource):
         """Allocate under the existing user lock, after checking the logical retry key."""
         cursor.execute(
-            "SELECT s.active_version,v.media_type,v.original_bytes FROM sources s "
+            "SELECT s.active_version,v.media_type,v.original_bytes, "
+            "(SELECT max(all_v.source_version) FROM source_versions all_v WHERE "
+            "(all_v.tenant_id,all_v.user_id,all_v.source_id)="
+            "(s.tenant_id,s.user_id,s.source_id)) FROM sources s "
             "LEFT JOIN source_versions v ON "
             "(v.tenant_id,v.user_id,v.source_id,v.source_version)="
             "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
@@ -578,11 +634,13 @@ class SourceRepository:
             content = bytes(active[2]) + content
         if command.max_bytes is not None and len(content) > command.max_bytes:
             raise ValueError("resulting document exceeds byte limit")
+        # Failed candidates retain their immutable versions; never reuse their numbers.
+        next_version = int(active[3] or 0) + 1 if active else 1
         metadata = command.content_text
         if command.input_role == "evidence_resource" and metadata is not None:
             body = json.loads(metadata)
             body.update(
-                source_version=(previous or 0) + 1,
+                source_version=next_version,
                 expected_active_version=previous,
                 byte_length=len(content),
                 sha256=hashlib.sha256(content).hexdigest(),
@@ -590,7 +648,7 @@ class SourceRepository:
             metadata = json.dumps(body, ensure_ascii=False)
         return replace(
             command,
-            source_version=(previous or 0) + 1,
+            source_version=next_version,
             expected_active_version=previous,
             original_bytes=content,
             content_text=metadata,
@@ -643,3 +701,40 @@ class SourceRepository:
                 status=str(row[4]),
                 received_at=row[5],  # type: ignore[arg-type]
             )
+
+
+def activate_resource_candidate(connection, tenant_id: str, user_id: str, operation_id: str):
+    """Activate ready candidate in the caller's guarded worker-completion transaction."""
+    candidate = connection.execute(
+        "SELECT c.source_id,c.source_version,c.predecessor_version,o.stage_state "
+        "FROM resource_candidates c JOIN operations o USING(tenant_id,user_id,operation_id) "
+        "WHERE c.tenant_id=%s AND c.user_id=%s AND c.operation_id=%s FOR UPDATE OF c",
+        (tenant_id, user_id, operation_id),
+    ).fetchone()
+    if candidate is None:
+        return False
+    source_id, version, predecessor, state = candidate
+    if not state.get("source_searchable"):
+        raise SourceVersionConflict("candidate detail is not ready")
+    activated = connection.execute(
+        "UPDATE sources SET active_version=%s WHERE tenant_id=%s AND user_id=%s "
+        "AND source_id=%s AND status='active' "
+        "AND active_version IS NOT DISTINCT FROM %s RETURNING source_id",
+        (version, tenant_id, user_id, source_id, predecessor),
+    ).fetchone()
+    if activated is None:
+        raise SourceVersionConflict("candidate predecessor changed")
+    connection.execute(
+        "UPDATE source_versions SET status='superseded' WHERE tenant_id=%s AND user_id=%s "
+        "AND source_id=%s AND source_version=%s AND status='active'",
+        (tenant_id, user_id, source_id, predecessor),
+    )
+    connection.execute(
+        "UPDATE users SET policy_epoch=policy_epoch+1 WHERE tenant_id=%s AND user_id=%s",
+        (tenant_id, user_id),
+    )
+    connection.execute(
+        "DELETE FROM resource_candidates WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+        (tenant_id, user_id, operation_id),
+    )
+    return True

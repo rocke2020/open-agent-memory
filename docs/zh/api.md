@@ -76,7 +76,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/operations/{operation_id}/{action}` | 在操作权限和策略检查下使用 `cancel`、`retry` 或 `reconcile-attempt` |
 | `POST /v1/users/{user_id}/operations/{operation_id}/recover` | 使用 `source:delete` 恢复原移除操作中失败的清理或修复，保留原回执、排除状态和依赖 |
 
-重试为失败或取消工作创建关联回执，复用兼容的完成检查点。以同一重试幂等键可查回执。外部尝试结果未核对时返回 `409 RetryRequiresReconciliation`，先凭已验证的结果执行对账。重试无需重新保存已接收来源。
+重试集合导入还需要当前用户拥有 `resource:write` 权限。工作进程会在调度新成员前核对该权限。重试为失败或取消工作创建关联回执，复用兼容的完成检查点。以同一重试幂等键可查回执。外部尝试结果未核对时返回 `409 RetryRequiresReconciliation`，先凭已验证的结果执行对账。重试无需重新保存已接收来源。
 
 ### 会话
 
@@ -116,9 +116,23 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。正文筛选在单个段落内做不区分大小写的字面子串匹配。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
 
-文件以 `multipart/form-data` 提交到相同路由。`metadata` 部分包含 `{"input_type":"document","document_id":"scan-2026","update_mode":"replace"}`，`original` 部分包含原始文件、文件名和媒体类型。OAM 校验大小、类型并计算长度与摘要。HTML、PDF、图片需替换整个文件或另建文档 ID。
+文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","document_id":"report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。PowerPoint Open XML 格式保留软换行。
 
-HTTPS 证据可用同一端点及 JSON `{"input_type":"document_url","document_id":"scan-2026","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/scan.pdf"}`。声明的媒体类型可为 `text/html`、`application/pdf`、`image/png` 或 `image/jpeg`。用户授权后只执行一次有界抓取，拒绝非公共目的地、重定向和与声明不符的字节。索引前提交取回的确切原件。已提交的相同幂等请求复用回执，抓取失败不创建已接收来源。只处理所给链接，无自动刷新。抓取可使用 URL 查询参数，引用和公开错误会省略参数。
+| 原件 | 可检索的位置 |
+| --- | --- |
+| UTF-8 纯文本、Markdown、源代码 | 文件名、从 1 开始且含首尾的行号，以及从 0 开始且不含结束位置的字符范围。Markdown 段落保留标题。对于扩展名未知的源文件，可显式指定 `text/plain`。 |
+| HTML、PDF、Word（DOC/DOCX/DOCM）、RTF、EPUB、ODT、ODG | HTML 文本块、PDF 物理页、文档块、电子书章节或绘图页面。 |
+| CSV、XLS、XLSX、XLSM、XLSB、ODS | CSV 记录或工作表单元格范围。可索引缓存值和可用的公式表达式，无需执行公式。 |
+| PPT、PPTX、PPTM、PPS、PPSX、PPSM、POT、ODP | 物理幻灯片及其中的文本块或插图。 |
+| PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。视觉索引需要支持图像的嵌入模型，并启用 `resource.index_page_embeddings: true`。系统拒绝 SVG 外部资源与活动内容。 |
+
+按引文中的 `source_version` 请求 `GET /v1/users/{user_id}/resources/{resource_id}/original?version=N`。若引文是图像单元，再传入定位信息中经 URL 编码的 `asset` 即可获得对应 PNG。目标版本不可用时返回 404。不传这两个参数时读取当前原件。
+
+单个公开 HTTPS 文件可通过 JSON 提交，例如 `{"input_type":"document_url","document_id":"report","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/report.pdf"}`。声明的媒体类型必须与受支持的格式匹配。抓取会校验目标、字节上限与返回内容。单文件请求拒绝重定向，已提交的相同请求复用回执。
+
+将文件夹打包为 ZIP，携带 `Content-Type: application/zip` 和 `Idempotency-Key`，将字节发送到 `POST /v1/users/{user_id}/resource-collections/{collection_id}/imports`。同一路由支持含 `source_url`、`mode` 与可选 `options` 的 JSON。单页使用 `web`，递归抓取使用 `crawl`，站点地图或 RSS/Atom 使用 `site`，固定 GitHub、GitLab 或 Bitbucket 快照使用 `git`。例如 `{"source_url":"https://github.com/example/project","mode":"git","options":{"ref":"main"}}` 会一次性解析引用。其他托管平台可由客户端打包后上传。轮询 `GET /v1/users/{user_id}/resource-collection-imports/{operation_id}` 查看各成员结果。未变更的成员可复用，已变更的成员在候选版本就绪后替换旧的可检索版本。
+
+云文档使用提交者的提供方身份导入。导出文件可在 multipart 元数据中携带 `cloud_source`，包含 `provider`、无凭证的 HTTPS `source_url`、`object_id`、带时区的 `fetched_at` 和可选的 `revision`。引文包含这些快照信息及摘要。授权获取方式、导出格式和集合选项见[云文档导入客户端](../../integrations/resource-import/README.md)。
 
 保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，匹配 `user_id` 和 `document_id`，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试复用回执。文档始终属于证据资源。
 

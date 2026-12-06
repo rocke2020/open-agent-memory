@@ -74,6 +74,7 @@ from oam.models.runtime import RuntimeModels
 from oam.operations.repository import OperationNotFound, OperationRecord, OperationRepository
 from oam.paths import default_migration_directory
 from oam.profiles.resources import map_profile_data
+from oam.resources.formats import upload_media_type
 from oam.resources.originals import AcceptedEvidenceResource
 from oam.resources.url_fetch import fetch_resource_url, safe_source_url
 from oam.retrieval.pdf_companion import PdfCompanionWork
@@ -92,6 +93,20 @@ class RecallInputLimitExceeded(ValueError):
 
 
 class APIRuntime(Protocol):
+    def resource_collection(
+        self,
+        actor,
+        user_id,
+        *,
+        collection_id=None,
+        content=None,
+        idempotency_key=None,
+        operation_id=None,
+        remote_request=None,
+        cloud_package=False,
+        preflight=False,
+    ) -> dict: ...
+
     def authenticate(self, actor: RequestActor) -> None: ...
 
     def append_conversation_turn(
@@ -143,7 +158,13 @@ class APIRuntime(Protocol):
     def get_resource(self, actor: RequestActor, user_id: str, resource_id: str) -> dict: ...
 
     def get_resource_original(
-        self, actor: RequestActor, user_id: str, resource_id: str
+        self,
+        actor: RequestActor,
+        user_id: str,
+        resource_id: str,
+        *,
+        version: int | None = None,
+        asset: str | None = None,
     ) -> tuple[bytes, str]: ...
 
     def list_entities(self, actor, user_id, *, query="", after=None) -> dict: ...
@@ -684,13 +705,50 @@ class DatabaseRuntime:
         return result
 
     def get_resource_original(
-        self, actor: RequestActor, user_id: str, resource_id: str
+        self,
+        actor: RequestActor,
+        user_id: str,
+        resource_id: str,
+        *,
+        version: int | None = None,
+        asset: str | None = None,
     ) -> tuple[bytes, str]:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-            result = SourceInspector().get_original(connection, authority, resource_id)
+            result = SourceInspector().get_original(
+                connection, authority, resource_id, expected_version=version
+            )
         if result is None:
             raise SourceNotFound(resource_id)
+        if asset is not None:
+            if version is None:
+                raise ValueError("asset opening requires version")
+            from oam.resources.assets_isolated import parse_assets
+            from oam.resources.image_assets import IMAGE_TYPES
+            from oam.resources.structured_files import STRUCTURED_TYPES
+            from oam.resources.types import ResourceParseError
+
+            content, media_type = result
+            extension = next(
+                (
+                    suffix
+                    for suffix, mime in {**IMAGE_TYPES, **STRUCTURED_TYPES}.items()
+                    if mime == media_type
+                ),
+                "",
+            )
+            if not extension:
+                raise SourceNotFound(resource_id)
+            try:
+                units = parse_assets(
+                    content, "original" + extension, media_type, self.config.resource
+                )
+            except ResourceParseError as exc:
+                raise SourceNotFound(resource_id) from exc
+            match = next((unit for unit in units if unit.locator == asset and unit.png), None)
+            if match is None:
+                raise SourceNotFound(resource_id)
+            return match.png, "image/png"
         return result
 
     def record_request(self, authority, record):
@@ -965,6 +1023,51 @@ class DatabaseRuntime:
             authority = self._authorize(connection, actor, user_id, capability)
             return turn_status(connection, authority, turn_id, withdraw=withdraw)
 
+    def resource_collection(
+        self,
+        actor,
+        user_id,
+        *,
+        collection_id=None,
+        content=None,
+        idempotency_key=None,
+        operation_id=None,
+        remote_request=None,
+        cloud_package=False,
+        preflight=False,
+    ):
+        from oam.resources.collection_imports import (
+            accept_archive,
+            accept_cloud_package,
+            accept_remote,
+            collection_status,
+        )
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(
+                connection, actor, user_id, "memory:read" if operation_id else "resource:write"
+            )
+            if preflight:
+                return {}
+            if operation_id:
+                return collection_status(connection, authority, operation_id)
+            if remote_request is not None:
+                return accept_remote(
+                    connection,
+                    authority,
+                    self.config,
+                    collection_id,
+                    remote_request,
+                    idempotency_key,
+                )
+            if cloud_package:
+                return accept_cloud_package(
+                    connection, authority, self.config, collection_id, content, idempotency_key
+                )
+            return accept_archive(
+                connection, authority, self.config, collection_id, content, idempotency_key
+            )
+
     def retain(
         self,
         actor: RequestActor,
@@ -997,7 +1100,10 @@ class DatabaseRuntime:
                 return self._retain_response(connection, authority, receipt)
 
         # Preserve the request hash for unlabeled documents admitted before labels existed.
-        caller = body.model_dump(mode="json", exclude={"labels"} if body.labels is None else set())
+        omit_request = {"labels"} if body.labels is None else set()
+        if isinstance(body, RetainFileDocument) and body.cloud_source is None:
+            omit_request.add("cloud_source")
+        caller = body.model_dump(mode="json", exclude=omit_request)
         if expected_active_version is not None:
             caller = {**caller, "expected_active_version": expected_active_version}
         identifier = secrets.token_hex(16)
@@ -1038,25 +1144,33 @@ class DatabaseRuntime:
             stored_filename = body.document_id
         elif isinstance(body, RetainURLDocument):
             original, stored_media_type = content, body.media_type
-            stored_filename = body.document_id
+            from pathlib import PurePosixPath
+            from urllib.parse import unquote, urlsplit
+
+            stored_filename = (
+                PurePosixPath(unquote(urlsplit(body.url).path)).name or body.document_id
+            )
         else:
             if not isinstance(body, RetainFileDocument) or content is None:
                 raise ValueError("document original is required")
-            if media_type not in {
-                ResourceMediaType.HTML.value,
-                ResourceMediaType.PDF.value,
-                ResourceMediaType.PNG.value,
-                ResourceMediaType.JPEG.value,
-            }:
-                raise ValueError("unsupported document media type")
             if not content or len(content) > self.config.resource.max_bytes:
                 raise ValueError("document exceeds byte limit or is empty")
-            original, stored_media_type = content, media_type
             stored_filename = filename or body.document_id
+            original = content
+            stored_media_type = upload_media_type(content, stored_filename, media_type).value
         accepted_resource = AcceptedEvidenceResource(
             resource_id=source_id,
             media_type=stored_media_type,
             filename=stored_filename,
+            cloud_source=body.cloud_source if isinstance(body, RetainFileDocument) else None,
+            file_upload=isinstance(body, (RetainFileDocument, RetainURLDocument))
+            and (
+                stored_media_type == ResourceMediaType.TEXT
+                or (
+                    stored_media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}
+                    and self.config.pdf_page_embeddings_enabled
+                )
+            ),
             byte_length=len(original),
             sha256=hashlib.sha256(original).hexdigest(),
             temporal_annotations=body.temporal_annotations,
@@ -1067,9 +1181,12 @@ class DatabaseRuntime:
             ),
             **metadata_fields,
         )
-        metadata = accepted_resource.model_dump_json(
-            exclude={"pdf_parser"} if accepted_resource.pdf_parser == "builtin" else None
-        )
+        omitted = {"cloud_source"} if accepted_resource.cloud_source is None else set()
+        if accepted_resource.pdf_parser == "builtin":
+            omitted.add("pdf_parser")
+        if not accepted_resource.file_upload:
+            omitted.add("file_upload")
+        metadata = accepted_resource.model_dump_json(exclude=omitted)
         input_role, resource_type = "evidence_resource", "evidence"
         update_mode, operation_kind = body.update_mode, "index_resource"
         request_bytes = url_request_bytes or (
@@ -1287,7 +1404,12 @@ class DatabaseRuntime:
     def cancel(self, actor: RequestActor, user_id: str, operation_id: str) -> OperationRecord:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:append")
-            return self._operations.cancel(connection, authority, operation_id)
+            record = self._operations.cancel(connection, authority, operation_id)
+            if record.kind == "import_collection":
+                from oam.resources.collection_imports import cancel_collection_children
+
+                cancel_collection_children(connection, authority, operation_id)
+            return record
 
     def retry(
         self,
@@ -1301,7 +1423,26 @@ class DatabaseRuntime:
         ).digest()
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:append")
-            return self._operations.retry(
+            bind_user(connection.cursor(), authority)
+            parent = connection.execute(
+                "SELECT 1 FROM operations WHERE tenant_id=%s AND user_id=%s AND operation_id=%s "
+                "AND kind='import_collection'",
+                (authority.tenant_id, authority.user_id, operation_id),
+            ).fetchone()
+            if parent:
+                self._authorize(connection, actor, user_id, "resource:write")
+            managed_candidate = connection.execute(
+                "SELECT 1 FROM resource_candidates c JOIN resource_collection_members m "
+                "ON (m.tenant_id,m.user_id,m.child_operation_id)="
+                "(c.tenant_id,c.user_id,c.operation_id) "
+                "WHERE c.tenant_id=%s AND c.user_id=%s AND c.operation_id=%s",
+                (authority.tenant_id, authority.user_id, operation_id),
+            ).fetchone()
+            if managed_candidate:
+                from oam.operations.repository import RetryRequiresPlanning
+
+                raise RetryRequiresPlanning("retry the parent collection import operation")
+            record = self._operations.retry(
                 connection,
                 authority,
                 original_operation_id=operation_id,
@@ -1311,6 +1452,12 @@ class DatabaseRuntime:
                 attempts_remaining=self.config.retry.max_attempts,
                 max_pending_per_user=self.config.queue.max_pending_per_user,
             )
+
+            if record.kind == "import_collection":
+                from oam.resources.collection_imports import clone_collection_retry
+
+                clone_collection_retry(connection, authority, operation_id, record.operation_id)
+            return record
 
     def recover(self, actor: RequestActor, user_id: str, operation_id: str) -> OperationRecord:
         with self.pool.connection() as connection:

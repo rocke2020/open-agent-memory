@@ -7,6 +7,8 @@ resource:
   pdf_parser: builtin
   # For new index generations, add the original document opening to plain-text embedding inputs.
   plain_text_embedding_opening: false
+  # title_text adds the document title and text prefix used by Gemma passage retrieval.
+  passage_embedding_format: plain
   # Index derived page vectors. PDF page vectors use an image_embeddings binding.
   index_page_embeddings: false
   pdf_layout_embeddings: false

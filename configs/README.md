@@ -97,6 +97,7 @@ Fields by group
 | `resource` | object | mapping | Nested settings. Child fields follow. |
 | `resource.generate_abstract` | boolean | `true` | Generate optional abstract metadata in each Resource indexing operation. |
 | `resource.pdf_parser` | `builtin`, `mineru` | `builtin` | Choose how workers extract pages from newly accepted PDF uploads and PDF URLs. |
+| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | Use `title_text` for Resource passages formatted as `title: TITLE &#124; text: PASSAGE`; this changes the index recipe. Set the matching query prefix on the embedding binding. Quoted evidence retains the original text. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | For new index generations, add the original document opening to plain-text embedding inputs. |
 | `resource.index_page_embeddings` | boolean | `false` | Index derived page vectors. PDF page vectors use an image_embeddings binding. |
 | `resource.pdf_layout_embeddings` | boolean | `false` | Build PDF layout-unit vectors. Requires page embeddings and image_embeddings on a suitable fresh generation. |
@@ -467,6 +468,8 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 Write capacity must be below request capacity. Writes consume request slots. Embedding search reservation must be below total embedding concurrency. Pool minimum must not exceed either API/worker maximum. Acquire timeout must be finite. Pool sizes are per process. Request/indexing admission and LLM/embedding permits are shared across replicas. Rerank concurrency is per client.
 
 Chunk target must not exceed maximum. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches.
+
+For EmbeddingGemma 2, use a 768-dimensional compatible index, enable both embedding capabilities, and set `resource.index_page_embeddings: true` to index pixels. Configure `resource.passage_embedding_format: title_text` and `models.embedding.query_prefix: "task: search result | query: "`. Configure `models.embedding.tokenizer` for the served checkpoint and `max_input_tokens` for the actual server limit. The Resource worker sends a text batch or one PNG message per request.
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 

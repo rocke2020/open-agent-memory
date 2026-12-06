@@ -18,7 +18,7 @@ OAM v0.3.0 includes an optional [decision-model client](../src/oam/models/decisi
 | L1 | Individually identified learned facts, preferences and experiences | Exact quoted support in eligible L0 |
 | L2 | Generated, persisted Insights over eligible L1 | Current support IDs and revisions, with L0 provenance |
 | L3 | Default and named stored, source-backed Profiles | Explicit or configured automatic refresh over eligible learned inputs and declared Profile Data |
-| Evidence Resource | HTML/PDF/image originals, extracted passages and generated abstracts | Current immutable document version |
+| Evidence Resource | Retained files and web snapshots, cited text or image units, and optional abstracts | Current immutable document version |
 | Profile Data | Owner-declared structured fields | Registered subtype and current immutable version |
 
 A source version, index generation and tenant/user identity qualify every derived record. Equal embedding dimensions alone do not establish that two embeddings occupy the same semantic space. A Resource abstract is not an Insight, and Evidence Resources never automatically become learned or Profile inputs. Hosts declare learning eligibility for retained messages, including document-assisted assistant output.
@@ -81,7 +81,7 @@ Implementation references: [window admission](../src/oam/indexing/scheduling.py)
 
 ## 5. Evidence and Profile paths
 
-Evidence accepts declared text or supported HTML/PDF/image originals, preserves their exact bytes in PostgreSQL, and extracts passages with page, region or block locators. Complete parsing generates cited abstract metadata by default. Operators can disable abstract generation for new indexing operations with `resource.generate_abstract`. The operation records `abstract_state=skipped` and completes with searchable passages.
+Evidence preserves file and web originals in PostgreSQL. Parsers attach source lines, blocks, cell ranges, slides, pages and figure locations before chunking. An image-capable embedding binding with page embeddings enabled can publish each figure as its own cited search unit, so a text query can retrieve pixels without OCR. [Supported inputs and versioned citation reads](api.md#3-retain-and-recall) Complete parsing generates cited abstract metadata by default. Operators can disable abstract generation for new indexing operations with `resource.generate_abstract`. The operation records `abstract_state=skipped` and completes with searchable passages.
 
 The default PDF parser collects native text from every PDF page before it attempts selected pages with vision. After a vision failure, validated native passages can remain searchable, including text from later pages. Strict recall rejects requests while the user has an active PDF with `parse_coverage=partial`. Callers can request available cited passages with `allow_partial=true`. If vision fails before producing a block required to validate a caller annotation, the worker retains the vision error and withholds new passages until their annotations can be validated.
 

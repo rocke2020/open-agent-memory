@@ -504,13 +504,48 @@ class IndexStore:
             "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s FOR UPDATE OF w,o",
             (*self.key, self.claim.work_unit_id),
         ).fetchone()
+        candidate_eligible = False
+        if row is not None and row[6:9] != ("active", self.source["source_version"], "active"):
+            candidate_eligible = (
+                connection.execute(
+                    "SELECT 1 FROM resource_candidates c JOIN sources s "
+                    "USING(tenant_id,user_id,source_id) "
+                    "WHERE c.tenant_id=%s AND c.user_id=%s AND c.operation_id=%s "
+                    "AND c.source_id=%s AND c.source_version=%s AND s.status='active' "
+                    "AND s.active_version IS NOT DISTINCT FROM c.predecessor_version "
+                    "AND NOT EXISTS (SELECT 1 FROM resource_collection_members m "
+                    "JOIN operations parent "
+                    "ON (parent.tenant_id,parent.user_id,parent.operation_id)="
+                    "(m.tenant_id,m.user_id,m.operation_id) JOIN sources parent_source "
+                    "ON (parent_source.tenant_id,parent_source.user_id,parent_source.source_id)="
+                    "(parent.tenant_id,parent.user_id,parent.source_id) "
+                    "WHERE (m.tenant_id,m.user_id,m.child_operation_id)="
+                    "(c.tenant_id,c.user_id,c.operation_id) AND (parent.cancellation_revision<>0 "
+                    "OR parent.status NOT IN ('accepted','running') "
+                    "OR parent_source.status<>'active' "
+                    "OR parent_source.active_version IS DISTINCT FROM parent.source_version)) "
+                    "AND EXISTS (SELECT 1 FROM source_versions v WHERE "
+                    "(v.tenant_id,v.user_id,v.source_id,v.source_version)="
+                    "(c.tenant_id,c.user_id,c.source_id,c.source_version) AND v.status='active')",
+                    (
+                        *self.key,
+                        self.claim.operation_id,
+                        self.source["source_id"],
+                        self.source["source_version"],
+                    ),
+                ).fetchone()
+                is not None
+            )
         if (
             user is None
             or user[0] != "active"
             or row is None
             or row[:5] != (self.worker_id, self.claim.fence, "running", True, 0)
             or row[5] not in {"accepted", "running"}
-            or row[6:9] != ("active", self.source["source_version"], "active")
+            or (
+                row[6:9] != ("active", self.source["source_version"], "active")
+                and not candidate_eligible
+            )
             or row[9:13]
             != (
                 self.generation_id,
@@ -1109,6 +1144,12 @@ class IndexStore:
                 )
             if semantic_completion:
                 self.guard(connection)
+            if self.claim.stage == "index_source" and self.source.get("stage_state", {}).get(
+                "resource_candidate"
+            ):
+                from oam.db.sources import activate_resource_candidate
+
+                activate_resource_candidate(connection, *self.key, self.claim.operation_id)
             connection.execute(
                 "UPDATE work_units SET status='succeeded',updated_at=clock_timestamp() "
                 "WHERE tenant_id=%s AND user_id=%s AND work_unit_id=%s",
@@ -1225,6 +1266,16 @@ class IndexStore:
             )
             or isinstance(error, (*pre_dispatch, ExtractionInputTooLongError))
         )
+        if self.claim.stage in {"discover_collection", "schedule_collection"}:
+            # Parent acquisition/scheduling performs no model calls; read-only fetch is replayable.
+            not_dispatched = True
+            known_usage = Usage(
+                input_tokens=0,
+                output_tokens=0,
+                total_tokens=0,
+                reasoning_tokens=0,
+                coverage="complete",
+            )
         if retryable_http and not not_dispatched:
             known_usage = Usage(coverage="partial")
         retryable = (

@@ -3,14 +3,47 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
+from pydantic import AwareDatetime, field_validator, model_validator
+
 from oam.config import PdfParser
-from oam.contracts.resources import EvidenceResourceCreate, ResourceMediaType
+from oam.contracts.evidence import FrozenContract
+from oam.contracts.resources import CloudSource, EvidenceResourceCreate, ResourceMediaType
+
+
+class CollectionSource(FrozenContract):
+    source_url: str | None = None
+    repository_url: str | None = None
+    commit: str | None = None
+    path: str | None = None
+    feed_url: str | None = None
+    feed_entry_id: str | None = None
+    fetched_at: AwareDatetime
+
+    @field_validator("source_url", "repository_url", "feed_url", "feed_entry_id")
+    @classmethod
+    def public_reference(cls, value):
+        if value is not None and value.startswith(("http://", "https://")):
+            from oam.resources.url_fetch import safe_source_url
+
+            return safe_source_url(value)
+        return value
 
 
 class AcceptedEvidenceResource(EvidenceResourceCreate):
     """Stored upload metadata, including the server's parser choice for this revision."""
 
     pdf_parser: PdfParser = "builtin"
+
+    @model_validator(mode="after")
+    def require_next_version(self):
+        # Failed unpublished candidates retain immutable revision numbers.
+        if self.source_version <= (self.expected_active_version or 0):
+            raise ValueError("accepted source version must advance its predecessor")
+        return self
+
+    file_upload: bool = False
+    cloud_source: CloudSource | None = None
+    collection_source: CollectionSource | None = None
 
 
 @dataclass(frozen=True, slots=True)

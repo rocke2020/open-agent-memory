@@ -340,6 +340,18 @@ def cleanup_claim(
                 "AND source_id=%s",
                 (*key, source_id),
             )
+            connection.execute(
+                "DELETE FROM resource_collection_members WHERE tenant_id=%s AND user_id=%s "
+                "AND (source_id=%s OR operation_id IN (SELECT operation_id FROM operations "
+                "WHERE tenant_id=%s AND user_id=%s AND source_id=%s))",
+                (*key, source_id, *key, source_id),
+            )
+            connection.execute(
+                "DELETE FROM resource_collection_requests WHERE tenant_id=%s AND user_id=%s "
+                "AND operation_id IN (SELECT operation_id FROM operations "
+                "WHERE tenant_id=%s AND user_id=%s AND source_id=%s)",
+                (*key, *key, source_id),
+            )
             versions = connection.execute(
                 "UPDATE source_versions SET original_bytes=%s,content_sha256=%s,byte_length=0 "
                 "WHERE tenant_id=%s AND user_id=%s AND source_id=%s RETURNING source_version",

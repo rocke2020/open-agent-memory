@@ -2308,3 +2308,86 @@ def test_skipping_abstract_preserves_required_pdf_vision():
     assert store.stages["abstract_state"] == "skipped"
     assert store.stages["parse_coverage"] == "complete"
     assert store.units and models.embedded
+
+
+@pytest.mark.parametrize(
+    ("filename", "body", "expected_heading", "support"),
+    [
+        (
+            "digest.ts",
+            "export function run() {\r\n    schedule('Friday');\r\n}\r\n",
+            None,
+            "    schedule('Friday');",
+        ),
+        (
+            "README.md",
+            "# Digest\nRun weekly.\n\n## Schedule\nEvery Friday.\n",
+            "Schedule",
+            "Every Friday.",
+        ),
+    ],
+)
+def test_uploaded_text_cites_original_location(filename, body, expected_heading, support):
+    store = MemoryStore(content=body.encode())
+    saved = store.resource_metadata().model_copy(update={"filename": filename, "file_upload": True})
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    index_source._resource(store, models)
+    unit = next(item for item in store.units if support in item["text"])
+    location = unit["locator"]
+    assert location["filename"] == filename
+    assert location["line_start"] <= body.splitlines().index(support) + 1 <= location["line_end"]
+    assert body[location["start"] : location["end"]] == unit["text"]
+    assert unit["heading"] == expected_heading
+
+
+def test_gemma_image_uses_pixels_for_cited_unit_without_ocr():
+    png = BytesIO()
+    Image.new("RGB", (20, 20), "red").save(png, "PNG")
+    store = MemoryStore(content=png.getvalue(), media_type="image/png")
+    store.config = store.config.model_copy(
+        update={
+            "models": IMAGE_EMBEDDING_MODELS,
+            "resource": store.config.resource.model_copy(
+                update={"index_page_embeddings": True, "generate_abstract": False}
+            ),
+        }
+    )
+    store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
+    saved = store.resource_metadata().model_copy(update={"file_upload": True})
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert models.generated_roles == []
+    assert len(models.embedded) == 1 and isinstance(models.embedded[0], ImageEmbeddingInput)
+    assert store.units[0]["locator"]["asset"] == "image:0001"
+    assert store.units[0]["locator"]["source_version"] == 3
+
+
+def test_csv_row_reaches_cited_search_unit():
+    store = MemoryStore(content=b"Dept,Count\nResearch,41\n", media_type="text/csv")
+    saved = store.resource_metadata().model_copy(update={"filename": "results.csv"})
+    store.resource_metadata = lambda: saved
+    index_source._resource(store, LocalModels())
+    row = next(u for u in store.units if "41" in u["text"])
+    assert "Count" in row["text"]
+    assert row["locator"]["filename"] == "results.csv"
+
+
+def test_uploaded_file_embedding_uses_selected_title_recipe():
+    store = MemoryStore(content=b"run on Fridays\n")
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(
+                update={"passage_embedding_format": "title_text"}
+            )
+        }
+    )
+    saved = store.resource_metadata().model_copy(
+        update={"filename": "digest.py", "file_upload": True}
+    )
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert models.embedded == ["title: digest.py | text: run on Fridays\n"]
+    assert store.units[0]["text"] == "run on Fridays\n"

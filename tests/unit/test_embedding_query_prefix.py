@@ -134,3 +134,75 @@ def test_query_prefix_preparation_counts_the_complete_nonadditive_string(tmp_pat
         service.search(object(), SearchRequest(query="b c", recall_level=mode))
     assert sent == [["ab"], ["ab"]]
     assert lexical_queries == ["b", "b c"]
+
+
+def test_gemma_query_over_budget_keeps_complete_lexical_query(tmp_path):
+    path = tmp_path / "operator.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "resource": {"passage_embedding_format": "title_text"},
+                "models": {
+                    "embedding": {
+                        "query_prefix": "task: search result | query: ",
+                        "max_input_tokens": 12,
+                    }
+                },
+            }
+        )
+    )
+    cfg = load_config(path).config
+    query = "apple harvest " * 20 + "秋收末尾"
+    visited = []
+
+    class Repository(DatedRepository):
+        def lexical(self, text, limit):
+            visited.append(text)
+            return super().lexical(text, limit)
+
+    class Service(RecallService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield Repository(request)
+
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda r: pytest.fail("trimmed embedding dispatched"))
+    ) as http:
+        models = RuntimeModels(cfg, {}, http)
+        result = Service(cfg, None, models, generation_id="generation").search(
+            object(), SearchRequest(query=query)
+        )
+    assert visited == [query]
+    assert "embedding" in result["diagnostics"]["degraded"]
+    assert result["context"]
+
+
+def test_single_image_checks_processor_budget_before_sending(tmp_path):
+    from oam.models.client import _VISION_PROBE_PNG
+    from oam.models.embedding_inputs import EmbeddingInputLimitError
+    from oam.models.runtime import ImageEmbeddingInput
+
+    path = tmp_path / "image.yaml"
+    path.write_text(
+        json.dumps(
+            {
+                "models": {
+                    "embedding": {
+                        "model": "fixture",
+                        "model_env": None,
+                        "endpoint_env": "MODEL_URL",
+                        "api_key_env": None,
+                        "capabilities": ["embeddings", "image_embeddings"],
+                        "max_input_tokens": 256,
+                    }
+                }
+            }
+        )
+    )
+    config = load_config(path).config
+    with httpx.Client(
+        transport=httpx.MockTransport(lambda _: pytest.fail("oversize PNG dispatched"))
+    ) as http:
+        models = RuntimeModels(config, {"MODEL_URL": "http://example.test"}, http)
+        with pytest.raises(EmbeddingInputLimitError):
+            models.embed((ImageEmbeddingInput(_VISION_PROBE_PNG, 280),), timeout_seconds=1)

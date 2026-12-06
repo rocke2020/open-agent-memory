@@ -173,7 +173,9 @@ def test_resource_revision_rejects_stale_expected_version_before_admission() -> 
 
 
 def test_revision_advances_policy_epoch_with_source_activation() -> None:
-    connection = RecordingConnection([(4, None), None, (1, "text/plain", b"first"), ("source-1",)])
+    connection = RecordingConnection(
+        [(4, None), None, (1, "text/plain", b"first", 1), ("source-1",)]
+    )
     command = _command(
         source_version=None,
         expected_active_version=1,

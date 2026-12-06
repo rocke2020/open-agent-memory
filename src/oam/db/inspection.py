@@ -275,6 +275,7 @@ class SourceInspector:
         resource_id: str,
         *,
         input_role: str = "evidence_resource",
+        expected_version: int | None = None,
     ) -> tuple[bytes, str] | None:
         with connection.transaction():
             epoch = self._admit(connection, authority)
@@ -285,8 +286,15 @@ class SourceInspector:
                 "WHERE s.tenant_id=%s AND s.user_id=%s AND s.source_id=%s "
                 "AND s.status='active' "
                 "AND s.input_role=%s "
-                "AND v.status='active'",
-                (authority.tenant_id, authority.user_id, resource_id, input_role),
+                "AND v.status='active' AND (%s::integer IS NULL OR s.active_version=%s)",
+                (
+                    authority.tenant_id,
+                    authority.user_id,
+                    resource_id,
+                    input_role,
+                    expected_version,
+                    expected_version,
+                ),
             ).fetchone()
             self._check_policy(connection, authority, epoch)
             return None if row is None else (bytes(row[0]), str(row[1]))

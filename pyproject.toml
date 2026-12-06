@@ -31,6 +31,13 @@ dependencies = [
     "tokenizers>=0.23,<0.24",
     "uvicorn[standard]>=0.37",
     "croniter>=6,<7",
+    "resvg-py>=0.5,<0.6",
+    "defusedxml>=0.7.1,<1",
+    "striprtf>=0.0.35,<1",
+    "python-calamine>=0.10,<1",
+    "firecrawl-anydoc==0.2.4",
+    "pathspec>=1.0,<2",
+    "olefile>=0.47,<1",
 ]
 
 [project.scripts]
@@ -45,6 +52,7 @@ dev = [
     "pytest-cov>=7.0",
     "ruff>=0.14",
     "types-croniter>=6.2.4.20261006",
+    "types-defusedxml>=0.7",
     "types-PyYAML>=6.0",
     "types-regex>=2026.11.25.20261127",
 ]

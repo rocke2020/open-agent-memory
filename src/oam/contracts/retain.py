@@ -14,7 +14,12 @@ from oam.contracts.evidence import (
     SourceText,
     TemporalAnnotation,
 )
-from oam.contracts.resources import DocumentLabels, ResourceTemporalAnnotation
+from oam.contracts.resources import (
+    CloudSource,
+    DocumentLabels,
+    ResourceMediaType,
+    ResourceTemporalAnnotation,
+)
 from oam.contracts.search import RecallLevel, SearchIncludeOptions, SearchRequest
 
 RANKED_EVIDENCE_DEFAULT_TOKENS = 8000
@@ -77,6 +82,7 @@ class RetainTextDocument(DocumentMetadata):
 
 
 class RetainFileDocument(DocumentMetadata):
+    cloud_source: CloudSource | None = None
     input_type: Literal["document"]
     update_mode: Literal["replace"]
 
@@ -84,7 +90,7 @@ class RetainFileDocument(DocumentMetadata):
 class RetainURLDocument(DocumentMetadata):
     input_type: Literal["document_url"]
     update_mode: Literal["replace"]
-    media_type: Literal["text/html", "application/pdf", "image/png", "image/jpeg"]
+    media_type: ResourceMediaType
     url: str = Field(min_length=1, max_length=2048)
 
     def validate_limits(self, config: OAMConfig) -> None:

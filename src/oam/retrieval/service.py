@@ -24,6 +24,7 @@ from oam.contracts.retain import RANKED_EVIDENCE_DEFAULT_TOKENS, RecallRequest
 from oam.contracts.search import SearchRequest, TimeBasis
 from oam.indexing.identity import RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
 from oam.models.decision import DecisionQuestion
+from oam.models.embedding_inputs import EmbeddingInputLimitError
 from oam.models.runtime import ModelOutputError
 from oam.quotes import unique_quote
 from oam.resources.pdf_isolated import render_rerank_pages
@@ -563,7 +564,12 @@ class RecallService:
                         "partial" if request.allow_partial else "failed",
                         type(exc).__name__,
                     )
-                if not request.allow_partial:
+                oversized_query = (
+                    name == "embedding"
+                    and isinstance(exc, EmbeddingInputLimitError)
+                    and self.config.resource.passage_embedding_format == "title_text"
+                )
+                if not oversized_query and not request.allow_partial:
                     raise RecallUnavailable(f"{name} stage failed") from exc
                 degraded.append(name)
                 return None
@@ -661,7 +667,12 @@ class RecallService:
                 lambda: self.models.embed(
                     (embedding_query,),
                     timeout_seconds=_remaining(deadline),
-                    **({"preserve_input": True} if resource_page_search else {}),
+                    **(
+                        {"preserve_input": True}
+                        if resource_page_search
+                        or self.config.resource.passage_embedding_format == "title_text"
+                        else {}
+                    ),
                 ),
             )
             vector = embedding.vectors[0] if embedding is not None else None

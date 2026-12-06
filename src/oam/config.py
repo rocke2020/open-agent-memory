@@ -60,6 +60,7 @@ class ResourceConfig(FrozenModel):
     generate_abstract: StrictBool = True
     pdf_parser: PdfParser = "builtin"
     plain_text_embedding_opening: StrictBool = False
+    passage_embedding_format: Literal["plain", "title_text"] = "plain"
     index_page_embeddings: StrictBool = False
     pdf_layout_embeddings: StrictBool = False
     page_decision_enabled: StrictBool = True

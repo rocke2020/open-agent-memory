@@ -1,8 +1,16 @@
 from collections.abc import Mapping
 from enum import StrEnum
 from typing import Annotated, Literal
+from urllib.parse import urlsplit
 
-from pydantic import AfterValidator, Field, PositiveInt, StringConstraints
+from pydantic import (
+    AfterValidator,
+    AwareDatetime,
+    Field,
+    PositiveInt,
+    StringConstraints,
+    field_validator,
+)
 
 from oam.config import OAMConfig
 from oam.contracts.evidence import FrozenContract, NonBlank, SourceInputMetadata, TemporalAnnotation
@@ -37,6 +45,62 @@ class ResourceMediaType(StrEnum):
     PDF = "application/pdf"
     PNG = "image/png"
     JPEG = "image/jpeg"
+    GIF = "image/gif"
+    BMP = "image/bmp"
+    WEBP = "image/webp"
+    SVG = "image/svg+xml"
+    TIFF = "image/tiff"
+    ICO = "image/x-icon"
+    ICNS = "image/icns"
+    SGI = "image/sgi"
+    JP2 = "image/jp2"
+    CSV = "text/csv"
+    DOC = "application/msword"
+    DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+    DOCM = "application/vnd.ms-word.document.macroEnabled.12"
+    XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    XLSM = "application/vnd.ms-excel.sheet.macroEnabled.12"
+    PPT = "application/vnd.ms-powerpoint"
+    PPTX = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
+    PPTM = "application/vnd.ms-powerpoint.presentation.macroEnabled.12"
+    PPSX = "application/vnd.openxmlformats-officedocument.presentationml.slideshow"
+    PPSM = "application/vnd.ms-powerpoint.slideshow.macroEnabled.12"
+    ODT = "application/vnd.oasis.opendocument.text"
+    ODS = "application/vnd.oasis.opendocument.spreadsheet"
+    ODP = "application/vnd.oasis.opendocument.presentation"
+    ODG = "application/vnd.oasis.opendocument.graphics"
+    EPUB = "application/epub+zip"
+    RTF = "application/rtf"
+    XLS = "application/vnd.ms-excel"
+    XLSB = "application/vnd.ms-excel.sheet.binary.macroEnabled.12"
+
+
+class CloudSource(FrozenContract):
+    """Owner-supplied provenance of an exported file, stored with its accepted revision."""
+
+    provider: Literal["dingtalk", "feishu", "lark"]
+    source_url: NonBlank = Field(max_length=2048)
+    object_id: NonBlank = Field(max_length=512)
+    revision: NonBlank | None = Field(default=None, max_length=256)
+    fetched_at: AwareDatetime
+
+    @field_validator("source_url")
+    @classmethod
+    def clean_source_link(cls, value: str) -> str:
+        url = urlsplit(value)
+        if (
+            url.scheme != "https"
+            or not url.hostname
+            or url.username is not None
+            or url.password is not None
+            or url.query
+            or url.fragment
+            or any(ord(c) < 32 for c in value)
+        ):
+            raise ValueError(
+                "cloud source must be an HTTPS link without credentials, query, or fragment"
+            )
+        return value
 
 
 class ResourceTemporalAnnotation(TemporalAnnotation):
