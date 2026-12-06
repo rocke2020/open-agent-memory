@@ -6,7 +6,7 @@
 
 OAM supports an optional model that returns a bounded judgment, such as whether new evidence requires a Profile edit. The design choice is to run ordinary generation directly or to ask Jev first and generate only when needed. Jev made decisions faster than the compact DeepSeek prompt used as an evaluation control. Across the tested cases, Jev plus the generation calls that were still needed took longer than ordinary generation alone. Keep the client opt-in and defer active L2 and Profile shortcuts.
 
-This document covers the decision-model implementation in v0.3.0 and the proposed consumers. A **shadow test** runs the decision on saved inputs and compares it with ordinary generation. The generator remains responsible for any published result.
+This document covers the decision-model implementation in v0.3.1 and the proposed consumers. A **shadow test** runs the decision on saved inputs and compares it with ordinary generation. The generator remains responsible for any published result.
 
 ## 1. Implemented client
 

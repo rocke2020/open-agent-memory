@@ -2,16 +2,16 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.0 service. Complete the [OAM service and user-key setup](../../docs/operations.md) first. OAM must use `api_key` authentication and a user-scoped key. This recipe installs the released plugin and uses its setup command.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.1 service. Complete the [OAM service and user-key setup](../../docs/operations.md) first. OAM must use `api_key` authentication and a user-scoped key. This recipe installs the released plugin and uses its setup command.
 
 ## 1. Install and select the owner route
 
-Download `rocke-dong-oam-openclaw-0.3.0.tgz` and `SHA256SUMS` from the [v0.3.0 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0). In the download directory, run:
+Download `rocke-dong-oam-openclaw-0.3.2.tgz` and `SHA256SUMS` from the [plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). In the download directory, run:
 
 ```bash
 set -o pipefail
-grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
 ```
 
 Replace the installed-directory and user-ID placeholders below with the directory reported by the installer and your existing OAM user. `main` is the OpenClaw agent ID, not the OAM user ID.
@@ -36,7 +36,7 @@ The slot should be `oam-openclaw`; also inspect the running Gateway's plugin sta
 
 ## 2. Choose batching and recall
 
-Omit `conversationBatching` for the default: on OAM 0.3.0, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Only completed keyed human turns are captured; assistant output is excluded.
+Omit `conversationBatching` for the default: on OAM 0.3.1, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
 
 To opt into client thresholds instead, run:
 

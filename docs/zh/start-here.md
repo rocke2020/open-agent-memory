@@ -4,7 +4,7 @@
 
 ## 概述
 
-启动 OAM，保存一条简单偏好，召回带引用的证据，然后在新的 Agent 会话中使用这条记忆。OAM 提供证据，你的 Agent 生成答案。本指南使用 v0.3.0 自托管镜像和演示数据，无需上传私人会话。镜像的验证与发布情况见[发布记录（英文）](../releases/0.3.0.md)。
+启动 OAM，保存一条简单偏好，召回带引用的证据，然后在新的 Agent 会话中使用这条记忆。OAM 提供证据，你的 Agent 生成答案。本指南使用 v0.3.1 自托管镜像和演示数据，无需上传私人会话。镜像的验证与发布情况见[发布记录（英文）](../releases/0.3.1.md)。
 
 ![保存偏好、在新会话召回并检查原始来源的流程](../assets/memory-across-sessions.svg)
 
@@ -19,7 +19,7 @@
 ```bash
 git clone https://github.com/rocke2020/open-agent-memory.git
 cd open-agent-memory
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.0
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.1
 cp deploy/.env.example deploy/.env
 ```
 

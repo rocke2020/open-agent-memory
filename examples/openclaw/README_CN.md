@@ -2,16 +2,16 @@
 
 [English](README.md) · [插件参考](../../integrations/openclaw/README_CN.md)
 
-将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.0 服务。先完成 [OAM 服务和用户密钥配置](../../docs/zh/operations.md)；OAM 必须使用 `api_key` 认证和用户级密钥。本示例安装发布的插件并调用其配置命令。
+将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.1 服务。先完成 [OAM 服务和用户密钥配置](../../docs/zh/operations.md)；OAM 必须使用 `api_key` 认证和用户级密钥。本示例安装发布的插件并调用其配置命令。
 
 ## 1. 安装并选择所有者通道
 
-从 [v0.3.0 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0) 下载 `rocke-dong-oam-openclaw-0.3.0.tgz` 和 `SHA256SUMS`，在下载目录执行：
+从 [插件 0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2) 下载 `rocke-dong-oam-openclaw-0.3.2.tgz` 和 `SHA256SUMS`，在下载目录执行：
 
 ```bash
 set -o pipefail
-grep '  rocke-dong-oam-openclaw-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.0.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
 ```
 
 将下列安装目录占位符替换为安装命令报告的路径，并填写已有 OAM 用户 ID。`main` 是 OpenClaw 代理 ID，与 OAM 用户 ID 不同。
@@ -36,7 +36,7 @@ openclaw config get plugins.slots.memory
 
 ## 2. 选择批处理和召回
 
-省略 `conversationBatching` 使用默认行为：OAM 0.3.0 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间；服务管理员可以调整策略。插件只捕获带稳定标识且已完成的人类轮次，不保存助手输出。
+省略 `conversationBatching` 使用默认行为：OAM 0.3.1 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间；服务管理员可以调整策略。插件捕获带稳定标识且已完成的用户轮次，并保存可用的最终可见助手回复。
 
 如需改为客户端阈值，执行：
 

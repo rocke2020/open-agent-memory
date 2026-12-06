@@ -6,7 +6,7 @@
 
 OAM preserves eligible interaction originals, learns individually supported records, consolidates supported Insights, and returns cited context to a caller that owns the final answer. Documents remain a separate Evidence pool. PostgreSQL stores originals, projections, policy, operations and worker ownership; stateless APIs and durable workers share that authority.
 
-This document describes indexing and recall in v0.3.0. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
+This document describes indexing and recall in v0.3.1. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
 
 OAM v0.3.0 includes an optional [decision-model client](../src/oam/models/decision.py) for typed Jev/System One judgments through the shared [runtime](../src/oam/models/runtime.py), [binding resolver](../src/oam/models/bindings.py) and [preflight](../src/oam/models/preflight.py). Its activation, routing and failure behavior are documented in [operations](operations.md#optional-decision-model). Generation still owns semantic decisions and prose in the source → L1 → L2 and explicit Profile-refresh flows. L2 support-only shortcuts and Profile impact gates remain proposed consumers subject to existing publication and budget rules.
 

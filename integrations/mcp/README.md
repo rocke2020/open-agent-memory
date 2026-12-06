@@ -22,15 +22,15 @@ The wrapper supports only `api_key` mode. `dev` mode and forged `trusted` header
 
 ## Installation
 
-Choose the installation for your OAM service. The 0.0.2 archive supports all three recall modes with OAM 0.2.1. The npm package remains available for Fast and Normal.
+Choose the installation for your OAM service. The 0.0.3 archive supports all three recall modes with OAM 0.3.1. The npm package remains available for Fast and Normal.
 
 ### Release archive installation
 
-Download `rocke-dong-oam-mcp-0.0.2.tgz` and `SHA256SUMS` from the [OAM v0.2.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.2.1). In the download directory, verify the checksum for the archive. Then run it with your environment configured as described below.
+Download `rocke-dong-oam-mcp-0.0.3.tgz` and `SHA256SUMS` from the [OAM v0.3.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.1). In the download directory, verify the checksum for the archive. Then run it with your environment configured as described below.
 
 ```bash
-grep '  rocke-dong-oam-mcp-0\.0\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.2.tgz oam-mcp
+grep '  rocke-dong-oam-mcp-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
 ```
 
 ### npm installation
@@ -74,7 +74,7 @@ claude mcp add oam \
   -e "OAM_BASE_URL=$OAM_BASE_URL" \
   -e "OAM_USER_ID=$OAM_USER_ID" \
   -e "OAM_USER_API_KEY=$OAM_USER_API_KEY" \
-  -- npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.2.tgz oam-mcp
+  -- npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
 ```
 
 For Cursor, edit `~/.cursor/mcp.json`.
@@ -84,7 +84,7 @@ For Cursor, edit `~/.cursor/mcp.json`.
   "mcpServers": {
     "oam": {
       "command": "npx",
-      "args": ["-y", "--package=/absolute/path/rocke-dong-oam-mcp-0.0.2.tgz", "oam-mcp"],
+      "args": ["-y", "--package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz", "oam-mcp"],
       "env": {
         "OAM_BASE_URL": "http://127.0.0.1:17333",
         "OAM_USER_ID": "your-user-id",
@@ -99,16 +99,18 @@ Other MCP clients use the same stdio command, arguments, and environment variabl
 
 ## Tools
 
-`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. MCP 0.0.2 accepts `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. The published npm package 0.0.1 accepts `fast` and `normal`. OAM 0.2.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. MCP 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires an OAM server with Deep support. The published npm package 0.0.1 accepts `fast` and `normal`. OAM 0.3.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
 
 | Tool | OAM call | Input | Returns |
 |---|---|---|---|
-| `memory_recall` | `POST /v1/recall` | `query`; optional `recall_level` (`fast` by default, `normal`, or `deep` on MCP 0.0.2 with a compatible service), `include_chunks` (default true), `detail` (`context` by default or `full`) | Rendered `context` with citations and `trace_id`; `full` adds typed `items` and diagnostics |
+| `memory_recall` | `POST /v1/recall` | `query`; optional `recall_level` (`fast` by default, `normal`, or `deep` on MCP 0.0.3 with a compatible service), `include_chunks` (default true), `detail` (`context` by default or `full`) | Rendered `context` with citations and `trace_id`; `full` adds typed `items` and diagnostics |
 | `memory_add` | `POST /v1/retain` | `content`; optional timezone-aware `event_time`, `learning_eligible` (default true), `idempotency_key` | Durable operation ID and source ID |
-| `memory_add_document` | `POST /v1/users/{user_id}/resources` | Optional `title`, optional existing-resource `document_id`, `update_mode` (defaults to `replace`), either `text` alone or `url` with `media_type`, and optional `idempotency_key` | Source receipt and operation state |
+| `memory_add_document` | `POST /v1/users/{user_id}/resources` | Optional `title`, optional existing-resource `document_id` (required for `append`), `update_mode` (defaults to `replace`), either `text` alone or `url` with `media_type`, and optional `idempotency_key` | Source receipt and operation state |
 | `memory_operation` | `GET /v1/users/{user_id}/operations/{operation_id}` | `operation_id` | Readiness, stage state, and safe failure details |
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | None | Stored Profile content, references, and freshness; never generates |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` or `/insights/{id}` | `memory_id`, `memory_type` (`basic` or `insight`) | Removal operation receipt |
+
+With OAM 0.3.1, omit `document_id` to create a Resource and use the returned ID for later updates. An explicit ID must identify an existing Resource, so older MCP clients that always send a caller-assigned ID cannot create a new Resource on OAM 0.3.1. Use the MCP 0.0.3 archive to create Resources on OAM 0.3.1. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
 
 `memory_add` sends one explicit user message. Use it only when the user asks to remember something. `memory_add_document` supports text and HTTPS URL originals in this version; multipart file upload is not supported.
 

@@ -2,16 +2,16 @@
 
 [English](README.md) · [插件参考](../../integrations/dsh/README_CN.md)
 
-将仅供所有者使用的 DeepSeek Harness 配置连接到已有 OAM 0.3.0 服务。本示例安装发布的插件，不复制插件实现。先完成 [OAM 服务和用户密钥配置](../../docs/zh/operations.md)，使用用户级密钥以及回环 HTTP 或 HTTPS 地址。插件保存已完成轮次中的人类消息，不保存助手输出，也不捕获子代理。
+将仅供所有者使用的 DeepSeek Harness 配置连接到已有 OAM 0.3.1 服务。本示例安装发布的插件，不复制插件实现。先完成 [OAM 服务和用户密钥配置](../../docs/zh/operations.md)，使用用户级密钥以及回环 HTTP 或 HTTPS 地址。插件保存已完成轮次中的用户消息和最终可见的助手回复，不捕获子代理。
 
 ## 1. 安装和连接
 
-从 [v0.3.0 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.0) 下载 `rocke-dong-oam-dsh-0.3.0.tgz` 和 `SHA256SUMS`，在下载目录执行：
+从 [插件 0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2) 下载 `rocke-dong-oam-dsh-0.3.2.tgz` 和 `SHA256SUMS`，在下载目录执行：
 
 ```bash
 set -o pipefail
-grep '  rocke-dong-oam-dsh-0\.3\.0\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add "$PWD/rocke-dong-oam-dsh-0.3.0.tgz"
+grep '  rocke-dong-oam-dsh-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+dsh plugin --profile headless add "$PWD/rocke-dong-oam-dsh-0.3.2.tgz"
 ```
 
 将 `headless` 替换为仅供所有者使用的配置名，安装后保留归档所在路径。通过已有密钥管理方式向实际 DSH 进程提供密钥，并设置：
@@ -27,7 +27,7 @@ dsh --profile headless
 
 ## 2. 选择新记忆何时可用
 
-省略 `conversationBatching` 时，0.3.0 插件在 OAM 0.3.0 上默认使用服务端批处理：第一个已接受轮次开启固定的 180 秒窗口，窗口关闭后进行索引。后续轮次不会延长截止时间；服务管理员可以调整策略。接受回执不代表索引就绪。
+省略 `conversationBatching` 时，0.3.2 插件在 OAM 0.3.1 上默认使用服务端批处理：第一个已接受轮次开启固定的 180 秒窗口，窗口关闭后进行索引。后续轮次不会延长截止时间；服务管理员可以调整策略。接受回执不代表索引就绪。
 
 如需由客户端控制阈值，将以下片段合入 `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml` 已有的 `oam-memory` 条目，保留其他配置，然后重启：
 

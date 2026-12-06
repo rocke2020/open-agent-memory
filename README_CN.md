@@ -77,7 +77,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres ps
 docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
 ```
 
-任何命令失败时，请先停止并解决报错，再继续下一步。Compose 文件选用 Linux AMD64 或 ARM64 的 **v0.3.0** 镜像。端口、宿主机上的模型服务、源码构建和副本配置见[部署指南](deploy/README_CN.md)。
+任何命令失败时，请先停止并解决报错，再继续下一步。Compose 文件选用 Linux AMD64 或 ARM64 的 **v0.3.1** 镜像。端口、宿主机上的模型服务、源码构建和副本配置见[部署指南](deploy/README_CN.md)。
 
 ### 3. 保存并召回第一条记忆
 
@@ -112,11 +112,11 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
-## v0.3.0
+## v0.3.1
 
-v0.3.0 将日常记忆工作流整合得更加完整：默认按三分钟窗口保存会话、带刷新策略的持久化画像、按指令反思，以及 Inspector 中的管理员设置与运行监控。PDF 索引与按页检索证据改善文档使用体验；持久化恢复在任务中断后复用已完成的工作。
+v0.3.1 新增文档集合、更丰富的资源格式与引用，以及 Inspector 中独立的记忆、洞察和文档视图。DSH 和 OpenClaw 可随已完成的用户轮次保留助手的最终回复，并将符合条件的定时任务输出单独保存为证据资源。
 
-升级、验证范围和下载见[版本说明（英文）](docs/releases/0.3.0.md)。DSH 和 OpenClaw 接入包随本次发布更新至 v0.3.0；MCP 保留独立的包版本号。
+升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.1.md)。[DSH 和 OpenClaw 0.3.2 插件](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)独立发布。
 
 ## 文档与开发
 
@@ -128,7 +128,7 @@ v0.3.0 将日常记忆工作流整合得更加完整：默认按三分钟窗口�
 | 通过 HTTP 保存与召回 | [快速入门](docs/zh/quickstart.md) · [API 参考](docs/zh/api.md) |
 | 为 Agent 接入记忆 | [接入示例](examples/README_CN.md) |
 | 配置服务商并运维服务 | [运维](docs/zh/operations.md) |
-| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.0.md) |
+| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.1.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
 后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量，以及共享资源所有权。Python SDK、托管服务、数据库高可用和 OIDC/LDAP 支持仍属于未来工作。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。
