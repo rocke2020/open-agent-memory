@@ -136,7 +136,7 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
   });
   const reader = response.body?.getReader();
   try {
-    const requiresAcceptance = path === '/v1/retain' || path.endsWith('/conversation-turns') || method === 'DELETE';
+    const requiresAcceptance = path === '/v1/retain' || path.endsWith('/conversation-turns') || path.endsWith('/resources') || method === 'DELETE';
     if (!response.ok || (requiresAcceptance && response.status !== 202)) {
       throw { status: response.status };
     }
@@ -330,7 +330,9 @@ const plugin = {
       });
     }
     api.registerMemoryCapability({});
-    registerCronCapture(api, config, (body, key, signal) => retain(config, body, key, signal), safeError);
+    const cronCapture = registerCronCapture(api, config,
+      (path, body, key, signal) => request(config, path, body, CAPTURE_TIMEOUT_MS, key, signal), safeError, finalAssistantMessage);
+    if (cronCapture) api.registerService({ id: 'oam-openclaw-scheduled-output', async start() { cronCapture.start(); }, async stop() { cronCapture.clear(); } });
 
     api.on('before_prompt_build', async (event, ctx) => {
       if (!hookRoute(config, ctx) || !event?.prompt?.trim() || !ctx.toolAuthority?.allows('memory_search') ||
@@ -380,6 +382,7 @@ const plugin = {
     });
 
     api.on('agent_end', async (event, ctx) => {
+      await cronCapture?.observe(event, ctx);
       const documentContext = documentRuns.delete(ctx?.runId);
       const state = ctx?.runId && pendingLocalTurns.get(ctx.runId);
       if (ctx?.runId) pendingLocalTurns.delete(ctx.runId);

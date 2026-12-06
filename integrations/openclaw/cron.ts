@@ -1,140 +1,84 @@
 import { createHash } from 'node:crypto';
+import { publishScheduledResource } from './scheduled-resource.mjs';
 
-function hash(value) {
-  return createHash('sha256').update(JSON.stringify(value)).digest('hex');
-}
+const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const MAX_PENDING = 128;
+const MAX_AGE_MS = 10 * 60 * 1000;
 
-function timestamp(value) {
-  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  const date = new Date(value);
-  return Number.isFinite(date.getTime()) ? date.toISOString() : undefined;
-}
-
-function selected(value, fields) {
-  return Object.fromEntries(fields.filter((field) => value?.[field] !== undefined)
-    .map((field) => [field, value[field]]));
-}
-
-function ownedJob(config, job) {
-  return typeof job?.id === 'string' && job.id.trim() && job.agentId === config.targetAgentId;
-}
-
-const USER_TASK_PAYLOADS = new Set(['agentTurn', 'systemEvent', 'command', 'script']);
-const RECURRING_SCHEDULES = new Set(['cron', 'every']);
-
-function text(value) {
-  return typeof value === 'string' ? value.trim() : '';
-}
-
-export function registerCronCapture(api, config, retain, safeError) {
+export function registerCronCapture(api, config, request, safeError, finalAssistantMessage) {
   if (config.captureCronJobs !== true) return;
-
-  function skipped(job, reason) {
-    api.logger.info(`oam-openclaw: cron skipped job=${job.id} reason=${reason}`);
+  const pending = new Map();
+  let lifecycle = new AbortController();
+  function identity(ctx) {
+    if (ctx?.agentId !== config.targetAgentId || typeof ctx.sessionId !== 'string' ||
+        !ctx.sessionId || typeof ctx.sessionKey !== 'string' ||
+        !ctx.sessionKey.startsWith(`agent:${config.targetAgentId}:cron:`) ||
+        !ctx.sessionKey.endsWith(`:run:${ctx.sessionId}`)) return;
+    const pathJobId = ctx.sessionKey.slice(`agent:${config.targetAgentId}:cron:`.length, -`:run:${ctx.sessionId}`.length);
+    if (!pathJobId || (ctx.jobId !== undefined && ctx.jobId !== pathJobId)) return;
+    return JSON.stringify([ctx.sessionKey, ctx.sessionId]);
   }
-
-  function userTask(job) {
-    const reason = job.payload?.kind === 'heartbeat' ? 'maintenance-payload'
-      : !USER_TASK_PAYLOADS.has(job.payload?.kind) ? 'unsupported-payload'
-      : !text(job.name) && !text(job.description) ? 'missing-task-description' : undefined;
-    if (reason) skipped(job, reason);
-    return !reason;
+  function remove(key) {
+    clearTimeout(pending.get(key)?.timer);
+    pending.delete(key);
   }
-
-  async function capture(job, kind, body, signal) {
-    if (signal?.aborted) return;
-    const key = `oam-oc-cron-${hash([config.userId, config.targetAgentId, job.id, kind, body])}`;
-    const started = Date.now();
+  function entry(key) {
+    const now = Date.now();
+    for (const [id, item] of pending) if (now - item.at > MAX_AGE_MS) remove(id);
+    if (!pending.has(key)) {
+      if (pending.size >= MAX_PENDING) remove(pending.keys().next().value);
+      const timer = setTimeout(() => remove(key), MAX_AGE_MS);
+      timer.unref?.();
+      pending.set(key, { at: now, timer });
+    }
+    return pending.get(key);
+  }
+  async function flush(key, item) {
+    if (!item.output || !item.finished) return;
+    remove(key);
+    const { content, event_time } = item.output;
+    const idempotencyKey = `oam-oc-cron-${hash([config.userId, config.targetAgentId, key, content, event_time])}`;
     try {
-      const receipt = await retain(body, key, signal);
-      api.logger.info(`oam-openclaw: cron ${kind} job=${job.id} operation=${receipt.operation_id} source=${receipt.source_id} duration_ms=${Date.now() - started}`);
+      const signal = lifecycle.signal;
+      const receipt = await publishScheduledResource({ request: (path, body, key) => request(path, body, key, signal), userId: config.userId,
+        key: idempotencyKey, text: content, createdAt: event_time });
+      api.logger.info(`oam-openclaw: cron report job=${item.finished} operation=${receipt.operation_id}`);
     } catch (error) {
-      api.logger.warn(`oam-openclaw: cron ${kind} job=${job.id} ${safeError(error)} duration_ms=${Date.now() - started}`);
+      api.logger.warn(`oam-openclaw: cron report job=${item.finished} ${safeError(error)}`);
     }
   }
-
-  async function definition(job, state, signal) {
-    if (!RECURRING_SCHEDULES.has(job.schedule?.kind)) {
-      skipped(job, 'transient-task');
-      return;
-    }
-    const eventTime = timestamp(job.updatedAtMs ?? job.createdAtMs);
-    if (!eventTime) {
-      api.logger.warn(`oam-openclaw: cron definition job=${job.id} skipped invalid timestamp`);
-      return;
-    }
-    const content = `OpenClaw cron job definition (historical snapshot):\n${JSON.stringify({
-      id: job.id,
-      state: state === 'removed' ? 'removed' : job.enabled === true ? 'enabled' : 'disabled',
-      name: text(job.name) || undefined, purpose: text(job.description) || undefined,
-      schedule: selected(job.schedule, ['kind', 'expr', 'tz', 'at', 'everyMs']),
-    })}`;
-    await capture(job, 'definition', {
-      input_type: 'interaction', user_id: config.userId,
-      messages: [{ role: 'user', content, event_time: eventTime, learning_eligible: true }],
-    }, signal);
-  }
-
-  async function finished(job, event, signal) {
-    if (!RECURRING_SCHEDULES.has(job.schedule?.kind)) return;
-    const eventTime = timestamp(event.runAtMs);
-    if (!eventTime || !['ok', 'error', 'skipped'].includes(event.status)) {
-      api.logger.warn(`oam-openclaw: cron outcome job=${job.id} skipped invalid run metadata`);
-      return;
-    }
-    const content = `OpenClaw scheduled job run: ${JSON.stringify({id:job.id, status:event.status})}`;
-    await capture(job, 'run', {
-      input_type: 'interaction', user_id: config.userId,
-      messages: [{ role:'user', learning_eligible:true, event_time:eventTime, content }],
-    }, signal);
-    // Only agent turns produce assistant reports; command/script summaries are executor output.
-    if (job.payload?.kind !== 'agentTurn' || event.status !== 'ok' || text(event.error) ||
-        event.deliverySuppressionReason) return;
-    const summary = text(event.summary);
-    if (!summary || /^(?:HEARTBEAT_OK|NO_REPLY)(?:\s+(?:HEARTBEAT_OK|NO_REPLY))*$/i.test(summary)) return;
-    await capture(job, 'report', {
-      input_type: 'interaction', user_id: config.userId,
-      messages: [{ role: 'assistant', learning_eligible: true, event_time: eventTime, content: event.summary }],
-    }, signal);
-  }
-
-  api.on('cron_reconciled', async (_event, ctx) => {
-    if (ctx?.abortSignal?.aborted) return;
-    try {
-      const cron = ctx?.getCron?.();
-      if (typeof cron?.list !== 'function') throw new Error('missing cron service');
-      const jobs = await cron.list({ includeDisabled: true });
-      if (!Array.isArray(jobs)) throw new Error('invalid cron list');
-      for (const job of jobs) {
-        if (ctx.abortSignal?.aborted) break;
-        if (!ownedJob(config, job) || !userTask(job)) continue;
-        if (job.enabled !== true) {
-          skipped(job, 'disabled-snapshot');
-          continue;
-        }
-        await definition(job, 'present', ctx.abortSignal);
-        if (job.state?.lastRunAtMs !== undefined) {
-          await finished(job, {
-            runAtMs: job.state.lastRunAtMs, status: job.state.lastRunStatus,
-            durationMs: job.state.lastDurationMs, error: job.state.lastError,
-            delivered: job.state.lastDelivered, deliveryStatus: job.state.lastDeliveryStatus,
-            deliveryError: job.state.lastDeliveryError,
-          }, ctx.abortSignal);
-        }
-      }
-    } catch (error) {
-      api.logger.warn(`oam-openclaw: cron reconciliation ${safeError(error)}`);
-    }
-  });
-
   api.on('cron_changed', async (event, ctx) => {
+    const key = identity(event);
     const job = event?.job;
-    if (!ownedJob(config, job) || event.jobId !== job.id ||
-        (event.agentId !== undefined && event.agentId !== config.targetAgentId) || !userTask(job)) return;
-    if (['added', 'updated', 'removed'].includes(event.action)) {
-      await definition(job, event.action === 'removed' ? 'removed' : 'present', ctx?.abortSignal);
-    } else if (event.action === 'finished') {
-      await finished(job, event, ctx?.abortSignal);
+    if (lifecycle.signal.aborted || !key || event.action !== 'finished' || !job || event.jobId !== job.id ||
+        job.agentId !== config.targetAgentId || job.payload?.kind !== 'agentTurn' ||
+        !['cron', 'every'].includes(job.schedule?.kind) || ctx?.abortSignal?.aborted) return;
+    if (event.status !== 'ok' || event.error || event.deliverySuppressionReason ||
+        (event.completionStatus && event.completionStatus !== 'succeeded')) {
+      remove(key);
+      return;
     }
+    const item = entry(key);
+    item.finished = job.id;
+    await flush(key, item);
   });
+  return {
+    start() { if (lifecycle.signal.aborted) lifecycle = new AbortController(); },
+    async observe(event, ctx) {
+      const generation = lifecycle;
+      const key = identity(ctx);
+      if (generation.signal.aborted || !key || ctx.trigger !== 'cron' || !event?.success || !Array.isArray(event.messages)) return;
+      try {
+        const output = await finalAssistantMessage(event.messages, false);
+        if (generation !== lifecycle || generation.signal.aborted) return;
+        if (!output) { remove(key); return; }
+        const item = entry(key);
+        item.output = output;
+        await flush(key, item);
+      } catch (error) {
+        api.logger.warn(`oam-openclaw: cron output ${safeError(error)}`);
+      }
+    },
+    clear() { lifecycle.abort(); for (const key of pending.keys()) remove(key); },
+  };
 }

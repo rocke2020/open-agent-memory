@@ -8,11 +8,11 @@
 
 ## 通过发布归档安装
 
-从 [OAM 插件 0.3.1 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1)下载 OpenClaw 插件 0.3.1 的归档 `rocke-dong-oam-openclaw-0.3.1.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
+从 [OAM 插件 0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)下载 OpenClaw 插件 0.3.2 的归档 `rocke-dong-oam-openclaw-0.3.2.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.1.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
 ```
 
 安装命令会显示插件目录。用该路径配置已有的 OAM 用户。
@@ -25,16 +25,16 @@ node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 
 ## 通过 npm 安装
 
-当 npm 提供 0.3.1 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
+当 npm 提供 0.3.2 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.1 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## 通过 ClawHub 安装
 
-OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.1 包请通过发布归档安装。
+OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.2 包请通过发布归档安装。
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -62,7 +62,7 @@ npm run setup -- --user-id '<oam-user-id>'
 
 客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
-OpenClaw 插件 0.3.1 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
+OpenClaw 插件 0.3.2 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
@@ -73,22 +73,18 @@ openclaw gateway restart --safe
 
 两种批处理模式下，请求失败后最多重试三次，等待时间依次为 5、10、20 秒。中断的发送也计入次数上限。达到上限且仍未被 OAM 接收时，该会话暂停发送，待发送数据在重启后仍会保留。修复发送故障后，在 Gateway 状态目录的 `oam-openclaw/conversation-batching` 路径下找到对应的 SQLite 队列文件，停止使用该文件的所有 Gateway 实例，执行 `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;`，然后重启 Gateway。
 
-## Cron 任务与执行记忆
+## 定时输出 Evidence Resources
 
-将 `plugins.entries.oam-openclaw.config.captureCronJobs` 设为 `true`，即可采集所选 Agent 的周期任务和已观测到的执行状态。此项默认关闭，独立于会话准入。宿主必须按文档通过 `cron_reconciled` 和 `cron_changed` 事件提供任务快照。插件不会直接读取旧版 JSON 文件或 SQLite。OAM 用户密钥除召回权限外，还需要 `memory:append` 权限。
+将 `plugins.entries.oam-openclaw.config.captureCronJobs` 设为 `true`，可将所选 agent 完成的周期任务故事、新闻及其他最终正文保存为 Evidence Resources。默认关闭，与聊天准入独立；OAM 用户密钥需要 `resource:write` 权限。
 
 ```bash
-openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true --strict-json
-openclaw gateway restart --safe
+openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true
+openclaw gateway restart
 ```
 
-调度器启动或重新加载后，插件会读取已有任务，只学习已启用的周期性用户任务，且任务必须明确设置与 `targetAgentId` 匹配的 `agentId`。Gateway 心跳任务、启动快照中处于禁用状态的任务、未知载荷类型以及名称和描述都无有效信息的任务，都在请求 OAM 前跳过。支持的用户任务载荷类型有 `agentTurn`、`systemEvent`、`command` 和 `script`，按宿主标记的类型分类，与任务名称中的关键词无关。只有 `cron` 和 `every` 计划会作为周期任务定义保存。一次性提醒、进程退出监视器和流触发器不会成为长期任务记忆。任务定义保存任务 ID、名称、可选的人工描述，以及 cron 表达式和时区或执行间隔。任务提示词全文、可执行载荷、会话路由、唤醒策略、间隔起始锚点、随机偏移以及模型和工具设置均不保存。如果缺少描述，只保存名称和时间安排。需要说明任务用途时，请添加任务描述。
+插件使用隔离运行的精确 session 身份，将 `agent_end` 的完整最终助手正文与 `cron_changed` 的成功完成事件关联。文档仅包含完整生成内容和输出时间，不发送提示词、任务定义、运行日志、调度器截断摘要、错误、空回复或静默标记。失败、跳过、抑制或未完整生成的结果不会发送。Evidence Resources 不进入 Learned Memory 或 Profile。
 
-在调度器运行期间显式添加、更新或移除任务时，插件以带日期的历史快照记录任务的启用、禁用或已移除状态。禁用任务后仍会保留这次明确的状态变更和已在运行的任务结果。宿主未提供单独的移除时间戳，因此快照只记载已移除状态，不认定移除发生的时间。此过程不删除 OAM 历史，也不控制调度器。过滤仅适用于后续采集，已保存的来源和记忆继续保留。
-
-每个周期任务的宿主运行状态（`ok`、`error` 或 `skipped`）会与任务 ID 和运行时间一并保存。任务 ID 将运行记录与定义关联起来，使任务改名后原有记录仍保持稳定。记录描述的是执行状态，下游投递需要另行确认。成功执行产生的实质性 Agent 报告以助手角色和运行时间单独保存。调度状态仍独立保留，不能据此认定已投递。空报告、失败或跳过执行的报告、原始错误、投递诊断和工具输出均不保存。一次性任务不采集。插件重新核对任务时可以读取最近一次运行，无法重建停止期间错过的所有运行记录。
-
-每次请求都使用由内容派生的稳定幂等键，并校验 OAM 的接收回执。宿主快照取消时，插件停止核对。插件没有本地队列或自动重试。采集和跳过的日志都标识任务及处理结果，不包含凭据或内容。接收回执只确认收件，索引和召回就绪需单独检查。启用采集不会授予定时任务会话访问个人召回或移除工具的权限，也不会删除已保存的报告。
+需要宿主同时提供上述钩子与匹配的隔离 cron 运行身份；OpenClaw 2026.12.1 提供该路径。共享或无法确认身份的 session 会跳过，启动协调不会恢复错过的正文。待配对事件最多保留 128 个 session，十分钟过期，插件停止时清理；无持久队列或自动重试。请求使用稳定幂等键并验证接收结果，接收成功不代表已可检索。此选项不授予定时任务个人召回或删除权限，也不删除既有数据。
 
 ## 召回与上下文上限
 

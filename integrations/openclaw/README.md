@@ -8,11 +8,11 @@ This plugin connects one OAM user to owner-authorized local WebChat sessions of 
 
 ## Release archive installation
 
-Download the OpenClaw plugin 0.3.1 archive `rocke-dong-oam-openclaw-0.3.1.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.1). Verify the archive in the download directory before installing.
+Download the OpenClaw plugin 0.3.2 archive `rocke-dong-oam-openclaw-0.3.2.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). Verify the archive in the download directory before installing.
 
 ```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.1\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.1.tgz --force --accept-capabilities
+grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
+openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
 ```
 
 The install command reports the plugin directory. Use that path to configure your existing OAM user.
@@ -25,16 +25,16 @@ Read the setup and admission rules below before starting the Gateway. To remove 
 
 ## npm installation
 
-When 0.3.1 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
+When 0.3.2 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.1 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities
 node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
 ```
 
 ## ClawHub installation
 
-The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.1 package covered here, use the release archive.
+The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.2 package covered here, use the release archive.
 
 ```bash
 openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
@@ -62,7 +62,7 @@ The local route accepts the selected agent's default WebChat session, Dashboard 
 
 See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
-OpenClaw plugin 0.3.1 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
+OpenClaw plugin 0.3.2 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json
@@ -73,22 +73,18 @@ Use `"mode":"server"` to require the server conversation endpoint, or `"mode":"i
 
 For either batching mode, each request has up to three retries, with delays of 5, 10, and 20 seconds after failures. An interrupted attempt counts toward the limit. When the limit is reached without acceptance, delivery for that conversation pauses and the pending data survives restart. To resume after fixing the delivery error, stop all Gateways using the matching outbox SQLite file under `oam-openclaw/conversation-batching` in the state directory, run `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;` on that file, then restart the Gateway.
 
-## Cron task and action memory
+## Scheduled output Evidence Resources
 
-Set `plugins.entries.oam-openclaw.config.captureCronJobs` to `true` to capture the selected agent's recurring routines and observed execution status. This option defaults to disabled and is separate from conversational route admission. It requires a host that dispatches `cron_reconciled` and `cron_changed` with the documented job snapshots; it does not read legacy JSON files or SQLite directly. Your OAM user key needs `memory:append` in addition to its recall permissions.
+Set `plugins.entries.oam-openclaw.config.captureCronJobs` to `true` to save the selected agent's completed recurring generated stories, news and other final text as Evidence Resources. Capture is disabled by default and separate from conversational admission. Your OAM user key needs `resource:write`.
 
 ```bash
-openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true --strict-json
-openclaw gateway restart --safe
+openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true
+openclaw gateway restart
 ```
 
-After scheduler startup or reload, the plugin reads existing jobs and learns only enabled, recurring user tasks with an explicit `agentId` matching `targetAgentId`. Gateway heartbeat jobs, disabled startup snapshots, unknown payload types and jobs without a meaningful name or description are skipped before any OAM request. Supported user-task payload types are `agentTurn`, `systemEvent`, `command` and `script`; classification uses the host type, not task-name keywords. Only `cron` and `every` schedules qualify as routine definitions. One-time reminders, process-exit watchers and stream triggers do not become lasting routine memories. Definitions retain the job ID, name, optional human description, cron expression/time zone or interval. Full task prompts, executable payloads, session routes, wake policy, interval anchors, jitter and model/tool settings are excluded. Without a description, only the name and timing are retained; add a task description when its purpose needs more detail.
+Capture joins the host's full final assistant message from `agent_end` with successful `cron_changed` completion using the exact isolated run session identity. The document contains only the complete generated text and its output timestamp. It never submits task prompts, job definitions, execution logs, bounded scheduler summaries, errors, empty replies or silent sentinel replies. Failed, skipped, suppressed and incomplete generations are excluded. Evidence Resources do not feed Learned Memory or Profiles.
 
-Explicit live additions, updates and removals preserve the user task's enabled, disabled or removed state as dated historical snapshots. Disabling a task does not discard its explicit state change or an already running task's result. The host supplies no separate removal timestamp, so a removed snapshot records the removal without claiming when it occurred; it does not delete OAM history or control the scheduler. Filtering is prospective and leaves previously stored sources and memories unchanged.
-
-For each recurring job, a host-reported run status (`ok`, `error`, or `skipped`) is retained with the job ID and run time. The ID joins it to the definition and keeps an old run stable when the job is renamed. This reports execution, not downstream delivery. Successful substantive agent reports are retained separately with the assistant role and run timestamp. Empty reports, reports from failed or skipped runs, raw errors, delivery diagnostics and tool output are excluded. One-time tasks are excluded. Reconciliation can observe the most recent run but does not reconstruct every run missed while the plugin was stopped.
-
-Each request has a stable content-derived idempotency key and validates its OAM acceptance receipt. Reconciliation stops when its host snapshot is cancelled. There is no local queue or automatic retry. Capture and skip logs identify the job and outcome without credentials or content. Acceptance does not prove indexing or recall readiness. Enabling capture does not grant cron sessions access to personal recall or removal tools, and it does not delete previously stored reports.
+This requires a host exposing both hooks and matching isolated cron run session identities; OpenClaw 2026.12.1 provides this path. Shared or unidentifiable sessions are skipped. Startup reconciliation cannot recover missed content. Pending observations expire after ten minutes, are bounded to 128 sessions, and clear on plugin shutdown. There is no local durable queue or automatic retry. Requests use stable idempotency keys and validate acceptance; acceptance alone does not establish recall readiness. Capture does not grant cron sessions personal recall or removal access and leaves previously stored data unchanged.
 
 ## Recall and context limits
 

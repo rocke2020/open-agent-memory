@@ -42,7 +42,7 @@ before(async () => {
     } else if (request.url === '/v1/users/u1/conversation-turns') {
       response.statusCode = appendStatus;
       response.end(JSON.stringify({ status: 'buffered', turn_id: 'turn' }));
-    } else if (request.url === '/v1/retain') {
+    } else if (request.url === '/v1/retain' || request.url === '/v1/users/u1/resources') {
       const retained = JSON.parse(body);
       const configured = retainResponses[retained.input_type];
       response.statusCode = configured?.status ?? 202;
@@ -302,218 +302,88 @@ const cronJob = {
   state: { lastRunAtMs: 1780000002000, lastRunStatus: 'ok', lastDurationMs: 123 },
 };
 
-test('cron records execution status without generated report content', async () => {
+test('cron retains only completed full generated content as an Evidence Resource', async () => {
   requests.length = 0;
   const { hooks } = await installedPlugin({ captureCronJobs: true });
-  await hooks.cron_changed({action:'finished',jobId:cronJob.id,job:cronJob,runAtMs:1780000002000,status:'error',summary:'PRIVATE GENERATED REPORT',error:'PRIVATE ERROR'}, {});
+  const content = 'A finished story. '.repeat(300);
+  const timestamp = 1780000003000;
+  const ctx = { agentId: 'main', trigger: 'cron', runId: 'run-news', sessionId: 'news-session', sessionKey: 'agent:main:cron:job-news:run:news-session' };
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'user', content: 'PRIVATE PROMPT', timestamp: timestamp - 1000 },
+    { role: 'assistant', content, timestamp, stopReason: 'stop' },
+  ] }, ctx);
+  assert.equal(requests.length, 0);
+  await hooks.cron_changed({ action: 'finished', jobId: cronJob.id, job: cronJob,
+    ...ctx, runAtMs: timestamp - 1000, status: 'ok', summary: content.slice(0, 2000) }, {});
   assert.equal(requests.length, 1);
-  assert.match(requests[0].body.messages[0].content, /job-news/);
-  assert.match(requests[0].body.messages[0].content, /error/);
-  assert.doesNotMatch(requests[0].body.messages[0].content, /PRIVATE/);
+  assert.equal(requests[0].path, '/v1/users/u1/resources');
+  assert.equal(requests[0].body.input_type, 'document');
+  assert.equal(requests[0].body.text, content);
+  assert.equal(requests[0].body.source_created_at, new Date(timestamp).toISOString());
+  assert.ok(JSON.stringify(requests[0].body).includes(content));
+  assert.ok(JSON.stringify(requests[0].body).includes(new Date(timestamp).toISOString()));
+  assert.ok(!JSON.stringify(requests[0].body).includes('PRIVATE PROMPT'));
 });
 
-test('cron run retries reuse identity after a job is renamed', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({captureCronJobs:true});
-  const event = {action:'finished',jobId:cronJob.id,job:cronJob,runAtMs:1780000002000,status:'ok'};
-  await hooks.cron_changed(event, {});
-  await hooks.cron_changed({...event,job:{...cronJob,name:'Renamed job'}}, {});
-  assert.deepEqual(requests[0].body,requests[1].body);
-  assert.equal(requests[0].headers['idempotency-key'],requests[1].headers['idempotency-key']);
-});
-
-test('cron reconciliation learns enabled user tasks and skips inactive or maintenance jobs', async () => {
+test('cron definitions, failures and summary-only events never reach OAM', async () => {
   requests.length = 0;
   const { hooks } = await installedPlugin({ captureCronJobs: true });
-  const controller = new AbortController();
-  assert.equal(typeof hooks.cron_reconciled, 'function', 'cron definitions need a reconciliation hook');
-  await hooks.cron_reconciled({ reason: 'startup', enabled: true }, {
-    abortSignal: controller.signal,
-    getCron: () => ({ async list(options) {
-      assert.deepEqual(options, { includeDisabled: true });
-      return [cronJob, { ...cronJob, id: 'disabled-job', enabled: false, state: {} },
-        { ...cronJob, id: 'maintenance-job', payload: { kind: 'heartbeat' } },
-        { ...cronJob, id: 'foreign-job', agentId: 'research' }, { ...cronJob, id: 'unknown-job', agentId: undefined }];
-    } }),
-  });
-  assert.equal(requests.length, 2);
-  assert.match(requests[0].body.messages[0].content, /Read the daily news/);
-  assert.equal(requests[0].body.messages[0].learning_eligible, true);
-  assert.ok(requests.every((r) => !JSON.stringify(r.body).includes('model-secret')));
-});
-
-test('cron heartbeat events never reach OAM even with errors or result text', async () => {
-  requests.length = 0;
-  const { hooks, logs } = await installedPlugin({ captureCronJobs: true });
-  for (const enabled of [true, false]) {
-    const job = { ...cronJob, enabled, payload: { kind: 'heartbeat' } };
-    for (const action of ['added', 'updated', 'removed', 'finished']) {
-      await hooks.cron_changed({ job, jobId: job.id, action, runAtMs: 1780000002000,
-        status: 'error', error: 'Maintenance failure', summary: 'Heartbeat diagnostics' }, {});
-    }
+  for (const action of ['added', 'updated', 'removed', 'finished']) {
+    await hooks.cron_changed({ action, jobId: cronJob.id, job: cronJob,
+      runAtMs: 1780000002000, status: 'ok', summary: 'Only a bounded summary' }, {});
   }
   assert.equal(requests.length, 0);
-  assert.ok(logs.some((line) => /skipped.*reason=maintenance-payload/.test(line)));
 });
 
-test('cron definitions keep purpose and schedule without internal metadata or workflow prompts', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  const job = { ...cronJob, schedule: { kind: 'every', everyMs: 1800000, anchorMs: 471294, staggerMs: 1234 } };
-  await hooks.cron_changed({ action: 'added', jobId: job.id, job }, {});
-  const content = requests[0].body.messages[0].content;
-  assert.match(content, /Daily news/);
-  assert.match(content, /Read the daily news/);
-  assert.match(content, /1800000/);
-  assert.match(content, /job-news/);
-  assert.doesNotMatch(content, /agentId|session:news|wakeMode|anchorMs|staggerMs|model-secret|science news/);
-});
-
-test('cron tasks without descriptions preserve their name and timing without learning payload prompts', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  const job = { ...cronJob, name: 'heartbeat research', description: undefined,
-    payload: { kind: 'agentTurn', message: '# Weekly research\n\nReport new systems research.\n\n## Procedure\n\nRun a long operational workflow.' } };
-  await hooks.cron_changed({ action: 'added', jobId: job.id, job }, {});
-  const content = requests[0].body.messages[0].content;
-  assert.match(content, /heartbeat research/);
-  assert.match(content, /0 7 \* \* \*/);
-  assert.doesNotMatch(content, /Report new systems research|Procedure|operational workflow/);
-});
-
-test('cron command and script tasks never learn executable payloads', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  for (const payload of [{ kind: 'command', argv: ['run', 'secret-command'] },
-    { kind: 'script', script: 'SECRET_SCRIPT=private' }, { kind: 'systemEvent', text: 'private instructions' }]) {
-    const job = { ...cronJob, payload };
-    await hooks.cron_changed({ action: 'added', jobId: job.id, job }, {});
-  }
-  assert.equal(requests.length, 3);
-  for (const request of requests) {
-    assert.match(request.body.messages[0].content, /Read the daily news/);
-    assert.doesNotMatch(request.body.messages[0].content, /secret-command|SECRET_SCRIPT|private instructions/);
+test('cron finished before agent_end still captures full content and foreign or failed runs do not', async () => {
+  for (const patch of [{}, { status: 'error' }, { status: 'skipped' }, { error: 'failed' },
+    { deliverySuppressionReason: 'silent' }, { job: { ...cronJob, agentId: 'foreign' } }]) {
+    requests.length = 0;
+    const { hooks } = await installedPlugin({ captureCronJobs: true });
+    const ctx = { agentId: 'main', trigger: 'cron', runId: 'r', sessionId: 's', sessionKey: 'agent:main:cron:job-news:run:s' };
+    await hooks.cron_changed({ action: 'finished', jobId: cronJob.id, job: cronJob, ...ctx,
+      runAtMs: 1780000002000, status: 'ok', ...patch }, {});
+    await hooks.agent_end({ success: true, messages: [{ role: 'assistant', content: 'A complete useful story.', timestamp: 1780000003000, stopReason: 'stop' }] }, ctx);
+    assert.equal(requests.length, Object.keys(patch).length ? 0 : 1);
   }
 });
 
-test('cron status captures only recurring jobs and never report or diagnostic text', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  for (const status of ['ok', 'error', 'skipped']) {
-    await hooks.cron_changed({action:'finished',jobId:cronJob.id,job:cronJob,runAtMs:1780000002000,status,summary:'PRIVATE OUTPUT',error:'PRIVATE DIAGNOSTIC'}, {});
-  }
-  await hooks.cron_changed({action:'finished',jobId:cronJob.id,job:{...cronJob,schedule:{kind:'at',at:'2026-05-28T20:30:00Z'}},runAtMs:1780000002000,status:'ok'}, {});
-  assert.equal(requests.length, 3);
-  for (const request of requests) {
-    assert.equal(request.body.messages[0].role, 'user');
-    assert.doesNotMatch(request.body.messages[0].content, /PRIVATE/);
-  }
-});
-
-test('cron successful agent reports are assistant output separate from scheduler status', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  const event = { action: 'finished', jobId: cronJob.id, job: cronJob, runAtMs: 1780000002000, status: 'ok', summary: 'Research found three useful developments.' };
-  await hooks.cron_changed(event, {});
-  assert.equal(requests.length, 2);
-  assert.equal(requests[0].body.messages[0].role, 'user');
-  assert.equal(requests[1].body.messages[0].role, 'assistant');
-  assert.equal(requests[1].body.messages[0].content, event.summary);
-  assert.equal(requests[1].body.messages[0].event_time, new Date(event.runAtMs).toISOString());
-  const reportKey = requests[1].headers['idempotency-key'];
-  await hooks.cron_changed(event, {});
-  assert.equal(requests[3].headers['idempotency-key'], reportKey);
-  for (const patch of [
-    { summary: 'NO_REPLY' }, { summary: 'HEARTBEAT_OK' }, { summary: '' },
-    { deliverySuppressionReason: 'silent' }, { deliverySuppressionReason: 'heartbeat' },
-    { status: 'error' }, { status: 'skipped' }, { error: 'diagnostic' },
-    { job: { ...cronJob, payload: { kind: 'command' } } },
-    { job: { ...cronJob, payload: { kind: 'script' } } },
-    { job: { ...cronJob, payload: { kind: 'systemEvent' } } },
+test('cron empty, sentinel, failed and truncated generations are excluded', async () => {
+  for (const output of [
+    { content: '' }, { content: 'NO_REPLY' }, { content: 'HEARTBEAT_OK' },
+    { content: 'Incomplete story', stopReason: 'length' }, { content: 'Error', success: false },
   ]) {
     requests.length = 0;
-    await hooks.cron_changed({ ...event, ...patch }, {});
-    assert.equal(requests.length, 1);
-    assert.equal(requests[0].body.messages[0].role, 'user');
+    const { hooks } = await installedPlugin({ captureCronJobs: true });
+    const ctx = { agentId: 'main', trigger: 'cron', sessionId: 's', sessionKey: 'agent:main:cron:job-news:run:s' };
+    await hooks.agent_end({ success: output.success ?? true, messages: [{ role: 'assistant', timestamp: 1780000003000, stopReason: 'stop', ...output }] }, ctx);
+    await hooks.cron_changed({ action: 'finished', jobId: cronJob.id, job: cronJob, ...ctx, runAtMs: 1780000002000, status: 'ok' }, {});
+    assert.equal(requests.length, 0);
   }
 });
 
-test('cron definitions ignore runtime state and distinguish removed jobs', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  for (const event of [
-    { action: 'added', jobId: cronJob.id, job: cronJob },
-    { action: 'updated', jobId: cronJob.id, job: { ...cronJob, state: { nextRunAtMs: 1789999999000 } } },
-    { action: 'removed', jobId: cronJob.id, job: cronJob },
-  ]) await hooks.cron_changed(event, {});
-  assert.deepEqual(requests[0].body, requests[1].body);
-  assert.equal(requests[0].headers['idempotency-key'], requests[1].headers['idempotency-key']);
-  assert.notEqual(requests[0].headers['idempotency-key'], requests[2].headers['idempotency-key']);
-  assert.match(requests[2].body.messages[0].content, /removed/);
-  await hooks.cron_changed({ action: 'updated', jobId: cronJob.id, job: { ...cronJob, enabled: false } }, {});
-  assert.match(requests[3].body.messages[0].content, /disabled/);
-});
-
-test('cron reconciliation retains the last observable failure without diagnostics', async () => {
-  requests.length = 0;
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  const event = {action:'finished',jobId:cronJob.id,job:cronJob,runAtMs:cronJob.state.lastRunAtMs,status:'error',error:'PRIVATE ERROR'};
-  await hooks.cron_changed(event, {});
-  await hooks.cron_reconciled({reason:'reload',enabled:true}, {
-    getCron: () => ({async list(){return [{...cronJob,state:{...cronJob.state,lastRunStatus:'error',lastError:'PRIVATE ERROR'}}];}}),
-  });
-  assert.equal(requests.length, 3);
-  assert.equal(requests[0].headers['idempotency-key'], requests[2].headers['idempotency-key']);
-  assert.doesNotMatch(JSON.stringify(requests), /PRIVATE ERROR/);
-});
-
-test('cron capture is opt-in and rejects foreign, malformed and cancelled events', async () => {
+test('cron capture remains opt-in and shutdown drains unmatched observations', async () => {
   requests.length = 0;
   const disabled = await installedPlugin();
   assert.equal(disabled.hooks.cron_changed, undefined);
-  await assert.rejects(installedPlugin({ captureCronJobs: 'yes' }), /captureCronJobs/);
-  const { hooks } = await installedPlugin({ captureCronJobs: true });
-  for (const event of [
-    { action: 'updated', jobId: 'other-id', job: cronJob },
-    { action: 'updated', jobId: cronJob.id, job: { ...cronJob, agentId: 'research' } },
-    { action: 'updated', jobId: cronJob.id, job: { ...cronJob, updatedAtMs: 1e30 } },
-    { action: 'started', jobId: cronJob.id, job: cronJob },
-    { action: 'finished', jobId: cronJob.id, job: cronJob, runAtMs: 1e30, status: 'ok' },
-  ]) await hooks.cron_changed(event, {});
-  const controller = new AbortController();
-  await hooks.cron_reconciled({ reason: 'reload', enabled: false }, {
-    abortSignal: controller.signal,
-    getCron: () => ({ async list() { controller.abort(); return [cronJob]; } }),
-  });
+  const { hooks, services } = await installedPlugin({ captureCronJobs: true });
+  const ctx = { agentId: 'main', trigger: 'cron', sessionId: 's', sessionKey: 'agent:main:cron:job-news:run:s' };
+  await hooks.agent_end({ success: true, messages: [{ role: 'assistant', content: 'Finished story.', timestamp: 1780000003000, stopReason: 'stop' }] }, ctx);
+  await services.find(service => service.id === 'oam-openclaw-scheduled-output').stop();
+  await hooks.cron_changed({ action: 'finished', jobId: cronJob.id, job: cronJob, ...ctx, status: 'ok' }, {});
   assert.equal(requests.length, 0);
 });
 
-test('cron status capture rejects failed or invalid acceptance receipts', async () => {
-  const event = { action: 'finished', jobId: cronJob.id, job: cronJob,
-    runAtMs: 1780000002000, status: 'ok' };
+test('cron Resource capture rejects non-202 acceptance envelopes', async () => {
+  requests.length = 0;
+  retainResponses.document = { status: 200 };
   try {
-    for (const responses of [
-      { interaction: { status: 503, body: {} } },
-      { interaction: { status: 202, body: {} } },
-    ]) {
-      requests.length = 0;
-      retainResponses = responses;
-      const { hooks, logs } = await installedPlugin({ captureCronJobs: true });
-      await hooks.cron_changed(event, {});
-      assert.deepEqual(requests.map((r) => r.body.input_type), ['interaction']);
-      assert.equal(logs.length, 1);
-      assert.match(logs[0], /cron run job=job-news/);
-      assert.equal(logs.filter((line) => line.includes('operation=')).length, 0);
-      assert.ok(logs.every((line) => !line.includes('private-key')));
-    }
-    requests.length = 0;
-    retainResponses = {};
-    const { hooks } = await installedPlugin({ captureCronJobs: true });
-    await hooks.cron_changed({ ...event, summary: undefined }, {});
-    assert.equal(requests.length, 1);
-  } finally {
-    retainResponses = {};
-  }
+    const { hooks, logs } = await installedPlugin({ captureCronJobs: true });
+    const ctx = { agentId: 'main', trigger: 'cron', sessionId: 's', sessionKey: 'agent:main:cron:job-news:run:s' };
+    await hooks.agent_end({ success: true, messages: [{ role: 'assistant', content: 'Finished story.', timestamp: 1780000003000, stopReason: 'stop' }] }, ctx);
+    await hooks.cron_changed({ action: 'finished', jobId: cronJob.id, job: cronJob, ...ctx, status: 'ok' }, {});
+    assert.ok(logs.some(line => /cron report.*HTTP 200/.test(line)));
+  } finally { retainResponses = {}; }
 });
 
 test('owner-authorized local main turn recalls and captures its exact human text', async () => {

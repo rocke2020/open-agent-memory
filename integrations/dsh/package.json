@@ -1,6 +1,6 @@
 {
   "name": "@rocke-dong/oam-dsh",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "type": "module",
   "exports": {
     ".": "./index.mjs",
@@ -21,7 +21,8 @@
     "cordis.patch.yml",
     "README.md",
     "README_CN.md",
-    "LICENSE"
+    "LICENSE",
+    "scheduled-resource.mjs"
   ],
   "publishConfig": {
     "access": "public",
