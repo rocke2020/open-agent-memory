@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.mjs';
 import { publishScheduledResource } from './scheduled-resource.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -14,6 +15,15 @@ export function apply(ctx, input = {}) {
   const baseUrl = input.baseUrl ?? process.env.OAM_DSH_URL;
   const userId = input.userId ?? process.env.OAM_DSH_USER_ID;
   const apiKey = input.apiKey ?? process.env.OAM_DSH_API_KEY;
+  if (![baseUrl, userId, apiKey].some(value => value !== undefined)) {
+    return ctx.inject(['profileContext'], scope => setupPersonalMemory(scope, input, startMemory));
+  }
+  if (ctx.get?.('profileContext')) registerConfiguredStatus(ctx);
+  return startMemory(ctx, {...input, baseUrl, userId, apiKey});
+}
+
+function startMemory(ctx, input, observe = undefined) {
+  const {baseUrl, userId, apiKey} = input;
   if (!baseUrl || !userId || !apiKey) throw new Error('oam-memory requires OAM_DSH_URL, OAM_DSH_USER_ID and OAM_DSH_API_KEY');
   const url = new URL(baseUrl);
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('oam-memory requires a secure origin or loopback HTTP');
@@ -33,6 +43,7 @@ export function apply(ctx, input = {}) {
     const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{'content-type':'application/json', authorization:`Bearer ${apiKey}`, ...(key ? {'Idempotency-Key':key} : {})}, body:JSON.stringify(body)});
     if (!response.ok || ((key || method === 'DELETE') && response.status !== 202)) throw new Error(`HTTP ${response.status}`);
     const data = await response.json();
+    if (path.endsWith('/conversation-turns') && data?.status === 'buffered' && typeof data.turn_id === 'string') observe?.buffered(key, data.turn_id);
     log('info', `${path} status=${response.status} duration_ms=${Date.now()-start}`);
     return data;
   }
@@ -128,8 +139,10 @@ export function apply(ctx, input = {}) {
       const key = `oam-dsh-${digest([conversation, event.data.turn ?? current.messages[0].id])}`;
       try {
         batcher.enqueue(conversation, key, messages);
+        observe?.saving(key, () => batcher.deliveryPaused(conversation));
       } catch (error) {
         const reason = ['conversation buffer is full', 'conflicting conversation turn'].includes(error?.message) ? error.message : 'outbox unavailable';
+        observe?.failed(key);
         log('warn', `conversation capture failed (${reason})`);
       }
       return;

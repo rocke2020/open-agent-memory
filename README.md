@@ -52,7 +52,9 @@ OAM's document retrieval reached **88.45% character Recall@5**, compared with Hi
 
 ## Quick Start
 
-You need **Docker with Compose**, **Git**, a generation endpoint that supports text and image inputs, and an OpenAI-compatible embedding endpoint. OAM has no default model endpoints or credentials. Indexing uses your configured providers and may incur charges.
+Using DSH Web? The personal setup in the source build asks for only your DeepSeek API key and runs embeddings locally. [Set up personal memory in DSH](integrations/dsh/README.md#personal-setup-in-dsh-web)
+
+For the standalone deployment below, you need **Docker with Compose**, **Git**, a generation endpoint that supports text and image inputs, and an OpenAI-compatible embedding endpoint. Supply the endpoints and credentials for this deployment. Indexing uses your configured providers and may incur charges.
 
 ### 1. Prepare your settings
 

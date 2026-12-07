@@ -4,9 +4,21 @@
 
 ## Overview
 
-This personal memory plugin uses the OAM HTTP API to recall cited context for human turns and retain the original human text and final visible assistant reply together after completed turns, with their roles and timestamps. Ordinary messages are eligible for learning by default. Tool output, reasoning, interrupted prefixes and failed turns are excluded. Use it only in a DSH profile accessible to the owner of the configured OAM user. It excludes subagents. OAM must already be running and processing operations.
+This personal memory plugin uses the OAM HTTP API to recall cited context for human turns and retain the original human text and final visible assistant reply together after completed turns, with their roles and timestamps. Ordinary messages are eligible for learning by default. Tool output, reasoning, interrupted prefixes and failed turns are excluded. Use it only in a DSH profile accessible to the owner of the configured OAM user. It excludes subagents. Choose the personal setup below or connect to an existing OAM server.
 
 Scheduled turns are identified by DSH’s typed schedule message source. After successful completion, the plugin sends the generated final document and its output time to OAM as an Evidence Resource. Scheduler prompts, job definitions, delivery receipts and intermediate model/tool steps are excluded. The host final reply is preserved verbatim; the plugin does not classify its meaning, so the scheduled task must return the actual finished content. Files and linked artifacts are never read. Failed, interrupted, empty and mixed human/schedule turns are skipped. The OAM user key needs `resource:write` to save scheduled output. Capture failures are logged without a durable retry queue.
+
+## Personal setup in DSH Web
+
+These instructions apply to the source build. Use a private DSH profile on a computer you control. Run Docker with Compose on that computer. In the DSH plugin manager, choose the option to install a local directory and select this plugin folder. Until the personal image is published, the installer must build it once from the OAM repository root with `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.1-personal .`.
+
+1. In DSH, open **Settings → Personal memory**, enter your DeepSeek API key, and select **Connect**. The plugin checks the key and starts OAM. Your data lives in a Docker volume dedicated to this profile.
+2. Say “My bicycle is named Juniper.” After the chat turn completes, open **Personal memory** again. OAM normally collects turns for three minutes before indexing. Wait for **Ready to recall**.
+3. In a new chat, ask “What did I name my bicycle?” Check that the reply recalls Juniper and cites the earlier conversation.
+
+The default DeepSeek URL is `https://api.deepseek.com`. You can enter a custom URL under **Advanced settings**. The default generation model is `deepseek-flash`. The image includes multilingual E5-small and runs embeddings locally on the CPU. Under **Advanced settings** you can supply a different generation model or an external embedding URL on first setup. For an embedding server that needs a model ID or its own key, enter those there. The DeepSeek key is used for generation only. The DSH chat model is configured by DSH.
+
+## Connect to an existing OAM server
 
 Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process environment. Use an HTTPS origin or a loopback HTTP origin and a user-scoped key. Install this package in the desired DSH profile using the host's plugin manager and restart or reload that profile. The model can use `memory_remove` for explicit user removal requests.
 

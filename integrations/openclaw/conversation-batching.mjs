@@ -267,7 +267,12 @@ export function createConversationBatcher({ options, directory, identity, userId
   }
 
   schedule(0);
-  return { enqueue, close() {
+  function deliveryPaused(conversation) {
+    return Boolean(db.prepare('SELECT 1 FROM windows WHERE conversation=? AND retry_count>=? AND retry_at<=? LIMIT 1')
+      .get(conversation, MAX_DELIVERY_ATTEMPTS, Date.now()));
+  }
+
+  return { enqueue, deliveryPaused, close() {
     if (closing) return closing;
     closed = true;
     clearTimeout(timer);

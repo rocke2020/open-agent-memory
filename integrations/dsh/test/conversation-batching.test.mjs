@@ -215,6 +215,8 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
   await advance(60_000);
   assert.deepEqual(attempts.map(({ at }) => at), [0, 5000, 15000, 35000]);
   assert.match(warnings.at(-1), /delivery paused.*HTTP 503/);
+  assert.equal(active.deliveryPaused('session-a'), true);
+  assert.equal(active.deliveryPaused('session-b'), false);
 
   await active.close();
   active = mount();

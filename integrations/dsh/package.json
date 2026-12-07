@@ -4,11 +4,20 @@
   "type": "module",
   "exports": {
     ".": "./index.mjs",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./client": "./client.js"
   },
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
     }
   },
   "scripts": {
@@ -22,7 +31,11 @@
     "README.md",
     "README_CN.md",
     "LICENSE",
-    "scheduled-resource.mjs"
+    "scheduled-resource.mjs",
+    "personal-setup.mjs",
+    "personal-runtime.mjs",
+    "personal",
+    "client.js"
   ],
   "publishConfig": {
     "access": "public",

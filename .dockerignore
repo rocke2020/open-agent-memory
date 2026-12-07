@@ -13,5 +13,10 @@
 !configs/
 !configs/defaults.yaml
 !configs/oam.yaml
+!deploy/
+!deploy/runtime-roles.sql
+!deploy/embedding/
+!deploy/embedding/requirements.txt
+!deploy/embedding/multilingual-e5-MIT.txt
 **/__pycache__/**
 **/*.pyc

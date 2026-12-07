@@ -52,7 +52,9 @@ OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果
 
 ## 快速开始
 
-你需要 **Docker 与 Compose**、**Git**、支持文本和图片输入的生成模型端点，以及兼容 OpenAI 的 embedding 端点。OAM 不提供默认模型端点或凭据。索引会调用你配置的服务商，可能产生费用。
+使用 DSH 网页版时，可以选择源码版的个人记忆设置。只需填写 DeepSeek API 密钥，嵌入模型会在本地运行。[在 DSH 中设置个人记忆](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)
+
+下面的独立部署需要 **Docker 与 Compose**、**Git**、支持文本和图片输入的生成模型端点，以及兼容 OpenAI 的 embedding 端点。请提供此部署使用的端点和凭据。索引会调用你配置的服务商，可能产生费用。
 
 ### 1. 准备配置
 
