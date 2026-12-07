@@ -56,16 +56,17 @@ const reply = text => ({
 test('completed scheduled final document is an Evidence Resource, never learned prompt', async t => {
   const host = await fixture(t);
   const content = '# Daily digest\n\nActual generated article and its source links.';
-  host.emit('turn/start', {});
+  host.emit('turn/start', { turn: 1 });
   host.emit('user/message', scheduled);
-  host.emit('assistant/message', reply(content), 2000);
-  host.emit('turn/end', { reason: { kind: 'completed' } }, 3000);
+  host.emit('tool/call', { turn: 1, name: 'scheduled_lookup', arguments: '{"query":"PRIVATE QUERY"}' }, 1500);
+  host.emit('assistant/message', { ...reply(content), turn: 1 }, 2000);
+  host.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 3000);
   await host.dispose();
   assert.equal(host.requests.length, 1);
   assert.equal(host.requests[0].path, '/v1/users/u/resources');
   assert.equal(host.requests[0].body.text, content);
   assert.equal(host.requests[0].body.source_created_at, '1970-01-01T00:00:02.000Z');
-  assert.doesNotMatch(JSON.stringify(host.requests), /SECRET TASK PROMPT/);
+  assert.doesNotMatch(JSON.stringify(host.requests), /SECRET TASK PROMPT|scheduled_lookup|PRIVATE QUERY/);
 });
 
 for (const reason of ['error', 'aborted']) {
@@ -104,11 +105,12 @@ test('plain text final scheduled output is preserved without heading or topic ru
 test('mixed schedule and human turn cannot publish or retain', async t => {
   const host = await fixture(t);
   const human = { ...scheduled, id: 'human', source: { kind: 'user' } };
-  host.emit('turn/start', {});
+  host.emit('turn/start', { turn: 1 });
   host.emit('user/message', scheduled);
   host.emit('user/message', human);
-  host.emit('assistant/message', reply('# Article\n\nBody'));
-  host.emit('turn/end', { reason: { kind: 'completed' } });
+  host.emit('tool/call', { turn: 1, name: 'mixed_lookup' }, 1500);
+  host.emit('assistant/message', { ...reply('# Article\n\nBody'), turn: 1 }, 2000);
+  host.emit('turn/end', { turn: 1, reason: { kind: 'completed' } }, 3000);
   await host.dispose();
   assert.deepEqual(host.requests, []);
 });

@@ -44,7 +44,8 @@ before(async () => {
       response.end(JSON.stringify({ status: 'buffered', turn_id: 'turn' }));
     } else if (request.url === '/v1/retain' || request.url === '/v1/users/u1/resources') {
       const retained = JSON.parse(body);
-      const configured = retainResponses[retained.input_type];
+      const responseFor = retainResponses[retained.input_type];
+      const configured = typeof responseFor === 'function' ? responseFor(retained) : responseFor;
       response.statusCode = configured?.status ?? 202;
       response.end(JSON.stringify(configured?.body ?? { operation_id: 'op1', source_id: 's1', revision: 1, readiness: { accepted: true } }));
     } else if (request.method === 'DELETE' && /^\/v1\/users\/u1\/(?:memories\/mem_42|insights\/ins_7)$/.test(request.url)) {
@@ -672,6 +673,114 @@ test('only final assistant text from the current turn joins the captured user', 
   }
 });
 
+test('failed tool diagnostics and prior calls stay out of retained conversation evidence', async () => {
+  requests.length = 0;
+  const { hooks } = await installedPlugin();
+  const timestamp = Date.UTC(2026, 11, 1);
+  const user = { role: 'user', content: 'Check my invoice.', idempotencyKey: 'invoice', timestamp };
+  const assistant = { role: 'assistant', timestamp: timestamp + 3000, stopReason: 'stop', content: 'I finished checking.' };
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'assistant', content: [{ type: 'toolCall', name: 'previous_turn_tool' }] },
+    user,
+    { role: 'assistant', timestamp: timestamp + 1000, stopReason: 'toolUse', content: [
+      { type: 'thinking', thinking: 'private reasoning' }, { type: 'text', text: 'private commentary' },
+      { type: 'toolCall', id: 'invoice-call', name: 'ledger_lookup', arguments: { key: 'private argument' } },
+    ] },
+    { role: 'toolResult', toolCallId: 'invoice-call', toolName: 'ledger_lookup', isError: true,
+      content: [{ type: 'text', text: 'private failure diagnostic' }] },
+    assistant,
+  ] }, route);
+  assert.deepEqual(requests.map(({ path, body }) => [path, body.messages]), [['/v1/retain', [
+    { role: 'user', content: user.content, event_time: new Date(timestamp).toISOString(), learning_eligible: true },
+    { role: 'tool', content: 'Tool called: ledger_lookup', event_time: new Date(timestamp + 1000).toISOString(), learning_eligible: true },
+    { role: 'assistant', content: assistant.content, event_time: new Date(assistant.timestamp).toISOString(), learning_eligible: true },
+  ]]]);
+});
+
+test('two attempts with the same tool retain their ordinary targets in call order', async () => {
+  requests.length = 0;
+  const { hooks } = await installedPlugin();
+  const timestamp = Date.UTC(2026, 11, 1);
+  const names = ['PL-8427', 'PL-9136'];
+  const calls = names.flatMap((tracking_id, i) => [
+    { role: 'assistant', timestamp: timestamp + 1000 + i, stopReason: 'toolUse',
+      content: [{ type: 'toolCall', id: String(i), name: 'shipment_lookup', arguments: { tracking_id, api_key: 'private-test-key' } }] },
+    { role: 'toolResult', toolCallId: String(i), toolName: 'shipment_lookup', isError: i === 1,
+      content: [{ type: 'text', text: 'private-test-diagnostic' }] },
+  ]);
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'user', content: 'Check the two parcels in order.', timestamp, idempotencyKey: 'parcels' },
+    ...calls, { role: 'assistant', timestamp: timestamp + 3000, stopReason: 'stop', content: 'The first is due Thursday. The second is unconfirmed.' },
+  ] }, route);
+  const body = requests[0].body;
+  assert.deepEqual(body.messages.map(m => m.content), [
+    'Check the two parcels in order.',
+    'Tool called: shipment_lookup {"tracking_id":"PL-8427"}\nTool called: shipment_lookup {"tracking_id":"PL-9136"}',
+    'The first is due Thursday. The second is unconfirmed.',
+  ]);
+});
+
+test('dispatch records use the host target identity and preserve call order across parallel results', async () => {
+  const { hooks } = await installedPlugin();
+  const user = { role: 'user', content: 'Check the status.', timestamp: 1000, idempotencyKey: 'status' };
+  const assistant = { role: 'assistant', content: 'I checked.', timestamp: 4000 };
+  const calls = ['dispatch_action', 'tool_call', 'missing_result', 'tool_call', 'dispatch_action'].map((name, i) => ({
+    type: 'toolCall', name, id: String(i), arguments: { id: 'dispatch selector', args: { ticket: i, password: 'private' } },
+  }));
+  const call = { role: 'assistant', stopReason: 'toolUse', timestamp: 2000, content: calls };
+  const result = (i, target) => ({ role: 'toolResult', toolName: calls[i].name, toolCallId: String(i),
+    details: { tool: { name: target }, result: { content: 'raw output' } } });
+  const results = [result(4, 'unsafe\nname'), result(3, 'parcel_search'), result(1, 'ledger_lookup'), result(0, 'parcel_search')];
+  for (const [last, extra] of [[assistant, ['Tool called: parcel_search {"ticket":0}\nTool called: ledger_lookup {"ticket":1}\nTool called: parcel_search {"ticket":3}']],
+    [{ ...assistant, learning_eligible: false }, []]]) {
+    await hooks.agent_end({ success: true, messages: [user, call, ...results, last] }, route);
+    assert.deepEqual(requests.at(-1).body.messages.map(m => m.content), [user.content, ...extra, last.content]);
+  }
+});
+
+test('capture bounds tool names without truncating the user or final assistant text', async () => {
+  const { hooks } = await installedPlugin();
+  const names = Array.from({ length: 21 }, (_, i) => 'lookup_' + i);
+  const calls = names.map(name => ({ type: 'toolCall', id: name, name }));
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'user', content: 'Check the orders.', timestamp: 1000, idempotencyKey: 'orders' },
+    { role: 'assistant', timestamp: 2000, content: calls },
+    ...names.map(name => ({ role: 'toolResult', toolCallId: name, toolName: name })),
+    { role: 'assistant', timestamp: 3000, content: 'Order checks finished.' },
+  ] }, route);
+  assert.deepEqual(requests.at(-1).body.messages.map(m => m.content), [
+    'Check the orders.', names.slice(0, 20).map(name => 'Tool called: ' + name).join('\n'), 'Order checks finished.',
+  ]);
+});
+
+test('immediate capture preserves the original pair on a size rejection and stops on ambiguous failure', async () => {
+  const { hooks, logs } = await installedPlugin();
+  const turn = [
+    { role: 'user', content: 'Check my order.', timestamp: 1000, idempotencyKey: 'limited' },
+    { role: 'assistant', timestamp: 2000, content: [{ type: 'toolCall', id: 'c1', name: 'order_lookup' }] },
+    { role: 'toolResult', toolName: 'order_lookup', toolCallId: 'c1' },
+    { role: 'assistant', content: 'It is due Thursday.', timestamp: 3000 },
+  ];
+  try {
+    for (const status of [422, 413, 503]) {
+      requests.length = 0;
+      logs.length = 0;
+      retainResponses.interaction = body => body.messages.length > 2 ? { status } : undefined;
+      await hooks.agent_end({ success: true, messages: turn }, route);
+      assert.deepEqual(requests[0].body.messages.map(m => m.role), ['user', 'tool', 'assistant']);
+      if (status === 503) {
+        assert.equal(requests.length, 1);
+        assert.ok(logs.some(line => line.includes('503')));
+      } else {
+        assert.equal(requests.length, 2);
+        assert.deepEqual(requests[1].body.messages, [requests[0].body.messages[0], requests[0].body.messages[2]]);
+        assert.equal(requests[1].headers['idempotency-key'], requests[0].headers['idempotency-key']);
+        assert.ok(logs.some(line => line.includes('retain accepted')));
+      }
+    }
+  } finally { retainResponses = {}; }
+});
+
 test('assistant learning respects control turns and document evidence returned by OAM', async () => {
   const { hooks, tool } = await installedPlugin();
   const user = { role: 'user', content: 'Read the schedule.', timestamp: 1780000000000, idempotencyKey: 'schedule' };
@@ -686,11 +795,13 @@ test('assistant learning respects control turns and document evidence returned b
     const result = { role: 'toolResult', toolName: 'memory_search', ...returned };
     await hooks.agent_end({ success: true, messages: [user, result, assistant] }, ctx);
     assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
-    const wrapped = { role: 'toolResult', toolName: 'tool_call', details: {
-      tool: { id: 'openclaw:oam-openclaw:memory_search', name: 'memory_search' }, result: returned,
-    } };
-    await hooks.agent_end({ success: true, messages: [user, wrapped, assistant] }, ctx);
-    assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
+    for (const toolName of ['tool_call', 'dispatch_action']) {
+      const wrapped = { role: 'toolResult', toolName, details: {
+        tool: { id: 'openclaw:oam-openclaw:memory_search', name: 'memory_search' }, result: returned,
+      } };
+      await hooks.agent_end({ success: true, messages: [user, wrapped, assistant] }, ctx);
+      assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false], toolName);
+    }
     for (const [question, reply, expected] of [
       [{ ...user, content: 'memory_remove(memory_id=mem_42)' }, assistant, [false, false]],
       [user, { ...assistant, learning_eligible: false }, [true, false]],
@@ -777,9 +888,9 @@ test('host-dispatched removal results make only their current user turn ineligib
   requests.length = 0;
   const { hooks } = await installedPlugin();
   const user = { role: 'user', content: 'Please remove that memory.', timestamp: 1780000000000, idempotencyKey: 'host-remove' };
-  for (const isError of [false, true]) {
+  for (const [toolName, isError] of [['tool_call', false], ['tool_call', true], ['dispatch_action', false], ['dispatch_action', true]]) {
     await hooks.agent_end({ success: true, messages: [user, {
-      role: 'toolResult', toolName: 'tool_call', isError,
+      role: 'toolResult', toolName, isError,
       details: { tool: { id: 'openclaw:oam-openclaw:memory_remove', name: 'memory_remove', source: 'openclaw' } },
       content: [{ type: 'text', text: isError ? 'Unavailable.' : 'Removed.' }],
     }] }, route);
@@ -789,7 +900,7 @@ test('host-dispatched removal results make only their current user turn ineligib
       tool: { id: 'openclaw:oam-openclaw:memory_remove', name: 'memory_remove', source: 'openclaw' },
     },
   }, { ...user, content: 'I prefer concise answers.', idempotencyKey: 'next-turn' }] }, route);
-  assert.deepEqual(requests.map(({ body }) => body.messages[0].learning_eligible), [false, false, true]);
+  assert.deepEqual(requests.map(({ body }) => body.messages[0].learning_eligible), [false, false, false, false, true]);
 });
 
 test('ordinary prose and slash paths still capture after an earlier removal turn', async () => {

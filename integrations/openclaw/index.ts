@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { createConversationBatcher, parseConversationBatching } from './conversation-batching.mjs';
+import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
 import { registerCronCapture } from './cron.ts';
 
 const AUTO_RECALL_TIMEOUT_MS = 4_000;
@@ -14,6 +14,9 @@ const DEFAULT_CONTEXT_TOKENS = 1_024;
 const MAX_RESPONSE_CHARS = 1_048_576;
 const MAX_RESPONSE_BYTES = 4 * MAX_RESPONSE_CHARS;
 const MAX_PENDING_LOCAL_TURNS = 128;
+const MAX_CAPTURE_TOOL_CALLS = 20;
+const TOOL_IDENTIFIER = /^[A-Za-z0-9_-]{1,128}$/;
+const TOOL_DISPATCHERS = new Set(['tool_call', 'dispatch_action']);
 const DEFAULT_TARGET_AGENT_ID = 'main';
 const AGENT_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
 const INTERNAL_SESSION = /^(?:cron|subagent|acp|internal-session-effects):/;
@@ -199,8 +202,35 @@ function oamToolResult(message, name) {
   if (message?.role !== 'toolResult') return undefined;
   if (message.toolName === name) return message;
   const details = message.details;
-  if (message.toolName === 'tool_call' && details?.tool?.name === name &&
+  if (TOOL_DISPATCHERS.has(message.toolName) && details?.tool?.name === name &&
       details.tool.id === `openclaw:oam-openclaw:${name}`) return details.result ?? message;
+}
+
+function attemptedToolsMessage(turn) {
+  const results = new Map(turn.filter(item => item?.role === 'toolResult' && typeof item.toolCallId === 'string')
+    .map(item => [item.toolCallId, item]));
+  const calls = [];
+  let eventTime;
+  for (const item of turn) {
+    if (item?.role !== 'assistant' || !Array.isArray(item.content) || item.timestamp == null) continue;
+    const time = new Date(item.timestamp);
+    if (!Number.isFinite(time.getTime())) continue;
+    for (const call of item.content) {
+      if (call?.type !== 'toolCall') continue;
+      const result = results.get(call.id);
+      if (!result || result.toolName !== call.name) continue;
+      const dispatched = TOOL_DISPATCHERS.has(result.toolName);
+      const name = dispatched ? result.details?.tool?.name : result.toolName;
+      if (typeof name !== 'string' || !TOOL_IDENTIFIER.test(name)) continue;
+      eventTime ??= time.toISOString();
+      const args = dispatched ? (call.arguments?.args ?? call.arguments?.input) : call.arguments;
+      calls.push(formatToolCall(name, args));
+      if (calls.length === MAX_CAPTURE_TOOL_CALLS) break;
+    }
+    if (calls.length === MAX_CAPTURE_TOOL_CALLS) break;
+  }
+  if (calls.length) return { role: 'tool', content: calls.join('\n'),
+    event_time: eventTime, learning_eligible: true };
 }
 
 function controlTurn(messages, content) {
@@ -284,7 +314,14 @@ function turnKey(config, ctx, message) {
 }
 
 async function retain(config, body, key, signal) {
-  const receipt = await request(config, '/v1/retain', body, CAPTURE_TIMEOUT_MS, key, signal);
+  const submit = payload => request(config, '/v1/retain', payload, CAPTURE_TIMEOUT_MS, key, signal);
+  let receipt;
+  try {
+    receipt = await submit(body);
+  } catch (error) {
+    if (![413, 422].includes(error?.status) || !body.messages.some(message => message.role === 'tool')) throw error;
+    receipt = await submit({ ...body, messages: body.messages.filter(message => message.role !== 'tool') });
+  }
   if (typeof receipt.operation_id !== 'string' || !receipt.operation_id ||
       typeof receipt.source_id !== 'string' || !receipt.source_id ||
       !Number.isInteger(receipt.revision) || receipt.revision < 1 || receipt.readiness?.accepted !== true) {
@@ -398,6 +435,10 @@ const plugin = {
       const documentSearch = turn.some(item => oamToolResult(item, 'memory_search')?.details?.learning_eligible === false);
       const assistant = await finalAssistantMessage(turn,
         messages[0].learning_eligible && !documentContext && !documentSearch);
+      if (assistant?.learning_eligible) {
+        const tools = attemptedToolsMessage(turn);
+        if (tools) messages.push(tools);
+      }
       if (assistant) messages.push(assistant);
       const key = turnKey(config, ctx, message);
       try {

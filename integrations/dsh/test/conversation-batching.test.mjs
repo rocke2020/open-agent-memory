@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
-import { createConversationBatcher } from '../conversation-batching.mjs';
+import { createConversationBatcher, formatToolCall } from '../conversation-batching.mjs';
 import { apply } from '../index.mjs';
 
 const limits = { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } };
@@ -62,6 +62,90 @@ async function waitFor(check, timeout = 3000) {
     await new Promise(resolve => setTimeout(resolve, 25));
   }
   assert.ok(check(), 'expected the queued request to reach OAM');
+}
+
+test('tool arguments keep distinct ordinary targets and reject unstructured values', () => {
+  assert.equal(formatToolCall('lookup', '{"reference":"A-17","exact":true}'),
+    'Tool called: lookup {"reference":"A-17","exact":true}');
+  assert.equal(formatToolCall('lookup', { reference: 'B-18' }), 'Tool called: lookup {"reference":"B-18"}');
+  for (const args of [undefined, '{malformed TOKEN', '["array"]', '"quoted token"', 'null', 42]) {
+    assert.equal(formatToolCall('lookup', args), 'Tool called: lookup');
+  }
+});
+
+test('tool arguments omit credentials recursively before formatting', () => {
+  const line = formatToolCall('lookup', {
+    name: 'order', auth: 'hidden', cookieHeader: 'hidden', 'api-key': 'hidden', refreshToken: 'hidden',
+    PASSWORD: 'hidden', clientSecret: 'hidden', credentials: 'hidden', sshPrivateKey: 'hidden',
+    nested: { client_assertion: 'hidden', recoveryCode: 'hidden', otp_code: 'hidden', verification_code: 'hidden', Authorization: 'hidden', headers: [['Set-Cookie', 'hidden']], reference: 'A-17' },
+    list: [{ bearerToken: 'hidden', id: 12 }], constructor: 'hidden',
+  });
+  assert.deepEqual(JSON.parse(line.slice('Tool called: lookup '.length)), {
+    name: 'order', nested: '{"reference":"A-17"}', list: '[{"id":12}]',
+  });
+});
+
+test('tool argument previews cap Unicode values, field count and complete escaped line bytes', () => {
+  const emoji = '🙂'.repeat(120);
+  const escaped = 'one\ntwo\u2028three';
+  const prefix = 'Tool called: lookup ';
+  const line = formatToolCall('lookup', { label: emoji + 'excluded', note: escaped });
+  assert.deepEqual(JSON.parse(line.slice(prefix.length)), { label: emoji, note: escaped });
+  assert.doesNotMatch(line, /[\n\r\u2028\u2029]/u);
+  const wide = Object.fromEntries(Array.from({ length: 20 }, (_, index) => ['key' + index, emoji]));
+  assert.ok(Buffer.byteLength(formatToolCall('lookup', wide)) <= 2_048);
+  const small = Object.fromEntries(Object.keys(wide).map(key => [key, 'x']));
+  assert.equal(Object.keys(JSON.parse(formatToolCall('lookup', small).slice(prefix.length))).length, 8);
+});
+
+const user = { role: 'user', content: 'User question', event_time: '2026-01-01T00:00:00.123Z', learning_eligible: true };
+const tool = { ...user, role: 'tool', content: 'Tool called: lookup' };
+const assistant = { ...user, role: 'assistant', content: 'Final reply' };
+const paired = [user, assistant];
+const withTool = [user, tool, assistant];
+const withArguments = [user, { ...tool, content: 'Tool called: lookup {"reference":"A-17"}' }, assistant];
+const withInvalidSummary = [user, { ...tool, content: 'Tool called: lookup {"password":"not a summary"}' }, assistant];
+const withLegacyTool = [user, { ...tool, content: 'Legacy tool result' }, assistant];
+const wire = value => Buffer.byteLength(JSON.stringify(value));
+const retain = messages => ({ input_type: 'interaction', user_id: 'test', messages });
+const append = messages => ({ conversation_id: 'a'.repeat(64), messages });
+
+for (const [mode, label, activeLimits, input = withTool, expected = paired, rejectStatus] of [
+  ['server', 'a 413 after capabilities discovery', limits, withArguments, paired, 413],
+  ['client', 'a 422 after capabilities discovery', limits, withArguments, paired, 422],
+  ['client', 'message count', { ...limits, ingest: { ...limits.ingest, max_messages: 2 } }],
+  ['immediate', 'content bytes', { ...limits, ingest: { ...limits.ingest, max_bytes: 30 } }],
+  ['server', 'append request bytes', { ...limits, api: { max_request_bytes: wire(append(withTool)) - 1 } }],
+  ['server', 'normalized retain bytes', { ...limits, api: { max_request_bytes: wire(append(withTool)) } }],
+  ['client', 'a bounded arguments summary exceeding message count', { ...limits, ingest: { ...limits.ingest, max_messages: 2 } }, withArguments],
+  ['server', 'a non-formatter tool row', { ...limits, ingest: { ...limits.ingest, max_messages: 2 } }, withInvalidSummary, withInvalidSummary],
+  ['server', 'room for the summary', limits, withTool, withTool],
+  ['server', 'legacy tool output', { ...limits, ingest: { ...limits.ingest, max_messages: 2 } }, withLegacyTool, withLegacyTool],
+]) {
+  test(`outbox preserves conversation capture with ${label}`, async t => {
+    const directory = await mkdtemp(join(tmpdir(), 'oam-tool-summary-batch-'));
+    const attempts = [];
+    const batcher = createConversationBatcher({
+      options: { mode, maxTurns: 1, idleSeconds: 1, maxEstimatedTokens: 1000 },
+      directory, identity: 'test', userId: 'test',
+      async request(path, body) {
+        if (path === '/v1/capabilities') return { limits: activeLimits, conversation_batching: { supported: true } };
+        attempts.push(body);
+        if (rejectStatus && attempts.length === 1) throw Object.assign(new Error('limit'), {status: rejectStatus});
+        return mode === 'server' ? { status: 'buffered', turn_id: 'turn' } : receipt;
+      },
+      warn() {}, info() {},
+    });
+    t.after(async () => {
+      await batcher.close();
+      await rm(directory, { recursive: true, force: true });
+    });
+    batcher.enqueue('a'.repeat(64), 'turn', input);
+    const encode = mode === 'server' ? append : retain;
+    const wanted = rejectStatus ? [encode(input), encode(expected)] : [encode(expected)];
+    await waitFor(() => attempts.length >= wanted.length);
+    assert.deepEqual(attempts, wanted);
+  });
 }
 
 test('DSH counts a multi-message completed run once and recovers the batch after restart', async t => {
@@ -181,7 +265,11 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
     async request(path, body, key) {
       if (path === '/v1/capabilities') return { limits };
       attempts.push({ body, key, at: Date.now() - start });
-      if (fail) throw new Error('HTTP 503');
+      if (fail) {
+        // A size rejection on replay cannot rule out acceptance before the first response was lost.
+        if (attempts.length === 2) throw Object.assign(new Error('limit'), {status: 422});
+        throw new Error('HTTP 503');
+      }
       return receipt;
     },
     warn: warning => warnings.push(warning),
@@ -198,7 +286,7 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
 
   active = mount();
   peer = mount();
-  active.enqueue('session-a', 'turn-1', [{ role: 'user', content: 'saved turn' }]);
+  active.enqueue('session-a', 'turn-1', withArguments);
   await advance(0);
   await advance(5000);
   assert.deepEqual(attempts.map(({ at }) => at), [0, 5000]);
@@ -237,7 +325,7 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
   await advance(0);
   assert.equal(attempts.length, 5);
   const { body, key } = attempts[0];
-  assert.deepEqual(body.messages, [{ role: 'user', content: 'saved turn' }]);
+  assert.deepEqual(body.messages, withArguments);
   for (const [i, attempt] of attempts.entries()) {
     assert.deepEqual(attempt, { body, key, at: [0, 5000, 15000, 35000, 155000][i] });
   }

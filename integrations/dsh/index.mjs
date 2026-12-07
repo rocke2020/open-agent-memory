@@ -3,13 +3,16 @@ import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.
 import { publishScheduledResource } from './scheduled-resource.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { createConversationBatcher, parseConversationBatching } from './conversation-batching.mjs';
+import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
 
 export const name = 'oam-memory';
 export const inject = ['sessions'];
 const TIMEOUT_MS = 10000;
 const MAX_CONTEXT_TOKENS = 18000;
 const REMOVAL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const MAX_CAPTURED_TOOL_CALLS = 20;
+const MAX_TOOL_NAME_LENGTH = 128;
+const UNSAFE_TOOL_NAME_CHAR = /[^A-Za-z0-9_-]/;
 
 export function apply(ctx, input = {}) {
   const baseUrl = input.baseUrl ?? process.env.OAM_DSH_URL;
@@ -41,7 +44,9 @@ function startMemory(ctx, input, observe = undefined) {
     const start = Date.now();
     const signals = [AbortSignal.timeout(TIMEOUT_MS)]; if (signal) signals.push(signal);
     const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{'content-type':'application/json', authorization:`Bearer ${apiKey}`, ...(key ? {'Idempotency-Key':key} : {})}, body:JSON.stringify(body)});
-    if (!response.ok || ((key || method === 'DELETE') && response.status !== 202)) throw new Error(`HTTP ${response.status}`);
+    if (!response.ok || ((key || method === 'DELETE') && response.status !== 202)) {
+      throw Object.assign(new Error(`HTTP ${response.status}`), {status: response.status});
+    }
     const data = await response.json();
     if (path.endsWith('/conversation-turns') && data?.status === 'buffered' && typeof data.turn_id === 'string') observe?.buffered(key, data.turn_id);
     log('info', `${path} status=${response.status} duration_ms=${Date.now()-start}`);
@@ -91,18 +96,35 @@ function startMemory(ctx, input, observe = undefined) {
   }, {prepend:true});
   ctx.on('session/event', (session, event) => {
     if (closed || skip(session)) return;
-    if (event.type === 'turn/start') { turns.set(session, {messages:[],learningEligible:true,documentContext:false}); return; }
+    if (event.type === 'turn/start') {
+      turns.set(session, {turn:event.data?.turn,messages:[],toolCalls:[],learningEligible:true,documentContext:false});
+      return;
+    }
     const current = turns.get(session);
     if (!current) return;
-    if (event.type === 'tool/call' && event.data?.name === 'memory_remove') current.learningEligible = false;
+    if (event.type === 'tool/call') {
+      const name = event.data?.name;
+      if (name === 'memory_remove') current.learningEligible = false;
+      if (current.toolUser && !current.scheduled && !current.assistant && Number.isSafeInteger(current.turn) &&
+          event.data?.turn === current.turn && typeof event.time === 'number' && Number.isFinite(new Date(event.time).getTime()) &&
+          typeof name === 'string' && name.length > 0 && name.length <= MAX_TOOL_NAME_LENGTH &&
+          !UNSAFE_TOOL_NAME_CHAR.test(name) && current.toolCalls.length < MAX_CAPTURED_TOOL_CALLS) {
+        current.toolCalls.push({line:formatToolCall(name, event.data.arguments),time:event.time});
+      }
+      return;
+    }
     if (event.type === 'user/message') {
       if (event.data?.source?.kind === 'schedule') {
         current.scheduled = true;
         current.scheduledMessageId = event.data.id;
         current.assistant = undefined;
       }
-      if (event.data?.source?.kind === 'user') current.human = true;
       const content = text(event.data);
+      if (event.data?.source?.kind === 'user') {
+        current.human = true;
+        current.toolCalls.length = 0;
+        current.toolUser = Boolean(content && event.data.id && Number.isFinite(event.time));
+      }
       if (content) current.assistant = undefined;
       if (event.data?.command === true || event.data?.learning_eligible === false) current.learningEligible = false;
       if (content && event.data.id && Number.isFinite(event.time)) current.messages.push({id:event.data.id,role:'user',content,time:event.time,learningEligible:event.data.learning_eligible !== false && event.data.command !== true});
@@ -116,7 +138,7 @@ function startMemory(ctx, input, observe = undefined) {
       if (event.data?.interrupted || message?.role !== 'assistant' || !Array.isArray(message.content) ||
           message.content.some(part => part.type === 'tool-call') || !Number.isFinite(event.time)) return;
       const content = message.content.filter(part => part.type === 'text' && typeof part.text === 'string').map(part => part.text).join('\n');
-      if (content.trim()) current.assistant = {role:'assistant',content,time:event.time,learningEligible:message.learning_eligible !== false && event.data.learning_eligible !== false};
+      if (content.trim()) current.assistant = {role:'assistant',content,time:event.time,turn:event.data.turn,learningEligible:message.learning_eligible !== false && event.data.learning_eligible !== false};
       return;
     }
     if (event.type !== 'turn/end') return;
@@ -129,10 +151,25 @@ function startMemory(ctx, input, observe = undefined) {
       return;
     }
     if (event.data?.reason?.kind !== 'completed' || !current.messages.length) return;
-    const messages = [...current.messages, ...(current.assistant ? [current.assistant] : [])].map(message => ({
+    const messages = current.messages.map(message => ({
       role: message.role, content: message.content, event_time: new Date(message.time).toISOString(),
-      learning_eligible: current.learningEligible && message.learningEligible && (message.role !== 'assistant' || !current.documentContext),
+      learning_eligible: current.learningEligible && message.learningEligible,
     }));
+    if (current.assistant) {
+      const learningEligible = current.learningEligible && current.assistant.learningEligible && !current.documentContext;
+      if (learningEligible && current.toolCalls.length && current.assistant.turn === current.turn && event.data.turn === current.turn) {
+        messages.push({
+          role: 'tool',
+          content: current.toolCalls.map(call => call.line).join('\n'),
+          event_time: new Date(current.toolCalls[0].time).toISOString(),
+          learning_eligible: true,
+        });
+      }
+      messages.push({
+        role: 'assistant', content: current.assistant.content, event_time: new Date(current.assistant.time).toISOString(),
+        learning_eligible: learningEligible,
+      });
+    }
     if (batcher) {
       const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
       const conversation = digest(['dsh', url.origin, userId, batchDirectory, session.header.id]);
@@ -149,7 +186,12 @@ function startMemory(ctx, input, observe = undefined) {
     }
     const key = createHash('sha256').update(JSON.stringify([userId,session.header.id,current.messages[0].id])).digest('hex');
     const body = {input_type:'interaction',user_id:userId,messages};
-    const task = request('/v1/retain',body,key).then(receipt => {
+    const task = request('/v1/retain',body,key).catch(error => {
+      if (error?.status !== 413 && error?.status !== 422) throw error;
+      const originalMessages = messages.filter(message => message.role !== 'tool');
+      if (originalMessages.length === messages.length) throw error;
+      return request('/v1/retain', {...body, messages: originalMessages}, key);
+    }).then(receipt => {
       if (!receipt.operation_id || !receipt.source_id || !Number.isInteger(receipt.revision) || receipt.readiness?.accepted !== true) throw new Error('invalid retain receipt');
       log('info', `retain accepted operation=${receipt.operation_id} source=${receipt.source_id}`);
     }).catch(error => log('warn', `retain failed: ${safeError(error)}`)).finally(() => pending.delete(task));

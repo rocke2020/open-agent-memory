@@ -41,19 +41,136 @@ export function estimateConversationUnits(text) {
   return units;
 }
 
+const interactionBody = (userId, messages) => ({ input_type: 'interaction', user_id: userId, messages });
+const jsonBytes = value => Buffer.byteLength(JSON.stringify(value));
+const contentSize = messages => messages.reduce((total, message) => total + Buffer.byteLength(message.content), 0);
+
+const MAX_ARGUMENT_VALUE = 120;
+const MAX_ARGUMENT_FIELDS = 8;
+const MAX_TOOL_LINE_BYTES = 2_048;
+const MAX_TOOL_LINES = 20;
+const ARGUMENT_KEY = /^[A-Za-z0-9_.-]{1,64}$/;
+const TOOL_LINE = /^Tool called: ([A-Za-z0-9_-]{1,128})(?: (\{.*\}))?$/u;
+const SENSITIVE_KEY = /(?:authorization|authentication|oauth|bearer|cookie|password|passwd|passphrase|passcode|token|secret|credential|privatekey|apikey|accesskey|sessionkey|sessionid|signature|encryptionkey|signingkey|sshkey|jwt|csrf|xsrf)|(?:auth|headers?)$/;
+const OMITTED_KEYS = new Set(['key', 'pin', 'pwd', 'otp', 'otpcode', 'clientassertion', 'recoverycode', 'verificationcode', 'auth', 'header', 'headers', 'constructor', 'prototype', '__proto__']);
+const escapeLineSeparators = text => text.replace(/[\u0085\u2028\u2029]/gu,
+  character => `\\u${character.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+function usableArgumentKey(key) {
+  const normalized = key.toLowerCase().replace(/[^a-z0-9]/g, '');
+  return ARGUMENT_KEY.test(key) && !OMITTED_KEYS.has(key.toLowerCase()) &&
+    !OMITTED_KEYS.has(normalized) && !SENSITIVE_KEY.test(normalized);
+}
+
+function isArgumentRecord(value) {
+  if (!value || typeof value !== 'object') return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function shortenArgument(text) {
+  // Each code point occupies at most two UTF-16 code units.
+  return [...text.slice(0, 2 * MAX_ARGUMENT_VALUE)].slice(0, MAX_ARGUMENT_VALUE).join('');
+}
+
+function cleanArgument(value, depth) {
+  if (typeof value === 'string') return shortenArgument(value);
+  if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return value;
+  if (depth === 0) return undefined;
+  if (Array.isArray(value)) {
+    const safe = [];
+    for (let index = 0; index < Math.min(value.length, MAX_ARGUMENT_FIELDS); index++) {
+      const item = cleanArgument(Object.getOwnPropertyDescriptor(value, index)?.value, depth - 1);
+      if (item !== undefined) safe.push(item);
+    }
+    return safe.length ? safe : undefined;
+  }
+  if (isArgumentRecord(value)) {
+    const safe = Object.create(null);
+    for (const [key, item] of cleanFields(value, depth)) safe[key] = item;
+    return Object.keys(safe).length ? safe : undefined;
+  }
+}
+
+function* cleanFields(value, depth) {
+  let count = 0;
+  for (const key of Object.keys(value)) {
+    if (!usableArgumentKey(key)) continue;
+    const safe = cleanArgument(Object.getOwnPropertyDescriptor(value, key)?.value, depth - 1);
+    if (safe === undefined) continue;
+    yield [key, safe];
+    if (++count === MAX_ARGUMENT_FIELDS) return;
+  }
+}
+
+export function formatToolCall(name, args) {
+  const prefix = `Tool called: ${name}`;
+  try {
+    const object = typeof args === 'string' ? JSON.parse(args) : args;
+    if (!isArgumentRecord(object)) return prefix;
+    const fields = Object.create(null);
+    let line = prefix;
+    for (const [key, value] of cleanFields(object, 6)) {
+      fields[key] = value !== null && typeof value === 'object' ? shortenArgument(JSON.stringify(value)) : value;
+      const candidate = `${prefix} ${escapeLineSeparators(JSON.stringify(fields))}`;
+      if (Buffer.byteLength(candidate) > MAX_TOOL_LINE_BYTES) break;
+      line = candidate;
+    }
+    return line;
+  } catch {
+    return prefix;
+  }
+}
+
+function isToolSummary(content) {
+  if (typeof content !== 'string') return false;
+  const lines = content.split('\n');
+  return lines.length <= MAX_TOOL_LINES && lines.every(line => {
+    const match = TOOL_LINE.exec(line);
+    if (!match) return false;
+    return formatToolCall(match[1], match[2]) === line;
+  });
+}
+
+function fitToolSummary(messages, userId, limits, conversation) {
+  const summary = messages.at(-2);
+  if (summary?.role !== 'tool' || summary.learning_eligible !== true || messages.at(-1)?.role !== 'assistant' ||
+      messages.at(-1).learning_eligible !== true ||
+      !messages.slice(0, -2).every(message => message.role === 'user') || messages.length < 3 ||
+      !isToolSummary(summary.content)) return messages;
+  const { max_messages: maxMessages, max_bytes: maxBytes } = limits?.ingest ?? {};
+  const maxRequestBytes = limits?.api?.max_request_bytes;
+  if ([maxMessages, maxBytes, maxRequestBytes].some(value => !Number.isSafeInteger(value) || value <= 0)) return messages;
+  if (messages.length <= maxMessages && contentSize(messages) <= maxBytes) {
+    if (conversation === undefined) {
+      if (jsonBytes(interactionBody(userId, messages)) <= maxRequestBytes) return messages;
+    } else {
+      // The server includes RetainMessage defaults and serializes timestamps to microseconds.
+      const normalized = messages.map(message => ({
+        ...message,
+        event_time: message.event_time?.replace(/\.(\d{3})Z$/, (_, ms) => ms === '000' ? 'Z' : `.${ms}000Z`),
+        temporal_annotations: message.temporal_annotations ?? [],
+      }));
+      if (jsonBytes({ conversation_id: conversation, messages }) <= maxRequestBytes &&
+          jsonBytes(interactionBody(userId, normalized)) <= maxRequestBytes) return messages;
+    }
+  }
+  return [...messages.slice(0, -2), messages.at(-1)];
+}
+
 function retainParts(turns, userId, limits) {
   const { max_messages: maxMessages, max_bytes: maxBytes } = limits?.ingest ?? {};
   const maxRequestBytes = limits?.api?.max_request_bytes;
   if ([maxMessages, maxBytes, maxRequestBytes].some(value => !Number.isSafeInteger(value) || value <= 0)) {
     throw new Error('invalid OAM interaction limits');
   }
-  const body = messages => ({ input_type: 'interaction', user_id: userId, messages });
-  const emptyBytes = Buffer.byteLength(JSON.stringify(body([])));
+  const body = messages => interactionBody(userId, messages);
+  const emptyBytes = jsonBytes(body([]));
   const parts = [];
   let messages = [], contentBytes = 0, encodedBytes = emptyBytes;
   function append(next) {
-    const bytes = next.reduce((n, message) => n + Buffer.byteLength(message.content), 0);
-    const wire = next.reduce((n, message) => n + Buffer.byteLength(JSON.stringify(message)) + 1, 0);
+    const bytes = contentSize(next);
+    const wire = next.reduce((n, message) => n + jsonBytes(message) + 1, 0);
     if (messages.length + next.length > maxMessages || contentBytes + bytes > maxBytes ||
         encodedBytes + wire - Number(messages.length === 0) > maxRequestBytes) return false;
     encodedBytes += wire - Number(messages.length === 0);
@@ -203,9 +320,11 @@ export function createConversationBatcher({ options, directory, identity, userId
       let parts;
       if (mode === 'server') {
         if (capabilities?.conversation_batching?.supported !== true) throw new Error('OAM does not support server conversation batching');
-        parts = [{ conversation_id: window.conversation, messages: JSON.parse(turns[0].payload) }];
+        const messages = fitToolSummary(JSON.parse(turns[0].payload), userId, capabilities?.limits, window.conversation);
+        parts = [{ conversation_id: window.conversation, messages }];
       } else {
-        parts = retainParts(turns.map(turn => JSON.parse(turn.payload)), userId, capabilities?.limits);
+        const messages = turns.map(turn => fitToolSummary(JSON.parse(turn.payload), userId, capabilities?.limits));
+        parts = retainParts(messages, userId, capabilities?.limits);
       }
       const saved = db.prepare(`UPDATE windows SET parts=?,mode=? WHERE id=? AND parts IS NULL AND retry_count=? AND retry_at=?
         RETURNING parts,mode`).get(JSON.stringify(parts), mode, window.id, window.retry_count, window.retry_at);
@@ -218,7 +337,24 @@ export function createConversationBatcher({ options, directory, identity, userId
     const path = serverMode ? `/v1/users/${encodeURIComponent(userId)}/conversation-turns` : '/v1/retain';
     const first = db.prepare('SELECT turn_key FROM turns WHERE window_id=? ORDER BY ordinal LIMIT 1').get(window.id);
     const key = serverMode ? first.turn_key : `oam-batch-${digest(JSON.stringify([identity, window.conversation, first.turn_key, window.next_part]))}`;
-    const result = await request(path, parts[window.next_part], key, cancel.signal);
+    const part = parts[window.next_part];
+    let result;
+    try {
+      result = await request(path, part, key, cancel.signal);
+    } catch (error) {
+      // A previous delivery attempt may have been accepted without returning a receipt.
+      if (window.retry_count !== 1 || ![413, 422].includes(error?.status)) throw error;
+      const original = part.messages.filter((message, i, messages) =>
+        !(message.role === 'tool' && message.learning_eligible === true &&
+          messages[i - 1]?.role === 'user' && messages[i + 1]?.role === 'assistant' &&
+          messages[i + 1].learning_eligible === true && isToolSummary(message.content)));
+      if (original.length === part.messages.length) throw error;
+      // Save the reduced body before sending so a lost receipt replays the same bytes and key.
+      parts[window.next_part] = { ...part, messages: original };
+      db.prepare(`UPDATE windows SET parts=?,retry_at=0,retry_count=0 WHERE id=? AND next_part=? AND retry_count=? AND retry_at=?`)
+        .run(JSON.stringify(parts), window.id, window.next_part, window.retry_count, window.retry_at);
+      return;
+    }
     if (serverMode ? result?.status !== 'buffered' || !hasId(result.turn_id)
       : !hasId(result?.operation_id) || !hasId(result.source_id) || !Number.isInteger(result.revision) ||
         result.revision < 1 || result.readiness?.accepted !== true) {
