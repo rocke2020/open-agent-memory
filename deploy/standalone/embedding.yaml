@@ -1,0 +1,14 @@
+index:
+  embedding_dimensions: 768
+resource:
+  passage_embedding_format: title_text
+models:
+  embedding:
+    api_key_env: null
+    capabilities: [embeddings, image_embeddings]
+    query_prefix: "task: search result | query: "
+    tokenizer:
+      type: tokenizer_json
+      file_env: OAM_BUNDLED_EMBEDDING_TOKENIZER
+    # Leave room for the document prefix and special tokens added by the encoder.
+    max_input_tokens: 8180

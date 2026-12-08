@@ -1,12 +1,21 @@
-# 使用 Docker Compose 运行 OAM
+# 使用 Docker 运行 OAM
 
 [中文文档](../docs/zh/README.md) · [English](README.md)
 
 ## 概述
 
-OAM 的 API、Memory Inspector、工作进程和运维命令使用同一个非 root 镜像，PostgreSQL/pgvector 提供持久化存储。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。默认拓扑只在环回地址对外提供 API。多副本拓扑使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，供模拟本地应用恢复。物理多机和数据库高可用需要单独验证。
+标准镜像 `open-agent-memory` 以非 root 用户运行 API、Memory Inspector、工作进程和运维命令。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。默认 Compose 部署只在环回地址提供 API。多副本部署使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，用于模拟本地应用恢复。
 
 首次安装可跟随[第一条有用的记忆](../docs/zh/start-here.md)完成部署、创建用户密钥、带引用召回及新 Agent 会话验证。本页说明部署与运维细节。
+
+## Docker 镜像类型
+
+| 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector） | 单独配置向量服务 | 自行管理配套服务的部署 | [拉取镜像并用 Docker Compose 运行](#1-准备配置) |
+| `open-agent-memory-standalone` | 内置 PostgreSQL 18.7（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](#5-运行独立镜像) |
+
+两种镜像都使用你配置的生成模型端点，该端点需支持文本和图片输入。
 
 ## 1. 准备配置
 
@@ -78,7 +87,38 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.1-amd64 .
 
 记录每项检查运行于原生架构还是模拟环境。手动候选版本工作流导出 OCI 归档，发布是之后的独立操作。记录实际测试的产物标识，区分本地镜像 ID、OCI 清单摘要和已发布的仓库摘要。[候选版本验证记录（英文）](../docs/release-evidence.md)介绍证据和可选的公开 HTTP 探测。源码可见性变更、发布文件上传、镜像发布和触发发布的推送都在审查后手动执行。
 
-## 5. 可信网关边界
+## 5. 运行独立镜像
+
+独立镜像 `open-agent-memory-standalone` 在同一容器中提供 PostgreSQL 18.7（含 pgvector）、EmbeddingGemma 2 文本和图像向量、API、Memory Inspector 和内嵌工作进程，并在启动时初始化数据库和执行迁移。PostgreSQL 使用容器内的 Unix 套接字，向量服务仅在容器内监听。容器替换后数据保留在 Docker 命名卷中。每个卷只运行一个容器。
+
+本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
+
+```bash
+docker build --target runtime -t open-agent-memory:0.3.1 .
+docker build -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.1 .
+cp deploy/standalone/.env.example deploy/standalone/.env
+```
+
+已验证的构建使用 PostgreSQL 18.7。源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
+
+将 `OAM_ROOT_API_KEY` 设为随机管理员密钥，可用 `openssl rand -hex 24` 生成。填写生成模型服务的配置。
+
+内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。内置模型的 `resource.index_page_embeddings` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
+
+```bash
+docker run -d --name oam-standalone --stop-timeout 120 \
+  --env-file deploy/standalone/.env \
+  -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
+  open-agent-memory-standalone:0.3.1
+```
+
+容器通过健康检查后，[创建用户密钥](../docs/zh/start-here.md#2-创建个人记忆集合)，然后打开 `http://127.0.0.1:17333/ui/` 连接。指南提示输入管理员密钥时，使用 `deploy/standalone/.env` 中保存的密钥。替换容器时继续使用同一个卷和管理员密钥。
+
+如果原安装使用外部向量模型服务，替换容器时保留 `OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL`、`OAM_EMBEDDING_KEY` 和配置原有向量维度的运维 YAML。设置端点后会使用外部向量模型服务。数据库继续使用初始化时选择的向量空间。
+
+若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
+
+## 6. 可信网关边界
 
 运行 `tests/release/verify_candidate.py` 时，使用单独的演示部署并应用下列显式运维覆盖。常规洞察延迟为 24 小时，与四分钟探测的时间范围不同。覆盖将演示任务的输出预留限制在 300,000 生成 tokens 预算内。保存演示数据前，把合并后的同一运维文件挂载到 API 和工作进程。将 `OAM_RELEASE_BASE_URL`、`OAM_RELEASE_ROOT_KEY` 和 `OAM_RELEASE_OUTPUT` 指向该隔离部署及私有产物目录，然后运行 `uv run python tests/release/verify_candidate.py`。只有演示输入字节和索引代次相同时才复用产物目录。
 

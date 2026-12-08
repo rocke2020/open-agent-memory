@@ -54,7 +54,14 @@ OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果
 
 使用 DSH 网页版时，可以选择源码版的个人记忆设置。只需填写 DeepSeek API 密钥，嵌入模型会在本地运行。[在 DSH 中设置个人记忆](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)
 
-下面的独立部署需要 **Docker 与 Compose**、**Git**、支持文本和图片输入的生成模型端点，以及兼容 OpenAI 的 embedding 端点。请提供此部署使用的端点和凭据。索引会调用你配置的服务商，可能产生费用。
+### Docker 镜像类型
+
+| 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector） | 单独配置向量服务 | 自行管理配套服务的部署 | [Docker Compose](#1-准备配置) |
+| `open-agent-memory-standalone` | 内置 PostgreSQL 18.7（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](deploy/README_CN.md#5-运行独立镜像) |
+
+两种镜像都使用你配置的生成模型端点，该端点需支持文本和图片输入。下面的 Compose 部署还需要 **Docker 与 Compose**、**Git** 和兼容 OpenAI 的向量端点。索引会使用已配置的模型，可能产生服务商费用。
 
 ### 1. 准备配置
 

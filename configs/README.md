@@ -13,7 +13,7 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 1. Select your file with `oam api --config /path/to/operator.yaml` or `OAM_CONFIG=/path/to/operator.yaml oam api`. Explicit `--config` wins. Select the same file for API, standalone workers and maintenance. The CLI loads the current directory's `.env` without replacing inherited process variables.
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Live settings can override the YAML recall mode and three rendered-context budgets. Explicit request options take precedence. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
-4. Enable Resource page vectors with `resource.index_page_embeddings`. PDF vectors also require `image_embeddings`. Page/layout projections and the plain-text opening recipe need a suitable fresh generation. Query-time page ranking can reuse a suitable existing generation.
+4. Resource page vectors are enabled by default when the embedding binding supports `image_embeddings`. Use `resource.index_page_embeddings` to override the default. Page and layout projections and the plain-text opening recipe need a suitable fresh generation. Query-time page ranking can reuse a suitable existing generation.
 5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
 
@@ -103,7 +103,7 @@ Fields by group
 | `resource.pdf_parser` | `builtin`, `mineru` | `builtin` | Choose how workers extract pages from newly accepted PDF uploads and PDF URLs. |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | Use `title_text` for Resource passages formatted as `title: TITLE &#124; text: PASSAGE`; this changes the index recipe. Set the matching query prefix on the embedding binding. Quoted evidence retains the original text. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | For new index generations, add the original document opening to plain-text embedding inputs. |
-| `resource.index_page_embeddings` | boolean | `false` | Index derived page vectors. PDF page vectors use an image_embeddings binding. |
+| `resource.index_page_embeddings` | boolean | `true` with `image_embeddings` | Index derived page vectors. Text-only bindings can explicitly enable plain-text page vectors. Image Resources and PDF page vectors require `image_embeddings`. |
 | `resource.pdf_layout_embeddings` | boolean | `false` | Build PDF layout-unit vectors. Requires page embeddings and image_embeddings on a suitable fresh generation. |
 | `resource.page_decision_enabled` | boolean | `true` | Use the configured decision model to rank Resource pages in Normal recall. |
 | `resource.page_reranker_enabled` | boolean | `false` | Use models.reranker to rank Resource pages. False leaves it available for general Normal/Deep reranking. |
@@ -473,7 +473,7 @@ Write capacity must be below request capacity. Writes consume request slots. Emb
 
 Chunk target must not exceed maximum. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches.
 
-For EmbeddingGemma 2, use a 768-dimensional compatible index, enable both embedding capabilities, and set `resource.index_page_embeddings: true` to index pixels. Configure `resource.passage_embedding_format: title_text` and `models.embedding.query_prefix: "task: search result | query: "`. Configure `models.embedding.tokenizer` for the served checkpoint and `max_input_tokens` for the actual server limit. The Resource worker sends a text batch or one PNG message per request.
+For EmbeddingGemma 2, use a 768-dimensional compatible index and enable both embedding capabilities to index pixels by default. Configure `resource.passage_embedding_format: title_text` and `models.embedding.query_prefix: "task: search result | query: "`. Configure `models.embedding.tokenizer` for the served checkpoint and `max_input_tokens` for the actual server limit. The Resource worker sends a text batch or one PNG message per request.
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
@@ -660,7 +660,7 @@ The additional experimental value `ranked_deduplicated` uses the same ranked adm
 
 Normal and Deep can use an optional `models.reranker` with the `rerank` capability to score fused candidate texts before context assembly. Their per-preset `rerank_candidates` values both default to 48. A null cap sends the full bounded fused list. Keep the model binding null to use fused relevance order. Fast skips model reranking. Reranker candidate limits belong to Normal and Deep.
 
-Enable `resource.index_page_embeddings` for Resource page projections on a fresh index generation. Whole-text projections use the configured embedding input limit. Longer text remains searchable through its original indexed passages. PDF page projections and their optional layout units require the `image_embeddings` capability on the same embedding binding. A text-only embedding binding keeps the ordinary PDF passage search.
+Resource page projections require a fresh eligible index generation. Whole-text projections use the configured embedding input limit. Longer text remains searchable through its original indexed passages. PDF page projections and their optional layout units require the `image_embeddings` capability on the same embedding binding. A text-only embedding binding keeps ordinary PDF passage search.
 
 Page search embeds the complete query, including the configured embedding prefix. Size the embedding input allowance for these requests. When an oversized query cannot be embedded, `allow_partial: true` can preserve lexical recall with an embedding degradation diagnostic.
 
@@ -670,7 +670,7 @@ PDF passage and page text-unit embeddings are batched within the configured requ
 
 ### Resource ranking pipeline choices
 
-In v0.3.0, these settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Set `resource.index_page_embeddings: true` and use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Markdown pages support text-only embeddings. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
+These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Text-only bindings can index Markdown pages when `resource.index_page_embeddings` is explicitly enabled. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
 
 All configurations start by fusing the available retrieval results, including lexical and vector matches. Set both switches below to `false` to use the fused order directly for page candidates.
 

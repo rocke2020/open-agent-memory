@@ -16,8 +16,8 @@ resource:
   plain_text_embedding_opening: false
   # title_text adds the document title and text prefix used by Gemma passage retrieval.
   passage_embedding_format: plain
-  # Index derived page vectors. PDF page vectors use an image_embeddings binding.
-  index_page_embeddings: false
+  # Enable page vectors by default when the embedding binding supports images.
+  index_page_embeddings: true
   pdf_layout_embeddings: false
   # Use the configured decision model to rank Resource pages in Normal recall.
   page_decision_enabled: true

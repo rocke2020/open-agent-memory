@@ -13,7 +13,7 @@
 1. 使用 `oam api --config /path/to/operator.yaml` 或 `OAM_CONFIG=/path/to/operator.yaml oam api` 选择配置。显式的 `--config` 优先。API、独立 worker 和维护命令应选择同一文件。CLI 加载当前目录的 `.env`，保留已继承的进程环境变量。
 2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
-4. 通过 `resource.index_page_embeddings` 启用 Resource 页面向量。PDF 页面向量还要求 `image_embeddings`。页面和版面单元的投影，以及将文档开头纳入纯文本向量的方案，都需要新建符合条件的索引代次。查询时的页面排序可复用符合条件的现有代次。
+4. 向量绑定支持 `image_embeddings` 时，默认启用 Resource 页面向量。使用 `resource.index_page_embeddings` 覆盖默认值。页面和版面单元的投影，以及将文档开头纳入纯文本向量的方案，都需要新建符合条件的索引代次。查询时的页面排序可复用符合条件的现有代次。
 5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
 
@@ -103,7 +103,7 @@ models:
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | 使用 `title_text` 为 Resource 文本嵌入添加标题和正文前缀，并在嵌入绑定上配置匹配的查询前缀。此参数影响索引版本，证据原文保留。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新索引代次的纯文本向量输入加入文档原文的开头。 |
-| `resource.index_page_embeddings` | 布尔值 | `false` | 为派生的页面内容建立向量索引。PDF 页面向量需要具备 `image_embeddings` 能力的绑定。 |
+| `resource.index_page_embeddings` | 布尔值 | 支持 `image_embeddings` 时为 `true` | 为派生的页面内容建立向量索引。纯文本绑定可以显式启用纯文本页面向量。图像资源和 PDF 页面向量需要 `image_embeddings` 能力。 |
 | `resource.pdf_layout_embeddings` | 布尔值 | `false` | 为 PDF 版面单元建立向量。需要在符合条件的新索引代次中启用页面向量和 `image_embeddings`。 |
 | `resource.page_decision_enabled` | 布尔值 | `true` | Normal 召回使用已配置的决策模型对 Resource 页面排序。 |
 | `resource.page_reranker_enabled` | 布尔值 | `false` | 使用 `models.reranker` 对 Resource 页面排序。设为 `false` 时，普通 Normal 和 Deep 重排仍可使用该绑定。 |
@@ -473,7 +473,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 切段目标大小不能超过最大值。每个预设的 `max_results` 和非 `null` 的 `rerank_candidates` 都不能超过 `fused_candidates`。四个 FTS 权重必须为 [0, 1] 区间内的有限数值，按 D/C/B/A 排列。各检索通道的权重必须为正值。通过开关禁用相应的图检索路径。
 
-使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，启用文本和图像两种嵌入能力，并设置 `resource.index_page_embeddings: true` 以索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
+使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，并启用文本和图像两种嵌入能力，即可默认索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 
@@ -660,7 +660,7 @@ Fast、Normal 和 Deep 共用 `search.fact_source_bodies`。可通过 `overrides
 
 Normal 和 Deep 可配置具有 `rerank` 能力的 `models.reranker`，在组装上下文前对融合后的候选文本评分。两者各自的 `rerank_candidates` 均默认为 48。上限设为 null 时，对融合后的有界候选列表全部评分。模型绑定设为 null 时按融合相关性排序。Fast 跳过模型重排。重排候选上限由 Normal 和 Deep 各自配置。
 
-在新索引代次中开启 `resource.index_page_embeddings`，为 Resource 建立页面投影。整篇文本的投影使用已配置的向量输入上限。更长的文本仍可通过已建立索引的原文段落检索。PDF 页面投影及其可选的版面单元要求同一向量绑定具备 `image_embeddings` 能力。纯文本向量绑定仍支持普通 PDF 段落检索。
+Resource 页面投影需要新建符合条件的索引代次。整篇文本的投影使用已配置的向量输入上限。更长的文本仍可通过已建立索引的原文段落检索。PDF 页面投影及其可选的版面单元要求同一向量绑定具备 `image_embeddings` 能力。纯文本向量绑定仍支持普通 PDF 段落检索。
 
 页面检索对包含已配置向量前缀的完整查询生成向量。请为这类请求设置足够的向量输入额度。查询超限而无法生成向量时，`allow_partial: true` 可保留词法召回，并在诊断中报告向量检索降级。
 
@@ -670,7 +670,7 @@ PDF 段落及页面文本单元的向量请求按已配置的条目数和 token 
 
 ### Resource 排序流水线选项
 
-在 v0.3.0 中，Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。将 `resource.index_page_embeddings` 设为 `true`，并使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。Markdown 页面支持纯文本向量模型。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
+Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。纯文本绑定可以通过显式启用 `resource.index_page_embeddings` 为 Markdown 页面建立向量。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
 
 所有配置都先融合可用的检索结果，包括词法和向量匹配。将下表中的两个开关都设为 `false`，页面候选就直接使用融合后的顺序。
 

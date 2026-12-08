@@ -664,15 +664,30 @@ def load_config(path: str | Path) -> ResolvedConfig:
     """Apply the default operator file and the selected file over packaged defaults."""
     source_path = Path(path).expanduser().resolve()
     operator_path = paths.default_config_path()
-    defaults = _read_config_mapping(paths.config_defaults_path())
-    operator_values = _overlay_config(defaults, _read_config_mapping(operator_path))
+    defaults_path = paths.config_defaults_path()
+    defaults = _read_config_mapping(defaults_path)
+    overrides = _read_config_mapping(operator_path)
+    operator_values = _overlay_config(defaults, overrides)
     try:
         config = OAMConfig.model_validate(operator_values)
         if source_path != operator_path.resolve():
             selected_values = _read_config_mapping(source_path)
             config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
+            overrides = _overlay_config(overrides, selected_values)
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
+    # Keep explicit text-page indexing available for text-only deployments.
+    if (
+        config.resource.index_page_embeddings
+        and not config.pdf_page_embeddings_enabled
+        and (
+            source_path == defaults_path.resolve()
+            or "index_page_embeddings" not in overrides.get("resource", {})
+        )
+    ):
+        config = config.model_copy(
+            update={"resource": config.resource.model_copy(update={"index_page_embeddings": False})}
+        )
     canonical = json.dumps(
         config.model_dump(mode="json"),
         ensure_ascii=False,

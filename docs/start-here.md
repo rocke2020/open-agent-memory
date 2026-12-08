@@ -12,6 +12,8 @@ Already have a running OAM service and user key? Skip to [store and recall a pre
 
 ## 1. Run the service
 
+This walkthrough uses `open-agent-memory` with Docker Compose. For a single container with PostgreSQL and local embeddings, choose the standalone setup in [Docker Image Variants](../deploy/README.md#docker-image-variants).
+
 You need Docker with Compose, Git, Bash, `curl`, `jq`, and working credentials for a generation model that supports text and image inputs and an OpenAI-compatible embedding endpoint. Indexing calls your configured providers and may incur charges; recall uses query embeddings and does not generate the final answer. There are no default model endpoints or credentials. Setup time depends on image downloads, your machine and your providers; no fixed completion time is promised.
 
 Clone the repository, pull the versioned Linux AMD64/ARM64 image, and create your private deployment settings:

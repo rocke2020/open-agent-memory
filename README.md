@@ -54,7 +54,14 @@ OAM's document retrieval reached **88.45% character Recall@5**, compared with Hi
 
 Using DSH Web? The personal setup in the source build asks for only your DeepSeek API key and runs embeddings locally. [Set up personal memory in DSH](integrations/dsh/README.md#personal-setup-in-dsh-web)
 
-For the standalone deployment below, you need **Docker with Compose**, **Git**, a generation endpoint that supports text and image inputs, and an OpenAI-compatible embedding endpoint. Supply the endpoints and credentials for this deployment. Indexing uses your configured providers and may incur charges.
+### Docker Image Variants
+
+| Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Deployments where you manage the supporting services | [Docker Compose](#1-prepare-your-settings) |
+| `open-agent-memory-standalone` | Bundled PostgreSQL 18.7 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](deploy/README.md#5-run-the-standalone-image) |
+
+For either image, configure a generation endpoint that accepts text and image inputs. The Compose setup below also requires **Docker with Compose**, **Git**, and an OpenAI-compatible embedding endpoint. Indexing uses the configured models and may incur provider charges.
 
 ### 1. Prepare your settings
 

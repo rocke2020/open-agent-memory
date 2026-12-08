@@ -54,7 +54,14 @@ OAM の文書検索の文字単位 **Recall@5 は 88.45%**、Hindsight の公開
 
 DSH の Web 版では、ソースビルドの個人メモリ設定に DeepSeek の API キーを入力するだけで、内蔵の埋め込みモデルをローカルで利用できます。[DSH の個人メモリ設定（英語）](integrations/dsh/README.md#personal-setup-in-dsh-web)
 
-以下のスタンドアロン構成には **Docker と Compose**、**Git**、テキストと画像の入力をサポートする生成モデルのエンドポイント、OpenAI 互換の embedding エンドポイントが必要です。この構成で使うエンドポイントと認証情報を指定してください。インデックス作成では設定したプロバイダーを呼び出すため、料金が発生する場合があります。
+### Docker イメージの種類
+
+| イメージ | PostgreSQL | セマンティック埋め込み | 用途 | セットアップ |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory` | 別途稼働する PostgreSQL（pgvector 付き） | 別途設定する埋め込みサービス | 関連サービスを自分で管理するデプロイ | [Docker Compose](#1-設定を準備する) |
+| `open-agent-memory-standalone` | 内蔵の PostgreSQL 18.7（pgvector 付き） | 内蔵の EmbeddingGemma 2 テキスト・画像モデル（4.40 億パラメータ、768 次元、4 ビット ONNX を CPU で実行） | 単一コンテナでのローカル利用 | [ソースからビルド（英語）](deploy/README.md#5-run-the-standalone-image) |
+
+どちらのイメージも、テキストと画像の入力に対応した生成モデルのエンドポイントを設定して使います。以下の Compose 構成には **Docker と Compose**、**Git**、OpenAI 互換の埋め込みエンドポイントも必要です。インデックス作成では設定したモデルを使うため、プロバイダーの料金が発生する場合があります。
 
 ### 1. 設定を準備する
 

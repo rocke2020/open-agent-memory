@@ -1,120 +1,21 @@
-"""Serve a local BF16 EmbeddingGemma 2 checkpoint through the text and PNG embedding API.
-
-The input array accepts text strings and PNG messages in the same request. Each
-array item gets one vector. The single-image messages envelope is also accepted.
-"""
+"""Serve a local BF16 EmbeddingGemma 2 checkpoint through the text and PNG embedding API."""
 
 import argparse
-import base64
-import math
-from collections.abc import Callable, Sequence
+import sys
 from importlib import import_module
-from io import BytesIO
 from pathlib import Path
 from threading import Lock
-from typing import Annotated, Literal
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
-from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field
 
-DIMENSIONS = 768
-PNG_DATA_URL = "data:image/png;base64,"
-IMAGE_PLACEHOLDER = "<|image|>"
-DEFAULT_IMAGE_TOKENS = 280
+if __name__ == "__main__":
+    # The checkpoint can run in a separate inference environment without OAM installed.
+    sys.path.append(str(Path(__file__).resolve().parents[1] / "src" / "oam"))
+    from gemma_embeddings_api import DEFAULT_IMAGE_TOKENS, Encode, ModelInput, create_app
+else:
+    from oam.gemma_embeddings_api import DEFAULT_IMAGE_TOKENS, Encode, ModelInput, create_app
+
 MODEL_BATCH_SIZE = 8
-
-ModelInput = str | dict[str, str | Image.Image]
-Encode = Callable[[list[ModelInput], int | None], Sequence[Sequence[float]]]
-ImageTokens = Annotated[int, Field(gt=0, strict=True)]
-
-
-class EmbeddingRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    model: str
-    dimensions: Literal[768] | None = None
-
-
-class Caption(BaseModel):
-    type: Literal["text"]
-    text: str
-
-
-class ImageURL(BaseModel):
-    url: str
-
-
-class ImagePart(BaseModel):
-    type: Literal["image_url"]
-    image_url: ImageURL
-
-
-class ImageMessage(BaseModel):
-    role: Literal["user"]
-    content: tuple[ImagePart] | tuple[Caption, ImagePart]
-
-
-class BatchRequest(EmbeddingRequest):
-    input: Annotated[list[str | ImageMessage], Field(min_length=1)]
-    image_tokens: ImageTokens = DEFAULT_IMAGE_TOKENS
-
-
-class ImageRequest(EmbeddingRequest):
-    messages: tuple[ImageMessage]
-    image_tokens: ImageTokens = DEFAULT_IMAGE_TOKENS
-
-
-def image_input(message: ImageMessage) -> dict[str, str | Image.Image]:
-    url = message.content[-1].image_url.url
-    if not url.startswith(PNG_DATA_URL):
-        raise HTTPException(422, "Embedding image must be an inline PNG")
-    try:
-        raw = base64.b64decode(url.removeprefix(PNG_DATA_URL), validate=True)
-        with Image.open(BytesIO(raw), formats=("PNG",)) as source:
-            image = source.convert("RGB")
-    except (ValueError, OSError, Image.DecompressionBombError) as exc:
-        raise HTTPException(422, "Invalid embedding PNG") from exc
-
-    item: dict[str, str | Image.Image] = {"image": image}
-    if len(message.content) == 2:
-        item["text"] = message.content[0].text + IMAGE_PLACEHOLDER
-    return item
-
-
-def create_app(encode: Encode, *, model: str) -> FastAPI:
-    app = FastAPI()
-
-    @app.post("/v1/embeddings")
-    def embeddings(request: BatchRequest | ImageRequest) -> dict:
-        items = request.input if isinstance(request, BatchRequest) else list(request.messages)
-        inputs: list[ModelInput] = []
-        image_tokens = None
-        for item in items:
-            if isinstance(item, ImageMessage):
-                inputs.append(image_input(item))
-                image_tokens = request.image_tokens
-            elif not item.strip():
-                raise HTTPException(422, "Embedding text must be nonempty")
-            else:
-                inputs.append(item)
-        vectors = encode(inputs, image_tokens)
-        if len(vectors) != len(inputs) or any(
-            len(vector) != DIMENSIONS or not any(vector) or not all(map(math.isfinite, vector))
-            for vector in vectors
-        ):
-            raise HTTPException(502, "Gemma returned invalid embedding vectors")
-        return {
-            "object": "list",
-            "model": model,
-            "data": [
-                {"object": "embedding", "index": index, "embedding": list(vector)}
-                for index, vector in enumerate(vectors)
-            ],
-        }
-
-    return app
 
 
 def local_encoder(checkpoint: Path, device: str | None) -> Encode:

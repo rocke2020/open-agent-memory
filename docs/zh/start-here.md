@@ -12,6 +12,8 @@
 
 ## 1. 启动服务
 
+本指南使用 Docker Compose 运行 `open-agent-memory`。如果需要在同一容器中运行 PostgreSQL 和本地向量服务，请在 [Docker 镜像类型](../../deploy/README_CN.md#docker-镜像类型)中选择独立镜像的安装方式。
+
 需要 Docker Compose、Git、Bash、`curl`、`jq`，以及支持文本和图像输入的生成模型和兼容 OpenAI 的向量端点。索引会调用你配置的端点，可能产生费用。普通召回会使用查询向量，答案由应用生成。OAM 未预置模型端点或凭据；安装时间取决于镜像下载、机器和服务商。
 
 克隆仓库，拉取 Linux AMD64 或 ARM64 镜像，创建私有配置文件。

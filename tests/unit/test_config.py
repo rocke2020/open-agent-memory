@@ -11,6 +11,30 @@ from oam.config import ConfigurationError, load_config
 REPOSITORY_ROOT = Path(__file__).parents[2]
 
 
+@pytest.mark.parametrize(
+    "capabilities,override,expected_pages,expected_images",
+    [
+        (["embeddings", "image_embeddings"], None, True, True),
+        (["embeddings"], None, False, False),
+        (["embeddings", "image_embeddings"], False, False, False),
+        (["embeddings"], True, True, False),
+    ],
+)
+def test_page_embedding_default_and_operator_overrides(
+    tmp_path, capabilities, override, expected_pages, expected_images
+):
+    path = tmp_path / "override.yaml"
+    values = {"models": {"embedding": {"capabilities": capabilities}}}
+    if override is not None:
+        values["resource"] = {"index_page_embeddings": override}
+    path.write_text(yaml.safe_dump(values))
+
+    config = load_config(path).config
+
+    assert config.resource.index_page_embeddings is expected_pages
+    assert config.pdf_page_embeddings_enabled is expected_images
+
+
 @pytest.mark.parametrize("invalid", ["mid", "unknown", None])
 def test_invalid_default_recall_level_is_rejected(tmp_path, invalid):
     path = tmp_path / "override.yaml"

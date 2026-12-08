@@ -1,12 +1,21 @@
-# Run OAM with Docker Compose
+# Run OAM with Docker
 
 [Documentation](../docs/README.md) · [简体中文](README_CN.md)
 
 ## Overview
 
-OAM uses one non-root image for the API, Memory Inspector, worker and operator commands, with PostgreSQL/pgvector as its only persistent service. The image installs the locked Python dependencies and packaged configuration/migrations. The default topology publishes the API only on loopback. The replica topology adds a local reverse proxy, two APIs and two workers over the same database. This is a local application-recovery simulation, not proof of physical multi-host or database resilience.
+The standard `open-agent-memory` image runs the API, Memory Inspector, worker and operator commands as a non-root user. It installs the locked Python dependencies and packaged configuration and migrations. The default Compose setup publishes the API only on loopback. The replica setup adds a local reverse proxy, two APIs and two workers over the same database to simulate local application recovery.
 
 For a first installation, [Your first useful memory](../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
+
+## Docker Image Variants
+
+| Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Deployments where you manage the supporting services | [Pull and run with Docker Compose](#1-prepare-configuration) |
+| `open-agent-memory-standalone` | Bundled PostgreSQL 18.7 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](#5-run-the-standalone-image) |
+
+For either image, configure a generation endpoint that accepts text and image inputs.
 
 ## 1. Prepare configuration
 
@@ -77,6 +86,37 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.1-amd64 .
 ```
 
 Record which checks ran natively or under emulation. The manual candidate workflow exports an OCI archive without publishing it. A local image ID, an OCI manifest digest and a published registry digest are different identities; record the one actually tested. Candidate evidence and the opt-in public HTTP probe are described in [release evidence](../docs/release-evidence.md). Source visibility, release uploads, registry publication and release-triggering pushes remain manual release actions after content review.
+
+## 5. Run the standalone image
+
+The `open-agent-memory-standalone` build bundles PostgreSQL 18.7 with pgvector, EmbeddingGemma 2 text and image embeddings, the API, Memory Inspector and the embedded worker. It initializes and migrates the database on startup. PostgreSQL uses a private Unix socket and the embedding service listens only inside the container. The named volume keeps data when the container is replaced. Run one container per volume.
+
+To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
+
+```bash
+docker build --target runtime -t open-agent-memory:0.3.1 .
+docker build -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.1 .
+cp deploy/standalone/.env.example deploy/standalone/.env
+```
+
+The tested build uses PostgreSQL 18.7. Source builds select the PostgreSQL 18 minor version available from the configured package repository. The build accepts `DEBIAN_MIRROR` and `POSTGRESQL_APT_MIRROR` for mirrors of the same signed repositories and `GEMMA_ONNX` for a mirror of the checksum-pinned model files.
+
+Set `OAM_ROOT_API_KEY` to a random administrator key (generate it with `openssl rand -hex 24`). Fill in your generation provider settings.
+
+The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision graphs offline with ONNX Runtime on CPU. It returns normalized 768-dimensional vectors for text and PNG inputs and loads the vision graph when it first receives an image. `resource.index_page_embeddings` defaults to `true` for the bundled encoder. Image Resource and PDF page indexing require the `image_embeddings` capability. The generation endpoint still handles generation and any configured vision extraction. [Pinned ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
+
+```bash
+docker run -d --name oam-standalone --stop-timeout 120 \
+  --env-file deploy/standalone/.env \
+  -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
+  open-agent-memory-standalone:0.3.1
+```
+
+Once the container is healthy, [create a user key](../docs/start-here.md#2-create-your-personal-collection) and connect at `http://127.0.0.1:17333/ui/`. For that guide's key prompt, use the administrator key from `deploy/standalone/.env`. Keep the same volume and administrator key when replacing the container.
+
+When replacing an installation that uses external embeddings, keep its `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY` and any operator YAML that sets the existing vector dimensions. Setting the endpoint selects external embeddings. The database keeps the vector space selected at initialization.
+
+For a volume initialized with the earlier standalone 384-dimensional E5 build, keep that image or run its E5 encoder as an external endpoint with the original index settings. Keep DSH personal volumes with their Compose deployment. To switch to the built-in Gemma model, initialize a fresh volume and re-index the originals. For custom `OAM_CONFIG` with bundled embeddings, start with the [standalone configuration](standalone/embedding.yaml) and keep the bundled embedding binding and dimensions. The binding uses `OAM_EMBEDDING_URL` and `OAM_EMBEDDING_MODEL`, which the entrypoint sets for the bundled service.
 
 ## Trusted gateway boundary
 

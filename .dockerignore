@@ -15,6 +15,11 @@
 !configs/oam.yaml
 !deploy/
 !deploy/runtime-roles.sql
+!deploy/standalone/
+!deploy/standalone/pg_hba.conf
+!deploy/standalone/pg_ident.conf
+!deploy/standalone/embedding.yaml
+!deploy/standalone/start.sh
 !deploy/embedding/
 !deploy/embedding/requirements.txt
 !deploy/embedding/multilingual-e5-MIT.txt
