@@ -166,6 +166,9 @@
     profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
+    retrievalRequest: 0,
+    latestRetrieval: null,
+    retrievalStorageKey: null,
     logErrorsOnly: false,
     logOffset: 0,
     collectionLayout: "table",
@@ -200,6 +203,8 @@
     disposeEntityGraph();
     closeEntity();
     state.generation += 1;
+    state.latestRetrieval = null;
+    state.retrievalStorageKey = null;
     state.items = [];
     state.selectedItemKey = null;
     state.nextAfter = null;
@@ -619,6 +624,23 @@
     if (Object.keys(patch).length > 1) loadOperatorSettings(patch);
   }
 
+  async function loadSavedRetrieval() {
+    // Only loopback Inspector connections persist evidence. The entered scope
+    // may be rewritten by a gateway on other origins.
+    if (!["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
+    let key;
+    try {
+      const scope = new TextEncoder().encode(JSON.stringify([state.tenant, state.user, state.credential]));
+      const digest = await crypto.subtle.digest("SHA-256", scope);
+      key = `oam-inspector-retrieval:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`;
+      const saved = JSON.parse(localStorage.getItem(key));
+      if (Array.isArray(saved?.result?.items) && typeof saved.query === "string" && typeof saved.duration === "string") return { key, saved };
+    } catch (_) {
+      // A missing or unreadable snapshot does not prevent connecting.
+    }
+    return { key };
+  }
+
   async function connect(event) {
     event.preventDefault();
     resetContent();
@@ -635,6 +657,10 @@
         json(route("resources")),
       ]);
       if (generation !== state.generation) return;
+      const { key = null, saved = null } = await loadSavedRetrieval();
+      if (generation !== state.generation) return;
+      state.retrievalStorageKey = key;
+      state.latestRetrieval = saved;
       setText(byId("scope-label"), `${state.tenant} / ${state.user}`);
       setAttribute(byId("scope-label"), "title", `${state.tenant} / ${state.user}`);
       byId("connection").hidden = true;
@@ -646,7 +672,7 @@
       const requestedView = personalViewFromURL();
       setView(requestedView, ["memories", "home"].includes(requestedView) ? memories : undefined, "replace");
       loadProfileHeader();
-      status(msg("Connected. Current source policy is applied to every view."));
+      status(msg("Connected."));
     } catch (error) {
       if (generation !== state.generation) return;
       state.credential = "";
@@ -724,7 +750,7 @@
     disposeEntityGraph();
     closeEntity();
     state.logOffset = 0;
-    if (view === "reflect" || state.view === "reflect") status("");
+    if (view === "reflect" || state.view === "reflect" || (state.view === "retrieve" && view !== "retrieve")) status("");
     state.view = view;
     renderCollectionUpdated();
     state.detailRequest += 1;
@@ -780,7 +806,11 @@
       return;
     }
     if (view === "retrieve") {
-      byId("detail").replaceChildren(element("p", msg("Enter a query to retrieve cited evidence. Open a result to inspect it.")));
+      if (state.latestRetrieval) {
+        showRetrievedEvidence(state.latestRetrieval, true);
+      } else {
+        byId("detail").replaceChildren(element("p", msg("Enter a query to retrieve cited evidence. Open a result to inspect it.")));
+      }
       return;
     }
     if (view === "reflect") {
@@ -2619,14 +2649,13 @@
     if (!query) return;
     const requestId = ++state.detailRequest;
     const listRequest = ++state.listRequest;
+    const retrievalRequest = view === "retrieve" ? ++state.retrievalRequest : null;
+    const isLatestRequest = () => retrievalRequest === null
+      ? requestId === state.detailRequest && listRequest === state.listRequest
+      : retrievalRequest === state.retrievalRequest;
     openCollectionReader();
-    clearSourceMessages();
-    if (view === "retrieve") {
-      state.items = [];
-      state.nextAfter = null;
-      byId("load-more").hidden = true;
-      byId("item-list").replaceChildren();
-      setText(byId("list-summary"), "");
+    if (view !== "retrieve" || !state.latestRetrieval) clearSourceMessages();
+    if (view === "retrieve" && !state.latestRetrieval) {
       byId("detail").replaceChildren(element("h3", msg("Retrieving evidence…")), element("p", msg("Searching current evidence…")));
     }
     const mode = view === "retrieve" ? byId("recall-level").value : "fast";
@@ -2638,16 +2667,34 @@
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ user_id: state.user, query, ...(mode ? { recall_level: mode } : {}), allow_partial: true }),
       });
-      if (!current(generation) || state.view !== view || requestId !== state.detailRequest || listRequest !== state.listRequest) return;
-      const retrieval = { result, query, mode: result.diagnostics?.recall_level || mode, duration: ((performance.now() - started) / 1000).toFixed(2) };
-      if (view === "retrieve") {
-        applyList({ items: result.items, next_after: null }, false);
+      if (!current(generation) || !isLatestRequest()) return;
+      const retrieval = { result, query, requestedMode: mode, mode: result.diagnostics?.recall_level || mode, duration: ((performance.now() - started) / 1000).toFixed(2) };
+      if (retrievalRequest !== null) {
+        if (!Array.isArray(result.items)) throw new Error("Invalid retrieval response");
+        state.latestRetrieval = retrieval;
+        if (state.retrievalStorageKey) {
+          try {
+            localStorage.setItem(state.retrievalStorageKey, JSON.stringify(retrieval));
+          } catch (_) {
+            // Keep the new result in this page and avoid restoring the older snapshot.
+            try { localStorage.removeItem(state.retrievalStorageKey); } catch (_) { /* Storage may be blocked. */ }
+          }
+        }
       }
-      showRetrieval(retrieval);
+      if (state.view !== view) return;
+      if (retrievalRequest !== null) {
+        state.detailRequest += 1;
+        state.selectedItemKey = null;
+        clearSourceMessages();
+        showRetrievedEvidence(retrieval, listRequest !== state.listRequest);
+      } else {
+        showRetrieval(retrieval);
+      }
       status(msg("{count} cited items returned.", { count: result.items.length }));
     } catch (error) {
-      if (current(generation) && state.view === view && requestId === state.detailRequest && listRequest === state.listRequest) {
-        showError(error);
+      if (!current(generation) || state.view !== view || !isLatestRequest()) return;
+      showError(error);
+      if (view !== "retrieve" || !state.latestRetrieval) {
         byId("detail").replaceChildren(element("h3", msg("Retrieval failed")), element("p", errorMessage(error)), element("p", msg("Try retrieving again after the service is available.")));
       }
     }
@@ -2710,15 +2757,32 @@
     if (result.usage?.total_tokens != null) detail.append(labelValue(msg("Generation tokens"), result.usage.total_tokens));
   }
 
+  function showRetrievedEvidence(retrieval, restoreForm) {
+    const { query, requestedMode } = retrieval;
+    if (restoreForm) {
+      byId("query").value = query;
+      byId("recall-level").value = requestedMode;
+    }
+    renderRetrievedList(retrieval);
+    showRetrieval(retrieval);
+  }
+
+  function renderRetrievedList({ result, duration }) {
+    applyList({ items: result.items, next_after: null }, false);
+    setText(byId("list-summary"), msg("{count} shown{support}", {
+      count: result.items.length, support: () => " · " + translate(msg("{seconds}s", { seconds: duration })),
+    }));
+  }
+
   function showRetrieval({ result, query, mode, duration }) {
     const detail = byId("detail");
     detail.replaceChildren(
-      element("h3", msg("Current search context")),
+      element("h3", msg("Last search context")),
       element("p", query),
       labelValue(msg("Mode"), mode ? enumLabel(mode) : msg("Unavailable")),
       labelValue(msg("Elapsed"), msg("{seconds}s", { seconds: duration })),
       labelValue(msg("Estimated context tokens"), result.context_tokens),
-      labelValue(msg("Coverage"), result.diagnostics?.partial ? msg("Partial") : msg("Current")),
+      labelValue(msg("Coverage"), result.diagnostics?.partial ? msg("Partial") : msg("Complete")),
       element("pre", result.context || msg("No matching current evidence."), "source-text"),
     );
     if (result.diagnostics?.partial) detail.append(element("p", msg("Some indexing or retrieval stages are incomplete."), "form-note"));

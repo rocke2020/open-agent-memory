@@ -1,6 +1,7 @@
 """Retrieve opens the cited Resource revision using its document metadata."""
 
 import base64
+import re
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -12,6 +13,131 @@ from oam.api.app import CSP
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII="
 )
+
+
+def test_retrieve_restores_latest_success_after_navigation_and_reload(inspector_browser):
+    browser, url = inspector_browser
+    queries = []
+    pending_failures = []
+    pending_empty_results = []
+    first_text = "The greenhouse door opens toward the courtyard."
+
+    def respond(route):
+        if not route.request.url.endswith("/recall"):
+            route.fulfill(json={"items": []})
+            return
+        query = route.request.post_data_json["query"]
+        queries.append(query)
+        if query == "unavailable":
+            pending_failures.append(route)
+            return
+        if query == "no matching evidence":
+            pending_empty_results.append(route)
+            return
+        items = (
+            [{"unit_id": "greenhouse", "kind": "passage", "text": first_text, "citations": []}]
+            if query == "greenhouse"
+            else []
+        )
+        route.fulfill(
+            json={
+                "items": items,
+                "context": first_text if items else "",
+                "context_tokens": 12 if items else 0,
+                "diagnostics": {"recall_level": "fast", "partial": False},
+            }
+        )
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+
+        def connect(credential):
+            page.locator("#user").fill("alice")
+            page.locator("#credential").fill(credential)
+            page.locator("#connect-form button").click()
+            page.get_by_text("Connected.", exact=True).wait_for()
+
+        def retrieve(query):
+            page.locator("#query").fill(query)
+            page.locator("#search-form button").click()
+
+        page.goto(url)
+        connect("synthetic-local-only")
+        page.locator('[data-view="retrieve"]').click()
+        page.locator("#recall-level").select_option("fast")
+        retrieve("greenhouse")
+        result = page.locator("#item-list").get_by_text(first_text, exact=True)
+        result.wait_for()
+        summary = page.locator("#list-summary")
+
+        page.locator('[data-view="memories"]').click()
+        page.locator('[data-view="retrieve"]').click()
+        playwright.expect(result).to_be_visible(timeout=3000)
+        playwright.expect(summary).to_have_text(re.compile(r"^1 shown · \d+\.\d{2}s$"))
+        first_summary = summary.inner_text()
+        assert page.locator("#recall-level").input_value() == "fast"
+
+        page.reload()
+        assert not result.is_visible()
+        connect("synthetic-other-credential")
+        assert not result.is_visible()
+        page.locator("#sign-out").click()
+        connect("synthetic-local-only")
+        playwright.expect(result).to_be_visible()
+        assert summary.inner_text() == first_summary
+        assert page.locator("#query").input_value() == "greenhouse"
+        assert page.locator("#recall-level").input_value() == "fast"
+        result.click()
+        page.locator("#detail").get_by_text(first_text, exact=True).wait_for()
+
+        with page.expect_request("**/v1/recall"):
+            retrieve("unavailable")
+        assert result.is_visible()
+        assert summary.inner_text() == first_summary
+        page.locator('[data-view="memories"]').click()
+        page.locator('[data-view="retrieve"]').click()
+        pending_failures[0].fulfill(status=503, json={"detail": {"code": "RecallUnavailable"}})
+        page.get_by_text("Retrieval is currently unavailable (RecallUnavailable).").wait_for()
+        assert result.is_visible()
+        assert summary.inner_text() == first_summary
+
+        page.locator("#recall-level").select_option("")
+        with page.expect_request("**/v1/recall"):
+            retrieve("no matching evidence")
+        page.locator('[data-view="home"]').click()
+        playwright.expect(page.locator("#status")).to_be_empty()
+        with page.expect_response("**/v1/recall") as emptied:
+            pending_empty_results[0].fulfill(json={"items": [], "context": "", "context_tokens": 0})
+        emptied.value.finished()
+        page.locator('[data-view="retrieve"]').click()
+        playwright.expect(summary).to_have_text(re.compile(r"^0 shown · \d+\.\d{2}s$"))
+        empty_summary = summary.inner_text()
+        page.reload()
+        connect("synthetic-local-only")
+        assert summary.inner_text() == empty_summary
+        assert not result.is_visible()
+        assert page.locator("#query").input_value() == "no matching evidence"
+        assert page.locator("#recall-level").input_value() == ""
+        assert queries == ["greenhouse", "unavailable", "no matching evidence"]
+
+        page.evaluate("""() => {
+            const save = Storage.prototype.setItem;
+            Storage.prototype.setItem = function (key, value) {
+                if (key.startsWith("oam-inspector-retrieval:")) {
+                    throw new DOMException("Storage quota exhausted", "QuotaExceededError");
+                }
+                return save.call(this, key, value);
+            };
+        }""")
+        retrieve("greenhouse")
+        playwright.expect(result).to_be_visible()
+        page.reload()
+        connect("synthetic-local-only")
+        assert page.locator("#query").input_value() == ""
+        playwright.expect(summary).to_be_empty()
 
 
 @pytest.mark.parametrize("kind", ["image", "paragraph", "superseded"])

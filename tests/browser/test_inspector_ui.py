@@ -509,7 +509,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 page.locator('[data-view="memories"]').click()
                 page.locator("#query").fill("brief replies")
                 page.locator("#search-form button").click()
-                detail.get_by_text("Current search context", exact=True).wait_for()
+                detail.get_by_text("Last search context", exact=True).wait_for()
                 assert sources.is_hidden()
                 assert "Please keep replies brief." in detail.locator("pre").inner_text()
                 assert not any(

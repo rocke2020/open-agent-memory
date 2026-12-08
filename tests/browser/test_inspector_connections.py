@@ -1,6 +1,7 @@
 """Navigate Insights and stored memory connections in the bundled browser UI."""
 
 import json
+import re
 from functools import partial
 from http.server import ThreadingHTTPServer
 from threading import Thread
@@ -290,6 +291,8 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 ]
                 assert page.locator("#detail").get_by_text("Partial", exact=True).is_visible()
                 retrieved_items = page.locator("#item-list").inner_text()
+                retrieved_summary = page.locator("#list-summary").inner_text()
+                assert re.fullmatch(r"2 shown · \d+\.\d{2}s", retrieved_summary)
                 pause_trace = True
                 with page.expect_request("**/debug/traces/trace-one"):
                     page.get_by_role("button", name="Explain this search", exact=True).click()
@@ -310,7 +313,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 assert page.locator("#list-title").inner_text() == "Retrieved evidence"
                 assert page.locator("#query").input_value() == "What connects Alice to Atlas?"
                 assert page.locator("#recall-level").input_value() == recall_level
-                assert page.locator("#list-summary").inner_text() == "2 shown"
+                assert page.locator("#list-summary").inner_text() == retrieved_summary
                 assert page.locator("#item-list").inner_text() == retrieved_items
                 assert (
                     page.locator('#item-list [aria-current="true"]').get_attribute("data-unit-id")
@@ -337,38 +340,30 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 ).wait_for()
                 page.get_by_role("button", name="Retrieve", exact=True).click()
                 page.locator("#detail").get_by_text(
-                    "Enter a query to retrieve cited evidence.", exact=False
-                ).wait_for()
-                assert page.locator("#item-list .list-item").count() == 0
-                page.locator("#search-form button").click()
-                page.locator("#detail").get_by_text(
                     "Alice joined Atlas [1].", exact=True
                 ).wait_for()
+                assert page.locator("#item-list").inner_text() == retrieved_items
                 fail_retrieval = True
                 page.locator("#query").fill("openclaw")
                 page.locator("#search-form button").click()
-                page.locator("#detail").get_by_role(
-                    "heading", name="Retrieval failed", exact=True
-                ).wait_for()
-                assert page.locator("#item-list .list-item").count() == 0
+                playwright.expect(page.locator("#status")).to_have_text(
+                    "Retrieval is currently unavailable (RecallUnavailable)."
+                )
+                assert page.locator("#item-list").inner_text() == retrieved_items
+                assert page.locator("#list-summary").inner_text() == retrieved_summary
                 assert (
                     page.locator("#detail")
                     .get_by_text("Alice joined Atlas [1].", exact=True)
-                    .count()
-                    == 0
+                    .is_visible()
                 )
                 page.locator("#language").select_option("zh-CN")
-                assert (
-                    page.locator("#detail")
-                    .get_by_role("heading", name="检索失败", exact=True)
-                    .is_visible()
+                playwright.expect(page.locator("#status")).to_have_text(
+                    "检索服务当前不可用（RecallUnavailable）。"
                 )
                 page.locator("#language").select_option("en")
                 fail_retrieval = False
                 page.locator("#search-form button").click()
-                page.locator("#detail").get_by_text(
-                    "Alice joined Atlas [1].", exact=True
-                ).wait_for()
+                playwright.expect(page.locator("#status")).to_have_text("2 cited items returned.")
                 assert page.locator("#item-list .list-item").count() == 2
                 assert not errors
                 page.set_viewport_size({"width": 1440, "height": 900})
