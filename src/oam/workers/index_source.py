@@ -16,6 +16,7 @@ from importlib.resources import files
 from itertools import combinations, groupby, islice
 from uuid import uuid4
 
+import jieba
 import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
@@ -58,8 +59,17 @@ from oam.models.embedding_inputs import configured_embedding_admission
 from oam.models.runtime import ModelOutputError, retryable_model_http_error
 from oam.workers.claims import claim_one
 
+ABSTRACT_WORD_LIMIT = 400
+# Segment Han runs separately and count contractions and hyphenated words as one word each.
+_ABSTRACT_WORD_PARTS = re.compile(
+    r"([\u3400-\u9fff]+)|[^\W_\u3400-\u9fff]+(?:['’-][^\W_\u3400-\u9fff]+)*"
+)
 ABSTRACT_SYSTEM = (
-    files("oam.resources").joinpath("abstract-prompt.txt").read_text(encoding="utf-8").rstrip("\n")
+    files("oam.resources")
+    .joinpath("abstract-prompt.txt")
+    .read_text(encoding="utf-8")
+    .rstrip("\n")
+    .format(max_words=ABSTRACT_WORD_LIMIT)
 )
 PDF_VISION_SYSTEM = (
     files("oam.resources")
@@ -880,6 +890,7 @@ def _resource(store, models):
     original = OriginalDescriptor.from_bytes(media_type=store.source["media_type"], content=content)
     metadata = store.resource_metadata()
     saved_passages = store.resource_passages()
+    abstract_current = store.source.get("stage_state", {}).get("abstract_state") == "current"
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
     fit = _embedding_fits(store.config, models)
     if fit is not None and store.config.resource.passage_embedding_format == "title_text":
@@ -1277,7 +1288,9 @@ def _resource(store, models):
                         ordinal=index,
                         reference_timezone=metadata.reference_timezone,
                     )
-            readiness = {"source_searchable": True, "abstract_state": "pending"}
+            readiness = {"source_searchable": True}
+            if not abstract_current:
+                readiness["abstract_state"] = "pending"
             if original.media_type is ResourceMediaType.PDF:
                 readiness["parse_coverage"] = "partial"
             store.readiness(connection, **readiness)
@@ -1315,11 +1328,26 @@ def _resource(store, models):
             pixels_remaining=store.config.resource.max_total_pixels - rendered_pixels,
             admission=_embedding_admission(store.config, models),
         )
+    abstract_requested = store.config.resource.generate_abstract and bool(source_text.strip())
+    reuse_abstract = (
+        not abstract_current
+        and abstract_requested
+        and store.source.get("title") is not None
+        and plain_text_source is not None
+        and _text_fits_reused_abstract(plain_text_source)
+    )
     with store.transaction() as connection:
         store.guard(connection)
         store.readiness(connection, parse_coverage="partial" if partial_file else "complete")
-        if not store.config.resource.generate_abstract or not source_text.strip():
+        if abstract_current:
+            return
+        if not abstract_requested:
             store.readiness(connection, abstract_state="skipped", abstract_coverage="none")
+            return
+        if reuse_abstract:
+            store.readiness(
+                connection, abstract_state="current", abstract=source_text, abstract_coverage="full"
+            )
             return
     texts = _select_abstract_passages(
         [{"locator": block.locator, "text": block.text} for block in blocks],
@@ -1379,6 +1407,19 @@ def _resource(store, models):
             abstract=value["abstract"],
             abstract_coverage="full" if len(texts) == len(blocks) else "partial",
         )
+
+
+def _text_fits_reused_abstract(text: str) -> bool:
+    remaining = ABSTRACT_WORD_LIMIT
+    for part in _ABSTRACT_WORD_PARTS.finditer(text):
+        if part[1]:
+            words = jieba.cut(part[1], HMM=False)
+            remaining -= sum(1 for _ in islice(words, remaining + 1))
+        else:
+            remaining -= 1
+        if remaining < 0:
+            return False
+    return True
 
 
 def _select_abstract_passages(

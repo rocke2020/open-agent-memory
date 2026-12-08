@@ -136,7 +136,8 @@ class IndexStore:
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     "SELECT o.source_id,o.source_version,o.accepted_seq,w.input_digest,"
-                    "w.generation_id,s.input_role,sv.original_bytes,sv.media_type,q.policy_epoch,"
+                    "w.generation_id,s.input_role,s.title,sv.original_bytes,sv.media_type,"
+                    "q.policy_epoch,"
                     "o.stage_state "
                     "FROM work_units w JOIN operations o USING(tenant_id,user_id,operation_id) "
                     "JOIN users q USING(tenant_id,user_id) "

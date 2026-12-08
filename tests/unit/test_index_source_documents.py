@@ -2413,6 +2413,39 @@ def test_uploaded_file_embedding_uses_selected_title_recipe():
     assert store.units[0]["text"] == "run on Fridays\n"
 
 
+@pytest.mark.parametrize("word_count", [400, 401])
+@pytest.mark.parametrize("word_with_separator", ["中国", "word,"])
+def test_titled_text_resource_counts_words_without_spaces(word_count, word_with_separator):
+    source_text = word_with_separator * word_count
+    store = MemoryStore(content=source_text.encode())
+    store.source["title"] = "报告"
+    models = LocalModels()
+
+    index_source._resource(store, models)
+
+    assert store.stages["abstract_coverage"] == "full"
+    if word_count == 400:
+        assert store.stages["abstract"] == source_text
+        assert models.generated_roles == []
+    else:
+        assert store.stages["abstract"] == "A document summary."
+        assert models.generated_roles == ["abstract"]
+
+
+def test_resource_retry_preserves_a_published_abstract_after_title_generation():
+    store = MemoryStore(content=b"Annual report: revenue increased.")
+    store.source["title"] = "Annual report"
+    previous = {"abstract_state": "current", "abstract_coverage": "full", "abstract": "Summary."}
+    store.source["stage_state"] = previous.copy()
+    store.stages.update(previous)
+    models = LocalModels()
+
+    index_source._resource(store, models)
+
+    assert {key: store.stages[key] for key in previous} == previous
+    assert models.generated_roles == []
+
+
 def test_resource_generates_trimmed_title_in_existing_abstract_call():
     class TitledModels(LocalModels):
         def generate(self, role, **kwargs):
