@@ -178,14 +178,23 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
         context.close()
 
 
-def test_retrieved_excerpt_details_disclose_the_partial_range(inspector_browser):
+def test_retrieved_excerpt_displays_passage_id_and_partial_range(inspector_browser):
     browser, url = inspector_browser
     excerpt = {
-        "unit_id": "neighbor",
+        "unit_id": "passage-neighbor",
         "kind": "passage",
         "origin": "memory",
         "text": "Boundary text.",
-        "citations": [],
+        "citations": [
+            {
+                "source_id": "source-chat",
+                "source_version": 1,
+                "message_id": "0",
+                "message_index": 0,
+                "passage_index": 0,
+                "role": "user",
+            }
+        ],
         "excerpt": {"start": 10, "end": 24, "original_length": 100},
     }
 
@@ -218,6 +227,10 @@ def test_retrieved_excerpt_details_disclose_the_partial_range(inspector_browser)
             "Excerpt: characters 11–24 of 100", exact=True
         ).wait_for()
         assert page.locator("#detail").get_by_text("Boundary text.", exact=True).is_visible()
+        passage_row = page.locator("#detail .detail-row").filter(
+            has=page.get_by_text("Passage", exact=True)
+        )
+        playwright.expect(passage_row.locator("span")).to_have_text("passage-neighbor")
         page.locator("#language").select_option("zh-CN")
         page.locator("#item-list .list-item").first.click()
         page.locator("#detail").get_by_text(

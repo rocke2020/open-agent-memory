@@ -1832,7 +1832,8 @@
         appendExcerptNotice(byId("detail"), item.excerpt);
         for (const citation of item.citations || []) {
           const detail = byId("detail");
-          detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Passage"), citation.passage_id));
+          const passageId = citation.passage_id ?? (item.kind === "passage" ? item.unit_id : undefined);
+          detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Passage"), passageId));
           if (citation.source_id && citation.source_version) {
             appendAudioClip(detail, { resource_id: citation.source_id, active_version: citation.source_version }, citation);
           }
