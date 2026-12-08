@@ -1279,10 +1279,15 @@ def _register_reserved_routes(
         )
 
     @app.get("/v1/users/{user_id}/resources/{resource_id}", tags=["Resources"])
-    def get_resource(request: Request, user_id: str, resource_id: str) -> dict:
+    def get_resource(
+        request: Request,
+        user_id: str,
+        resource_id: str,
+        page: int | None = Query(default=None, ge=1),
+    ) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).get_resource(
-                request.state.actor, user_id, resource_id
+                request.state.actor, user_id, resource_id, page=page
             )
         )
 
@@ -1389,6 +1394,7 @@ def _register_reserved_routes(
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
         source_role: MemorySourceRole | None = None,
+        source_id: Annotated[str | None, Query(max_length=256, pattern=r"^[^\x00]+$")] = None,
         limit: int | None = Query(default=None, ge=1, le=MAX_MEMORY_PAGE_SIZE),
         offset: int = Query(default=0, ge=0, le=MAX_MEMORY_OFFSET),
     ) -> dict:
@@ -1403,6 +1409,7 @@ def _register_reserved_routes(
                 memory_type=memory_type,
                 **({"category": category} if category is not None else {}),
                 **({"source_role": source_role} if source_role is not None else {}),
+                **({"source_id": source_id} if source_id is not None else {}),
                 limit=limit,
                 offset=offset,
             ),

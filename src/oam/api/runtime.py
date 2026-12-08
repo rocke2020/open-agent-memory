@@ -156,7 +156,9 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, resource_id: str, labels: list[str]
     ) -> dict: ...
 
-    def get_resource(self, actor: RequestActor, user_id: str, resource_id: str) -> dict: ...
+    def get_resource(
+        self, actor: RequestActor, user_id: str, resource_id: str, *, page: int | None = None
+    ) -> dict: ...
 
     def get_resource_original(
         self,
@@ -194,6 +196,7 @@ class APIRuntime(Protocol):
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
         source_role: MemorySourceRole | None = None,
+        source_id: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict: ...
@@ -698,10 +701,12 @@ class DatabaseRuntime:
             )
             return {"labels": saved}
 
-    def get_resource(self, actor: RequestActor, user_id: str, resource_id: str) -> dict:
+    def get_resource(
+        self, actor: RequestActor, user_id: str, resource_id: str, *, page: int | None = None
+    ) -> dict:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-            result = SourceInspector().get_resource(connection, authority, resource_id)
+            result = SourceInspector().get_resource(connection, authority, resource_id, page=page)
         if result is None:
             raise SourceNotFound(resource_id)
         return result
@@ -845,6 +850,7 @@ class DatabaseRuntime:
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
         source_role: MemorySourceRole | None = None,
+        source_id: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -857,6 +863,7 @@ class DatabaseRuntime:
                 memory_type=memory_type,
                 **({"category": category} if category is not None else {}),
                 source_role=source_role,
+                source_id=source_id,
                 limit=limit,
                 offset=offset,
             )

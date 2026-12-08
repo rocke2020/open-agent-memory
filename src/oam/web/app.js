@@ -175,6 +175,7 @@
     collectionTotal: null,
     collectionCategory: "",
     collectionRole: "",
+    collectionSourceId: "",
     linkRequest: null,
     entityLayout: "list",
     graphDispose: null,
@@ -209,6 +210,8 @@
     state.selectedItemKey = null;
     state.nextAfter = null;
     state.draftKey = null;
+    state.collectionSourceId = "";
+    byId("memory-source-id-filter").reset();
     state.resourceLabels = []; state.resourceQuery = "";
     byId("resource-filters").reset();
     state.profileRequest += 1;
@@ -695,7 +698,7 @@
     return personalViews.has(view) ? view : "memories";
   }
 
-  function setView(view, initial, historyMode = "push", { category = "", sourceRole = "" } = {}) {
+  function setView(view, initial, historyMode = "push", { category = "", sourceRole = "", sourceId = state.collectionSourceId } = {}) {
     byId("inspector-home").hidden = view !== "home";
     byId("workspace-grid").hidden = view === "home";
     const url = new URL(window.location.href);
@@ -730,10 +733,11 @@
     results.hidden = !collection;
     const detailPanel = document.querySelector(".detail-panel");
     (collection ? detailPanel : byId("workspace-grid")).append(byId("source-panel"));
-    const changingFilter = view === state.view && (state.collectionCategory !== nextCategory || state.collectionRole !== nextRole);
+    const changingFilter = view === state.view && (state.collectionCategory !== nextCategory || state.collectionRole !== nextRole || state.collectionSourceId !== sourceId);
     if (collection && !changingFilter) byId("query").value = "";
     state.collectionCategory = nextCategory;
     state.collectionRole = nextRole;
+    state.collectionSourceId = sourceId;
     state.linkRequest = null;
     byId("memory-categories").hidden = view !== "memories";
     for (const tab of byId("memory-categories").querySelectorAll("button")) {
@@ -741,6 +745,8 @@
     }
     byId("memory-source-filter").hidden = view !== "memories";
     byId("memory-source-role").value = nextRole;
+    byId("memory-source-id-filter").hidden = view !== "memories";
+    byId("memory-source-id").value = sourceId;
     byId("memory-link-types").hidden = !collection || state.collectionLayout !== "links";
     state.collectionTotal = null;
     for (const tab of document.querySelectorAll("[data-collection]")) {
@@ -827,7 +833,7 @@
       loadUserConfigs();
       return;
     }
-    if (initial && !nextCategory && !nextRole) {
+    if (initial && !nextCategory && !nextRole && !(view === "memories" && sourceId)) {
       state.collectionUpdatedAt[view] = initial.updated_at || null;
       renderCollectionUpdated();
       applyList(initial, false);
@@ -1374,6 +1380,7 @@
       params.set("memory_type", view === "insights" ? "insight" : "basic");
       if (view === "memories" && state.collectionCategory) params.set("category", state.collectionCategory);
       if (view === "memories" && state.collectionRole) params.set("source_role", state.collectionRole);
+      if (view === "memories" && state.collectionSourceId) params.set("source_id", state.collectionSourceId);
     }
     if (view === "resources") {
       for (const label of state.resourceLabels || []) params.append("label", label);
@@ -1395,7 +1402,7 @@
     try {
       const data = await json(route(`${endpoint}${suffix}`));
       if (current(generation) && view === state.view && requestId === state.listRequest) {
-        if (!append && !state.collectionCategory && !state.collectionRole && ["memories", "insights", "resources"].includes(view)) {
+        if (!append && !params.has("category") && !params.has("source_role") && !params.has("source_id") && ["memories", "insights", "resources"].includes(view)) {
           state.collectionUpdatedAt[view] = data.updated_at || null;
           renderCollectionUpdated();
         }
@@ -1594,17 +1601,28 @@
     }
     for (const item of state.items) {
       const resource = ["resources", "profile-data"].includes(state.view);
+      const retrievedResource = state.view === "retrieve" && item.kind === "resource_passage";
+      const citation = retrievedResource ? item.citations?.[0] : null;
+      const image = citation?.asset ? citation : null;
       const id = resource ? item.profile_data_id || item.resource_id
         : item.kind === "insight" ? item.insight_id : item.memory_id || item.unit_id;
       const kind = resource ? msg(state.view === "profile-data" ? "Profile Data" : "Resource")
         : item.kind === "insight" && item.subtype ? msg("{kind} · {subtype}", { kind: enumLabel(item.kind), subtype: enumLabel(item.subtype) }) : enumLabel(item.kind);
       const row = element("li");
-      const title = resource ? resourceTitle(item) : insightTitle(item) || item.text || id;
+      const title = resource ? resourceTitle(item)
+        : image ? image.filename || msg("Image") : insightTitle(item) || item.text || id;
       const control = button("", () => openItem(item), "list-item");
       control.append(element("span", title, resource ? "resource-title" : "item-title"));
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
-      control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
+      if (image) {
+        control.append(element("small", () => {
+          const label = translate(msg("Image")) + (image.image == null ? "" : ` ${image.image}`);
+          return image.slide == null ? label : `${translate(msg("Slide"))} ${image.slide} · ${label}`;
+        }));
+      } else if (!retrievedResource) {
+        control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
+      }
       if (state.view === "resources" && item.labels?.length) control.append(element("small", item.labels.join(", ")));
       row.append(control);
       list.append(row);
@@ -2280,10 +2298,11 @@
       appendExcerptNotice(detail, item.excerpt);
       for (const locator of item.citations) appendAudioClip(detail, resource, locator);
     }
-    detail.append(labelValue(msg("Source"), citation.source_id));
+    detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Version"), citation.source_version));
+    if (item.unit_id) detail.append(labelValue(msg("Passage ID"), item.unit_id));
     for (const locator of item.citations) {
-      const reference = locator.asset ?? locator.passage_id ?? locator.block;
-      if (reference != null) {
+      const reference = locator.asset ?? locator.block ?? locator.passage_id;
+      if (reference != null && reference !== item.unit_id) {
         detail.append(labelValue(msg(locator.asset ? "Image" : "Paragraph"), reference));
       }
     }
@@ -2342,18 +2361,69 @@
     actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
-    if (item.passages?.length) {
-      detail.append(element("h4", msg("Extracted passages")));
-      for (const passage of item.passages) {
+    if (item.passages?.length) appendResourcePassages(detail, item);
+  }
+
+  function appendResourcePassages(detail, item) {
+    const pageKey = item.media_type === "application/pdf" ? "page" : "slide";
+    const pageLabel = msg(pageKey === "page" ? "Page" : "Slide");
+    const hasPages = item.passages.some(passage => Number.isInteger(passage.locator?.[pageKey]));
+    const results = element("div");
+
+    function render({ passages, passages_truncated }) {
+      results.replaceChildren();
+      let previousPage;
+      for (const passage of passages) {
+        const page = passage.locator?.[pageKey];
+        if (Number.isInteger(page) && page !== previousPage) {
+          results.append(element("h5", msg("{type} {id}", { type: pageLabel, id: page })));
+          previousPage = page;
+        }
         const row = element("div", undefined, "citation");
         row.append(labelValue(msg("Locator"), JSON.stringify(passage.locator)));
         row.append(element("p", passage.text, "source-text"));
         appendAudioClip(row, item, passage.locator);
         if (passage.locator?.asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, passage.locator.asset)));
-        detail.append(row);
+        results.append(row);
       }
+      if (!passages.length) results.append(element("p", msg("No matching items.")));
+      if (passages_truncated) results.append(element("p", msg("More passages exist than this detail view displays.")));
     }
-    if (item.passages_truncated) detail.append(element("p", msg("More passages exist than this detail view displays.")));
+
+    detail.append(element("h4", msg("Extracted passages")));
+    if (hasPages) {
+      const form = element("form", undefined, "actions resource-page-filter");
+      const number = element("input");
+      number.type = "number";
+      number.min = "1";
+      number.required = true;
+      const apply = element("button", msg("Apply filters"));
+      apply.type = "submit";
+      let filterRequest = 0;
+      form.append(field(pageLabel, number), apply, button(msg("All"), () => {
+        filterRequest += 1;
+        form.reset();
+        render(item);
+      }));
+      form.addEventListener("submit", async event => {
+        event.preventDefault();
+        const requestId = ++filterRequest;
+        results.replaceChildren(element("p", msg("Loading details…")));
+        try {
+          const filtered = await json(route(`${resourcePath(item)}?${new URLSearchParams({ page: number.valueAsNumber })}`));
+          if (!results.isConnected || requestId !== filterRequest) return;
+          if (filtered.active_version !== item.active_version) throw new Error("ResourceUnavailable");
+          render(filtered);
+        } catch (error) {
+          if (results.isConnected && requestId === filterRequest) {
+            results.replaceChildren(element("p", errorMessage(error)));
+          }
+        }
+      });
+      detail.append(form);
+    }
+    detail.append(results);
+    render(item);
   }
 
   let audioPreview = null;
@@ -2767,10 +2837,13 @@
     showRetrieval(retrieval);
   }
 
-  function renderRetrievedList({ result, duration }) {
-    applyList({ items: result.items, next_after: null }, false);
-    setText(byId("list-summary"), msg("{count} shown{support}", {
-      count: result.items.length, support: () => " · " + translate(msg("{seconds}s", { seconds: duration })),
+  function renderRetrievedList({ result, duration }, limit = 10) {
+    const total = result.items.length;
+    const count = Math.min(limit, total);
+    applyList({ items: result.items.slice(0, count), next_after: null }, false);
+    byId("load-more").hidden = count === total;
+    setText(byId("list-summary"), msg(count === total ? "{count} shown{support}" : "{count} of {total} shown{support}", {
+      count, total, support: () => ` · ${translate(msg("{seconds}s", { seconds: duration }))}`,
     }));
   }
 
@@ -2819,6 +2892,14 @@
   });
   byId("memory-source-role").addEventListener("change", event => {
     setView("memories", undefined, "push", { category: state.collectionCategory, sourceRole: event.target.value });
+  });
+  byId("memory-source-id-filter").addEventListener("submit", event => {
+    event.preventDefault();
+    setView("memories", undefined, "push", {
+      category: state.collectionCategory,
+      sourceRole: state.collectionRole,
+      sourceId: byId("memory-source-id").value.trim(),
+    });
   });
   byId("memory-link-types").addEventListener("click", event => {
     const control = event.target.closest("button:enabled");
@@ -2870,7 +2951,15 @@
   byId("operator-settings-form").addEventListener("submit", saveOperatorSettings);
   byId("sign-out").addEventListener("click", signOut);
   byId("refresh-list").addEventListener("click", () => loadList(false).catch(showError));
-  byId("load-more").addEventListener("click", () => loadList(true).catch(showError));
+  byId("load-more").addEventListener("click", () => {
+    if (state.view === "retrieve" && state.latestRetrieval) {
+      const firstNew = state.items.length;
+      renderRetrievedList(state.latestRetrieval, state.latestRetrieval.result.items.length);
+      byId("item-list").children[firstNew]?.querySelector("button")?.focus();
+    } else {
+      loadList(true).catch(showError);
+    }
+  });
   byId("new-resource").addEventListener("click", () => showResourceForm());
   byId("search-form").addEventListener("submit", search);
   byId("reflect-form").addEventListener("submit", reflect);

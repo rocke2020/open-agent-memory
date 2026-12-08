@@ -221,9 +221,14 @@ async def test_inspection_reads_current_resources_memories_and_original_bytes():
             assert (user_id, after, labels, query) == ("lin", None, [], "")
             return {"items": [{"resource_id": "report", "active_version": 2}], "next_after": None}
 
-        def get_resource(self, actor, user_id, resource_id):
+        def get_resource(self, actor, user_id, resource_id, *, page=None):
             assert (user_id, resource_id) == ("lin", "report")
-            return {"resource_id": "report", "active_version": 2, "abstract_status": "pending"}
+            return {
+                "resource_id": "report",
+                "active_version": 2,
+                "abstract_status": "pending",
+                "passages": [{"locator": {"page": 12}}] if page == 12 else [],
+            }
 
         def get_resource_original(self, actor, user_id, resource_id):
             assert (user_id, resource_id) == ("lin", "report")
@@ -243,11 +248,16 @@ async def test_inspection_reads_current_resources_memories_and_original_bytes():
         headers = {"Authorization": "Bearer synthetic"}
         resources = await client.get("/v1/users/lin/resources", headers=headers)
         detail = await client.get("/v1/users/lin/resources/report", headers=headers)
+        page = await client.get("/v1/users/lin/resources/report?page=12", headers=headers)
+        invalid_page = await client.get("/v1/users/lin/resources/report?page=0", headers=headers)
         original = await client.get("/v1/users/lin/resources/report/original", headers=headers)
         memories = await client.get("/v1/users/lin/memories", headers=headers)
 
     assert resources.json()["items"][0]["active_version"] == 2
     assert detail.json()["abstract_status"] == "pending"
+    assert detail.json()["passages"] == []
+    assert page.json()["passages"] == [{"locator": {"page": 12}}]
+    assert invalid_page.status_code == 422
     assert original.content == b"<script>alert(1)</script>"
     assert original.headers["content-disposition"].startswith("attachment;")
     assert memories.json()["items"][0]["kind"] == "fact"

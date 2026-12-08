@@ -20,7 +20,7 @@ from oam.contracts.memory import (
     insight_title,
 )
 from oam.db.context import bind_user
-from oam.db.eligibility import ELIGIBLE_UNITS
+from oam.db.eligibility import ELIGIBLE_SUPPORT, ELIGIBLE_UNITS
 from oam.db.inspection_relationships import memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
 
@@ -134,7 +134,7 @@ class SourceInspector:
                     "WHERE e.tenant_id=a.tenant_id AND e.user_id=a.user_id "
                     "AND e.source_id=a.resource_id AND e.source_version=a.active_version "
                     "AND e.status='active' AND p.visible_to IS NULL "
-                    "AND strpos(lower(p.normalized_text),lower(%s::text))>0))),"
+                    "AND (p.passage_id=%s OR strpos(lower(p.normalized_text),lower(%s))>0)))),"
                     "page AS (SELECT * FROM filtered WHERE resource_id>%s "
                     "ORDER BY resource_id LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
@@ -153,6 +153,7 @@ class SourceInspector:
                         authority.user_id,
                         input_role,
                         labels or [],
+                        query,
                         query,
                         query,
                         after or "",
@@ -188,6 +189,7 @@ class SourceInspector:
         resource_id: str,
         *,
         input_role: str = "evidence_resource",
+        page: int | None = None,
     ) -> dict | None:
         with connection.transaction():
             epoch = self._admit(connection, authority)
@@ -240,14 +242,23 @@ class SourceInspector:
                 cursor.execute(
                     "SELECT p.passage_id,p.locator,p.normalized_text AS text "
                     "FROM passages p JOIN evidence e USING(tenant_id,user_id,evidence_id) "
+                    "CROSS JOIN LATERAL (SELECT COALESCE(p.locator->'page',p.locator->'slide') "
+                    "AS page_number) position "
                     "WHERE e.tenant_id=%s AND e.user_id=%s AND e.source_id=%s "
                     "AND e.source_version=%s AND e.status='active' AND p.visible_to IS NULL "
-                    "ORDER BY p.passage_id LIMIT %s",
+                    "AND (%s::numeric IS NULL OR page_number=to_jsonb(%s::numeric)) "
+                    "ORDER BY page_number, "
+                    "CASE WHEN page_number IS NOT NULL THEN p.locator->'block_ordinal' END, "
+                    "CASE WHEN page_number IS NOT NULL THEN p.locator->'start' END, "
+                    "CASE WHEN page_number IS NOT NULL THEN p.locator->'image' END, "
+                    "p.passage_id LIMIT %s",
                     (
                         authority.tenant_id,
                         authority.user_id,
                         resource_id,
                         version,
+                        page,
+                        page,
                         RESOURCE_PASSAGE_LIMIT + 1,
                     ),
                 )
@@ -353,6 +364,7 @@ class SourceInspector:
         memory_type: MemoryType | None = None,
         category: MemoryCategory | None = None,
         source_role: MemorySourceRole | None = None,
+        source_id: str | None = None,
         limit: int | None = None,
         offset: int = 0,
     ) -> dict:
@@ -388,7 +400,12 @@ class SourceInspector:
                     "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM memories m "
                     "WHERE (m.tenant_id,m.user_id,m.memory_id)="
                     "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
-                    "AND m.category=%s))),"
+                    "AND m.category=%s)) "
+                    "AND (%s::text IS NULL OR (kind='fact' AND EXISTS ("
+                    f"SELECT 1 FROM ({ELIGIBLE_SUPPORT}) support WHERE "
+                    "(support.tenant_id,support.user_id,support.memory_id)="
+                    "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
+                    "AND support.source_id=%s)))),"
                     "page AS (SELECT tenant_id,user_id,unit_id FROM filtered "
                     "WHERE (%s::timestamptz IS NULL OR "
                     "(created_at,unit_id)<(%s::timestamptz,%s)) "
@@ -406,6 +423,8 @@ class SourceInspector:
                         source_role,
                         category,
                         category,
+                        source_id,
+                        source_id,
                         cursor_time,
                         cursor_time,
                         after or "",

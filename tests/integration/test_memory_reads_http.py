@@ -155,6 +155,35 @@ async def test_memory_offset_pages_cover_each_layer_without_duplicates(removal_d
         assert following["next_after"] is None
 
 
+async def test_memory_source_id_filters_eligible_facts_before_pagination(removal_database):
+    database = removal_database
+    path = f"/v1/users/{USER}/memories"
+    async with _client(database.headers) as client:
+        params = {"source_id": SOURCE, "limit": 2}
+        response = await client.get(path, params=params)
+        assert response.status_code == 200, response.text
+        first = response.json()
+        assert first["total"] == 4
+        following = (await client.get(path, params={**params, "after": first["next_after"]})).json()
+        assert following["total"] == 4 and following["next_after"] is None
+        items = first["items"] + following["items"]
+        assert {item["memory_id"] for item in items} == {
+            REMOVED_MEMORY,
+            SURVIVING_MEMORY,
+            *OTHER_MEMORIES,
+        }
+        assert all(any(cite["source_id"] == SOURCE for cite in item["citations"]) for item in items)
+        for missing in (SOURCE[:-1], "other-" + SOURCE):
+            result = (await client.get(path, params={"source_id": missing})).json()
+            assert result["items"] == [] and result["total"] == 0
+
+        with _content(database.dsn, database.tenant) as connection:
+            connection.execute("UPDATE sources SET status='deleted' WHERE source_id=%s", (SOURCE,))
+            connection.execute("UPDATE users SET policy_epoch=policy_epoch+1")
+        result = (await client.get(path, params=params)).json()
+        assert result["items"] == [] and result["total"] == 0
+
+
 async def test_typed_memory_details_and_stored_profile_are_readable(removal_database):
     database = removal_database
     operations_before = _operation_count(database)

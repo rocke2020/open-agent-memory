@@ -63,7 +63,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
 | `POST /v1/users/{user_id}/search-many` | 接收 `queries`，按一个模式共享绝对期限并分配上下文总量，按输入顺序返回每个查询结果 |
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |
-| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 仅列出或检查文档资源、当前版本、段落、摘要状态及操作状态 |
+| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。`passages_truncated` 表示是否还有符合条件的段落。 |
 | `GET /v1/users/{user_id}/profile-data` and `/profile-data/{profile_data_id}` | 仅列出或检查结构化画像资料、当前版本和精确映射字段 |
 | `GET /v1/users/{user_id}/resources/{resource_id}/original` and `/profile-data/{profile_data_id}/original` | 下载相应集合中活跃版本的原件。原始 HTML 不作为网页执行 |
 | `GET /v1/users/{user_id}/evidence/{source_id}` | 依当前用户策略查看活跃会话原始请求及引用的 L0 段落 |
@@ -114,7 +114,7 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。在检查器的“添加资料”表单中，标签可用英文逗号（`,`）或中文逗号（`，`）分隔。
 
-资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。正文筛选在单个段落内做不区分大小写的字面子串匹配。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
+资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。查询可以匹配单个段落中不区分大小写的字面子串，也可以精确匹配当前已发布段落的 ID。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
 
 文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。演示文稿按物理幻灯片合并文本，较长的幻灯片仍遵循常规分块限制。PowerPoint Open XML 格式保留软换行。将演示文稿重新上传为新版本可重建其段落。索引续跑时，已发布的文本块保留原有位置，精确指向文本块的标注也保留原有位置。
 
@@ -220,9 +220,10 @@ L1 列表及详情返回已存储的 `category`（`fact`、`preference` 或 `exp
 | `memory_type` | `basic` 为 L1 事实、偏好和经历，`insight` 为 L2 洞察。省略返回两者 |
 | `category` | 可选已存储 L1 类别：`fact`、`preference` 或 `experience`。在计数及分页前筛选；省略包含所有类别。 |
 | `source_role` | 可选来源消息角色 `assistant` 或 `user`，取自 L1 记录的 `locator.role`。在计数及分页前筛选，仅返回具有该角色的 L1 记录。 |
+| `source_id` | 可选来源 ID，精确匹配。仅返回有有效引用指向该来源的 L1 记录，在计数及分页前筛选。 |
 | `limit` | 每页数量，默认 50，范围 1–200 |
 | `offset` | 从 0 开始，最大 `9223372036854775807`，默认 0。每页 50 条时依次用 0、50、100 |
-| `after` | 可选，取自 `next_after` 的 `unit_id`，不能与非零 `offset` 合用。跨页保持 `memory_type`、`category`、`source_role` 及 `limit` 不变 |
+| `after` | 可选，取自 `next_after` 的 `unit_id`，不能与非零 `offset` 合用。跨页保持 `memory_type`、`category`、`source_role`、`source_id` 及 `limit` 不变 |
 
 响应包括 `items`、`total`、`limit`、`offset`、`next_offset`、`next_after`、`updated_at`、`policy_epoch`。`updated_at` 是所有符合所选筛选条件的当前合格记录中最新的 `created_at`，与分页无关，集合为空时为 null，描述发布时间。`total` 统计所有符合所选筛选条件的合格记录，即使当前页为空或超出末尾。末页或游标模式的 `next_offset` 为 null，游标模式也返回 `offset: null`。按 `created_at DESC, unit_id DESC` 排序，时间相同时有稳定顺序。同一数据库语句给出计数和本页。后续请求读取即时状态，索引、移除与修订可能使偏移变化。浏览变化中的集合可用游标，需要固定快照时使用导出。已撤回内容不会因游标保留，清理后游标可能失效。
 
@@ -276,7 +277,7 @@ L1 移除立即排除选中条目及受影响洞察。已存画像在手动或�
 
 内置 `/ui/` Inspector 使用公开路由查看 L1 和 L2 的来源、读取和刷新默认画像及额外的具名画像、管理资源，以及查看任务就绪状态和直接召回的跟踪记录。用户凭据仅保存在当前页面内存中。来源和生成内容按纯文本显示，页面使用同源资源和内容安全策略（CSP）。[持久化画像路由](profiles.md)
 
-记忆视图使用类型化记忆列表，包含“来自消息”和“洞察”标签页。不带参数的 UI URL 和 `?view=memories` 打开“来自消息”，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。文本和来源筛选仅作用于已加载记录，并分别显示匹配数和加载数。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择“使用服务器默认设置”时省略模式。视图显示覆盖、耗时、上下文 token 数和返回的证据，支持查看记忆结果，并将回答生成交给调用方。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
+记忆视图使用类型化记忆列表，包含“来自消息”和“洞察”标签页。不带参数的 UI URL 和 `?view=memories` 打开“来自消息”，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。快速筛选在已加载记录中查找文字和来源 ID。来源 ID 由服务端在分页前精确筛选。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择“使用服务器默认设置”时省略模式。视图显示覆盖、耗时、上下文 token 数及前 10 条结果。选择加载更多可查看同一响应中的其余结果。打开结果可查看引用证据及其标识。回答由调用方生成。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
 
 画像资料通过 `/profile-data` API 管理，无独立的 Inspector 视图。API 接受按子类型定义的 JSON 值、可选的来源修订及截至时间元数据，保留原始信封，并要求修订时提供预期的活跃版本。手动或配置的自动用户画像刷新可纳入资料变更。生成的正文为只读。
 

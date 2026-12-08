@@ -266,6 +266,53 @@ def test_message_role_filter_composes_with_category_and_restores_on_back(collect
     page.get_by_text("0 of 0 shown", exact=True).wait_for()
 
 
+def test_source_id_filters_memories_across_pages_and_can_be_cleared(collection):
+    page = collection
+    page.get_by_label("Message role", exact=True).select_option("assistant")
+    page.get_by_role("button", name="Preferences", exact=True).click()
+    source = page.get_by_label("Source ID", exact=True)
+    id_value = "meeting:2026/12+02"
+    source.fill(f"  {id_value}  ")
+    with page.expect_request("**/memories?*") as first:
+        source.press("Enter")
+    filters = {
+        "memory_type": ["basic"],
+        "category": ["preference"],
+        "source_role": ["assistant"],
+        "source_id": [id_value],
+    }
+    assert parse_qs(urlparse(first.value.url).query) == filters
+    assert "source_id" not in parse_qs(urlparse(page.url).query)
+
+    page.route(
+        "**/memories?*",
+        lambda route: route.fulfill(json={"items": [], "total": 0, "next_after": "source-next"}),
+    )
+    page.get_by_role("button", name="Refresh", exact=True).click()
+    with page.expect_request("**/memories?*") as next_page:
+        page.locator("#load-more").click()
+    assert parse_qs(urlparse(next_page.value.url).query) == {**filters, "after": ["source-next"]}
+
+    page.get_by_role("button", name="Insights", exact=True).click()
+    assert source.is_hidden()
+    page.get_by_role("button", name="From messages", exact=True).click()
+    assert source.input_value() == id_value
+    source.clear()
+    with page.expect_request("**/memories?*") as cleared:
+        source.press("Enter")
+    assert parse_qs(urlparse(cleared.value.url).query) == {"memory_type": ["basic"]}
+
+    source.fill(id_value)
+    with page.expect_request("**/memories?*") as reapplied:
+        page.get_by_role("button", name="Apply filters", exact=True).click()
+    assert parse_qs(urlparse(reapplied.value.url).query)["source_id"] == [id_value]
+    page.locator("#sign-out").click()
+    page.locator("#user").fill("bob")
+    page.locator("#connect-form button").click()
+    source.wait_for()
+    assert source.input_value() == ""
+
+
 def test_home_totals_and_recent_insight_open_the_same_record(collection):
     page = collection
     page.set_viewport_size({"width": 1440, "height": 900})

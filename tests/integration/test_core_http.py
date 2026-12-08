@@ -3779,6 +3779,15 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
             r["resource_id"] for r in (await client.get(path, params=filters)).json()["items"]
         ] == [resource_id]
         assert (await client.get(path, params={"q": "25_"})).json()["items"] == []
+        detail = (await client.get(path + f"/{resource_id}")).json()
+        passage_id = detail["passages"][0]["passage_id"]
+        matches = await client.get(path, params={"q": passage_id, "label": labels[0]})
+        assert matches.status_code == 200, matches.text
+        assert [item["resource_id"] for item in matches.json()["items"]] == [resource_id]
+        assert (await client.get(path, params={"q": passage_id[:-1]})).json()["items"] == []
+        assert (await client.get(path, params={"q": passage_id, "label": "missing"})).json()[
+            "items"
+        ] == []
         assert (
             await client.put(path + f"/{resource_id}/labels", json={"labels": ["reference"]})
         ).json() == {"labels": ["reference"]}

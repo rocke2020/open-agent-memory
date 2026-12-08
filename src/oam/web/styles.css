@@ -916,6 +916,8 @@ button:disabled {
 }
 
 .resource-title { white-space: pre-wrap; overflow-wrap: anywhere; }
+.resource-page-filter { align-items: end; margin: 0.5rem 0 1rem; }
+.resource-page-filter input { width: 6rem; }
 
 .list-item small {
   color: var(--muted);

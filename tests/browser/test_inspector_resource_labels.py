@@ -71,7 +71,8 @@ def test_resource_labels_and_filters(inspector_browser):
         assert page.locator("#detail h3").inner_text() == "Later report"
         assert any(query.get("after") == ["cursor-1"] for _, _, query, _ in calls)
         page.get_by_label("Filter labels (comma-separated)").fill("work，研究, annual")
-        page.get_by_label("Content contains").fill("Revenue")
+        content_or_passage = page.get_by_label("Passage text or ID", exact=True)
+        content_or_passage.fill("Revenue")
         page.get_by_role("button", name="Apply filters", exact=True).click()
         page.wait_for_timeout(150)
         assert any(
@@ -79,6 +80,13 @@ def test_resource_labels_and_filters(inspector_browser):
             for _, path, query, _ in calls
             if path.endswith("/resources")
         )
+        content_or_passage.fill(" passage:source/001+2 ")
+        with page.expect_request("**/resources?*") as passage_filter:
+            page.get_by_role("button", name="Apply filters", exact=True).click()
+        assert parse_qs(urlparse(passage_filter.value.url).query) == {
+            "label": ["work，研究", "annual"],
+            "q": ["passage:source/001+2"],
+        }
         page.get_by_label("Labels (comma-separated)", exact=True).wait_for()
         page.get_by_label("Labels (comma-separated)", exact=True).fill("reviewed, annual")
         with page.expect_response("**/resources/report/labels"):
@@ -89,6 +97,7 @@ def test_resource_labels_and_filters(inspector_browser):
         assert page.locator("#item-list button").count() == 0
         page.locator("#language").select_option("zh-CN")
         assert page.get_by_label("筛选标签（逗号分隔）").input_value() == "work，研究, annual"
+        assert page.get_by_label("段落文本或 ID").input_value() == " passage:source/001+2 "
         page.locator("#language").select_option("en")
         page.get_by_role("button", name="Add Resource", exact=True).click()
         assert page.get_by_label("Resource ID", exact=True).count() == 0
@@ -127,7 +136,7 @@ def test_resource_labels_and_filters(inspector_browser):
         page.locator("#connect-form button").click()
         page.locator('[data-view="resources"]').click()
         assert page.get_by_label("Filter labels (comma-separated)").input_value() == ""
-        assert page.get_by_label("Content contains").input_value() == ""
+        assert content_or_passage.input_value() == ""
         assert not page_errors
     finally:
         context.close()

@@ -140,6 +140,55 @@ def test_retrieve_restores_latest_success_after_navigation_and_reload(inspector_
         playwright.expect(summary).to_be_empty()
 
 
+def test_retrieve_shows_first_ten_and_expands_without_another_search(inspector_browser):
+    browser, url = inspector_browser
+    items = [
+        {"unit_id": f"passage-{i}", "kind": "passage", "text": f"Cited result {i}", "citations": []}
+        for i in range(1, 13)
+    ]
+    queries = []
+
+    def respond(route):
+        if not route.request.url.endswith("/recall"):
+            route.fulfill(json={"items": []})
+            return
+        queries.append(route.request.post_data_json["query"])
+        results = items if len(queries) == 1 else items[:1]
+        route.fulfill(json={"items": results, "context": "Server context", "context_tokens": 2})
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="retrieve"]').click()
+        page.locator("#query").fill("broad query")
+        page.locator("#search-form button").click()
+
+        rows = page.locator("#item-list .list-item")
+        summary = page.locator("#list-summary")
+        more = page.get_by_role("button", name="Load more", exact=True)
+        playwright.expect(rows).to_have_count(10, timeout=3000)
+        playwright.expect(rows.last).to_contain_text("Cited result 10")
+        playwright.expect(summary).to_contain_text("10 of 12 shown")
+        rows.first.click()
+        more.press("Enter")
+        playwright.expect(rows).to_have_count(12)
+        playwright.expect(rows.nth(10)).to_be_focused()
+        playwright.expect(rows.last).to_contain_text("Cited result 12")
+        playwright.expect(page.locator("#detail").get_by_text("Cited result 1")).to_be_visible()
+        playwright.expect(more).to_be_hidden()
+        assert queries == ["broad query"]
+
+        page.locator("#query").fill("narrow query")
+        page.locator("#search-form button").click()
+        playwright.expect(rows).to_have_count(1)
+        playwright.expect(more).to_be_hidden()
+
+
 @pytest.mark.parametrize("kind", ["image", "paragraph", "superseded"])
 def test_retrieved_resource_uses_cited_revision_and_title(inspector_browser, kind):
     browser, url = inspector_browser
@@ -147,6 +196,7 @@ def test_retrieved_resource_uses_cited_revision_and_title(inspector_browser, kin
         "source_id": "training-deck",
         "source_version": 2,
         "slide": 4,
+        "filename": "training.pptx",
     }
     if kind == "image":
         citation.update(asset="slide:4:image:2", image=2, content_kind="image")
@@ -202,7 +252,13 @@ def test_retrieved_resource_uses_cited_revision_and_title(inspector_browser, kin
         page.locator('[data-view="retrieve"]').click()
         page.locator("#query").fill("greenhouse")
         page.locator("#search-form button").click()
-        page.locator("#item-list .list-item").first.click()
+        row = page.locator("#item-list .list-item").first
+        row.click()
+        playwright.expect(row).not_to_contain_text("resource_passage")
+        playwright.expect(row).not_to_contain_text("retrieved-unit")
+        if kind == "image":
+            playwright.expect(row).to_contain_text("training.pptx")
+            playwright.expect(row).not_to_contain_text("slide:4:image:2")
 
         detail = page.locator("#detail")
         if kind == "superseded":
@@ -213,6 +269,9 @@ def test_retrieved_resource_uses_cited_revision_and_title(inspector_browser, kin
             assert detail.get_by_text("Slide", exact=True).is_visible()
             assert detail.get_by_text("4", exact=True).is_visible()
             detail.get_by_text("training-deck", exact=True).wait_for()
+            playwright.expect(
+                detail.locator(".detail-row").filter(has_text="Passage ID")
+            ).to_contain_text("retrieved-unit")
             assert not detail.get_by_text("Unavailable", exact=True).count()
             if kind == "image":
                 assert detail.get_by_role("heading", name="Image", exact=True).is_visible()
