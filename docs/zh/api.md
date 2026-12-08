@@ -116,14 +116,14 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。正文筛选在单个段落内做不区分大小写的字面子串匹配。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
 
-文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。PowerPoint Open XML 格式保留软换行。
+文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。演示文稿按物理幻灯片合并文本，较长的幻灯片仍遵循常规分块限制。PowerPoint Open XML 格式保留软换行。将演示文稿重新上传为新版本可重建其段落。索引续跑时，已发布的文本块保留原有位置，精确指向文本块的标注也保留原有位置。
 
 | 原件 | 可检索的位置 |
 | --- | --- |
 | UTF-8 纯文本、Markdown、源代码 | 文件名、从 1 开始且含首尾的行号，以及从 0 开始且不含结束位置的字符范围。Markdown 段落保留标题。对于扩展名未知的源文件，可显式指定 `text/plain`。 |
 | HTML、PDF、Word（DOC/DOCX/DOCM）、RTF、EPUB、ODT、ODG | HTML 文本块、PDF 物理页、文档块、电子书章节或绘图页面。 |
 | CSV、XLS、XLSX、XLSM、XLSB、ODS | CSV 记录或工作表单元格范围。可索引缓存值和可用的公式表达式，无需执行公式。 |
-| PPT、PPTX、PPTM、PPS、PPSX、PPSM、POT、ODP | 物理幻灯片及其中的文本块或插图。 |
+| PPT、PPTX、PPTM、PPS、PPSX、PPSM、POT、ODP | 物理幻灯片及其中的文本范围或插图。 |
 | PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。视觉索引需要支持图像的嵌入模型，并启用 `resource.enable_img_embedding: true`。系统拒绝 SVG 外部资源与活动内容。 |
 | MP3、WAV、Ogg、FLAC、AAC、M4A、Opus、AC-3 | 语音转写段落携带原录音上的毫秒范围，包含 `start_ms`，不含 `end_ms`。同一音频片段拆出的文本块共享此范围。 |
 

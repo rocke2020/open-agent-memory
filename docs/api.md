@@ -116,14 +116,14 @@ Documents accept an optional `labels` array in the JSON body or multipart metada
 
 Resource list and detail responses include `labels`, with an empty array for unlabeled documents. For example, `GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` lists documents with both labels and a current published passage containing “attention”. The content match is a case-insensitive literal substring within a single passage. Filters combine before pagination. Labels are available from upload acceptance, and text becomes available as passages are published.
 
-File documents use `multipart/form-data` on `/v1/users/lin/resources`. Send `{"input_type":"document","title":"Report","update_mode":"replace"}` in the `metadata` part and the file, including its filename, in `original`. The response contains an operation ID. Poll its readiness, then use ordinary recall. OAM preserves the exact original bytes. File revisions replace the complete file. DOCX and DOCM index the visible text after tracked edits and preserve tabs and line breaks. PowerPoint Open XML passages preserve soft line breaks.
+File documents use `multipart/form-data` on `/v1/users/lin/resources`. Send `{"input_type":"document","title":"Report","update_mode":"replace"}` in the `metadata` part and the file, including its filename, in `original`. The response contains an operation ID. Poll its readiness, then use ordinary recall. OAM preserves the exact original bytes. File revisions replace the complete file. DOCX and DOCM index the visible text after tracked edits and preserve tabs and line breaks. Presentation indexing keeps the text of each physical slide together and uses the normal chunk limits for long slides. PowerPoint Open XML passages preserve soft line breaks. Re-upload a presentation as a revision to rebuild its passages. When indexing resumes, published blocks keep their existing locations. Exact block annotations also retain their locations.
 
 | Original | Searchable location |
 | --- | --- |
 | UTF-8 plain text, Markdown and source code | Filename, one-based inclusive lines and zero-based character offsets with an exclusive end. Markdown passages retain their heading. Explicit `text/plain` handles source files with an unfamiliar extension. |
 | HTML, PDF, Word (DOC/DOCX/DOCM), RTF, EPUB, ODT and ODG | HTML block, physical PDF page, document block, book chapter or drawing page. |
 | CSV, XLS, XLSX, XLSM, XLSB and ODS | CSV record or sheet and cell range. Cached spreadsheet values and available formula expressions can be indexed without executing formulas. |
-| PPT, PPTX, PPTM, PPS, PPSX, PPSM, POT and ODP | Physical slide and text block or placed figure. |
+| PPT, PPTX, PPTM, PPS, PPSX, PPSM, POT and ODP | Physical slide with a text span or placed figure. |
 | PNG, JPEG, GIF, BMP, WebP, SVG, TIFF, ICO, DIB, ICNS, SGI and JP2 | Original image, representative frame or icon, or physical TIFF page. The visual index requires an image-capable embedding binding and `resource.enable_img_embedding: true`. External SVG resources and active content are rejected. |
 | MP3, WAV, Ogg, FLAC, AAC, M4A, Opus and AC-3 | Speech transcript with `start_ms` (inclusive) and `end_ms` (exclusive) on the original recording. Text chunks from the same clip share its time interval. |
 

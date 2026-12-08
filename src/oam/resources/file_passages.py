@@ -1,15 +1,44 @@
 """Project decoded file units into individually citable text and image passages."""
 
+from itertools import groupby
+
 from oam.indexing.chunker import resume_chunks
 from oam.resources.assets_isolated import parse_assets
+from oam.resources.structured_files import StructuredUnit
 from oam.resources.types import ParsedBlock, ResourceParseError
 
 
-def file_passages(original, filename, config, saved, *, counter, fits, include_images):
+def _group_slide_text(units, existing_locators):
+    # Published spans and exact annotations still address the original slide blocks.
+    block_slides = {
+        locator.split(":block:", 1)[0]
+        for locator in existing_locators
+        if locator.startswith("slide:") and ":block:" in locator
+    }
+    for slide, group in groupby(units, key=lambda unit: unit.location.get("slide")):
+        locator = f"slide:{slide}"
+        if slide is None or locator in block_slides:
+            yield from group
+            continue
+        paragraphs = []
+        heading = None
+        for unit in group:
+            if unit.text and not unit.png and not unit.partial:
+                paragraphs.append(unit.text)
+                heading = heading or unit.heading
+            else:
+                yield unit
+        if paragraphs:
+            yield StructuredUnit("\n".join(paragraphs), locator, {"slide": slide}, heading=heading)
+
+
+def file_passages(
+    original, filename, config, saved, *, counter, fits, include_images, annotated_locators=()
+):
     units = parse_assets(original.content, filename, original.media_type.value, config.resource)
     blocks, spans, images = [], {}, {}
     partial = False
-    for unit in units:
+    for unit in _group_slide_text(units, set(saved).union(annotated_locators)):
         partial = partial or unit.partial
         if not unit.png and not unit.text.strip():
             continue

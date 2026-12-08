@@ -246,7 +246,12 @@ def test_docx_heading_is_carried_to_following_paragraph():
     assert units[-1].heading == "Harbor"
 
 
-def test_slide_groups_runs_in_one_paragraph():
+def test_slide_keeps_title_and_body_in_one_text_passage():
+    from oam.config import load_config
+    from oam.contracts.resources import ResourceMediaType
+    from oam.resources.file_passages import file_passages
+    from oam.resources.originals import OriginalDescriptor
+
     files = {
         "ppt/presentation.xml": (
             '<p:presentation xmlns:p="http://schemas.openxmlformats.org/presen'
@@ -259,12 +264,32 @@ def test_slide_groups_runs_in_one_paragraph():
         ),
         "ppt/slides/s.xml": (
             '<slide xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/'
-            'main"><a:p><a:r><a:t>Harbor </a:t></a:r><a:r><a:t>42</a:t></a:r><'
-            "/a:p></slide>"
+            'main"><a:p><a:r><a:t>Part one</a:t></a:r></a:p>'
+            "<a:p><a:r><a:t>Where is </a:t></a:r><a:r><a:t>the harbor?</a:t></a:r></a:p>"
+            "<a:p/>"
+            "<a:p><a:r><a:t>It is north of the city.</a:t></a:r></a:p></slide>"
         ),
     }
-    units = parser()(package(files), "a.pptx", "", limits())
-    assert len(units) == 1 and units[0].text == "Harbor 42"
+    filename = "a.pptx"
+    original = OriginalDescriptor.from_bytes(ResourceMediaType.PPTX, package(files))
+    config = load_config("configs/defaults.yaml").config
+    options = {"counter": None, "fits": None, "include_images": True}
+    blocks, spans, _, _ = file_passages(original, filename, config, {}, **options)
+    text = "Part one\nWhere is the harbor?\nIt is north of the city."
+    assert [(block.locator, block.text) for block in blocks] == [("slide:1:span:0", text)]
+    assert spans["slide:1:span:0"] == {
+        "slide": 1,
+        "filename": filename,
+        "start": 0,
+        "end": len(text),
+    }
+
+    legacy = "slide:1:block:2:span:0"
+    for saved, annotated in (({legacy: "Where is the harbor?"}, ()), ({}, (legacy,))):
+        blocks, _, _, _ = file_passages(
+            original, filename, config, saved, annotated_locators=annotated, **options
+        )
+        assert {block.locator: block.text for block in blocks}[legacy] == "Where is the harbor?"
 
 
 def test_excel_display_formats_preserve_percent_currency_and_date():

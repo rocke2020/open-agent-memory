@@ -1122,6 +1122,7 @@ def _resource(store, models):
             counter=_ingestion_counter(store.config, models),
             fits=fit,
             include_images=page_embeddings_enabled,
+            annotated_locators=annotated_locators,
         )
         source_text = "\n".join(
             block.text for block in blocks if block.locator not in visual_inputs
