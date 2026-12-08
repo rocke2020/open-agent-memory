@@ -100,7 +100,7 @@ from oam.config import load_config
 from oam.models.embedding_inputs import configured_embedding_admission
 
 config = load_config("/etc/oam-standalone/embedding.yaml").config
-assert config.pdf_page_embeddings_enabled
+assert config.resource_page_embeddings_enabled
 admission = configured_embedding_admission(
     config, {"OAM_BUNDLED_EMBEDDING_TOKENIZER": "/opt/oam-embedding/tokenizer.json"}
 )

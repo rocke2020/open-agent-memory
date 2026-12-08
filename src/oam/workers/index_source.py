@@ -893,12 +893,12 @@ def _resource(store, models):
     partial_file = False
     pages = ()
     rendered_pixels = 0
-    pdf_page_embeddings = (
-        store.config.pdf_page_embeddings_enabled
-        and not store.generation_id.endswith(TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+    page_embeddings_enabled = store.config.resource_page_embeddings_enabled
+    pdf_page_embeddings = page_embeddings_enabled and not store.generation_id.endswith(
+        TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
     )
     legacy_image = original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG} and (
-        not metadata.file_upload or not store.config.pdf_page_embeddings_enabled
+        not metadata.file_upload or not page_embeddings_enabled
     )
     processing_error = None
     processing_error_stage = None
@@ -1110,7 +1110,7 @@ def _resource(store, models):
             saved_passages,
             counter=_ingestion_counter(store.config, models),
             fits=fit,
-            include_images=store.config.pdf_page_embeddings_enabled,
+            include_images=page_embeddings_enabled,
         )
         source_text = "\n".join(
             block.text for block in blocks if block.locator not in visual_inputs
@@ -1293,9 +1293,13 @@ def _resource(store, models):
         if processing_error_stage is not None:
             store.mark_deferred_failure_stage(processing_error_stage)
         raise processing_error
-    if store.generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX) and (
-        original.media_type is ResourceMediaType.TEXT
-        or (original.media_type is ResourceMediaType.PDF and pdf_page_embeddings)
+    if (
+        page_embeddings_enabled
+        and store.generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+        and (
+            original.media_type is ResourceMediaType.TEXT
+            or (original.media_type is ResourceMediaType.PDF and pdf_page_embeddings)
+        )
     ):
         from oam.resources.page_embeddings import index_resource_page_embeddings
 

@@ -600,7 +600,7 @@ class RecallService:
             raise RecallUnavailable("PDF parse is incomplete; set allow_partial to read it")
 
         resource_page_search = (
-            self.config.resource.index_page_embeddings
+            self.config.resource_page_embeddings_enabled
             and (request.include.chunks or rank_pages)
             and generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
         )
@@ -982,6 +982,24 @@ class RecallService:
                 )
             arms["graph"] = tuple(sorted(scores, key=lambda node: (-scores[node], node)))
 
+        lexical_offsets = {}
+        if arms.get("dense"):
+            protected = strict_lexical_ids | query_entity_ids | set(arms["dense"])
+            resource_ids = {
+                row["unit_id"] for row in lexical if row.get("kind") == "resource_passage"
+            }
+            weak_ids = tuple(
+                node for node in arms["lexical"] if node in resource_ids and node not in protected
+            )
+            if weak_ids:
+                lexical_offsets = (
+                    stage(
+                        "lexical_relevance",
+                        lambda: read("partial_lexical_rank_offsets", request.query, weak_ids),
+                    )
+                    or {}
+                )
+
         def arm_weights():
             if mode == "fast":
                 return (1.0,) * len(arms)
@@ -993,11 +1011,27 @@ class RecallService:
             }
             return tuple(getattr(weights, resource_weights.get(name, name)) for name in arms)
 
+        def arm_rank_offsets():
+            if not lexical_offsets:
+                return ({},) * len(arms)
+            other_evidence = {
+                node for name, nodes in arms.items() if name != "lexical" for node in nodes
+            }
+            lexical_ranks = {
+                node: offset
+                for node, offset in lexical_offsets.items()
+                if node not in other_evidence
+            }
+            return tuple(lexical_ranks if name == "lexical" else {} for name in arms)
+
         def fused_ids():
             return tuple(
                 item.node_id
                 for item in reciprocal_rank_fusion(
-                    tuple(arms.values()), rrf_k=self.config.search.rrf_k, weights=arm_weights()
+                    tuple(arms.values()),
+                    rrf_k=self.config.search.rrf_k,
+                    weights=arm_weights(),
+                    rank_offsets=arm_rank_offsets(),
                 )[: tier.fused_candidates]
             )
 
@@ -2748,6 +2782,7 @@ class RecallService:
                         "dense",
                         "resource_page_dense",
                         "personal_evidence",
+                        "lexical_relevance",
                         "related_user_fact",
                         "graph",
                         "temporal",
@@ -2795,26 +2830,41 @@ class RecallService:
             },
         }
         weights = arm_weights()
+        rank_offsets = arm_rank_offsets()
         arm_positions = {
             name: {node_id: rank for rank, node_id in enumerate(dict.fromkeys(ids), 1)}
             for name, ids in arms.items()
         }
         fused = reciprocal_rank_fusion(
-            tuple(arms.values()), rrf_k=self.config.search.rrf_k, weights=weights
+            tuple(arms.values()),
+            rrf_k=self.config.search.rrf_k,
+            weights=weights,
+            rank_offsets=rank_offsets,
         )[: tier.fused_candidates]
+
+        def contribution(name, weight, rank, offset):
+            vote = {
+                "arm": name,
+                "rank": rank,
+                "weight": weight,
+                "score": weight / (self.config.search.rrf_k + rank + offset),
+            }
+            if offset:
+                vote["effective_rank"] = rank + offset
+            return vote
+
         fusion = [
             {
                 "unit_id": candidate.node_id,
                 "score": candidate.score,
                 "contributions": [
-                    {
-                        "arm": name,
-                        "rank": arm_positions[name][candidate.node_id],
-                        "weight": weight,
-                        "score": weight
-                        / (self.config.search.rrf_k + arm_positions[name][candidate.node_id]),
-                    }
-                    for name, weight in zip(arms, weights, strict=True)
+                    contribution(
+                        name,
+                        weight,
+                        arm_positions[name][candidate.node_id],
+                        offsets.get(candidate.node_id, 0),
+                    )
+                    for name, weight, offsets in zip(arms, weights, rank_offsets, strict=True)
                     if candidate.node_id in arm_positions[name]
                 ],
             }

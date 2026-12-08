@@ -111,6 +111,8 @@ v0.3.0 提供[部署级记忆设置](api.md#部署级记忆设置)。专用运�
 
 Fast、Normal 和 Deep 共用直接向量、一个词法通道，以及可选的时间和个人证据通道。每个模式分别设置 `entity_semantic_graph`。`"off"` 关闭实体和语义图扩展，`light` 通过共同实体 ID 扩展，`full` 也沿已保存语义链接扩展。Fast 默认 `"off"`，Normal 和 Deep 默认 `light`。三种模式共用 `search.causal_graph`，默认 `false`，独立控制出向因果遍历。各已执行通道通过倒数排名融合，随后可按配置重排。[图扩展配置](../../configs/README_CN.md#1-图扩展模式) · [召回服务](../../src/oam/retrieval/service.py)
 
+向量检索有候选时，仅通过部分词法匹配命中的 Resource 段落，会在有效词法排名上加 `floor(未匹配词项数 / max(匹配词项数, 1))`。词项按词法分析后的有效查询词去重计数。严格匹配、引用短语或标识符匹配、实体匹配以及有其他通道支持的段落，保留原有融合票。向量检索没有候选时，直接使用原始词法排名。有效排名与原始排名不同时，追踪信息记录有效排名。[词法覆盖度](../../src/oam/retrieval/repository.py) · [融合与追踪](../../src/oam/retrieval/service.py)
+
 v0.1.0 的词法通道将 PostgreSQL 覆盖密度（`ts_rank_cd`）与准确引用短语和标识符匹配合为一次融合投票。Fast 和 Normal 的词法排序和相邻用户上下文各自配置。Fast 可在来源校验和局部证据选择后为合格候选打分，Normal 在配置重排时较早为已加载候选打分。[v0.1.0 配置指南（英文）](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/configs/README.md)
 
 请求包含正文且 `personal_evidence_candidates` 为正数时，使用已有查询向量在用户段落中检索当前 L1 偏好或经历的支持原文。段落必须与当前来源版本一致，并通过支持校验。常规向量通道已召回的原文只计一次向量票。新增命中仍适用常规融合、重排及上下文预算。合格原文可以通过自己的局部证据检查。助手回复的见证及图扩展种子仍来自普通向量结果。该通道复用已有证据及查询向量。[个人证据配置](../../configs/README_CN.md#8-个人证据候选) · [候选资格及排序](../../src/oam/retrieval/repository.py)
@@ -159,7 +161,7 @@ Fast、Normal 和 Deep 的默认总预算为 8,000、16,000 和 24,000 tokens。
 
 上下文预算适用于每个完整证据组，包括单条 L1 事实及其支持。放不下的整组跳过，之后较小的组仍有资格入选。每个返回项保留带类型的来源、规范标识、引用及适用的时间或图路径。调用方使用证据推理并生成答案。
 
-Normal 直接召回请求 `include.ranked_pages` 时，会在组装证据前对合格且已加载的候选项执行 Resource 排序阶段，并按相关性返回不同的原始来源版本及 PDF 物理页引用。默认 8,000-token 限额适用于证据正文；同一召回请求最多可设置 16,000 tokens。扩展会追加按序排列的原始 Resource 段落，并保留基础证据项。发布检查与已记录跟踪的资格校验也会涵盖 Resource 引用。Resource 页面排序通过 `resource.index_page_embeddings` 启用页面候选，通过 `resource.page_decision_enabled` 选择决策模型打分，通过 `resource.page_reranker_enabled` 选择将配置的重排器用作主排序器或辅助排序器。`resource.pdf_visual_rerank_gate` 控制 DashScope 原生 PDF 辅助请求的延迟执行。开关组合和索引代次前置条件见配置指南。Listwise VLM Resource 排序仍不属于当前打分接口。
+Normal 直接召回请求 `include.ranked_pages` 时，会在组装证据前对合格且已加载的候选项执行 Resource 排序阶段，并按相关性返回不同的原始来源版本及 PDF 物理页引用。默认 8,000-token 限额适用于证据正文；同一召回请求最多可设置 16,000 tokens。扩展会追加按序排列的原始 Resource 段落，并保留基础证据项。发布检查与已记录跟踪的资格校验也会涵盖 Resource 引用。开启 `resource.enable_img_embedding`、向量绑定具备 `image_embeddings` 能力并且当前索引代次包含页面投影时，Resource 排序可纳入页面候选。通过 `resource.page_decision_enabled` 选择决策模型打分，通过 `resource.page_reranker_enabled` 选择将配置的重排器用作主排序器或辅助排序器。`resource.pdf_visual_rerank_gate` 控制 DashScope 原生 PDF 辅助请求的延迟执行。开关组合和索引代次前置条件见配置指南。Listwise VLM Resource 排序仍不属于当前打分接口。
 
 [上下文组装](../../src/oam/retrieval/context.py) · [召回接口](api.md)
 

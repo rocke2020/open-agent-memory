@@ -369,7 +369,7 @@ class DatabaseRuntime:
             )
         reranker = self.config.models.reranker
         if (
-            self.config.resource.index_page_embeddings
+            self.config.resource_page_embeddings_enabled
             and self.config.resource.page_reranker_enabled
             and reranker is not None
         ):
@@ -1199,7 +1199,7 @@ class DatabaseRuntime:
                 stored_media_type == ResourceMediaType.TEXT
                 or (
                     stored_media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}
-                    and self.config.pdf_page_embeddings_enabled
+                    and self.config.resource_page_embeddings_enabled
                 )
             ),
             byte_length=len(original),

@@ -124,7 +124,7 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 | HTML、PDF、Word（DOC/DOCX/DOCM）、RTF、EPUB、ODT、ODG | HTML 文本块、PDF 物理页、文档块、电子书章节或绘图页面。 |
 | CSV、XLS、XLSX、XLSM、XLSB、ODS | CSV 记录或工作表单元格范围。可索引缓存值和可用的公式表达式，无需执行公式。 |
 | PPT、PPTX、PPTM、PPS、PPSX、PPSM、POT、ODP | 物理幻灯片及其中的文本块或插图。 |
-| PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。视觉索引需要支持图像的嵌入模型，并启用 `resource.index_page_embeddings: true`。系统拒绝 SVG 外部资源与活动内容。 |
+| PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。视觉索引需要支持图像的嵌入模型，并启用 `resource.enable_img_embedding: true`。系统拒绝 SVG 外部资源与活动内容。 |
 | MP3、WAV、Ogg、FLAC、AAC、M4A、Opus、AC-3 | 语音转写段落携带原录音上的毫秒范围，包含 `start_ms`，不含 `end_ms`。同一音频片段拆出的文本块共享此范围。 |
 
 按引文中的 `source_version` 请求 `GET /v1/users/{user_id}/resources/{resource_id}/original?version=N`。若引文是图像单元，再传入定位信息中经 URL 编码的 `asset` 即可获得对应 PNG。目标版本不可用时返回 404。播放音频时，将引文的 `start_ms` 作为 `audio_start_ms` 与 `version` 一起传入，即可获得单声道 PCM WAV。播放器从片段零点开始，引文保留该片段在原录音中的位置。省略衍生文件参数即可下载原始字节。

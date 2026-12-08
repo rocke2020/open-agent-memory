@@ -2,11 +2,13 @@ import io
 import wave
 from urllib.parse import urlsplit
 
+import pytest
 from test_inspector_languages import inspector_browser as inspector_browser
 from test_inspector_ui import stub_operator_discovery
 
 
-def test_cited_audio_opens_the_requested_version_at_the_clip_start(inspector_browser):
+@pytest.mark.parametrize("view", ["resources", "retrieve"])
+def test_cited_audio_opens_the_requested_version_at_the_clip_start(inspector_browser, view):
     browser, url = inspector_browser
     source = io.BytesIO()
     with wave.open(source, "wb") as wav:
@@ -29,6 +31,17 @@ def test_cited_audio_opens_the_requested_version_at_the_clip_start(inspector_bro
             route.fulfill(content_type="audio/wav", body=source.getvalue())
         elif target.path.endswith("/resources/meeting"):
             route.fulfill(json=item)
+        elif target.path == "/v1/recall":
+            clip = item["passages"][0]
+            citation = {"source_id": "meeting", "source_version": 2, **clip["locator"]}
+            result = {
+                "unit_id": "meeting-clip",
+                "kind": "resource_passage",
+                "origin": "evidence",
+                "text": clip["text"],
+                "citations": [citation],
+            }
+            route.fulfill(json={"items": [result], "context": clip["text"], "context_tokens": 3})
         else:
             route.fulfill(json={"items": [item] if target.path.endswith("/resources") else []})
 
@@ -40,8 +53,11 @@ def test_cited_audio_opens_the_requested_version_at_the_clip_start(inspector_bro
         page.goto(url)
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()
-        page.locator('[data-view="resources"]').click()
-        page.locator('#item-list [data-unit-id="meeting"]').click()
+        page.locator(f'[data-view="{view}"]').click()
+        if view == "retrieve":
+            page.locator("#query").fill("Shelf seven")
+            page.locator("#search-form button").click()
+        page.locator("#item-list .list-item").first.click()
         page.get_by_role("button", name="Open audio clip").click()
         page.wait_for_function(
             "() => { const a = document.querySelector('#detail audio'); "

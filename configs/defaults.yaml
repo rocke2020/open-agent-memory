@@ -1,7 +1,7 @@
 # Size comments use 1024-based KB and MB; numeric *_bytes values are in bytes.
 
 resource:
-  # Generate optional abstract metadata in each Resource indexing operation.
+  # Generate abstract metadata for Resources with eligible extracted text.
   generate_abstract: true
   # DeepSeek speech recognition for audio Resources. Set the URL and key on the worker.
   asr_endpoint_env: VLM_BASE_URL
@@ -12,46 +12,51 @@ resource:
   audio_decode_timeout_seconds: 60
   # Parser for newly accepted PDFs: builtin or local MinerU.
   pdf_parser: builtin
-  # For new index generations, add the original document opening to plain-text embedding inputs.
+  # On a new generation, prepend up to 40 opening words to plain-text Resource embeddings when they fit.
   plain_text_embedding_opening: false
-  # title_text adds the document title and text prefix used by Gemma passage retrieval.
+  # title_text formats Resource passage text with the stored filename and a text prefix.
   passage_embedding_format: plain
-  # Enable page vectors by default when the embedding binding supports images.
-  index_page_embeddings: true
-  pdf_layout_embeddings: false
-  # Use the configured decision model to rank Resource pages in Normal recall.
+  # Requires image_embeddings. Embed uploaded images and supported figures as pixels.
+  # Also indexes PDF page image/text vectors and eligible whole-text Resource vectors.
+  enable_img_embedding: true
+  # Group usable native PDF text by detected layout with the built-in parser and PDF page indexing.
+  pdf_layout_text_grouping: false
+  # Use an active decision route to rank eligible Resource pages in Normal recall.
   page_decision_enabled: true
-  # Use models.reranker to rank Resource pages. False leaves it available for general Normal/Deep reranking.
+  # Use models.reranker for eligible Normal Resource page ranking, as primary or companion.
   page_reranker_enabled: false
   # Resource reranker input: text only, or text plus selected PDF page images with DashScope.
   page_reranker_mode: text
   # Defer optional PDF companion reranking until image agreement is checked.
   pdf_visual_rerank_gate: false
-  # Resource abstracts and vision keep a separate completion budget from learned-memory extraction.
+  # Per-call budget for Resource abstracts and vision. Runtime minimum is 1024.
+  # Chat and Messages send the cap to the provider. Responses omits it.
   max_output_tokens: 4096
   # Maximum original file size per Resource: 100 MB, combined when there are multiple images.
   max_bytes: 104857600
   # Total URL-fetch deadline, including DNS, connection and body transfer.
   url_fetch_timeout_seconds: 30
-  # Kill each isolated PDF subprocess that exceeds this deadline.
+  # Wall-clock limit per isolated PDF helper. Recall rendering may have less time remaining.
   pdf_child_timeout_seconds: 30
   # Maximum physical pages accepted in one PDF Resource, including native-text pages.
   max_pdf_pages: 100
-  # Maximum image originals per Resource; the public image upload currently accepts one image.
+  # Cap image originals or supported embedded figures per Resource. The image upload accepts one.
   max_images: 20
-  # Maximum original image: 100 million pixels, e.g., 10000 x 10000; larger originals are rejected before full decoding.
+  # Reject images or embedded figures larger than 100 million input pixels before full decoding.
   max_input_pixels_per_image: 100000000
-  # Maximum vision copy or rendered PDF page: 40 million pixels, e.g., 8000 x 5000; larger images are downscaled.
+  # Cap pixels in a processed image, extracted figure or rendered PDF page. Larger copies are downscaled.
   max_pixels_per_image: 40000000
-  # Maximum total original-image or rendered-PDF pixels per Resource: 250 million; exceeding this rejects the Resource.
-  # For example, 10 photos at 6000 x 4000 use 240 million pixels; 11 exceed the budget. Image-count and file-size limits also apply.
+  # Total pixel budget per Resource. Counts original image pixels, resized embedded figures,
+  # or PDF renders for vision extraction and page indexing, depending on the Resource type.
   max_total_pixels: 250000000
 
 api:
-  # Admission limits shared across API replicas; writes also consume request slots.
+  # Shared concurrent request limit for /v1 routes, including writes.
   max_concurrent_requests: 10
+  # At most this many of the request slots can be used by writes.
   max_concurrent_writes: 6
-  # HTTP request-body cap, including upload framing: 128 MB.
+  # Body cap for retain, conversation-turn, Resource, Profile data and memory-links requests.
+  # Counts multipart framing where applicable.
   max_request_bytes: 134217728
 
 # General counter for Profile budgets and source sizing without an embedding override.
@@ -61,26 +66,26 @@ tokenizer:
 
 chunk:
   # Split each message/document into passages before indexing, in either extraction mode.
-  # These are per-passage limits using the local token estimate, not batch group sizes.
+  # Passage target and maximum use the effective embedding tokenizer for ordinary source text.
   ingestion:
     # Soft packing target; complete paragraphs/sentences may exceed it within max.
     target_estimated_tokens: 2048
-    # Maximum passage size measured with the local token estimate.
+    # Maximum passage size. The embedding input limit can further reduce it.
     max_estimated_tokens: 4096
-    # The prior passage's tail is context only; it cannot support a new fact.
+    # Earlier nearby text can be carried as context using the fixed estimator, without fact support.
     previous_context_estimated_tokens: 128
 
 extraction:
-  # Shared input ceiling (estimated tokens) for L1 extraction and L2 Insight synthesis/repair.
+  # Default estimated input ceiling for L1 extraction and L2 Insight synthesis/repair.
   # Includes system instructions and the complete serialized input.
   max_input_tokens: 8192
   # Group planning estimates output as 3 * source tokens + 128 * passage count.
   # Multi-passage groups must fit this estimate and max_input_tokens; size is not fixed.
   group_max_estimated_output_tokens: 4096
   # Chat/Messages completion budget, leaving room for reasoning and visible JSON; Responses omits it.
-  # This is separate from the group-planning estimate above.
+  # Runtime minimum is 1024. This is separate from the group-planning estimate above.
   max_output_tokens: 64000
-  # Maximum extracted facts in one model response, shared by all passages in the group.
+  # Shared fact cap per grouped L1 response. Also bounds the input facts for L2 synthesis.
   max_facts_per_group: 64
   # Adjacent eligible passages within one source share a bounded call by default.
   # This is a passage cap, not a turn count; 1 restores one call per passage.
@@ -96,26 +101,24 @@ search:
   default_recall_level: fast
   # Per-query limit measured with the local token estimate.
   max_query_tokens: 512
-  # Maximum queries in a batch or generated decomposition plan.
+  # Maximum searches in a batch or decomposition request, including the original query.
   max_queries: 4
-  # Parallel searches within one batch request.
+  # Parallel searches within a batch or decomposition request.
   query_concurrency: 2
   # Rank-fusion denominator offset: each arm contributes weight / (rrf_k + rank).
   rrf_k: 60
   # Rank one full-text candidate list in every preset. per_term fuses term lists.
   lexical_ranking: whole_query
-  # In Normal recall with a reranker, add source-focused text Resource candidates and their context.
+  # Guide ordinary Normal reranking toward plain-text Resources when chunks or ranked pages
+  # are requested and no time window is set.
   resource_document_guidance: false
-  # Shared by all recall presets. "off" disables the partial-match filter.
+  # Shared by all recall presets and applied after successful dense retrieval. "off" disables it.
   # In a matched 13-question Fast test, filtering weaker conversation matches
   # with user_fact_exchange reduced rendered context tokens by 34.1% versus "off".
-  # user_fact_exchange keeps direct dense, strict lexical, lexical user originals,
-  # and the leading lexical memory original with a stored user/assistant role.
-  # Other memory matches need a dense user fact in their exchange.
-  # Indirect assistant replies use only the first source_seed_results dense hits
-  # for both a user fact and its exact cited original.
+  # Indirect assistant originals need a user-backed fact and its exact cited user passage
+  # among the first source_seed_results dense hits. Independently eligible hits can pass directly.
   partial_match_gate: user_fact_exchange
-  # Include eligible neighboring user passages when original chunks are requested.
+  # Include eligible neighboring user excerpts when chunks are requested and source packing is required-style.
   adjacent_user_context: true
   # Per-neighbor character cap. Keep the previous passage's tail or the next passage's head.
   adjacent_user_context_max_chars: 1000
@@ -155,17 +158,17 @@ search:
   entity_candidates_per_entity: 200
   # Entity keys examined per graph seed.
   entities_per_seed: 8
-  # Cap each semantic direction and causal hop at this many links.
+  # In the graph arm, cap each semantic direction and causal hop at this many links.
   links_per_seed: 16
-  # Maximum temporal seeds selected before spreading.
+  # Maximum temporal seeds selected, also bounded by the preset's temporal_nodes.
   temporal_seed_max: 10
   # Spread temporal seeds across the requested time window.
   temporal_coverage_buckets: 8
-  # Maximum neighbors visited from each temporal node.
+  # Maximum eligible neighbor candidates returned per temporal node.
   temporal_neighbors: 10
-  # Minimum query similarity for a fact reached through temporal links.
+  # Minimum query similarity for in-window ANN seeds and temporal traversal neighbors.
   temporal_semantic_floor: 0.1
-  # Upper bound on tuples visited by iterative ANN scans.
+  # pgvector HNSW iterative-scan setting hnsw.max_scan_tuples for recall.
   ann_scan_max_tuples: 20000
   # Per mode: channel_candidates caps each arm; fused_candidates caps rank fusion.
   # temporal_nodes caps temporal traversal, including seeds, independently of max_results.
@@ -173,7 +176,7 @@ search:
   # source_seed_results caps fact/original seeds and recovered user originals.
   # It also bounds dense reply witnesses independently of max_results.
   # max_results caps each learned-text and original-text pool independently.
-  # The combined response can contain up to twice this many items.
+  # The rendered evidence can contain up to twice this many items. Ranked page references have a separate cap.
   # entity_semantic_graph selects entity and semantic graph expansion per mode:
   # "off": no entity or semantic graph expansion. Quote "off" in YAML.
   # light: entity graph expansion through shared entity IDs (including aliases).
@@ -222,33 +225,35 @@ index:
   entity_search_rank_normalization: 0
   # L2 Insight synthesis is independently configurable; Profile may consume L2 when enabled.
   insights_enabled: true
-  # Delay in hours from completed source indexing to newly queued L2 consolidation.
+  # Hours from opening a user's L2 batch for a generation until it is due.
+  # Later sources joining the open batch keep its due time.
   insight_consolidation_delay_hours: 24
   # Parallel independent Insight groups within one owned consolidation job.
   insight_generation_concurrency: 1
   # Related groups preserve cosine clustering; source batches protect ranked targets per seed.
   insight_seed_policy: related
   # Optional per-interaction-source/version/generation allowance for L1 and L2 together.
-  # Reservations use full text-request UTF-8 bytes plus the output ceiling, never refunded.
+  # Reservations use full text-request UTF-8 bytes plus the output ceiling.
+  # A live single-source claim can refund a reservation only after confirmed non-dispatch.
   # Profile, embeddings and document Resources are separate; null leaves the guard disabled.
   generation_token_budget: null
   # Optional source-batch-only seed, full-input token and combined target caps.
   # Set all three together: {seed_max: 32, input_max_tokens: 32768, target_max: 64}.
   # Null preserves the shared limits below; per-seed target lookup keeps its own cap.
   insight_source_batch: null
-  # L2 input uses extraction.max_input_tokens above, shared with L1 extraction.
-  # Maximum related new facts and existing complete Insight bodies per L2 request.
+  # Default cap on seed facts for one L2 request. Source batching can override this cap.
   insight_seed_max: 8
+  # Default cap on existing Insight candidates for one L2 request.
   insight_candidate_max: 8
-  # Dedicated L2 completion ceiling, including provider reasoning tokens.
+  # Completion ceiling for L2 consolidation in Chat/Messages, including reasoning. Responses omits it.
   insight_max_output_tokens: 64000
   # Vector length required from the embedding model; must match the database schema.
   embedding_dimensions: 1024
-  # Create index-time semantic links only above this cosine similarity.
+  # Create index-time semantic links at or above this score, with positive cosine similarity.
   semantic_link_min_similarity: 0.7
   # Maximum outgoing semantic neighbors stored per fact, including existing links.
   semantic_link_max_neighbors: 20
-  # Maximum tuples visited by each index-time semantic-link ANN scan.
+  # pgvector HNSW iterative-scan setting hnsw.max_scan_tuples for semantic-link indexing.
   semantic_link_ann_scan_max_tuples: 20000
   # Maximum temporal neighbors selected per new fact for each time basis.
   temporal_link_max_neighbors: 20
@@ -256,30 +261,32 @@ index:
   temporal_link_horizon_seconds: 86400
 
 recall:
-  # Shared trusted-turn deadline; the mode deadline also applies to each request.
+  # Trusted-turn coordinator budget. HTTP recall uses the deadlines below and any request deadline.
   turn_deadline_seconds: 10
-  # Maximum fast-search duration; caller and trusted-turn deadlines may shorten it.
+  # Per-search Fast budget. Caller, batch or decomposition deadlines may shorten it.
   fast_deadline_seconds: 3
-  # Maximum normal-search duration; caller and trusted-turn deadlines may shorten it.
+  # Per-search Normal budget. Caller, batch or decomposition deadlines may shorten it.
   normal_deadline_seconds: 5
-  # Maximum deep-search duration; caller and trusted-turn deadlines may shorten it.
+  # Per-search Deep budget. Caller, batch or decomposition deadlines may shorten it.
   deep_deadline_seconds: 5
 
 profile:
+  # Enable saved Profile reads and management, generation and automatic refresh.
   enabled: true
   # Complete input budget counted with the configured tokenizer.
   max_input_tokens: 49152
   # Selected memory evidence and provenance, separate from instructions and exact fields.
   max_memory_tokens: 32768
-  # Stored Profile content budget for read/unchanged responses, using the local token estimate.
+  # Omit oversized stored Profile content from read and unchanged responses, using the local estimate.
   max_response_tokens: 18000
   # Maximum accepted UTF-8 Profile content: 16 KB; separate from the model's token cap.
   max_content_bytes: 16384
-  # Completion-token cap for Profile refresh generation.
+  # Completion budget for refresh and transient generation. Runtime minimum is 1024.
+  # Chat and Messages send the cap. Responses omits it.
   max_output_tokens: 4096
-  # Per-call generation timeout for Profile refresh, overriding model.attempt_timeout_seconds.
+  # Timeout for refresh model calls and total deadline for transient Profile generation.
   attempt_timeout_seconds: 180
-  # Server-wide scheduling for each active user. Cron expressions use UTC.
+  # Automatic refresh defaults. User and Profile policies may override them. Cron uses UTC.
   refresh_mode: incremental
   refresh_after_consolidation: true
   refresh_cron: null
@@ -312,9 +319,9 @@ retry:
 worker:
   # Run a worker inside the API process when enabled.
   embedded_enabled: true
-  # Limit running work items separately from simultaneous model calls.
+  # Maximum simultaneous work items per worker runner.
   max_tasks: 10
-  # Closed imports can hold queued semantic work until their declared facts are ready.
+  # Allow this worker to claim queued semantic-link indexing work.
   claim_semantic_links: true
 
 lease:
@@ -326,8 +333,9 @@ lease:
   shutdown_seconds: 90
 
 database:
-  # Environment-variable names holding DSNs for schema migrations and API access.
+  # Environment-variable name for the migration and vector-index maintenance DSN.
   migration_dsn_env: OAM_MIGRATION_DSN
+  # Environment-variable name for the API DSN.
   api_dsn_env: OAM_API_DSN
   # Worker queue admission and content access use separate database roles.
   worker_queue_dsn_env: OAM_WORKER_QUEUE_DSN
@@ -342,16 +350,15 @@ database:
   pool_acquire_timeout_seconds: 5
   # Limit indexing database transactions across replicas.
   indexing_concurrency: 4
-  # Physical vector policy: small=shared HNSW, large=per-user HNSW,
-  # growing=provision per-user HNSW after the row threshold. Never changes extraction identity.
+  # small plans for shared HNSW. large and growing can use per-user HNSW when provisioned.
   vector_index_mode: small
-  # Initial provisioning policy, not a measured performance crossover.
+  # In growing mode, provision a user's HNSW index once this many search units have embeddings.
   vector_index_min_rows: 10000
-  # Privileged vector-index maintenance interval; content roles cannot run DDL.
+  # Wait between passes of the privileged vector-index maintenance command in continuous mode.
   vector_index_poll_seconds: 900
 
 auth:
-  # Authentication mode: dev, api_key or trusted; null selects from root-key/bootstrap state.
+  # Authentication mode: dev, api_key or trusted. null auto-selects dev or api_key.
   mode: null
   # Environment variable holding the root API credential for bootstrap and administration.
   root_key_env: OAM_ROOT_API_KEY
@@ -370,8 +377,11 @@ ingest:
   # Maximum messages accepted in one interaction retain request.
   max_messages: 128
   conversation_batching:
+    # true selects threshold-based batching. false selects a fixed window.
     enabled: false
+    # Fixed window measured from the first accepted turn.
     window_seconds: 180
+    # Threshold-based batching uses turn count, idle time and estimated tokens.
     max_turns: 30
     idle_seconds: 1800
     max_estimated_tokens: 100000
@@ -381,11 +391,11 @@ queue:
   max_pending_per_user: 1000
 
 provider:
-  # Simultaneous generative model calls admitted across replicas.
+  # Shared admission cap for generation, decision and speech-recognition calls.
   llm_concurrency: 32
   # Simultaneous embedding calls admitted across replicas.
   embedding_concurrency: 8
-  # Keep this many embedding permits available to foreground search.
+  # Subtract this many permits from the background embedding limit to favor foreground search.
   embedding_search_reserved: 0
   # Simultaneous reranker calls per model-client instance; no shared deployment permit.
   rerank_concurrency: 4
@@ -428,13 +438,13 @@ models:
     api_key_env: VLM_API_KEY
   # Role effort; null disables the role. Its wire meaning depends on reasoning_mode.
   reasoning_effort:
-    # Reasoning setting for source-backed fact extraction.
+    # Reasoning setting for source-backed fact extraction and Resource vision.
     extraction: low
     # Reasoning setting for L2 Insight synthesis.
     insights: low
     # Reasoning setting for Resource abstract generation.
     abstract: low
-    # Reasoning setting for explicit Profile refresh generation.
+    # Reasoning setting for Profile generation, including explicit and automatic refreshes.
     profile: low
     # Reasoning setting for query decomposition; null disables this role.
     planner: null
@@ -445,7 +455,7 @@ models:
     # Input auto follows a scalar preset first, otherwise the recognized model ID.
     # Request auto always follows the model ID, independently of the scalar preset.
     # Strict positive integers override each bound.
-    # Ordinary inputs may trim. Resource page search submits its complete prefixed query.
+    # Ordinary inputs may trim. Resource page search and title_text retrieval keep the full prefixed query.
     # Whole-batch bounds reject before HTTP.
     # Unknown request bounds and explicit null do not add a local bound.
     # auto: OpenAI 8192; Qwen3 32768; Tencent KinFRA text 32768; unknown model 8192.
@@ -460,7 +470,7 @@ models:
     model_env: OAM_EMBEDDING_MODEL
     # Environment variable holding the API base URL; /embeddings is appended.
     endpoint_env: OAM_EMBEDDING_URL
-    # Environment variable holding the required Bearer API credential.
+    # Environment variable holding the Bearer credential. Null omits authentication.
     api_key_env: OAM_EMBEDDING_KEY
     # Add image_embeddings when this endpoint accepts PNG messages in the same embedding space.
     capabilities: [embeddings]

@@ -140,12 +140,15 @@ def _informative_terms(terms: tuple[tuple[str, str], ...]) -> tuple[tuple[str, s
     )
 
 
-def _resource_query_parameters(query: str) -> dict[str, str]:
-    terms = _informative_terms(query_terms(query).candidates)
+def _terms_by_language(terms: tuple[tuple[str, str], ...]) -> dict[str, str]:
     return {
         language: " ".join(word for config, word in terms if config == language)
         for language in ("english", "simple")
     }
+
+
+def _resource_query_parameters(query: str) -> dict[str, str]:
+    return _terms_by_language(_informative_terms(query_terms(query).candidates))
 
 
 def has_literal_anchor(query: str) -> bool:
@@ -642,7 +645,7 @@ class RecallRepository:
             )
             if rank_user_originals:
                 fields = (
-                    "u.unit_id,u.score,u.entity_match,u.full_match,u.primary_match,"
+                    "u.unit_id,u.kind,u.score,u.entity_match,u.full_match,u.primary_match,"
                     "u.mentioned_at,u.user_original,"
                     "(u.full_match OR u.primary_match) AS strict_match"
                 )
@@ -658,7 +661,7 @@ class RecallRepository:
                     "WHERE u.user_original AND (SELECT count(*) FROM ordinary)=%(limit)s "
                     "AND (SELECT count(*) FROM ordinary WHERE user_original)<4 "
                     f"ORDER BY {order} OFFSET 0) "
-                    "SELECT unit_id,score,entity_match,strict_match,branch FROM ("
+                    "SELECT unit_id,kind,score,entity_match,strict_match,branch FROM ("
                     "SELECT * FROM ordinary UNION ALL "
                     f"(SELECT 1 AS branch,{fields} FROM ({eligible_user_originals}) u "
                     f"ORDER BY {order} LIMIT 4)) u ORDER BY branch,{order}",
@@ -676,7 +679,7 @@ class RecallRepository:
                     ordinary.insert(2 * index + 1, row)
                 return ordinary[:limit]
             return self._execute(
-                ordered + "SELECT u.unit_id,u.score,u.entity_match,"
+                ordered + "SELECT u.unit_id,u.kind,u.score,u.entity_match,"
                 "(u.full_match OR u.primary_match) AS strict_match FROM ("
                 + eligible_ordered
                 + f") u ORDER BY {order} LIMIT %(limit)s",
@@ -684,8 +687,8 @@ class RecallRepository:
             )
         rows = self._execute(
             hits_sql + " "
-            "SELECT t.term_order,hit.unit_id,hit.mentioned_at,hit.full_match,hit.primary_match,"
-            "hit.entity_match "
+            "SELECT t.term_order,hit.unit_id,hit.kind,hit.mentioned_at,hit.full_match,"
+            "hit.primary_match,hit.entity_match "
             "FROM lexical_terms t "
             "CROSS JOIN LATERAL (WITH ordered AS (SELECT u.*,"
             f"{score} AS score "
@@ -693,7 +696,7 @@ class RecallRepository:
             "OR (t.term IS NULL AND u.entity_match AND u.partial_score=0) "
             "ORDER BY u.full_match DESC,u.primary_match DESC,score DESC,"
             "u.mentioned_at DESC NULLS LAST,u.unit_id OFFSET 0) "
-            "SELECT u.unit_id,u.mentioned_at,u.full_match,u.primary_match,u.score,"
+            "SELECT u.unit_id,u.kind,u.mentioned_at,u.full_match,u.primary_match,u.score,"
             "u.entity_match FROM ("
             + eligible_ordered
             + ") u ORDER BY u.full_match DESC,u.primary_match DESC,u.score DESC,"
@@ -741,6 +744,7 @@ class RecallRepository:
         selected = [
             {
                 "unit_id": item.node_id,
+                "kind": evidence[item.node_id]["kind"],
                 "score": boosted_scores[item.node_id],
                 "entity_match": evidence[item.node_id]["entity_match"],
                 "strict_match": bool(
@@ -796,6 +800,24 @@ class RecallRepository:
             {"vector": json.dumps(tuple(vector)), "limit": limit},
             configure_ann=True,
         )
+
+    def partial_lexical_rank_offsets(self, query: str, unit_ids: tuple[str, ...]) -> dict[str, int]:
+        terms = _terms_by_language(_informative_terms(query_terms(query).primary))
+        rows = self._execute(
+            "WITH query_lexemes AS MATERIALIZED (SELECT DISTINCT unnest("
+            "tsvector_to_array(to_tsvector('english',%(english)s)) || "
+            "tsvector_to_array(to_tsvector('simple',%(simple)s))) AS lexeme), "
+            "lexical_units AS MATERIALIZED ("
+            "SELECT u.unit_id,tsvector_to_array(u.lexical_bilingual) AS lexemes "
+            "FROM search_units u WHERE "
+            + owner_scope()
+            + "AND u.unit_id=ANY(%(units)s) AND u.kind='resource_passage') "
+            "SELECT unit_id,(SELECT count(*) FILTER (WHERE NOT q.lexeme=ANY(u.lexemes)) "
+            "/ greatest(1,count(*) FILTER (WHERE q.lexeme=ANY(u.lexemes))) "
+            "FROM query_lexemes q) AS rank_offset FROM lexical_units u",
+            {**terms, "units": list(unit_ids)},
+        )
+        return {row["unit_id"]: row["rank_offset"] for row in rows if row["rank_offset"]}
 
     def personal_evidence(self, vector: Sequence[float], limit: int) -> list[dict]:
         return self._execute(

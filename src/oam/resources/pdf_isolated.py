@@ -90,7 +90,7 @@ def inspect_pdf(
     original: OriginalDescriptor, limits: ResourceConfig, *, include_layout: bool | None = None
 ) -> tuple[InspectedPdfPage, ...]:
     if include_layout is None:
-        include_layout = limits.pdf_layout_embeddings
+        include_layout = limits.pdf_layout_text_grouping
     try:
         data = _run_child(
             "inspect",

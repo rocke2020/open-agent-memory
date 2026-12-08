@@ -13,7 +13,7 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 1. Select your file with `oam api --config /path/to/operator.yaml` or `OAM_CONFIG=/path/to/operator.yaml oam api`. Explicit `--config` wins. Select the same file for API, standalone workers and maintenance. The CLI loads the current directory's `.env` without replacing inherited process variables.
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Live settings can override the YAML recall mode and three rendered-context budgets. Explicit request options take precedence. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
-4. Resource page vectors are enabled by default when the embedding binding supports `image_embeddings`. Use `resource.index_page_embeddings` to override the default. Page and layout projections and the plain-text opening recipe need a suitable fresh generation. Query-time page ranking can reuse a suitable existing generation.
+4. `resource.enable_img_embedding` defaults to true and takes effect when `models.embedding.capabilities` includes `image_embeddings`. This enables pixel indexing for image uploads and permits Resource page projections in a suitable generation. The plain-text opening recipe and PDF layout grouping have separate switches.
 5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
 
@@ -69,7 +69,7 @@ models:
 
 Embedding openai_compatible appends `/embeddings`. Compatible reranking appends `/rerank`. DashScope appends `/services/rerank/text-rerank/text-rerank` unless the URL already ends in that full path and sends native input/parameters. Resource text_image additionally sends selected page images. Decision uses separate fixed system_one protocol. It defaults inactive and also resolves inactive if its model variable is blank.
 
-Embedding tokenizer auto selects a recognized Qwen counter, OpenAI cl100k_base, or otherwise o200k_base. Scalar openai/qwen select counters and auto per-input caps of 8,192/32,768. Null uses the general tokenizer. Object form uses the general tokenizer fields. Auto input caps are 8,192 for OpenAI/unknown models and 32,768 for recognized Qwen3/Tencent KinFRA text models. Auto request bounds independently follow model ID: OpenAI gets 300,000 tokens/2,048 items. KinFRA text gets 128 items. Other request bounds remain unset. Positive integers override caps. Null removes that local cap. Ordinary inputs can trim. Resource page search embeds the complete prefixed query and rejects oversize before HTTP. Whole batches reject before HTTP when request bounds are exceeded. Local counters do not prove serving parity.
+Embedding tokenizer auto selects a recognized Qwen counter, OpenAI cl100k_base, or otherwise o200k_base. Scalar openai/qwen select counters and auto per-input caps of 8,192/32,768. Null uses the general tokenizer. Object form uses the general tokenizer fields. Auto input caps are 8,192 for OpenAI/unknown models and 32,768 for recognized Qwen3/Tencent KinFRA text models. Auto request bounds independently follow model ID: OpenAI gets 300,000 tokens/2,048 items. KinFRA text gets 128 items. Other request bounds remain unset. Positive integers override caps. Null removes that local cap. Ordinary inputs can trim. Resource page search and `title_text` retrieval embed the complete prefixed query and reject oversize before HTTP. Whole batches reject before HTTP when request bounds are exceeded. Local counters do not prove serving parity.
 
 ## Complete field reference
 
@@ -92,32 +92,34 @@ Fields by group
 
 ### `resource` fields
 
+Existing YAML can still use `resource.index_page_embeddings` for `resource.enable_img_embedding` and `resource.pdf_layout_embeddings` for `resource.pdf_layout_text_grouping`. The new name wins when both appear in one file. Resource page vectors now require an image-capable embedding binding and a page-enabled index generation.
+
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `resource` | object | mapping | Nested settings. Child fields follow. |
-| `resource.generate_abstract` | boolean | `true` | Generate optional abstract metadata in each Resource indexing operation. |
+| `resource.generate_abstract` | boolean | `true` | Generate abstract metadata from eligible extracted Resource text. |
 | `resource.asr_endpoint_env` | environment variable name | `VLM_BASE_URL` | DeepSeek ASR base URL, for example `https://api.deepseek.com`. A trailing `/v1` is accepted. |
 | `resource.asr_api_key_env` | environment variable name | `VLM_API_KEY` | Worker credential for the ASR endpoint. For a separate transcription provider, set both ASR variable names. In Compose, pass the corresponding values through the service environment of each worker, including an API with an embedded worker. |
 | `resource.max_audio_seconds` | integer > 0 | `3600` | Maximum decoded duration per recording. ASR receives clips of up to 120 seconds. |
 | `resource.audio_decode_timeout_seconds` | integer > 0 | `60` | Wall-clock limit for probing and decoding an audio original in the worker. |
 | `resource.pdf_parser` | `builtin`, `mineru` | `builtin` | Choose how workers extract pages from newly accepted PDF uploads and PDF URLs. |
-| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | Use `title_text` for Resource passages formatted as `title: TITLE &#124; text: PASSAGE`; this changes the index recipe. Set the matching query prefix on the embedding binding. Quoted evidence retains the original text. |
-| `resource.plain_text_embedding_opening` | boolean | `false` | For new index generations, add the original document opening to plain-text embedding inputs. |
-| `resource.index_page_embeddings` | boolean | `true` with `image_embeddings` | Index derived page vectors. Text-only bindings can explicitly enable plain-text page vectors. Image Resources and PDF page vectors require `image_embeddings`. |
-| `resource.pdf_layout_embeddings` | boolean | `false` | Build PDF layout-unit vectors. Requires page embeddings and image_embeddings on a suitable fresh generation. |
-| `resource.page_decision_enabled` | boolean | `true` | Use the configured decision model to rank Resource pages in Normal recall. |
-| `resource.page_reranker_enabled` | boolean | `false` | Use models.reranker to rank Resource pages. False leaves it available for general Normal/Deep reranking. |
+| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` formats Resource passage input as `title: FILENAME &#124; text: PASSAGE`, using `none` when there is no filename. Use the matching query prefix. Citations still quote the original evidence. |
+| `resource.plain_text_embedding_opening` | boolean | `false` | On a new index generation, prepend up to the first 40 words of a plain-text Resource to passage embedding input when the opening and passage text fit the embedding limits. |
+| `resource.enable_img_embedding` | boolean | `true` | Enable pixel embeddings for uploaded images and supported figures, plus PDF page image/text vectors and eligible whole-text Resource vectors. Requires `image_embeddings` on `models.embedding`. Without pixel indexing, standalone PNG and JPEG uploads use vision-generated text. |
+| `resource.pdf_layout_text_grouping` | boolean | `false` | Group usable native PDF text by detected layout, such as table rows, for page text embeddings. Requires the built-in PDF parser, a new page-enabled index generation, and an embedding binding with `image_embeddings`. Pages without usable layout can fall back to ordinary text units. |
+| `resource.page_decision_enabled` | boolean | `true` | Use an active decision route to rank eligible Resource pages in Normal recall. |
+| `resource.page_reranker_enabled` | boolean | `false` | Use `models.reranker` to rank eligible Resource pages in Normal recall. It supplies the primary order when page decision scoring is inactive and may refine the decision order when it is active. |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | Resource reranker input: text only, or text plus selected PDF page images with DashScope. |
-| `resource.pdf_visual_rerank_gate` | boolean | `false` | Defer optional PDF companion reranking until image agreement is checked. |
-| `resource.max_output_tokens` | integer > 0 | `4096` | Resource abstracts and vision keep a separate completion budget from learned-memory extraction. |
+| `resource.pdf_visual_rerank_gate` | boolean | `false` | With decision scoring and the `text_image` companion reranker active, check image-ranking agreement before dispatching the optional PDF companion request. |
+| `resource.max_output_tokens` | integer > 0 | `4096` | Per-call completion budget for Resource abstracts and vision. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. |
 | `resource.max_bytes` | integer > 0 | `104857600` | Maximum original file size per Resource: 100 MB, combined when there are multiple images. |
 | `resource.url_fetch_timeout_seconds` | integer > 0 | `30` | Total URL-fetch deadline, including DNS, connection and body transfer. |
-| `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Per-process deadline for isolated PDF inspection, rendering, and MinerU extraction. |
+| `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Wall-clock limit per isolated PDF inspection, rendering, or MinerU process. Rendering during recall is also bounded by the time remaining in the request. |
 | `resource.max_pdf_pages` | integer > 0 | `100` | Maximum physical pages accepted in one PDF Resource, including native-text pages. |
-| `resource.max_images` | integer > 0 | `20` | Maximum image originals per Resource. The public image upload currently accepts one image. |
-| `resource.max_input_pixels_per_image` | integer > 0 | `100000000` | Maximum original image: 100 million pixels, e.g., 10000 x 10000. Larger originals are rejected before full decoding. |
-| `resource.max_pixels_per_image` | integer > 0 | `40000000` | Maximum vision copy or rendered PDF page: 40 million pixels, e.g., 8000 x 5000. Larger images are downscaled. |
-| `resource.max_total_pixels` | integer > 0 | `250000000` | Maximum total original-image or rendered-PDF pixels per Resource: 250 million. Exceeding this rejects the Resource. For example, 10 photos at 6000 x 4000 use 240 million pixels. 11 exceed the budget. Image-count and file-size limits also apply. |
+| `resource.max_images` | integer > 0 | `20` | Maximum image originals or supported embedded figures per Resource. The public image upload accepts one image. |
+| `resource.max_input_pixels_per_image` | integer > 0 | `100000000` | Maximum input pixels per image original or supported embedded figure. Oversized inputs are rejected before full decoding. |
+| `resource.max_pixels_per_image` | integer > 0 | `40000000` | Maximum pixels in a processed image, extracted figure, or rendered PDF page. Larger copies are downscaled. |
+| `resource.max_total_pixels` | integer > 0 | `250000000` | Total pixel budget per Resource. Counts original image pixels, resized embedded figures, or rendered PDF pixels for vision and page indexing, depending on the Resource type. |
 
 #### Use MinerU for PDFs
 
@@ -139,29 +141,29 @@ OAM validates the original byte size and physical page count before starting Min
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `api` | object | mapping | Nested settings. Child fields follow. |
-| `api.max_concurrent_requests` | integer > 0 | `10` | Admission limits shared across API replicas. Writes also consume request slots. |
-| `api.max_concurrent_writes` | integer > 0 | `6` | Concurrent write admission. Writes also consume request slots. Must be below max_concurrent_requests. |
-| `api.max_request_bytes` | integer > 0 | `134217728` | HTTP request-body cap, including upload framing: 128 MB. |
+| `api.max_concurrent_requests` | integer > 0 | `10` | Shared concurrent admission limit for `/v1/` requests. Writes count toward this total. |
+| `api.max_concurrent_writes` | integer > 0 | `6` | Maximum request slots that writes may occupy. Read-only calls such as recall use the general request limit. Must be below `max_concurrent_requests`. |
+| `api.max_request_bytes` | integer > 0 | `134217728` | 128 MB body cap for retain, conversation-turn, Resource, Profile data, and memory-links requests. Includes multipart framing when present. |
 
 ### `chunk` fields
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `chunk` | object | mapping | Nested settings. Child fields follow. |
-| `chunk.ingestion` | object | mapping | Split each message or document into nonoverlapping passages before indexing. These limits apply to individual passages and use the local token estimate. |
+| `chunk.ingestion` | object | mapping | Split each message or document into nonoverlapping passages before indexing. For ordinary source text, passage sizes use the effective embedding tokenizer. |
 | `chunk.ingestion.target_estimated_tokens` | integer > 0 | `2048` | Soft packing target. Complete paragraphs/sentences may exceed it within max. |
-| `chunk.ingestion.max_estimated_tokens` | integer > 0 | `4096` | Maximum passage size measured with the local token estimate. |
-| `chunk.ingestion.previous_context_estimated_tokens` | integer > 0 | `128` | The prior passage's tail is context only. It cannot support a new fact. |
+| `chunk.ingestion.max_estimated_tokens` | integer > 0 | `4096` | Maximum passage size. The embedding input limit can further reduce it. |
+| `chunk.ingestion.previous_context_estimated_tokens` | integer > 0 | `128` | Maximum estimated tokens of preceding nearby text carried as context only. This text cannot supply evidence for new facts. |
 
 ### `extraction` fields
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `extraction` | object | mapping | Nested settings. Child fields follow. |
-| `extraction.max_input_tokens` | integer > 0 | `8192` | Shared input ceiling (estimated tokens) for L1 extraction and L2 Insight synthesis/repair. Includes system instructions and the complete serialized input. |
+| `extraction.max_input_tokens` | integer > 0 | `8192` | Default estimated input ceiling for L1 extraction and L2 synthesis or repair, including system instructions and serialized input. Source-policy L2 packing may use `index.insight_source_batch.input_max_tokens`. |
 | `extraction.group_max_estimated_output_tokens` | integer > 0 | `4096` | Group planning estimates output as 3 * source tokens + 128 * passage count. Multi-passage groups must fit this estimate and max_input_tokens. Size is not fixed. |
-| `extraction.max_output_tokens` | integer > 0 | `64000` | Chat/Messages completion budget, leaving room for reasoning and visible JSON. Responses omits it. This is separate from the group-planning estimate above. |
-| `extraction.max_facts_per_group` | integer > 0 | `64` | Maximum extracted facts in one model response, shared by all passages in the group. |
+| `extraction.max_output_tokens` | integer > 0 | `64000` | Completion budget for L1 extraction and L2 repair, including reasoning where applicable. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. Group planning uses its separate estimate. |
+| `extraction.max_facts_per_group` | integer > 0 | `64` | Maximum extracted facts per grouped L1 response, shared across its passages. Also caps the input fact count for L2 synthesis. |
 | `extraction.group_max_passages` | integer > 0 | `64` | Adjacent eligible passages within one source share a bounded call by default. This is a passage cap, not a turn count. 1 restores one call per passage. |
 | `extraction.reference_max_facts` | integer ≥ 0 | `10` | Existing-memory context is enabled by default. Zero disables it. |
 | `extraction.reference_max_input_tokens` | integer > 0 | `2048` | Soft target for proportional reference previews. Complete sentences/clauses may exceed it. max_input_tokens remains the hard limit for the full model request. |
@@ -173,15 +175,15 @@ OAM validates the original byte size and physical page count before starting Min
 | `search` | object | mapping | Nested settings. Child fields follow. |
 | `search.default_recall_level` | "fast", "normal", "deep" | `"fast"` | Used when recall_level is omitted. Explicit request modes take precedence. |
 | `search.max_query_tokens` | integer > 0 | `512` | Per-query limit measured with the local token estimate. |
-| `search.max_queries` | integer > 0 | `4` | Maximum queries in a batch or generated decomposition plan. |
-| `search.query_concurrency` | integer > 0 | `2` | Parallel searches within one batch request. |
+| `search.max_queries` | integer > 0 | `4` | Maximum searches per batch or decomposition request. Decomposition reserves one slot for the original query and skips the planner call at 1. |
+| `search.query_concurrency` | integer > 0 | `2` | Maximum searches running in parallel within a batch or decomposition request. |
 | `search.rrf_k` | integer > 0 | `60` | Rank-fusion denominator offset: each arm contributes weight / (rrf_k + rank). |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | Rank one full-text candidate list in every preset. per_term fuses term lists. |
-| `search.resource_document_guidance` | boolean | `false` | In Normal recall with a reranker, add source-focused text Resource candidates and their context. |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | Shared by all recall presets. "off" disables the partial-match filter. In a matched 13-question Fast test, filtering weaker conversation matches with user_fact_exchange reduced rendered context tokens by 34.1% versus "off". user_fact_exchange keeps direct dense, strict lexical, lexical user originals, and the leading lexical memory original with a stored user/assistant role. Other memory matches need a dense user fact in their exchange. Indirect assistant replies use only the first source_seed_results dense hits for both a user fact and its exact cited original. |
-| `search.adjacent_user_context` | boolean | `true` | Include eligible neighboring user passages when original chunks are requested. |
+| `search.resource_document_guidance` | boolean | `false` | Guide ordinary Normal reranking toward eligible plain-text Resource passages and their surrounding context. Requires a reranker, chunks or ranked pages, and no time window. |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | Shared across recall presets. `"off"` disables the filter. With successful dense retrieval, `user_fact_exchange` filters weak conversation matches while preserving independently eligible hits. Indirect assistant originals require both a user-backed fact and its exact cited user passage among the first `source_seed_results` dense hits. In a matched 13-question Fast test, the filter reduced rendered context tokens by 34.1%. |
+| `search.adjacent_user_context` | boolean | `true` | Include eligible neighboring user excerpts when chunks are requested and the source packing policy uses required-style admission. |
 | `search.adjacent_user_context_max_chars` | integer > 0 | `1000` | Per-neighbor character cap. Keep the previous passage's tail or the next passage's head. |
-| `search.causal_graph` | boolean | `false` | Shared effect-to-cause traversal of up to two hops, including within temporal retrieval. Independent of the selected mode's entity_semantic_graph. |
+| `search.causal_graph` | boolean | `false` | Follow outgoing effect-to-cause edges independently of `entity_semantic_graph`. The graph arm follows at most two hops. Temporal traversal uses its own limits. |
 | `search.fact_source_bodies` | "required", "ranked", "ranked_deduplicated", "assistant_deduplicated" | `"required"` | Shared context packing policy when original chunks are requested. required packs the complete supporting passages with each admitted fact. |
 | `search.lexical_ranker` | "bm25", "fts" | `"bm25"` | Rank ordinary full-text matches with owner-local BM25 and positional cover density. Use fts to select cover density alone. |
 | `search.fts_rank_weights` | four numbers | `[0.1,0.2,0.4,1.0]` | PostgreSQL ts_rank_cd expects D, C, B, A: content, caption, heading, title. D applies to all indexed units. Current HTML passages may also supply C/B/A. Higher weights favor those structural fields when present. |
@@ -196,12 +198,12 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.relation_candidates` | integer > 0 | `32` | Maximum graph-arm results after entity, semantic, and causal expansion. |
 | `search.entity_candidates_per_entity` | integer > 0 | `200` | Candidate facts examined for each entity shared with a seed. |
 | `search.entities_per_seed` | integer > 0 | `8` | Entity keys examined per graph seed. |
-| `search.links_per_seed` | integer > 0 | `16` | Cap each semantic direction and causal hop at this many links. |
-| `search.temporal_seed_max` | integer > 0 | `10` | Maximum temporal seeds selected before spreading. |
+| `search.links_per_seed` | integer > 0 | `16` | In the graph arm, cap links per semantic direction and per causal hop. Temporal traversal uses `temporal_neighbors`. |
+| `search.temporal_seed_max` | integer > 0 | `10` | Maximum temporal seeds selected, also bounded by the preset's `temporal_nodes`. |
 | `search.temporal_coverage_buckets` | integer > 0 | `8` | Spread temporal seeds across the requested time window. |
-| `search.temporal_neighbors` | integer > 0 | `10` | Maximum neighbors visited from each temporal node. |
-| `search.temporal_semantic_floor` | number ≥ 0 ≤ 1 | `0.1` | Minimum query similarity for a fact reached through temporal links. |
-| `search.ann_scan_max_tuples` | integer > 0 | `20000` | Upper bound on tuples visited by strict-order iterative ANN scans at recall time. |
+| `search.temporal_neighbors` | integer > 0 | `10` | Maximum eligible neighbor candidates returned per temporal node. |
+| `search.temporal_semantic_floor` | number ≥ 0 ≤ 1 | `0.1` | Minimum query similarity for in-window ANN seed candidates and eligible traversal neighbors. |
+| `search.ann_scan_max_tuples` | integer > 0 | `20000` | pgvector `hnsw.max_scan_tuples` setting for iterative HNSW scans during recall. |
 | `search.fast` | object | mapping | Fast retrieval preset. Direct retrieval, equal fusion weights and no model reranking. |
 | `search.fast.context_max_tokens` | integer > 0 | `8000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.fast.entity_semantic_graph` | "off", "light", "full" | `"off"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Direct dense retrieval remains enabled. |
@@ -210,26 +212,26 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.fast.fused_candidates` | integer > 0 | `128` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.fast.temporal_nodes` | integer > 0 | `64` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.fast.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
-| `search.fast.max_results` | integer > 0 | `88` | Independent learned-text/original-text pool caps. Combined response may reach twice this value. |
+| `search.fast.max_results` | integer > 0 | `88` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.normal` | object | mapping | Nested settings. Child fields follow. |
 | `search.normal.context_max_tokens` | integer > 0 | `16000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
-| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Direct dense retrieval remains enabled. |
+| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.normal.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.normal.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.normal.fused_candidates` | integer > 0 | `128` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.normal.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.normal.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
-| `search.normal.max_results` | integer > 0 | `128` | Independent learned-text/original-text pool caps. Combined response may reach twice this value. |
+| `search.normal.max_results` | integer > 0 | `128` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.normal.rerank_candidates` | integer > 0 or null | `48` | Optional model input cap. Null sends full bounded fused list. Must not exceed fused_candidates. |
 | `search.deep` | object | mapping | Nested settings. Child fields follow. |
 | `search.deep.context_max_tokens` | integer > 0 | `24000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
-| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Direct dense retrieval remains enabled. |
+| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.deep.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.deep.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.deep.fused_candidates` | integer > 0 | `154` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.deep.temporal_nodes` | integer > 0 | `300` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.deep.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
-| `search.deep.max_results` | integer > 0 | `154` | Independent learned-text/original-text pool caps. Combined response may reach twice this value. |
+| `search.deep.max_results` | integer > 0 | `154` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.deep.rerank_candidates` | integer > 0 or null | `48` | Optional model input cap. Null sends full bounded fused list. Must not exceed fused_candidates. |
 
 ### `index` fields
@@ -238,22 +240,22 @@ OAM validates the original byte size and physical page count before starting Min
 | --- | --- | --- | --- |
 | `index` | object | mapping | Nested settings. Child fields follow. |
 | `index.enable_causal_graph` | boolean | `false` | Extract and store explicit causal links. search.causal_graph controls recall separately. |
-| `index.insights_enabled` | boolean | `true` | L2 Insight synthesis is independently configurable. Profile may consume L2 when enabled. |
-| `index.generation_token_budget` | integer > 0 or null | `null` | Optional per-interaction-source/version/generation allowance for L1 and L2 together. Reservations use full text-request UTF-8 bytes plus the output ceiling. Dispatched/uncertain calls retain their allowance, while confirmed non-dispatch can release it. Profile, embeddings and document Resources are separate. Null leaves the guard disabled. |
-| `index.insight_consolidation_delay_hours` | number > 0 | `24.0` | Delay in hours from completed source indexing to newly queued L2 consolidation. |
+| `index.insights_enabled` | boolean | `true` | Enable L2 Insight synthesis for the index generation. Profile generation can use published Insights when available. |
+| `index.generation_token_budget` | integer > 0 or null | `null` | Optional per-interaction-source/version/generation allowance for L1 and L2. Reservations use full text-request UTF-8 bytes plus the output ceiling. A live single-source claim can release a reservation after confirmed non-dispatch. Profile, embeddings, and document Resources use separate budgets. Null disables this guard. |
+| `index.insight_consolidation_delay_hours` | number > 0 | `24.0` | Hours from opening a user's L2 batch for an index generation until it is due. Sources that join this open batch keep its due time. |
 | `index.insight_generation_concurrency` | integer > 0 | `1` | Parallel independent Insight groups within one owned consolidation job. |
 | `index.insight_seed_policy` | "related", "source" | `"related"` | Related groups preserve cosine clustering. Source batches protect ranked targets per seed. |
 | `index.insight_source_batch` | object or null | `null` | Optional source-batch-only seed, full-input token and combined target caps. Set all three together: {seed_max: 32, input_max_tokens: 32768, target_max: 64}. Null preserves the shared limits below. Per-seed target lookup keeps its own cap. |
 | `index.insight_source_batch.seed_max` | integer > 0 ≤ 64 | required when parent is configured | Source-policy L2 seed cap, 1–64. |
 | `index.insight_source_batch.input_max_tokens` | integer > 0 | required when parent is configured | Source-policy full L2 input ceiling. Leaves L1 limits unchanged. |
 | `index.insight_source_batch.target_max` | integer > 0 ≤ 128 | required when parent is configured | Source-policy combined L2 target cap, 1–128. Individual target lookups retain their own caps. |
-| `index.insight_seed_max` | integer > 0 ≤ 64 | `8` | L2 input uses extraction.max_input_tokens above, shared with L1 extraction. Maximum related new facts and existing complete Insight bodies per L2 request. |
+| `index.insight_seed_max` | integer > 0 ≤ 64 | `8` | Default maximum seed facts per L2 request. `index.insight_source_batch` can override it for the source policy. |
 | `index.insight_candidate_max` | integer > 0 ≤ 64 | `8` | Maximum existing complete Insight bodies proposed per L2 request. |
-| `index.insight_max_output_tokens` | integer ≥ 1024 | `64000` | Dedicated L2 completion ceiling, including provider reasoning tokens. |
+| `index.insight_max_output_tokens` | integer ≥ 1024 | `64000` | Completion ceiling for L2 consolidation, including reasoning where applicable. Chat and Messages send the cap. Responses omits it. L2 repair uses `extraction.max_output_tokens`. |
 | `index.embedding_dimensions` | integer > 0 ≤ 2000 | `1024` | Vector length required from the embedding model. Must match the database schema. |
-| `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Create index-time semantic links only above this cosine similarity. |
+| `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Minimum cosine similarity for index-time semantic links. Similarity must also be positive. |
 | `index.semantic_link_max_neighbors` | integer > 0 | `20` | Maximum outgoing semantic neighbors stored per fact, including existing links. |
-| `index.semantic_link_ann_scan_max_tuples` | integer > 0 | `20000` | Maximum tuples visited by each strict-order ANN scan for index-time semantic links. |
+| `index.semantic_link_ann_scan_max_tuples` | integer > 0 | `20000` | pgvector `hnsw.max_scan_tuples` setting for iterative HNSW scans during semantic-link indexing. |
 | `index.temporal_link_max_neighbors` | integer > 0 | `20` | Maximum temporal neighbors selected per new fact for each time basis. |
 | `index.temporal_link_horizon_seconds` | number > 0 | `86400.0` | Only facts within this many seconds can receive temporal links at indexing. |
 | `index.entity_name_max_bytes` | integer > 0 | `1024` | Maximum UTF-8 bytes for both the original entity name and its normalized lookup key. |
@@ -266,30 +268,30 @@ OAM validates the original byte size and physical page count before starting Min
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `recall` | object | mapping | Nested settings. Child fields follow. |
-| `recall.turn_deadline_seconds` | number > 0 | `10.0` | Shared trusted-turn deadline. The mode deadline also applies to each request. |
-| `recall.fast_deadline_seconds` | number > 0 | `3.0` | Maximum fast-search duration. Caller and trusted-turn deadlines may shorten it. |
-| `recall.normal_deadline_seconds` | number > 0 | `5.0` | Maximum normal-search duration. Caller and trusted-turn deadlines may shorten it. |
-| `recall.deep_deadline_seconds` | number > 0 | `5.0` | Maximum deep-search duration. Caller and trusted-turn deadlines may shorten it. |
+| `recall.turn_deadline_seconds` | number > 0 | `10.0` | Shared budget for the internal trusted-turn deadline coordinator. HTTP recall currently uses the per-search and request deadlines instead. |
+| `recall.fast_deadline_seconds` | number > 0 | `3.0` | Per-search Fast budget. Caller, batch, or decomposition deadlines may shorten it. |
+| `recall.normal_deadline_seconds` | number > 0 | `5.0` | Per-search Normal budget. Caller, batch, or decomposition deadlines may shorten it. |
+| `recall.deep_deadline_seconds` | number > 0 | `5.0` | Per-search Deep budget. Caller, batch, or decomposition deadlines may shorten it. |
 
 ### `profile` fields
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `profile` | object | mapping | Nested settings. Child fields follow. |
-| `profile.enabled` | boolean | `true` | Enable Profile generation and its required role. |
-| `profile.refresh_mode` | `incremental` or `full` | `incremental` | Ordinary automatic refresh mode for all users. |
+| `profile.enabled` | boolean | `true` | Enable saved Profile reads and management, transient generation, and automatic refresh. When enabled, the Profile model role is required. |
+| `profile.refresh_mode` | `incremental` or `full` | `incremental` | Default mode for ordinary automatic refresh. User and saved-Profile policy may override it. |
 | `profile.refresh_after_consolidation` | boolean | `true` | Refresh changed eligible inputs after required indexing/Insights settle; mutually exclusive with `refresh_cron`. |
 | `profile.refresh_cron` | five-field UTC cron string or null | `null` | Ordinary automatic schedule; unchanged or blank inputs cause no generation. |
 | `profile.full_refresh_cron` | five-field UTC cron string or null | `null` | Independent full schedule using successful full-publication time; can accompany either ordinary trigger. |
-| `profile.min_refresh_interval_seconds` | integer ≥ 0 | `86400` | Global minimum automatic interval; explicit refresh bypasses it. Zero removes the interval without disabling an enabled trigger. |
-| `profile.schedule_poll_seconds` | integer ≥ 1 ≤ 3600 | `30` | Worker discovery cadence for all existing and new users; settled indexing triggers incremental refresh by default. |
+| `profile.min_refresh_interval_seconds` | integer ≥ 0 | `86400` | Default minimum interval between automatic refreshes. Narrower policy may override it. Explicit refresh bypasses this interval. Zero removes the interval. |
+| `profile.schedule_poll_seconds` | integer ≥ 1 ≤ 3600 | `30` | Worker polling interval for automatic Profile refresh discovery. |
 | `profile.schedule_batch_size` | integer ≥ 1 ≤ 1000 | `100` | Maximum unpaused Profiles of active users discovered per batch. |
 | `profile.max_input_tokens` | integer > 0 | `49152` | Complete input budget counted with the configured tokenizer. |
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
-| `profile.max_response_tokens` | integer > 0 | `18000` | Stored Profile content budget for read/unchanged responses, using the local token estimate. |
+| `profile.max_response_tokens` | integer > 0 | `18000` | Estimated content limit for Profile reads and unchanged refresh results. Oversized content is omitted and metadata is still returned. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |
-| `profile.max_output_tokens` | integer > 0 | `4096` | Completion-token cap for Profile refresh generation. |
-| `profile.attempt_timeout_seconds` | number > 0 | `180.0` | Per-call generation timeout for Profile refresh, overriding model.attempt_timeout_seconds. |
+| `profile.max_output_tokens` | integer > 0 | `4096` | Completion budget for refresh and transient Profile generation. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. |
+| `profile.attempt_timeout_seconds` | number > 0 | `180.0` | Timeout for refresh model calls, including query embedding, and total deadline for synchronous `/profile/generate`. |
 
 Global `profile` settings provide automatic-policy defaults. User `/profile/policy` and saved-Profile `/profiles/{profile_id}/policy` overrides inherit in that order; responses distinguish effective `policy` from explicit `overrides`. PATCH omission retains a field, `null` clears its override, and `false` and `0` remain explicit; an empty cron string disables an inherited schedule. Activating ordinary cron or consolidation refresh at a narrower level takes precedence over the inherited alternative. The default saved Profile ID is `user`; other named Profiles have separate instructions and refresh state. See the [Profile guide](../docs/profiles.md).
 
@@ -328,8 +330,8 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | --- | --- | --- | --- |
 | `worker` | object | mapping | Nested settings. Child fields follow. |
 | `worker.embedded_enabled` | boolean | `true` | Run a worker inside the API process when enabled. |
-| `worker.max_tasks` | integer > 0 | `10` | Limit running work items separately from simultaneous model calls. |
-| `worker.claim_semantic_links` | boolean | `true` | Closed imports can hold queued semantic work until their declared facts are ready. |
+| `worker.max_tasks` | integer > 0 | `10` | Maximum simultaneous work items per worker runner. Model calls have separate concurrency limits. |
+| `worker.claim_semantic_links` | boolean | `true` | Allow this worker to claim queued semantic-link indexing work. |
 
 ### `lease` fields
 
@@ -345,7 +347,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `database` | object | mapping | Nested settings. Child fields follow. |
-| `database.migration_dsn_env` | string length ≥ 1 | `"OAM_MIGRATION_DSN"` | Environment-variable names holding DSNs for schema migrations and API access. |
+| `database.migration_dsn_env` | string length ≥ 1 | `"OAM_MIGRATION_DSN"` | Environment variable holding the DSN for schema migrations and privileged vector-index maintenance. |
 | `database.api_dsn_env` | string length ≥ 1 | `"OAM_API_DSN"` | Environment-variable name holding API database DSN. |
 | `database.worker_queue_dsn_env` | string length ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | Worker queue admission and content access use separate database roles. |
 | `database.worker_content_dsn_env` | string length ≥ 1 | `"OAM_WORKER_CONTENT_DSN"` | Environment-variable name holding worker content-role DSN. |
@@ -354,16 +356,16 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `database.pool_min_size` | integer > 0 | `1` | Minimum connections kept by each process-local pool. |
 | `database.pool_acquire_timeout_seconds` | number > 0 | `5.0` | Maximum time a long-lived process waits for a pooled PostgreSQL connection. |
 | `database.indexing_concurrency` | integer > 0 | `4` | Limit indexing database transactions across replicas. |
-| `database.vector_index_mode` | "small", "large", "growing" | `"small"` | Physical vector policy: small=shared HNSW, large=per-user HNSW, growing=provision per-user HNSW after the row threshold. Never changes extraction identity. |
-| `database.vector_index_min_rows` | integer > 0 | `10000` | Initial provisioning policy, not a measured performance crossover. |
-| `database.vector_index_poll_seconds` | integer > 0 | `900` | Privileged vector-index maintenance interval. Content roles cannot run DDL. |
+| `database.vector_index_mode` | "small", "large", "growing" | `"small"` | `small` plans queries for shared HNSW. `large` and `growing` allow queries to use per-user HNSW when available. The privileged maintenance command provisions per-user indexes for `large` when embedded rows exist and for `growing` at the configured threshold. |
+| `database.vector_index_min_rows` | integer > 0 | `10000` | In `growing` mode, minimum number of a user's search units with embeddings before the maintenance command provisions a per-user HNSW index. |
+| `database.vector_index_poll_seconds` | integer > 0 | `900` | Wait between passes when `oam vector-indexes` runs in continuous mode with the operator DSN. |
 
 ### `auth` fields
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `auth` | object | mapping | Nested settings. Child fields follow. |
-| `auth.mode` | "dev", "api_key", "trusted" or null | `null` | Authentication mode: dev, api_key or trusted. Null selects from root-key/bootstrap state. |
+| `auth.mode` | "dev", "api_key", "trusted" or null | `null` | Explicit mode is `dev`, `api_key`, or `trusted`. Null auto-selects `dev` or `api_key` from root-key and database bootstrap state. |
 | `auth.root_key_env` | string length ≥ 1 | `"OAM_ROOT_API_KEY"` | Environment variable holding the root API credential for bootstrap and administration. |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` or null | `null` | Grants one active administrator credential access to the deployment-wide recall settings editor. Set both IDs on each API replica. |
 | `auth.cache_ttl_seconds` | integer > 0 | `30` | Process-local credential-cache lifetime. Bounds cached revocation delay. |
@@ -381,7 +383,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `ingest.conversation_batching.window_seconds` | integer > 0 | `180` | Fixed window measured from the first accepted turn in the conversation batch. |
 | `ingest.conversation_batching.max_turns` | integer > 0 | `30` | Turn count that triggers a threshold batch. |
 | `ingest.conversation_batching.idle_seconds` | integer > 0 | `1800` | Time since the last accepted turn that triggers a threshold batch. |
-| `ingest.conversation_batching.max_estimated_tokens` | integer > 0 | `100000` | Estimated token count that triggers a threshold batch. |
+| `ingest.conversation_batching.max_estimated_tokens` | integer > 0 | `100000` | Threshold for the sum of fixed token estimates across accepted turns in the batch. |
 
 ### `queue` fields
 
@@ -395,9 +397,9 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `provider` | object | mapping | Nested settings. Child fields follow. |
-| `provider.llm_concurrency` | integer > 0 | `32` | Simultaneous generative model calls admitted across replicas. |
+| `provider.llm_concurrency` | integer > 0 | `32` | Shared admission cap for generation, decision, and speech-recognition calls. |
 | `provider.embedding_concurrency` | integer > 0 | `8` | Simultaneous embedding calls admitted across replicas. |
-| `provider.embedding_search_reserved` | integer ≥ 0 | `0` | Keep this many embedding permits available to foreground search. |
+| `provider.embedding_search_reserved` | integer ≥ 0 | `0` | Subtract this many permits from the background embedding limit to favor foreground search. Foreground search is still subject to the total embedding limit. |
 | `provider.rerank_concurrency` | integer > 0 | `4` | Simultaneous reranker calls per model-client instance. No shared deployment permit. |
 
 ### `user` fields
@@ -436,10 +438,10 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models.vlm.endpoint_env` | string length ≥ 1 | `"VLM_BASE_URL"` | Environment variable holding the protocol base URL. See docs/operations.md for path rules. |
 | `models.vlm.api_key_env` | string length ≥ 1 or null | `"VLM_API_KEY"` | Environment variable holding the API credential. |
 | `models.reasoning_effort` | object | mapping | Role effort. Null disables the role. Its wire meaning depends on reasoning_mode. |
-| `models.reasoning_effort.extraction` | "none", "low", "high", "max" or null | `"low"` | Enable extraction with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
+| `models.reasoning_effort.extraction` | "none", "low", "high", "max" or null | `"low"` | Enable fact extraction and Resource vision with a non-null effort. Wire behavior follows `models.vlm.reasoning_mode`. |
 | `models.reasoning_effort.insights` | "none", "low", "high", "max" or null | `"low"` | Enable insights with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.abstract` | "none", "low", "high", "max" or null | `"low"` | Enable abstract with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
-| `models.reasoning_effort.profile` | "none", "low", "high", "max" or null | `"low"` | Enable profile with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
+| `models.reasoning_effort.profile` | "none", "low", "high", "max" or null | `"low"` | Enable Profile generation, including explicit and automatic refresh, with a non-null effort. Wire behavior follows `models.vlm.reasoning_mode`. |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" or null | `null` | Enable planner with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.embedding` | object or null | mapping | OpenAI-compatible embedding binding. OAM appends `/embeddings` to the base URL. |
 | `models.embedding.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
@@ -452,8 +454,8 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models.embedding.tokenizer.type` | "oam-unicode-quarter-v1", "o200k_base", "cl100k_base", "tokenizer_json" | required when parent is configured | Local counter: named vocabulary, Unicode-quarter estimate, or local tokenizer_json asset. |
 | `models.embedding.tokenizer.file_env` | string length ≥ 1 or null | `null` (when parent is configured) | Variable containing local tokenizer JSON path. Required exactly for tokenizer_json, forbidden otherwise. |
 | `models.embedding.tokenizer.add_special_tokens` | boolean | `false` (when parent is configured) | Include special tokens only for tokenizer_json. Named counters require false. |
-| `models.embedding.max_input_tokens` | integer > 0 or "auto" or null | `"auto"` | Input auto follows a scalar preset first, otherwise the recognized model ID. Request auto always follows the model ID, independently of the scalar preset. Strict positive integers override each bound. Ordinary inputs may trim. Resource page search submits its complete prefixed query. Whole-batch bounds reject before HTTP. Unknown request bounds and explicit null do not add a local bound. auto: OpenAI 8192. Qwen3 32768. Tencent KinFRA text 32768. Unknown model 8192. |
-| `models.embedding.max_request_tokens` | integer > 0 or "auto" or null | `"auto"` | auto: OpenAI 300000. All other models have no additional local request-token cap. |
+| `models.embedding.max_input_tokens` | integer > 0 or "auto" or null | `"auto"` | Per-input cap. `auto` follows a scalar tokenizer preset first, otherwise the model ID. Defaults by model are 8192 for OpenAI or unknown models and 32768 for Qwen3 or Tencent KinFRA text. Null removes the local per-input cap. Ordinary inputs may trim. Resource page search and `title_text` retrieval keep the complete prefixed query. |
+| `models.embedding.max_request_tokens` | integer > 0 or "auto" or null | `"auto"` | Whole-request token cap. `auto` follows the model ID independently of the tokenizer preset. OpenAI uses 300000 and other models have no additional cap. Null disables this cap. Oversized requests fail before HTTP dispatch. |
 | `models.embedding.max_request_items` | integer > 0 or "auto" or null | `"auto"` | auto: OpenAI 2048. Tencent KinFRA text 128. All others have no additional local item cap. |
 | `models.reranker` | object or null | `null` | Optional reranker for normal and deep recall. |
 | `models.reranker.protocol` | "openai_compatible", "dashscope_rerank" | required when parent is configured | openai_compatible appends /rerank. Dashscope_rerank uses native DashScope path. Resource text_image requires DashScope. |
@@ -473,7 +475,7 @@ Write capacity must be below request capacity. Writes consume request slots. Emb
 
 Chunk target must not exceed maximum. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches.
 
-For EmbeddingGemma 2, use a 768-dimensional compatible index and enable both embedding capabilities to index pixels by default. Configure `resource.passage_embedding_format: title_text` and `models.embedding.query_prefix: "task: search result | query: "`. Configure `models.embedding.tokenizer` for the served checkpoint and `max_input_tokens` for the actual server limit. The Resource worker sends a text batch or one PNG message per request.
+For EmbeddingGemma 2, use a 768-dimensional compatible index, enable both embedding capabilities, and set `resource.enable_img_embedding: true` to index pixels. Configure `resource.passage_embedding_format: title_text` and `models.embedding.query_prefix: "task: search result | query: "`. Configure `models.embedding.tokenizer` for the served checkpoint and `max_input_tokens` for the actual server limit. The Resource worker sends a text batch or one PNG message per request.
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
@@ -498,7 +500,7 @@ A retrieval **arm** produces a ranked candidate list. Direct dense retrieval fin
 | Direct dense search | Query to indexed evidence | `query → matching evidence` |
 | Semantic-link expansion | Retrieved seed fact to another fact | `query → seed fact → stored semantic neighbor` |
 
-Basic direct dense semantic search is always enabled in `fast`, `normal` and `deep`, independently of the graph expansion settings. Semantic-link expansion is an optional additional retrieval step: it can recover useful indirect evidence, but a fact can resemble a seed without answering the original query and introduce nearby-topic noise.
+All three recall modes use direct dense search when query embedding succeeds, independently of graph expansion. Optional semantic-link expansion can recover indirect evidence. A fact similar to a seed can also introduce nearby-topic noise.
 
 `search.fast.entity_semantic_graph`, `search.normal.entity_semantic_graph` and `search.deep.entity_semantic_graph` select entity and semantic expansion independently for each recall mode:
 
@@ -512,7 +514,7 @@ Entity graph expansion finds other facts sharing a stored entity ID with a retri
 
 Entity and semantic expansion are therefore configurable, rather than always required together. Quote `"off"` in YAML. Setting `entity_semantic_graph: "off"` preserves direct dense retrieval, lexical retrieval and its configured entity-name boost, and temporal retrieval when a time window applies.
 
-The fast-only request field `fast_graph` can override the configured selection: `true` selects `light`, `false` selects `"off"`, and omission or null inherits the YAML value. It does not override causal traversal. See the [recall API](../docs/api.md#recall).
+In Fast, `fast_graph: true` selects `light` and `false` selects `"off"`. If omitted or null, recall uses `overrides.entity_semantic_graph` when provided, then the configured preset. Causal traversal uses its own setting. See the [recall API](../docs/api.md#recall).
 
 ## 2. Independent causal controls
 
@@ -534,7 +536,7 @@ The causal switches separate link creation from link consumption:
 | `index.enable_causal_graph` | Indexing | Extract and store validated causal links. |
 | `search.causal_graph` | Fast, Normal and Deep recall | Follow existing outgoing causal links. |
 
-Recall follows outgoing causal paths for up to two hops. The shared `search.causal_graph` switch also controls causal edges used in temporal retrieval. Disabling it preserves ordinary temporal links and date handling.
+The graph arm follows outgoing causal paths for up to two hops. The shared `search.causal_graph` switch also makes outgoing causal links available to temporal traversal, which uses the temporal budgets. Ordinary temporal links and date handling remain available when the switch is off.
 
 These switches are independent. `entity_semantic_graph: "off"` with `causal_graph: true` enables causal-only graph expansion. Enabling causal indexing does not enable causal recall, and enabling causal recall does not create missing links. Recall can consume previously stored causal links even while causal indexing is disabled. Changing only recall switches requires no reindexing; changing the indexing switch changes the extraction recipe and does not retroactively populate old facts.
 
@@ -636,7 +638,7 @@ search:
     entity_semantic_graph: light
 ```
 
-Normal and Deep use entity and alias expansion with a graph fusion weight of `0.1`. Semantic-link expansion, causal traversal and causal extraction are disabled. Basic direct dense semantic search is always enabled in all three modes. To disable graph expansion for a mode, use `entity_semantic_graph: "off"` for that mode and `search.causal_graph: false` for all three modes.
+Normal and Deep use entity and alias expansion with a graph fusion weight of `0.1`. Semantic-link expansion, causal traversal and causal extraction default to off. To disable graph expansion for a mode, use `entity_semantic_graph: "off"` for that mode and `search.causal_graph: false` for all three modes.
 
 Recall diagnostics report the selected `entity_semantic_graph` value as `graph`, alongside `causal_graph` and `executed_arms`; inspect them to distinguish a configured path from an arm that actually ran. Implementation references: [recall service](../src/oam/retrieval/service.py), [graph repository](../src/oam/retrieval/repository.py), [semantic-link construction](../src/oam/indexing/links.py), [extraction](../src/oam/indexing/extraction.py) and [configuration schema](../src/oam/config.py).
 
@@ -646,7 +648,7 @@ Fast, Normal and Deep share `search.partial_match_gate`. The default `user_fact_
 
 Suppose the query is “Did I pay for the workshop?” A lower-ranked assistant reply about registration can match the word “workshop.” If the reply has only a partial lexical match and dense retrieval found no fact citing the exact preceding user message in the same conversation revision, the gate can drop it. This leaves room for payment evidence. Filtering a derived fact can also save the space its required source passages would occupy.
 
-An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. Direct dense and strict lexical hits, directly retrieved lexical user originals, and the first eligible lexical conversation original can pass independently. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
+The filter runs after successful dense retrieval. An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. Direct dense, strict lexical, graph and entity-name hits can pass independently, as can eligible lexical, personal-evidence or recovered user originals and the first eligible lexical conversation original. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
 
 In an earlier matched 13-question Fast comparison, enabling it reduced rendered context tokens by 34.1% and retained 12 of 16 tracked evidence passages, up from 9 of 16. Mean retrieval latency was roughly the same at 410 ms with the gate enabled and 412 ms with it off. For an individual request, check `diagnostics.local_context.gate_status` and `diagnostics.local_context.filtered_roots` to see whether the gate ran and how many candidates it removed.
 
@@ -658,27 +660,28 @@ All three modes accept the experimental `fact_source_bodies: assistant_deduplica
 
 The additional experimental value `ranked_deduplicated` uses the same ranked admission and replaces an ordinary fact with its complete selected original only when its exact source locator and unique quotes validate, all time evidence matches, and the fact carries no retrieval path. Excerpts and truncated originals cannot replace facts. The original keeps its existing source-group relevance position and complete text; unmatched facts and required Insight support remain. Deduplication frees rendered-token space but reserves the original learned/original pool slots. `diagnostics.context_budget.source_deduplicated_fact_ids` records replaced facts. This policy has no measured accuracy guarantee.
 
-Normal and Deep can use an optional `models.reranker` with the `rerank` capability to score fused candidate texts before context assembly. Their per-preset `rerank_candidates` values both default to 48. A null cap sends the full bounded fused list. Keep the model binding null to use fused relevance order. Fast skips model reranking. Reranker candidate limits belong to Normal and Deep.
+Normal and Deep can use `models.reranker` to score fused candidate texts before context assembly. Normal recall uses the page-ranking path below when eligible page search returns Resource candidates, even when both page-ranking model switches are off. `rerank_candidates` defaults to 48 for each preset. For ordinary reranking, null sends the full bounded fused list. Fast skips model reranking.
 
-Resource page projections require a fresh eligible index generation. Whole-text projections use the configured embedding input limit. Longer text remains searchable through its original indexed passages. PDF page projections and their optional layout units require the `image_embeddings` capability on the same embedding binding. A text-only embedding binding keeps ordinary PDF passage search.
+Whole-text and PDF page projections require `resource.enable_img_embedding`, an embedding binding with `image_embeddings`, and a generation built with page projections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Standalone PNG and JPEG uploads use vision-generated text when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
 
 Page search embeds the complete query, including the configured embedding prefix. Size the embedding input allowance for these requests. When an oversized query cannot be embedded, `allow_partial: true` can preserve lexical recall with an embedding degradation diagnostic.
 
-In v0.3.0, `search.resource_document_guidance` defaults to `false`. When enabled, Normal recall can find additional clauses within selected plain-text Resources, then attach adjacent eligible passages within the context budget. The guided path requires a reranker, requested chunks and no time window. Its candidate list must consist of eligible plain-text Resource passages. This retrieval setting can use an existing index.
+`search.resource_document_guidance` defaults to `false`. When enabled, ordinary Normal reranking can find additional clauses in selected plain-text Resources and attach adjacent eligible passages within the context budget. It requires a reranker, `include.chunks` or `include.ranked_pages`, no time window, and an eligible plain-text Resource slate. It can use an existing index.
 
 PDF passage and page text-unit embeddings are batched within the configured request item and token limits. Retries reuse completed embedding checkpoints whose passage identity and text match; rendered page-image embeddings retain separate checkpoints. This batching does not change cited original text. [Embedding worker](../src/oam/workers/index_source.py) · [Page projections](../src/oam/resources/page_embeddings.py)
 
 ### Resource ranking pipeline choices
 
-These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Use an index generation built with page embeddings. You can reuse a page-enabled generation when changing either ranking switch. Text-only bindings can index Markdown pages when `resource.index_page_embeddings` is explicitly enabled. PDF page embeddings require the `image_embeddings` capability on `models.embedding`.
+These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Page ranking requires `resource.enable_img_embedding`, a binding with `image_embeddings`, and a generation built with page embeddings. A suitable generation can be reused when either ranking switch changes.
 
-All configurations start by fusing the available retrieval results, including lexical and vector matches. Set both switches below to `false` to use the fused order directly for page candidates.
+All configurations start by fusing the available retrieval results, including lexical and vector matches. A stage participates when its switch is on and its model route is active.
 
-| Model-based page ranking | `resource.page_decision_enabled` | `resource.page_reranker_enabled` | What orders the pages |
+| Page ranking | Effective decision stage | Effective reranker stage | What orders the pages |
 |---|---|---|---|
-| Decision model | `true` | `false` | The configured decision model scores eligible pages and checks PDF applicability. Local PDF text-unit ranking can refine lower-ranked results. |
-| Decision model with companion reranker | `true` | `true` | The decision model supplies the primary order and checks PDF applicability. The configured reranker can refine the ordering in a second stage. |
-| Reranker as primary | `false` | `true` | The configured reranker orders the retrieved page candidates. |
+| Fused retrieval | Inactive | Inactive | Use the fused page order. |
+| Decision model | Active | Inactive | The decision model scores eligible pages and checks PDF applicability. Local PDF text-unit ranking can refine lower-ranked results. |
+| Decision model with companion reranker | Active | Active | The decision model supplies the primary order and checks PDF applicability. Companion scores may refine that order. |
+| Reranker as primary | Inactive | Active | The reranker orders the retrieved page candidates. |
 
 `resource.page_decision_enabled` defaults to `true`. Decision-model page scoring also needs `models.decision.enabled: true` and a configured decision route. The default binding reads the model ID, endpoint and API key from `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY`. `resource.page_reranker_enabled` defaults to `false`. To enable it, configure `models.reranker`. The same binding is available for ordinary Normal and Deep candidate reranking outside Resource page search.
 
@@ -688,7 +691,7 @@ This example configures the reranker as the primary page ranker with PDF image i
 
 ```yaml
 resource:
-  index_page_embeddings: true
+  enable_img_embedding: true
   page_decision_enabled: false
   page_reranker_enabled: true
   page_reranker_mode: text_image
@@ -704,7 +707,7 @@ models:
 
 Set the example environment variables in your deployment environment or secret store. Use the model ID, base URL and API key for your reranker provider.
 
-The independent `resource.plain_text_embedding_opening` setting defaults to `false`. It selects whether a newly initialized index embeds each plain-text passage with the first 40 words of its document. Existing indexes retain their admitted recipe when the runtime setting changes. Enable the setting on a fresh index after upgrading the API and every worker that processes its sources. Returned passage text and citations continue to use original evidence.
+The independent `resource.plain_text_embedding_opening` setting defaults to `false`. On a new generation, it prepends up to 40 opening words to plain-text passage inputs when the combined text fits the embedding limits. Existing generations keep their recipe. Returned passage text and citations use the original evidence.
 
 ## 7. Temporal traversal budgets and request overrides
 

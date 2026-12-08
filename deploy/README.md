@@ -103,7 +103,7 @@ The tested build uses PostgreSQL 18.7. Source builds select the PostgreSQL 18 mi
 
 Set `OAM_ROOT_API_KEY` to a random administrator key (generate it with `openssl rand -hex 24`). Fill in your generation provider settings.
 
-The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision graphs offline with ONNX Runtime on CPU. It returns normalized 768-dimensional vectors for text and PNG inputs and loads the vision graph when it first receives an image. `resource.index_page_embeddings` defaults to `true` for the bundled encoder. Image Resource and PDF page indexing require the `image_embeddings` capability. The generation endpoint still handles generation and any configured vision extraction. [Pinned ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
+The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision graphs offline with ONNX Runtime on CPU. It returns normalized 768-dimensional vectors for text and PNG inputs and loads the vision graph when it first receives an image. `resource.enable_img_embedding` defaults to `true`. Image Resource and PDF page indexing require the `image_embeddings` capability. The generation endpoint still handles generation and any configured vision extraction. [Pinned ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
 ```bash
 docker run -d --name oam-standalone --stop-timeout 120 \

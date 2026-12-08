@@ -8,11 +8,12 @@ from time import monotonic
 import pytest
 from psycopg.errors import QueryCanceled
 from psycopg_pool import PoolTimeout
-from test_query_time_recall import CONFIG, DatedRepository, EmbeddingOnly
+from test_query_time_recall import CONFIG as TEXT_CONFIG
+from test_query_time_recall import DatedRepository, EmbeddingOnly
 
 from oam.api.runtime import DatabaseRuntime
 from oam.auth.credentials import AuthorizedUser
-from oam.config import DecisionModelBinding, ModelBinding
+from oam.config import DecisionModelBinding, ModelBinding, ModelCapability
 from oam.contracts.retain import RecallRequest
 from oam.contracts.search import SearchRequest
 from oam.models.decision import DecisionAnswer, DecisionResult
@@ -24,6 +25,22 @@ from oam.retrieval.resource_ranking import pdf_visual_agreement
 from oam.retrieval.service import RecallService, RecallUnavailable
 
 TEST_QUERY = "What is the binding clause?"
+_text_embedding = TEXT_CONFIG.models.embedding
+assert _text_embedding is not None
+CONFIG = TEXT_CONFIG.model_copy(
+    update={
+        "models": TEXT_CONFIG.models.model_copy(
+            update={
+                "embedding": _text_embedding.model_copy(
+                    update={
+                        "capabilities": _text_embedding.capabilities
+                        | {ModelCapability.IMAGE_EMBEDDINGS}
+                    }
+                )
+            }
+        )
+    }
+)
 
 
 def resource(unit_id, source_id, ordinal, text):
@@ -159,6 +176,28 @@ def recall(service, mode="normal", chunks=True, allow_partial=False, query=TEST_
     )
 
 
+def test_text_only_embedding_skips_page_recall_on_an_existing_generation():
+    service = ResourceService(guidance=False)
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(update={"enable_img_embedding": True}),
+            "models": service.config.models.model_copy(
+                update={"embedding": TEXT_CONFIG.models.embedding}
+            ),
+        }
+    )
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo),
+        index_generation_id="generation_resource_pages_v1",
+    )
+
+    result = recall(service)
+
+    assert "General discussion." in result["context"]
+    assert "resource_page_dense" not in result["diagnostics"]["executed_arms"]
+    assert "resource_page_lexical" not in result["diagnostics"]["executed_arms"]
+
+
 def test_pdf_visual_agreement_uses_distinct_measured_pages_and_breaks_ties_by_page():
     scores = [(1, 0.9), (1, 0.85), (2, 0.8), (3, 0.7), (4, 0.6), (5, 0.5), (6, 0.5)]
     pages = [
@@ -198,7 +237,7 @@ def test_resource_ranker_can_be_enabled_as_primary_without_decision_model(
     service.config = CONFIG.model_copy(
         update={
             "resource": CONFIG.resource.model_copy(
-                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+                update={"enable_img_embedding": True, "page_reranker_enabled": True}
             ),
             "models": CONFIG.models.model_copy(
                 update={
@@ -285,7 +324,7 @@ def test_primary_page_reranker_orders_all_passages_of_ranked_references(pdf):
         update={
             "resource": service.config.resource.model_copy(
                 update={
-                    "index_page_embeddings": True,
+                    "enable_img_embedding": True,
                     "page_decision_enabled": False,
                     "page_reranker_enabled": True,
                 }
@@ -348,7 +387,7 @@ def test_generic_resource_reranker_primary_orders_pdf_pages_by_extracted_text():
     service.config = service.config.model_copy(
         update={
             "resource": service.config.resource.model_copy(
-                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+                update={"enable_img_embedding": True, "page_reranker_enabled": True}
             ),
             "search": service.config.search.model_copy(
                 update={
@@ -421,7 +460,7 @@ def test_dashscope_resource_reranker_primary_sends_selected_pdf_images(monkeypat
         update={
             "resource": service.config.resource.model_copy(
                 update={
-                    "index_page_embeddings": True,
+                    "enable_img_embedding": True,
                     "page_decision_enabled": False,
                     "page_reranker_enabled": True,
                     "page_reranker_mode": "text_image",
@@ -496,7 +535,7 @@ def test_resource_decision_switch_disables_pdf_scope_decisions():
         update={
             "resource": service.config.resource.model_copy(
                 update={
-                    "index_page_embeddings": True,
+                    "enable_img_embedding": True,
                     "page_decision_enabled": False,
                     "page_reranker_enabled": True,
                 }
@@ -549,7 +588,7 @@ def test_resource_page_switches_skip_general_reranking(decision_enabled):
         update={
             "resource": service.config.resource.model_copy(
                 update={
-                    "index_page_embeddings": True,
+                    "enable_img_embedding": True,
                     "page_decision_enabled": decision_enabled,
                     "page_reranker_enabled": False,
                 }
@@ -597,7 +636,7 @@ def test_resource_reranker_switch_off_preserves_general_reranking():
     service.config = service.config.model_copy(
         update={
             "resource": service.config.resource.model_copy(
-                update={"index_page_embeddings": False, "page_reranker_enabled": False}
+                update={"enable_img_embedding": False, "page_reranker_enabled": False}
             )
         }
     )
@@ -622,7 +661,7 @@ def test_resource_text_companion_is_wired_by_the_database_runtime(protocol):
     config = CONFIG.model_copy(
         update={
             "resource": CONFIG.resource.model_copy(
-                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+                update={"enable_img_embedding": True, "page_reranker_enabled": True}
             ),
             "models": CONFIG.models.model_copy(
                 update={
@@ -690,7 +729,7 @@ def test_ranked_pages_keep_the_same_order_and_extend_evidence(pdf):
     )
     service.config = CONFIG.model_copy(
         update={
-            "resource": CONFIG.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": CONFIG.resource.model_copy(update={"enable_img_embedding": True}),
             "models": CONFIG.models.model_copy(update={"decision": decision}),
         }
     )
@@ -887,7 +926,7 @@ def test_native_page_bm25_overlaps_fts_and_preserves_dense_citation_leaders(
     generation = "generation_resource_pages_v1"
     service.config = service.config.model_copy(
         update={
-            "resource": service.config.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": service.config.resource.model_copy(update={"enable_img_embedding": True}),
             "models": service.config.models.model_copy(update={"reranker": None}),
         }
     )
@@ -947,7 +986,7 @@ def test_native_page_vector_prefetch_overlaps_lexical_and_uses_current_leader(pr
     generation = "generation_resource_pages_v1"
     service.config = service.config.model_copy(
         update={
-            "resource": service.config.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": service.config.resource.model_copy(update={"enable_img_embedding": True}),
             "models": service.config.models.model_copy(update={"reranker": None}),
         }
     )
@@ -1144,7 +1183,7 @@ def test_page_decision_batches_markdown_and_preserves_other_origins(
     )
     service.config = CONFIG.model_copy(
         update={
-            "resource": CONFIG.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": CONFIG.resource.model_copy(update={"enable_img_embedding": True}),
             "models": CONFIG.models.model_copy(update={"decision": decision}),
         }
     )
@@ -1317,7 +1356,7 @@ def test_pdf_ranking_reaches_the_native_cited_context(scope_mode, monkeypatch, r
             "resource": type(CONFIG.resource).model_validate(
                 {
                     **CONFIG.resource.model_dump(),
-                    "index_page_embeddings": True,
+                    "enable_img_embedding": True,
                     "page_decision_enabled": True,
                     "page_reranker_enabled": companion,
                     "page_reranker_mode": "text_image"
@@ -1569,7 +1608,7 @@ def test_dashscope_markdown_page_companion_overlaps_jev_and_reaches_citations(
     service.config = CONFIG.model_copy(
         update={
             "resource": CONFIG.resource.model_copy(
-                update={"index_page_embeddings": True, "page_reranker_enabled": True}
+                update={"enable_img_embedding": True, "page_reranker_enabled": True}
             ),
             "models": models,
         }
@@ -1790,7 +1829,7 @@ def test_resource_page_policy_repacks_real_citations(policy, stats_state):
     )
     service.config = CONFIG.model_copy(
         update={
-            "resource": CONFIG.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": CONFIG.resource.model_copy(update={"enable_img_embedding": True}),
             "models": models,
             "search": CONFIG.search.model_copy(
                 update={"normal": CONFIG.search.normal.model_copy(update={"max_results": 10})}

@@ -105,8 +105,8 @@ def test_bounded_companion_orders_only_scored_markdown_citations_after_first():
 
 
 def test_two_model_search_publishes_exact_passage_tail_and_applied_telemetry():
-    from test_query_time_recall import CONFIG, DatedRepository, EmbeddingOnly
-    from test_resource_guided_recall import ResourceService, recall
+    from test_query_time_recall import DatedRepository, EmbeddingOnly
+    from test_resource_guided_recall import CONFIG, ResourceService, recall
 
     from oam.config import DecisionModelBinding
     from oam.models.decision import DecisionAnswer, DecisionResult
@@ -149,7 +149,7 @@ def test_two_model_search_publishes_exact_passage_tail_and_applied_telemetry():
     service.repo.resource_markdown_term_stats = lambda *_: (8, {})
     service.config = CONFIG.model_copy(
         update={
-            "resource": CONFIG.resource.model_copy(update={"index_page_embeddings": True}),
+            "resource": CONFIG.resource.model_copy(update={"enable_img_embedding": True}),
             "models": CONFIG.models.model_copy(
                 update={
                     "reranker": None,

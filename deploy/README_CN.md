@@ -103,7 +103,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 
 将 `OAM_ROOT_API_KEY` 设为随机管理员密钥，可用 `openssl rand -hex 24` 生成。填写生成模型服务的配置。
 
-内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。内置模型的 `resource.index_page_embeddings` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
+内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。`resource.enable_img_embedding` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
 ```bash
 docker run -d --name oam-standalone --stop-timeout 120 \

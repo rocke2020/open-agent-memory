@@ -65,8 +65,8 @@ class ResourceConfig(FrozenModel):
     pdf_parser: PdfParser = "builtin"
     plain_text_embedding_opening: StrictBool = False
     passage_embedding_format: Literal["plain", "title_text"] = "plain"
-    index_page_embeddings: StrictBool = False
-    pdf_layout_embeddings: StrictBool = False
+    enable_img_embedding: StrictBool = True
+    pdf_layout_text_grouping: StrictBool = False
     page_decision_enabled: StrictBool = True
     page_reranker_enabled: StrictBool = False
     page_reranker_mode: Literal["text", "text_image"] = "text"
@@ -610,10 +610,10 @@ class OAMConfig(FrozenModel):
         return self
 
     @property
-    def pdf_page_embeddings_enabled(self) -> bool:
+    def resource_page_embeddings_enabled(self) -> bool:
         embedding = self.models.embedding
         return (
-            self.resource.index_page_embeddings
+            self.resource.enable_img_embedding
             and embedding is not None
             and ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities
         )
@@ -664,30 +664,15 @@ def load_config(path: str | Path) -> ResolvedConfig:
     """Apply the default operator file and the selected file over packaged defaults."""
     source_path = Path(path).expanduser().resolve()
     operator_path = paths.default_config_path()
-    defaults_path = paths.config_defaults_path()
-    defaults = _read_config_mapping(defaults_path)
-    overrides = _read_config_mapping(operator_path)
-    operator_values = _overlay_config(defaults, overrides)
+    defaults = _read_config_mapping(paths.config_defaults_path())
+    operator_values = _overlay_config(defaults, _read_config_mapping(operator_path))
     try:
         config = OAMConfig.model_validate(operator_values)
         if source_path != operator_path.resolve():
             selected_values = _read_config_mapping(source_path)
             config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
-            overrides = _overlay_config(overrides, selected_values)
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
-    # Keep explicit text-page indexing available for text-only deployments.
-    if (
-        config.resource.index_page_embeddings
-        and not config.pdf_page_embeddings_enabled
-        and (
-            source_path == defaults_path.resolve()
-            or "index_page_embeddings" not in overrides.get("resource", {})
-        )
-    ):
-        config = config.model_copy(
-            update={"resource": config.resource.model_copy(update={"index_page_embeddings": False})}
-        )
     canonical = json.dumps(
         config.model_dump(mode="json"),
         ensure_ascii=False,
@@ -710,6 +695,15 @@ def _read_config_mapping(path: Path) -> dict:
         raw = {}
     if not isinstance(raw, dict):
         raise ConfigurationError("OAM config must be a YAML mapping")
+    resource = raw.get("resource")
+    if isinstance(resource, dict):
+        # Resolve names within each file so an old override can supersede a packaged default.
+        for old, current in (
+            ("index_page_embeddings", "enable_img_embedding"),
+            ("pdf_layout_embeddings", "pdf_layout_text_grouping"),
+        ):
+            if old in resource:
+                resource.setdefault(current, resource.pop(old))
     return raw
 
 

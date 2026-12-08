@@ -262,6 +262,10 @@
 
   function clearSourceMessages() {
     closeAudioClip();
+    if (retrievedImageUrl) {
+      URL.revokeObjectURL(retrievedImageUrl);
+      retrievedImageUrl = null;
+    }
     byId("source-panel").hidden = true;
     byId("source-messages").replaceChildren();
     byId("workspace-grid").classList.remove("with-memory");
@@ -1821,11 +1825,11 @@
         const view = state.view;
         const detail = await json(route(resourcePath(item)));
         if (current(generation) && state.view === view && requestId === state.detailRequest) showResource(detail);
+      } else if (state.view === "retrieve" && item.kind === "resource_passage") {
+        await showRetrievedResource(item, generation, view, requestId);
       } else if (state.view === "retrieve" && !["fact", "insight"].includes(item.kind)) {
         byId("detail").replaceChildren(element("h3", msg("Retrieved passage")), element("p", item.text, "source-text"));
-        if (item.excerpt) byId("detail").append(element("p", msg("Excerpt: characters {start}–{end} of {total}", {
-          start: item.excerpt.start + 1, end: item.excerpt.end, total: item.excerpt.original_length,
-        }), "form-note"));
+        appendExcerptNotice(byId("detail"), item.excerpt);
         for (const citation of item.citations || []) {
           const detail = byId("detail");
           detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Passage"), citation.passage_id));
@@ -2209,6 +2213,50 @@
   const resourceId = (item) => item.profile_data_id || item.resource_id;
   const resourceTitle = (item) => item.profile_data_id || item.title || msg("Untitled resource");
   const resourcePath = (item) => `${item.profile_data_id ? "profile-data" : "resources"}/${encodeURIComponent(resourceId(item))}`;
+
+  let retrievedImageUrl = null;
+
+  function appendExcerptNotice(detail, excerpt) {
+    if (excerpt) detail.append(element("p", msg("Excerpt: characters {start}–{end} of {total}", {
+      start: excerpt.start + 1, end: excerpt.end, total: excerpt.original_length,
+    }), "form-note"));
+  }
+
+  async function showRetrievedResource(item, generation, view, requestId) {
+    const citation = item.citations?.[0];
+    if (!citation?.source_id || !Number.isInteger(citation.source_version)) throw new Error("ResourceUnavailable");
+    const resource = await json(route(resourcePath({ resource_id: citation.source_id })));
+    if (!currentDetail(generation, view, requestId)) return;
+    if (resource.active_version !== citation.source_version) throw new Error("ResourceUnavailable");
+    const detail = byId("detail");
+    detail.replaceChildren(
+      element("h3", resource.title || resource.metadata?.filename || resourceTitle(resource), "resource-title"),
+      element("h4", msg(citation.asset ? "Image" : "Paragraph")),
+    );
+    if (citation.slide != null) detail.append(labelValue(msg("Slide"), citation.slide));
+    if (citation.page != null) detail.append(labelValue(msg("Page"), citation.page));
+    if (citation.asset) {
+      const response = await request(route(originalPath(resource, { asset: citation.asset })));
+      const blob = await response.blob();
+      if (!currentDetail(generation, view, requestId)) return;
+      retrievedImageUrl = URL.createObjectURL(blob);
+      const image = element("img", undefined, "retrieved-image");
+      image.alt = item.text;
+      image.src = retrievedImageUrl;
+      detail.append(image, button(msg("Download cited image"), () => downloadOriginal(resource, citation.asset)));
+    } else {
+      detail.append(element("p", item.text, "source-text"));
+      appendExcerptNotice(detail, item.excerpt);
+      for (const locator of item.citations) appendAudioClip(detail, resource, locator);
+    }
+    detail.append(labelValue(msg("Source"), citation.source_id));
+    for (const locator of item.citations) {
+      const reference = locator.asset ?? locator.passage_id ?? locator.block;
+      if (reference != null) {
+        detail.append(labelValue(msg(locator.asset ? "Image" : "Paragraph"), reference));
+      }
+    }
+  }
 
   function showResource(item) {
     const detail = byId("detail");

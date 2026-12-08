@@ -74,7 +74,7 @@ def test_ruled_table_keeps_values_with_headers_merged_parent_and_referenced_note
             text(234, 629, "6", size=6),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
 
     units = getattr(page, "layout_blocks", ())
     assert units, "The isolated PDF inspector must return source-backed layout blocks."
@@ -104,7 +104,7 @@ def test_column_continuation_stays_with_its_bold_paragraph_lead():
             text(368, 702, "Technology Director."),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
 
     blocks = getattr(page, "layout_blocks", ())
     [officer] = [u for u in blocks if "Ada Quinn" in u.text]
@@ -117,7 +117,7 @@ def test_column_continuation_stays_with_its_bold_paragraph_lead():
 
 def test_unstructured_text_pdf_keeps_the_existing_extraction_path():
     original = document([text(40, 700, "This page has one plain paragraph.")])
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
 
     assert page.text == "This page has one plain paragraph."
     assert not page.layout_blocks and not page.needs_vision
@@ -138,7 +138,7 @@ def test_plain_enumerators_before_bold_clause_titles_preserve_paragraph_boundari
             text(40, 620, "The recipient must confirm delivery."),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     [opening, deferral, notice] = page.layout_blocks
 
     assert "original schedule" in opening.body
@@ -174,7 +174,7 @@ def test_aligned_numeric_rows_separate_when_a_ruling_covers_several_rows():
             text(266, 598, "1,617,740"),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     [flows] = [
         block
         for block in page.layout_blocks
@@ -217,7 +217,7 @@ def test_stacked_tables_use_their_own_captions_and_year_columns():
             text(268, 556, "6"),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     rows = {block.body: block for block in page.layout_blocks if block.kind == "table_row"}
     assets = rows["Total assets | 101 | 93"]
     allowance = rows["Allowance for losses | 4 | 6"]
@@ -272,7 +272,7 @@ def test_stacked_segment_headers_bind_to_the_rows_below_them(year_row_stub):
             ),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     incomes = [
         b for b in page.layout_blocks if b.kind == "table_row" and b.body.startswith("Net income")
     ]
@@ -328,7 +328,7 @@ def test_sparse_ruled_table_keeps_grouped_dates_and_values(matching_labels):
             text(40, 551, "Subsequent narrative belongs outside the table."),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     matching = [
         row
         for row in page.layout_blocks
@@ -389,7 +389,7 @@ def test_years_crossing_value_column_boundaries_stay_in_the_header(row_count):
             ),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     rows = [block for block in page.layout_blocks if block.kind == "table_row"]
 
     assert [block.body for block in rows] == [" | ".join(values) for _, *values in body]
@@ -421,7 +421,7 @@ def test_unheaded_table_does_not_use_preceding_data_rows_as_headers():
             text(266, 616, "314,240"),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     assert "Tangible book value" in page.text and "26.58" in page.text
     assert not any(
         block.kind == "table_row" and "Book value" in block.body for block in page.layout_blocks
@@ -460,7 +460,7 @@ def test_partially_ruled_rows_keep_their_verified_year_columns(
             text(266, 612, "134"),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     rows = [block for block in page.layout_blocks if block.kind == "table_row"]
     assert "Gross revenue" in page.text and "Net income" in page.text
     if not ruled_year_header or intervening_caption:
@@ -498,7 +498,7 @@ def test_table_header_crossing_data_columns_stays_intact_and_excludes_body_rows(
             text(449, 605, "85"),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
 
     [row] = [b for b in page.layout_blocks if b.kind == "table_row" and "Combined" in b.body]
     assert row.body == "Combined | 93 | 85"
@@ -522,7 +522,7 @@ def test_narrow_column_gutter_keeps_separate_pdf_text_streams():
             text(344, 679, "This includes staff employed through subsidiaries."),
         ]
     )
-    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_embeddings": True}))
+    [page] = inspect_pdf(original, LIMITS.model_copy(update={"pdf_layout_text_grouping": True}))
     [left] = [block for block in page.layout_blocks if "Allocated capital covers" in block.text]
     [right] = [block for block in page.layout_blocks if "The headcount figure uses" in block.text]
     assert left is not right
@@ -543,10 +543,10 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
         update={"models": ModelsConfig(embedding=embedding)}
     )
     indexed = config.model_copy(
-        update={"resource": LIMITS.model_copy(update={"index_page_embeddings": True})}
+        update={"resource": LIMITS.model_copy(update={"enable_img_embedding": True})}
     )
     layout = indexed.model_copy(
-        update={"resource": indexed.resource.model_copy(update={"pdf_layout_embeddings": True})}
+        update={"resource": indexed.resource.model_copy(update={"pdf_layout_text_grouping": True})}
     )
     assert index_generation(layout, env) != index_generation(indexed, env)
     assert index_generation(layout, env).endswith("_pdf_layout_v3_resource_pages_v1")

@@ -13,7 +13,7 @@
 1. 使用 `oam api --config /path/to/operator.yaml` 或 `OAM_CONFIG=/path/to/operator.yaml oam api` 选择配置。显式的 `--config` 优先。API、独立 worker 和维护命令应选择同一文件。CLI 加载当前目录的 `.env`，保留已继承的进程环境变量。
 2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
-4. 向量绑定支持 `image_embeddings` 时，默认启用 Resource 页面向量。使用 `resource.index_page_embeddings` 覆盖默认值。页面和版面单元的投影，以及将文档开头纳入纯文本向量的方案，都需要新建符合条件的索引代次。查询时的页面排序可复用符合条件的现有代次。
+4. `resource.enable_img_embedding` 默认为 true。当 `models.embedding.capabilities` 包含 `image_embeddings` 时生效，为上传图像建立像素索引，并允许在符合条件的代次中建立 Resource 页面投影。纯文本开头及 PDF 版面分组各有独立开关。
 5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
 
@@ -69,7 +69,7 @@ models:
 
 向量模型使用 `openai_compatible` 时追加 `/embeddings`，OpenAI 兼容重排追加 `/rerank`。DashScope 追加 `/services/rerank/text-rerank/text-rerank`，URL 已以完整路径结尾时直接使用，并发送其原生的 input 和 parameters。Resource 的 `text_image` 模式还会发送选中的页面图像。决策模型使用独立的固定协议 `system_one`，默认禁用，模型环境变量为空时也不会启用。
 
-向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。普通输入允许截断。Resource 页面检索对带前缀的完整查询生成向量，超限时在发出 HTTP 请求前拒绝。整批请求超限时也在发出 HTTP 请求前拒绝。本地计数无法验证它与服务端计数一致。
+向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。普通输入可能截断。Resource 页面检索及 `title_text` 检索对带前缀的完整查询生成向量，超限时在发送 HTTP 请求前拒绝。整批请求超限时也在发出 HTTP 请求前拒绝。本地计数无法验证它与服务端计数一致。
 
 ## 完整字段参考
 
@@ -92,32 +92,34 @@ models:
 
 ### `resource` 字段
 
+已有的 YAML 仍可用 `resource.index_page_embeddings` 设置 `resource.enable_img_embedding`，用 `resource.pdf_layout_embeddings` 设置 `resource.pdf_layout_text_grouping`。同一个文件中同时出现新旧名称时，以新名称为准。Resource 页面向量现在需要支持图像嵌入的模型绑定和已启用页面向量的索引代次。
+
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `resource` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `resource.generate_abstract` | 布尔值 | `true` | 每次 Resource 索引操作可生成摘要元数据。 |
+| `resource.generate_abstract` | 布尔值 | `true` | 根据符合条件的 Resource 提取文本生成摘要元数据。 |
 | `resource.asr_endpoint_env` | 环境变量名 | `VLM_BASE_URL` | DeepSeek ASR 基础地址，例如 `https://api.deepseek.com`。允许带 `/v1` 后缀。 |
 | `resource.asr_api_key_env` | 环境变量名 | `VLM_API_KEY` | 工作进程调用 ASR 所用凭证。聊天与转写使用不同提供方时，请同时设置两个 ASR 变量名。使用 Compose 时，通过服务环境将对应变量传给每个工作进程，包括启用了内嵌工作进程的 API。 |
 | `resource.max_audio_seconds` | 整数 > 0 | `3600` | 每份录音允许的最长解码时长。每个 ASR 片段最长 120 秒。 |
 | `resource.audio_decode_timeout_seconds` | 整数 > 0 | `60` | 工作进程探测并解码单份音频原件的总超时秒数。 |
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
-| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | 使用 `title_text` 为 Resource 文本嵌入添加标题和正文前缀，并在嵌入绑定上配置匹配的查询前缀。此参数影响索引版本，证据原文保留。 |
-| `resource.plain_text_embedding_opening` | 布尔值 | `false` | 为新索引代次的纯文本向量输入加入文档原文的开头。 |
-| `resource.index_page_embeddings` | 布尔值 | 支持 `image_embeddings` 时为 `true` | 为派生的页面内容建立向量索引。纯文本绑定可以显式启用纯文本页面向量。图像资源和 PDF 页面向量需要 `image_embeddings` 能力。 |
-| `resource.pdf_layout_embeddings` | 布尔值 | `false` | 为 PDF 版面单元建立向量。需要在符合条件的新索引代次中启用页面向量和 `image_embeddings`。 |
-| `resource.page_decision_enabled` | 布尔值 | `true` | Normal 召回使用已配置的决策模型对 Resource 页面排序。 |
-| `resource.page_reranker_enabled` | 布尔值 | `false` | 使用 `models.reranker` 对 Resource 页面排序。设为 `false` 时，普通 Normal 和 Deep 重排仍可使用该绑定。 |
+| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` 将 Resource 段落的向量输入格式设为 `title: FILENAME &#124; text: PASSAGE`，没有文件名时使用 `none`。请设置匹配的查询前缀。引用仍使用原始证据。 |
+| `resource.plain_text_embedding_opening` | 布尔值 | `false` | 在新索引代次中，若开头和段落正文合计符合向量输入限制，则在纯文本 Resource 段落的向量输入前加上原文开头最多 40 个词。 |
+| `resource.enable_img_embedding` | 布尔值 | `true` | 为上传图像和受支持的内嵌图像启用像素向量，同时启用 PDF 页面图像和文本向量及符合条件的整篇 Resource 文本向量。要求 `models.embedding` 具备 `image_embeddings` 能力。未启用像素索引时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。 |
+| `resource.pdf_layout_text_grouping` | 布尔值 | `false` | 按检测到的版面结构（如表格行）对可用的 PDF 原生文本分组，用于生成页面文本向量。需要内置 PDF 解析器、启用页面向量的新索引代次以及具备 `image_embeddings` 能力的绑定。无可用版面结构时可回退到普通文本单元。 |
+| `resource.page_decision_enabled` | 布尔值 | `true` | 在 Normal 召回中使用已激活的决策路由为符合条件的 Resource 页面排序。 |
+| `resource.page_reranker_enabled` | 布尔值 | `false` | 在 Normal 召回中，使用 `models.reranker` 为符合条件的 Resource 页面排序。页面决策评分未启用时提供主排序，启用时可辅助调整决策排序。 |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | 控制 Resource 重排的输入。 `text` 仅发送文本，`text_image` 通过 DashScope 发送文本及选定的 PDF 页面图像。 |
-| `resource.pdf_visual_rerank_gate` | 布尔值 | `false` | 可选的 PDF 辅助重排延后到图像排序一致性检查完成后执行。 |
-| `resource.max_output_tokens` | 整数 > 0 | `4096` | Resource 摘要和视觉调用使用独立于学习记忆提取的生成 token 预算。 |
+| `resource.pdf_visual_rerank_gate` | 布尔值 | `false` | 同时启用决策评分和 `text_image` 辅助重排时，先检查图像排序的一致性，再决定是否发送 PDF 辅助重排请求。 |
+| `resource.max_output_tokens` | 整数 > 0 | `4096` | Resource 摘要及视觉处理的单次调用生成预算。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。 |
 | `resource.max_bytes` | 整数 > 0 | `104857600` | 每个 Resource 的原始文件大小上限为 100 MB，多图合计。 |
 | `resource.url_fetch_timeout_seconds` | 整数 > 0 | `30` | URL 获取的总超时秒数，包含 DNS、连接和响应体。 |
-| `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | PDF 检查、渲染和 MinerU 解析各自的隔离进程超时秒数。 |
+| `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | 独立 PDF 检查、渲染或 MinerU 进程各自的实际耗时上限。召回期间的渲染还受请求剩余时间限制。 |
 | `resource.max_pdf_pages` | 整数 > 0 | `100` | 单个 PDF 的物理页数上限，包含原生文本页。 |
-| `resource.max_images` | 整数 > 0 | `20` | Resource 原始图片数上限。公开图片上传当前仅接收一张。 |
-| `resource.max_input_pixels_per_image` | 整数 > 0 | `100000000` | 单张原始图像最多 1 亿像素，例如 10000 × 10000。完整解码前拒绝超限图像。 |
-| `resource.max_pixels_per_image` | 整数 > 0 | `40000000` | 每张视觉副本或每页 PDF 渲染图最多 4,000 万像素，例如 8000 × 5000。超限时缩小图像。 |
-| `resource.max_total_pixels` | 整数 > 0 | `250000000` | 每个 Resource 的原图或 PDF 渲染图合计最多 2.5 亿像素，超限则拒绝该 Resource。例如，10 张 6000 × 4000 的照片共 2.4 亿像素，11 张则超限。图片数量和文件大小限制也适用。 |
+| `resource.max_images` | 整数 > 0 | `20` | 每个 Resource 的原始图像或受支持的内嵌图像数量上限。公开图像上传接口一次接受一张图像。 |
+| `resource.max_input_pixels_per_image` | 整数 > 0 | `100000000` | 每张原始图像或受支持的内嵌图像的输入像素上限。超限图像在完整解码前被拒绝。 |
+| `resource.max_pixels_per_image` | 整数 > 0 | `40000000` | 处理后的图像、提取出的内嵌图像或 PDF 渲染页的像素上限。超限时会缩小处理副本。 |
+| `resource.max_total_pixels` | 整数 > 0 | `250000000` | 每个 Resource 的总像素预算。根据资源类型，计入原始图像、缩放后的内嵌图像，或用于视觉处理与页面索引的 PDF 渲染页像素。 |
 
 #### 使用 MinerU 解析 PDF
 
@@ -139,29 +141,29 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `api` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `api.max_concurrent_requests` | 整数 > 0 | `10` | API 副本共享的请求准入上限，写请求也占请求槽。 |
-| `api.max_concurrent_writes` | 整数 > 0 | `6` | 并发写入的准入上限。写请求也占用请求槽。必须小于 `max_concurrent_requests`。 |
-| `api.max_request_bytes` | 整数 > 0 | `134217728` | HTTP 请求体上限为 128 MB，包含上传封装。 |
+| `api.max_concurrent_requests` | 整数 > 0 | `10` | `/v1/` 请求的跨副本并发准入上限，包含写请求。 |
+| `api.max_concurrent_writes` | 整数 > 0 | `6` | 写请求可占用的请求槽上限。召回等只读请求适用通用请求上限。此值必须小于 `max_concurrent_requests`。 |
+| `api.max_request_bytes` | 整数 > 0 | `134217728` | 保留、对话轮次、Resource、Profile 数据及 memory-links 请求的请求体上限为 128 MB，包含 multipart 封装。 |
 
 ### `chunk` 字段
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `chunk` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `chunk.ingestion` | 对象 | 映射 | 索引前将每条消息或每篇文档切分为互不重叠的段落。这里的限制按段计算，使用本地 token 估算。 |
+| `chunk.ingestion` | 对象 | 映射 | 在索引前将每条消息或文档切成不重叠的段落。普通源文本的段落大小按实际生效的向量 tokenizer 计量。 |
 | `chunk.ingestion.target_estimated_tokens` | 整数 > 0 | `2048` | 单段的软目标。只要在上限内，完整的段落或句子可超过该目标。 |
-| `chunk.ingestion.max_estimated_tokens` | 整数 > 0 | `4096` | 每个互不重叠的来源段落的硬上限，使用本地 token 估算。 |
-| `chunk.ingestion.previous_context_estimated_tokens` | 整数 > 0 | `128` | 前一段尾部的上下文预算。只能作上下文，不能支持新事实。 |
+| `chunk.ingestion.max_estimated_tokens` | 整数 > 0 | `4096` | 段落大小上限。向量模型的输入限制可进一步缩小段落。 |
+| `chunk.ingestion.previous_context_estimated_tokens` | 整数 > 0 | `128` | 仅作为上下文传入的前文估算 token 上限。这部分文本不能作为新事实的证据。 |
 
 ### `extraction` 字段
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `extraction` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `extraction.max_input_tokens` | 整数 > 0 | `8192` | L1 提取和 L2 Insight 合成或修复共用的输入上限，使用估算 token 计数，包含系统指令和完整的序列化输入。 |
+| `extraction.max_input_tokens` | 整数 > 0 | `8192` | L1 提取与 L2 生成或修复的默认输入估算上限，计入系统指令和序列化输入。source 策略的 L2 批处理可改用 `index.insight_source_batch.input_max_tokens`。 |
 | `extraction.group_max_estimated_output_tokens` | 整数 > 0 | `4096` | 分组规划的输出估算为 `3 × 来源 token 数 + 128 × 段落数`。多段组成的分组同时受此估算上限和 `max_input_tokens` 限制，段落数可变。 |
-| `extraction.max_output_tokens` | 整数 > 0 | `64000` | Chat 和 Messages 的生成预算，为推理和可见 JSON 预留空间。Responses 请求省略此上限。该预算独立于上述分组规划估算。 |
-| `extraction.max_facts_per_group` | 整数 > 0 | `64` | 单次模型响应中所有段落合计的事实数上限。 |
+| `extraction.max_output_tokens` | 整数 > 0 | `64000` | L1 提取和 L2 修复的生成预算，包括适用时的推理。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。分组规划使用独立的估算值。 |
+| `extraction.max_facts_per_group` | 整数 > 0 | `64` | 每个 L1 分组响应的提取事实总上限，由组内段落共享。也限制 L2 生成的输入事实数量。 |
 | `extraction.group_max_passages` | 整数 > 0 | `64` | 默认将同一来源内相邻的合格段落合并到一次有上限的调用中。上限按段落数计算，设为 1 时每段调用一次。 |
 | `extraction.reference_max_facts` | 整数 ≥ 0 | `10` | 用作上下文的既有记忆事实数上限。默认启用，设为 0 时禁用。 |
 | `extraction.reference_max_input_tokens` | 整数 > 0 | `2048` | 按比例分配的参考预览软目标，完整句子或分句可超过它。完整模型请求仍以 `max_input_tokens` 为硬上限。 |
@@ -173,15 +175,15 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `search.default_recall_level` | "fast", "normal", "deep" | `"fast"` | 请求省略 recall_level 时使用的模式。显式请求优先。 |
 | `search.max_query_tokens` | 整数 > 0 | `512` | 单条查询本地估算 token 上限。 |
-| `search.max_queries` | 整数 > 0 | `4` | 批量召回或规划分解的查询条数上限。 |
-| `search.query_concurrency` | 整数 > 0 | `2` | 单个批量请求内部并行搜索上限。 |
+| `search.max_queries` | 整数 > 0 | `4` | 单次批量或查询分解请求的搜索数量上限。查询分解为原始查询保留一个名额，设为 1 时跳过规划器调用。 |
+| `search.query_concurrency` | 整数 > 0 | `2` | 单次批量或查询分解请求内并行执行的搜索数量上限。 |
 | `search.rrf_k` | 整数 > 0 | `60` | RRF 融合分母偏移。通道贡献为 weight / (rrf_k + rank)。 |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | `whole_query` 在各预设中为完整查询生成并排序一个全文候选列表。`per_term` 融合各词项的列表。 |
-| `search.resource_document_guidance` | 布尔值 | `false` | 在使用重排器的 Normal 召回中，加入以来源为重点的文本 Resource 候选及其上下文。 |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 所有召回预设共享此设置。`off` 关闭部分匹配筛选。在同一组 13 道问题的 Fast 对照测试中，`user_fact_exchange` 筛除较弱的对话匹配，渲染上下文的 token 数比 `off` 少 34.1%。`user_fact_exchange` 保留直接向量命中、严格词法命中、词法命中的用户原文，以及词法排名最高且存有 `user` 或 `assistant` 角色的记忆原文。其余记忆匹配要求同一轮对话中存在向量命中的用户事实。对间接匹配的助手回复，只在最前面的 `source_seed_results` 条向量命中中寻找用户事实及该事实确切引用的原文。 |
-| `search.adjacent_user_context` | 布尔值 | `true` | 请求原文段落时加入符合条件的相邻用户段落。 |
+| `search.resource_document_guidance` | 布尔值 | `false` | 在普通 Normal 重排中优先选取符合条件的纯文本 Resource 段落及其上下文。要求配置重排器、请求 chunks 或 ranked_pages，且没有时间窗口。 |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文要求前 `source_seed_results` 条向量结果同时包含用户事实及其引用的确切用户原文。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
+| `search.adjacent_user_context` | 布尔值 | `true` | 请求 chunks 且来源正文策略按 required 方式准入时，附加符合条件的相邻用户原文节选。 |
 | `search.adjacent_user_context_max_chars` | 整数 > 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
-| `search.causal_graph` | 布尔值 | `false` | 所有模式共享从结果到原因的遍历，最多两跳，时间检索也使用该设置。它独立于当前模式的 `entity_semantic_graph` 设置。 |
+| `search.causal_graph` | 布尔值 | `false` | 独立于 `entity_semantic_graph` 沿结果到原因的方向展开。图谱检索分支最多两跳。时间遍历采用独立限制。 |
 | `search.fact_source_bodies` | "required", "ranked", "ranked_deduplicated", "assistant_deduplicated" | `"required"` | 请求原文段落时，各模式共享的上下文装配策略。`required` 为每条入选事实加入完整的支持段落。 |
 | `search.lexical_ranker` | "bm25", "fts" | `"bm25"` | 普通全文匹配使用用户范围内的 BM25 和按词项位置计算的覆盖密度排序。`fts` 仅使用覆盖密度。 |
 | `search.fts_rank_weights` | 四个数值 | `[0.1,0.2,0.4,1.0]` | PostgreSQL `ts_rank_cd` 按 D、C、B、A 顺序接收权重，分别对应正文、图注、章节标题和文档标题。D 适用于所有索引单元，当前的 HTML 段落还可能提供 C、B、A。存在相应结构字段时，提高权重会提升该字段的排序影响。 |
@@ -196,12 +198,12 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.relation_candidates` | 整数 > 0 | `32` | 实体、语义、因果扩展合并后的图通道候选上限。 |
 | `search.entity_candidates_per_entity` | 整数 > 0 | `200` | 种子每有一个共享实体，检查的候选事实数上限。 |
 | `search.entities_per_seed` | 整数 > 0 | `8` | 每个图种子检查的实体键数量。 |
-| `search.links_per_seed` | 整数 > 0 | `16` | 每个语义方向和因果跳检查的链接数上限。 |
-| `search.temporal_seed_max` | 整数 > 0 | `10` | 扩散前选择的时间种子数上限。 |
+| `search.links_per_seed` | 整数 > 0 | `16` | 限制图谱检索分支中语义链接各方向和因果链接各跳的链接数量。时间遍历使用 `temporal_neighbors`。 |
+| `search.temporal_seed_max` | 整数 > 0 | `10` | 选取的时间种子数量上限，同时受当前预设的 `temporal_nodes` 限制。 |
 | `search.temporal_coverage_buckets` | 整数 > 0 | `8` | 将时间种子分布到请求时间窗口的桶数。 |
-| `search.temporal_neighbors` | 整数 > 0 | `10` | 每个时间节点访问的邻居数上限。 |
-| `search.temporal_semantic_floor` | 数值 ≥ 0 ≤ 1 | `0.1` | 经时间链接找到的事实与查询的最低相似度。 |
-| `search.ann_scan_max_tuples` | 整数 > 0 | `20000` | 召回时按距离严格排序的 ANN 迭代扫描所访问的行数上限。 |
+| `search.temporal_neighbors` | 整数 > 0 | `10` | 每个时间节点最多返回的合格邻居候选数。 |
+| `search.temporal_semantic_floor` | 数值 ≥ 0 ≤ 1 | `0.1` | 时间窗口内的 ANN 种子候选及符合条件的遍历邻居与查询之间的最低相似度。 |
+| `search.ann_scan_max_tuples` | 整数 > 0 | `20000` | 召回阶段迭代 HNSW 扫描使用的 pgvector `hnsw.max_scan_tuples` 设置。 |
 | `search.fast` | 对象 | 映射 | Fast 检索预设，采用直接检索和等权融合，跳过模型重排。 |
 | `search.fast.context_max_tokens` | 整数 > 0 | `8000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
 | `search.fast.entity_semantic_graph` | "off", "light", "full" | `"off"` | `off` 关闭实体和语义扩展，`light` 扩展实体和别名，`full` 再加入语义链接。直接向量检索仍启用。 |
@@ -210,26 +212,26 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.fast.fused_candidates` | 整数 > 0 | `128` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.fast.temporal_nodes` | 整数 > 0 | `64` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.fast.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
-| `search.fast.max_results` | 整数 > 0 | `88` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.fast.max_results` | 整数 > 0 | `88` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.normal` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `search.normal.context_max_tokens` | 整数 > 0 | `16000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
-| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展，`light` 扩展实体和别名，`full` 再加入语义链接。直接向量检索仍启用。 |
+| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.normal.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.normal.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.normal.fused_candidates` | 整数 > 0 | `128` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.normal.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.normal.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
-| `search.normal.max_results` | 整数 > 0 | `128` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.normal.max_results` | 整数 > 0 | `128` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.normal.rerank_candidates` | 整数 > 0 或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
 | `search.deep` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `search.deep.context_max_tokens` | 整数 > 0 | `24000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
-| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展，`light` 扩展实体和别名，`full` 再加入语义链接。直接向量检索仍启用。 |
+| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.deep.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.deep.fused_candidates` | 整数 > 0 | `154` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.deep.temporal_nodes` | 整数 > 0 | `300` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.deep.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
-| `search.deep.max_results` | 整数 > 0 | `154` | learned-text 和 original-text 各自结果池上限，合计可达两倍。不得超过 fused_candidates。 |
+| `search.deep.max_results` | 整数 > 0 | `154` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.deep.rerank_candidates` | 整数 > 0 或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
 
 ### `index` 字段
@@ -238,22 +240,22 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | --- | --- | --- | --- |
 | `index` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `index.enable_causal_graph` | 布尔值 | `false` | 提取并存储明确的因果链接。`search.causal_graph` 单独控制召回时的因果遍历。 |
-| `index.insights_enabled` | 布尔值 | `true` | L2 Insight 合成可独立配置。启用后，Profile 可以使用 L2。 |
-| `index.generation_token_budget` | 整数 > 0 或 null | `null` | 可为每个 interaction 来源、版本和索引代次设置 L1 与 L2 共用的生成预算。预留量为完整文本请求的 UTF-8 字节数加输出上限。已发送或发送状态不明确的调用保留预留量，确认未发送的调用可释放预留量。Profile、向量和文档 Resource 的预算独立。`null` 关闭此限制。 |
-| `index.insight_consolidation_delay_hours` | 数值 > 0 | `24.0` | 从来源索引完成到新的 L2 整合任务入队的延迟小时数。 |
+| `index.insights_enabled` | 布尔值 | `true` | 为该索引代次启用 L2 Insight 生成。Profile 生成可使用已发布的 Insight。 |
+| `index.generation_token_budget` | 整数 > 0 或 null | `null` | 交互来源按版本和索引代次计算的 L1 与 L2 可选预算。预留量包括整个文本请求的 UTF-8 字节数及输出上限。单来源工作在租约有效且确认未发送请求后可释放预留量。Profile、向量和文档 Resource 使用独立预算。null 关闭此限制。 |
+| `index.insight_consolidation_delay_hours` | 数值 > 0 | `24.0` | 从某用户某索引代次的 L2 批次开放起到可执行的小时数。之后加入开放批次的来源沿用原定时间。 |
 | `index.insight_generation_concurrency` | 整数 > 0 | `1` | 每个已领取的整合任务内，独立 Insight 组的生成并发上限。 |
 | `index.insight_seed_policy` | "related", "source" | `"related"` | `related` 分组沿用余弦相似度聚类。`source` 批次保留各个种子按相关性排序的目标。 |
 | `index.insight_source_batch` | 对象 或 null | `null` | 只适用于 `source` 批次的可选设置，可限制种子数、完整输入 token 数和合并后的目标数。三个字段必须同时配置，例如 `{seed_max: 32, input_max_tokens: 32768, target_max: 64}`。设为 `null` 时沿用下方的共享限制。每个种子查找目标时仍受自身上限限制。 |
 | `index.insight_source_batch.seed_max` | 整数 > 0 ≤ 64 | 配置父项时必填 | source 批次种子上限，1–64。 |
 | `index.insight_source_batch.input_max_tokens` | 整数 > 0 | 配置父项时必填 | source 批次完整 L2 输入 token 上限，不改变 L1 输入限制。 |
 | `index.insight_source_batch.target_max` | 整数 > 0 ≤ 128 | 配置父项时必填 | source 批次合并目标数上限，1–128。单种子目标查找另有上限。 |
-| `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | L2 与 L1 提取共享上述 `extraction.max_input_tokens` 输入上限。此字段限制每个 L2 请求中的相关新事实和既有 Insight 完整正文数量。 |
+| `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | 每次 L2 请求的种子事实数量默认上限。source 策略可通过 `index.insight_source_batch` 覆盖此值。 |
 | `index.insight_candidate_max` | 整数 > 0 ≤ 64 | `8` | 每个 L2 请求可作为候选提交的既有 Insight 完整正文的数量上限。 |
-| `index.insight_max_output_tokens` | 整数 ≥ 1024 | `64000` | L2 专用生成上限，含供应商计入的推理 token。 |
+| `index.insight_max_output_tokens` | 整数 ≥ 1024 | `64000` | L2 巩固的生成上限，包括适用时的推理。Chat 和 Messages 发送该上限，Responses 省略该字段。L2 修复使用 `extraction.max_output_tokens`。 |
 | `index.embedding_dimensions` | 整数 > 0 ≤ 2000 | `1024` | 嵌入模型输出的向量长度，必须与数据库模式一致。 |
-| `index.semantic_link_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.7` | 仅在余弦相似度高于此阈值时，才在索引期间建立语义链接。 |
+| `index.semantic_link_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.7` | 索引时生成语义链接所需的最低余弦相似度，相似度还必须为正。 |
 | `index.semantic_link_max_neighbors` | 整数 > 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
-| `index.semantic_link_ann_scan_max_tuples` | 整数 > 0 | `20000` | 索引期构建语义链接时，每次按距离严格排序的 ANN 扫描所访问的行数上限。 |
+| `index.semantic_link_ann_scan_max_tuples` | 整数 > 0 | `20000` | 语义链接索引阶段迭代 HNSW 扫描使用的 pgvector `hnsw.max_scan_tuples` 设置。 |
 | `index.temporal_link_max_neighbors` | 整数 > 0 | `20` | 每个新事实、每种时间基准选择的时间邻居数上限。 |
 | `index.temporal_link_horizon_seconds` | 数值 > 0 | `86400.0` | 允许建立时间链接的事实时间差秒数上限。 |
 | `index.entity_name_max_bytes` | 整数 > 0 | `1024` | 原始实体名和规范化查找键的 UTF-8 字节上限。 |
@@ -266,30 +268,30 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `recall` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `recall.turn_deadline_seconds` | 数值 > 0 | `10.0` | 可信交互轮次共享的截止时限。每个请求仍受其所用模式的时限约束。 |
-| `recall.fast_deadline_seconds` | 数值 > 0 | `3.0` | Fast 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
-| `recall.normal_deadline_seconds` | 数值 > 0 | `5.0` | Normal 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
-| `recall.deep_deadline_seconds` | 数值 > 0 | `5.0` | Deep 单次搜索截止秒数，调用方/turn 可进一步缩短。 |
+| `recall.turn_deadline_seconds` | 数值 > 0 | `10.0` | 供内部可信轮次截止时间协调器使用的共享预算。当前 HTTP 召回使用单次检索及请求的截止时间。 |
+| `recall.fast_deadline_seconds` | 数值 > 0 | `3.0` | Fast 单次检索的时间预算，可由调用方、批量或查询分解请求的截止时间缩短。 |
+| `recall.normal_deadline_seconds` | 数值 > 0 | `5.0` | Normal 单次检索的时间预算，可由调用方、批量或查询分解请求的截止时间缩短。 |
+| `recall.deep_deadline_seconds` | 数值 > 0 | `5.0` | Deep 单次检索的时间预算，可由调用方、批量或查询分解请求的截止时间缩短。 |
 
 ### `profile` 字段
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `profile` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `profile.enabled` | 布尔值 | `true` | 启用 Profile 生成及所需的模型角色。 |
-| `profile.refresh_mode` | 字符串：`incremental`、`full` | `incremental` | 所有用户普通自动刷新的模式。 |
+| `profile.enabled` | 布尔值 | `true` | 启用已保存 Profile 的读取和管理、临时生成及自动刷新。启用后必须配置 Profile 模型角色。 |
+| `profile.refresh_mode` | 字符串：`incremental`、`full` | `incremental` | 常规自动刷新的默认模式。用户策略和已保存的 Profile 策略可覆盖。 |
 | `profile.refresh_after_consolidation` | 布尔值 | `true` | 所需索引和洞察完成后自动刷新变化的合格输入；与 `refresh_cron` 互斥。 |
 | `profile.refresh_cron` | 五字段 UTC cron 字符串或 null | `null` | 普通自动刷新计划；未变化或空白输入不生成。 |
 | `profile.full_refresh_cron` | 五字段 UTC cron 字符串或 null | `null` | 独立完整重建计划，以成功完整发布时间计时；可与任一普通触发共存。 |
-| `profile.min_refresh_interval_seconds` | 整数 ≥ 0 | `86400` | 全局自动刷新最短间隔；显式刷新跳过。零移除间隔，不会关闭已启用的触发。 |
-| `profile.schedule_poll_seconds` | 整数 ≥ 1 ≤ 3600 | `30` | 工作进程轮询所有既有和新建用户的间隔；默认在索引稳定后触发增量刷新。 |
+| `profile.min_refresh_interval_seconds` | 整数 ≥ 0 | `86400` | 自动刷新之间的默认最短间隔，可由更具体的策略覆盖。显式刷新不受此间隔限制。零表示无间隔限制。 |
+| `profile.schedule_poll_seconds` | 整数 ≥ 1 ≤ 3600 | `30` | worker 检查待自动刷新 Profile 的轮询间隔。 |
 | `profile.schedule_batch_size` | 整数 ≥ 1 ≤ 1000 | `100` | 每批发现的画像数量上限，仅包括活跃用户未暂停的画像。 |
 | `profile.max_input_tokens` | 整数 > 0 | `49152` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
-| `profile.max_response_tokens` | 整数 > 0 | `18000` | 存储 Profile 在读取/未变化响应中的本地估算内容 token 预算。 |
+| `profile.max_response_tokens` | 整数 > 0 | `18000` | Profile 读取和无需更新的刷新结果中，返回正文的估算 token 上限。正文超限时省略正文，仍返回元数据。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |
-| `profile.max_output_tokens` | 整数 > 0 | `4096` | Profile 刷新 completion token 上限。 |
-| `profile.attempt_timeout_seconds` | 数值 > 0 | `180.0` | Profile 单次调用超时秒数，覆盖 model.attempt_timeout_seconds。 |
+| `profile.max_output_tokens` | 整数 > 0 | `4096` | Profile 刷新及临时生成的输出预算。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。 |
+| `profile.attempt_timeout_seconds` | 数值 > 0 | `180.0` | Profile 刷新的模型调用超时，包括查询向量调用。也是同步 `/profile/generate` 的总时间上限。 |
 
 全局 `profile` 设置是自动策略的默认值。用户级 `/profile/policy` 及画像级 `/profiles/{profile_id}/policy` 可逐层覆盖，响应区分生效 `policy` 和显式 `overrides`。PATCH 省略字段保留，`null` 清除覆盖，`false` 和 `0` 保留显式含义；空 cron 字符串关闭继承计划。较窄层级启用普通 cron 或整合后刷新时，会优先于继承的另一触发。默认持久化画像 ID 为 `user`，其他具名画像拥有各自指令和刷新状态；见[画像指南](../docs/zh/profiles.md)。
 
@@ -328,8 +330,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | --- | --- | --- | --- |
 | `worker` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `worker.embedded_enabled` | 布尔值 | `true` | 在 API 进程内运行 worker。 |
-| `worker.max_tasks` | 整数 > 0 | `10` | 同时运行的工作项上限，与模型调用并发分开。 |
-| `worker.claim_semantic_links` | 布尔值 | `true` | 闭合导入可暂缓处理已排队的语义链接工作，直到其声明的事实准备就绪。 |
+| `worker.max_tasks` | 整数 > 0 | `10` | 每个 worker 运行实例的同时工作项上限。模型调用有单独的并发上限。 |
+| `worker.claim_semantic_links` | 布尔值 | `true` | 允许此 worker 领取已排队的语义链接索引工作。 |
 
 ### `lease` 字段
 
@@ -345,7 +347,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `database` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `database.migration_dsn_env` | 字符串长度 ≥ 1 | `"OAM_MIGRATION_DSN"` | 保存数据库模式迁移所用 DSN 的环境变量名称。 |
+| `database.migration_dsn_env` | 字符串长度 ≥ 1 | `"OAM_MIGRATION_DSN"` | 保存数据库模式迁移及特权向量索引维护所用 DSN 的环境变量名。 |
 | `database.api_dsn_env` | 字符串长度 ≥ 1 | `"OAM_API_DSN"` | API 内容访问 DSN 的环境变量名。 |
 | `database.worker_queue_dsn_env` | 字符串长度 ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | worker 队列准入 DSN 的环境变量名，和内容角色分离。 |
 | `database.worker_content_dsn_env` | 字符串长度 ≥ 1 | `"OAM_WORKER_CONTENT_DSN"` | 保存 worker 内容访问角色 DSN 的环境变量名称。 |
@@ -354,16 +356,16 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `database.pool_min_size` | 整数 > 0 | `1` | 每个进程内的连接池保留的最小连接数。 |
 | `database.pool_acquire_timeout_seconds` | 数值 > 0 | `5.0` | 常驻进程等待从连接池获取 PostgreSQL 连接的最长时间。 |
 | `database.indexing_concurrency` | 整数 > 0 | `4` | 跨副本索引数据库事务并发上限。 |
-| `database.vector_index_mode` | "small", "large", "growing" | `"small"` | small 使用共享 HNSW。large 使用用户专属 HNSW。growing 达阈值后配置专属 HNSW。不改变提取身份。 |
-| `database.vector_index_min_rows` | 整数 > 0 | `10000` | 初次配置索引时采用的行数阈值，性能交叉点未通过实测确定。 |
-| `database.vector_index_poll_seconds` | 整数 > 0 | `900` | 特权向量索引维护轮询秒数。内容角色不能执行 DDL。 |
+| `database.vector_index_mode` | "small", "large", "growing" | `"small"` | `small` 按共享 HNSW 规划查询。`large` 和 `growing` 可使用已建立的用户专属 HNSW。特权维护命令在 `large` 模式下为有向量数据的用户建索引，在 `growing` 模式下按配置阈值建索引。 |
+| `database.vector_index_min_rows` | 整数 > 0 | `10000` | 在 `growing` 模式下，维护命令建立用户专属 HNSW 索引所需的最少带向量检索单元数。 |
+| `database.vector_index_poll_seconds` | 整数 > 0 | `900` | `oam vector-indexes` 使用运维 DSN 持续运行时，两轮维护之间的等待秒数。 |
 
 ### `auth` 字段
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `auth.mode` | "dev", "api_key", "trusted" 或 null | `null` | dev、api_key 或 trusted。null 根据根密钥/引导状态选择，详见运维认证说明。 |
+| `auth.mode` | "dev", "api_key", "trusted" 或 null | `null` | 可显式设为 `dev`、`api_key` 或 `trusted`。设为 null 时，根据根密钥及数据库引导状态自动选择 `dev` 或 `api_key`。 |
 | `auth.root_key_env` | 字符串长度 ≥ 1 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` 或 null | `null` | 授权一把有效的管理员密钥编辑整个部署的召回设置。每个 API 副本均需设置这两个 ID。 |
 | `auth.cache_ttl_seconds` | 整数 > 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |
@@ -381,7 +383,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `ingest.conversation_batching.window_seconds` | 整数 > 0 | `180` | 从批次首个已接收轮次起计算的固定窗口秒数。 |
 | `ingest.conversation_batching.max_turns` | 整数 > 0 | `30` | 触发阈值批次的轮次数。 |
 | `ingest.conversation_batching.idle_seconds` | 整数 > 0 | `1800` | 阈值批次距最后一个已接收轮次的空闲秒数。 |
-| `ingest.conversation_batching.max_estimated_tokens` | 整数 > 0 | `100000` | 触发阈值批次的估算 token 数。 |
+| `ingest.conversation_batching.max_estimated_tokens` | 整数 > 0 | `100000` | 批次内已接收轮次按固定规则估算的 token 总量阈值。 |
 
 ### `queue` 字段
 
@@ -395,9 +397,9 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `provider` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `provider.llm_concurrency` | 整数 > 0 | `32` | 跨副本生成模型调用并发上限。 |
+| `provider.llm_concurrency` | 整数 > 0 | `32` | 生成、决策及语音识别调用的跨副本并发准入上限。 |
 | `provider.embedding_concurrency` | 整数 > 0 | `8` | 跨副本向量调用并发上限。 |
-| `provider.embedding_search_reserved` | 整数 ≥ 0 | `0` | 为前台搜索保留的向量调用许可数。 |
+| `provider.embedding_search_reserved` | 整数 ≥ 0 | `0` | 从后台向量调用并发上限中扣除此数量，为前台搜索保留空间。前台仍受向量调用总上限约束。 |
 | `provider.rerank_concurrency` | 整数 > 0 | `4` | 每个模型客户端的重排并发上限，没有部署共享许可。 |
 
 ### `user` 字段
@@ -436,10 +438,10 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.vlm.endpoint_env` | 字符串长度 ≥ 1 | `"VLM_BASE_URL"` | 保存协议基础 URL 的环境变量。路径规则见 [运维指南](../docs/zh/operations.md)。 |
 | `models.vlm.api_key_env` | 字符串长度 ≥ 1 或 null | `"VLM_API_KEY"` | 保存 API 凭据的环境变量。 |
 | `models.reasoning_effort` | 对象 | 映射 | 各角色的推理强度。角色设为 `null` 时禁用。请求中发送的参数由 `reasoning_mode` 决定。 |
-| `models.reasoning_effort.extraction` | "none", "low", "high", "max" 或 null | `"low"` | 使用 `none`、`low`、`high` 或 `max` 启用来源事实提取，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
+| `models.reasoning_effort.extraction` | "none", "low", "high", "max" 或 null | `"low"` | 非 null 值启用事实提取及 Resource 视觉处理。请求参数由 `models.vlm.reasoning_mode` 决定。 |
 | `models.reasoning_effort.insights` | "none", "low", "high", "max" 或 null | `"low"` | 使用 `none`、`low`、`high` 或 `max` 启用L2 Insight 合成，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
 | `models.reasoning_effort.abstract` | "none", "low", "high", "max" 或 null | `"low"` | 使用 `none`、`low`、`high` 或 `max` 启用Resource 摘要，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
-| `models.reasoning_effort.profile` | "none", "low", "high", "max" 或 null | `"low"` | 使用 `none`、`low`、`high` 或 `max` 启用Profile 刷新，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
+| `models.reasoning_effort.profile` | "none", "low", "high", "max" 或 null | `"low"` | 非 null 值启用 Profile 生成，包括显式和自动刷新。请求参数由 `models.vlm.reasoning_mode` 决定。 |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" 或 null | `null` | 使用 `none`、`low`、`high` 或 `max` 启用查询分解，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
 | `models.embedding` | 对象 或 null | 映射 | OpenAI 兼容的向量绑定。OAM 会在基础 URL 后追加 `/embeddings`。 |
 | `models.embedding.model` | 字符串长度 ≥ 1 或 null | `null` | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |
@@ -452,8 +454,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.embedding.tokenizer.type` | "oam-unicode-quarter-v1", "o200k_base", "cl100k_base", "tokenizer_json" | 配置父项时必填 | 本地计数器可使用指定词表、按 Unicode 字符数的四分之一估算，或读取本地 `tokenizer_json` 文件。 |
 | `models.embedding.tokenizer.file_env` | 字符串长度 ≥ 1 或 null | `null`（已配置父项时） | 保存本地 tokenizer JSON 文件路径的环境变量。仅在类型为 `tokenizer_json` 时必填，其他类型不得设置。 |
 | `models.embedding.tokenizer.add_special_tokens` | 布尔值 | `false`（已配置父项时） | 只有 `tokenizer_json` 可以加入特殊 token。使用指定词表或估算方式时必须为 `false`。 |
-| `models.embedding.max_input_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 输入上限设为 `auto` 时，优先使用标量分词器预设，否则按识别出的模型标识选择。请求级上限设为 `auto` 时始终按模型标识选择，独立于标量预设。严格正整数可覆盖对应上限。普通输入可以裁剪，Resource 页面搜索提交加前缀后的完整查询。整批超限时在发出 HTTP 请求前拒绝。请求上限无法识别或显式设为 `null` 时，不加本地上限。输入上限的 `auto` 取值为 OpenAI 8192、Qwen3 32768、腾讯 KinFRA 文本模型 32768、未知模型 8192。 |
-| `models.embedding.max_request_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | `auto` 为 OpenAI 设定 300000 token 上限，其他模型不加本地请求 token 上限。 |
+| `models.embedding.max_input_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 单条输入上限。`auto` 优先采用标量 tokenizer 预设，否则按模型标识选择。OpenAI 或未知模型为 8192，Qwen3 或腾讯 KinFRA 文本模型为 32768。null 移除本地单条输入上限。普通输入可能截短，Resource 页面检索和 `title_text` 检索保留带前缀的完整查询。 |
+| `models.embedding.max_request_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 整个请求的 token 上限。`auto` 依据模型标识选择，与 tokenizer 预设无关。OpenAI 为 300000，其余模型无额外限制。null 关闭此上限。超限请求在发送 HTTP 前被拒绝。 |
 | `models.embedding.max_request_items` | 整数 > 0 或 "auto" 或 null | `"auto"` | `auto` 为 OpenAI 设定 2048 条、为腾讯 KinFRA 文本模型设定 128 条，其他模型不加本地条数上限。 |
 | `models.reranker` | 对象 或 null | `null` | 可供 Normal 和 Deep 召回使用的可选重排器。 |
 | `models.reranker.protocol` | "openai_compatible", "dashscope_rerank" | 配置父项时必填 | `openai_compatible` 追加 `/rerank`，`dashscope_rerank` 使用 DashScope 原生路径。Resource 的 `text_image` 模式要求使用 DashScope。 |
@@ -473,7 +475,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 切段目标大小不能超过最大值。每个预设的 `max_results` 和非 `null` 的 `rerank_candidates` 都不能超过 `fused_candidates`。四个 FTS 权重必须为 [0, 1] 区间内的有限数值，按 D/C/B/A 排列。各检索通道的权重必须为正值。通过开关禁用相应的图检索路径。
 
-使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，并启用文本和图像两种嵌入能力，即可默认索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
+使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，启用文本和图像两种嵌入能力，并设置 `resource.enable_img_embedding: true` 以索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 
@@ -498,7 +500,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 | 直接向量检索 | 查询与已索引证据 | `查询 → 匹配证据` |
 | 语义链接扩展 | 已召回的种子事实与其他事实 | `查询 → 种子事实 → 已存储的语义邻居` |
 
-`fast`、`normal` 和 `deep` 始终启用基础的直接向量语义检索，不受图扩展设置影响。语义链接扩展是可选的额外检索步骤：它可以找回有用的间接证据，但与种子事实相似的事实不一定回答原始问题，也可能引入相邻话题的噪声。
+三种召回模式都在查询向量生成成功时使用直接向量检索，独立于图扩展设置。可选的语义链接扩展可以找回间接证据。与种子事实相似的事实也可能引入相邻话题的噪声。
 
 `search.fast.entity_semantic_graph`、`search.normal.entity_semantic_graph` 和 `search.deep.entity_semantic_graph` 分别为三种召回模式选择实体图扩展和语义图扩展：
 
@@ -512,7 +514,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 
 实体图扩展和语义图扩展可按需配置，不必始终同时启用。在 YAML 中必须给 `"off"` 加引号。设置 `entity_semantic_graph: "off"` 后，仍保留直接向量检索、词法检索及其配置的实体名加权，以及适用时间窗口时的时间检索。
 
-仅适用于 fast 的请求字段 `fast_graph` 可以覆盖配置选择：`true` 选择 `light`，`false` 选择 `"off"`，省略或设为 null 则继承 YAML 值。它不覆盖因果遍历。参见[召回 API](../docs/zh/api.md#召回)。
+在 Fast 模式下，`fast_graph: true` 选择 `light`，`false` 选择 `"off"`。省略或设为 null 时，优先采用请求的 `overrides.entity_semantic_graph`，其次采用已配置的预设值。因果遍历有独立设置。参见[召回 API](../docs/zh/api.md#召回)。
 
 ## 2. 独立的因果控制
 
@@ -534,7 +536,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 | `index.enable_causal_graph` | 索引 | 提取并存储通过验证的因果链接。 |
 | `search.causal_graph` | Fast、Normal 和 Deep 召回 | 沿现有的出向因果链接查找。 |
 
-召回沿出向因果路径最多遍历两跳。共用的 `search.causal_graph` 开关也控制时间检索中使用的因果边。关闭它仍会保留普通时间链接和日期处理。
+图检索通道沿出向因果路径最多遍历两跳。共用的 `search.causal_graph` 开关也允许时间遍历使用出向因果链接，受各项时间预算约束。关闭此开关后，普通时间链接和日期处理仍可用。
 
 这些开关相互独立。`entity_semantic_graph: "off"` 配合 `causal_graph: true` 可以只启用因果图扩展。启用因果索引不会自动启用因果召回，启用因果召回也不会创建缺失的链接。即使因果索引当前关闭，召回仍可使用先前已存储的因果链接。仅修改召回开关不需要重新索引；修改索引开关会改变提取配方，且不会为旧事实补建链接。
 
@@ -636,7 +638,7 @@ search:
     entity_semantic_graph: light
 ```
 
-Normal 和 Deep 召回启用实体及别名扩展，图融合权重为 `0.1`。语义链接扩展、因果遍历和因果提取均关闭。三种模式都始终启用基础的直接向量语义检索。要关闭某种模式的全部图扩展，将该模式的 `entity_semantic_graph` 设为 `"off"`，并将三种模式共用的 `search.causal_graph` 设为 `false`。
+Normal 和 Deep 召回启用实体及别名扩展，图融合权重为 `0.1`。语义链接扩展、因果遍历和因果提取默认关闭。要关闭某种模式的全部图扩展，将该模式的 `entity_semantic_graph` 设为 `"off"`，并将三种模式共用的 `search.causal_graph` 设为 `false`。
 
 召回诊断将选定的 `entity_semantic_graph` 值记录为 `graph`，并同时报告 `causal_graph` 和 `executed_arms`；检查这些字段可以区分已配置的路径与实际执行的通道。实现入口：[召回服务](../src/oam/retrieval/service.py)、[图检索仓储](../src/oam/retrieval/repository.py)、[语义链接构建](../src/oam/indexing/links.py)、[提取](../src/oam/indexing/extraction.py)和[配置模型](../src/oam/config.py)。
 
@@ -646,7 +648,7 @@ Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact
 
 假设查询是“我付过研讨会的费用吗？”。一条排名靠后的助手回复讲的是如何报名，也可能因为包含“研讨会”而被召回。如果这条回复仅属于部分词项匹配，并且向量检索没有找到引用同一对话版本中紧邻其前的那条用户消息的事实，筛选就可以将它排除，为付款证据留出空间。筛除一条派生事实，还可能省下该事实所需来源原文占用的空间。
 
-间接匹配的助手原文可通过同一轮问答的证据取得准入资格，条件是限定范围内的向量检索结果同时包含一条由用户消息支持的事实，以及该事实所引用的确切用户原文。直接向量命中、严格词项匹配、通过词项检索直接命中的用户原文，以及词项候选中排名第一且符合条件的对话原文，都可以独立通过筛选。上下文预算和必需支持仍按原有规则处理。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
+筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
 
 此前对同一组 13 道题进行 Fast 对照测试时，开启筛选后，渲染后的上下文 token 数减少了 34.1%，保留的跟踪证据段落从 9/16 增至 12/16。平均检索延迟接近，开启时约为 410 毫秒，关闭时约为 412 毫秒。单次请求可查看 `diagnostics.local_context.gate_status` 和 `diagnostics.local_context.filtered_roots`，确认筛选是否执行以及移除了多少候选。
 
@@ -658,27 +660,28 @@ Fast、Normal 和 Deep 共用 `search.fact_source_bodies`。可通过 `overrides
 
 实验值 `ranked_deduplicated` 使用相同的 ranked 准入，仅当精确来源定位与唯一引用均有效、全部时间证据一致且事实不带检索路径时，用已选中的完整原文替换普通事实。节选和截断原文不能替代事实。原文保留其来源组的相关性位置及完整文本；未匹配事实与 Insight 必需支持保持不变。去重仅释放渲染 token 空间，仍预留原有的 learned/original 池配额。`diagnostics.context_budget.source_deduplicated_fact_ids` 记录替换事实。此策略没有已测得的准确率保证。
 
-Normal 和 Deep 可配置具有 `rerank` 能力的 `models.reranker`，在组装上下文前对融合后的候选文本评分。两者各自的 `rerank_candidates` 均默认为 48。上限设为 null 时，对融合后的有界候选列表全部评分。模型绑定设为 null 时按融合相关性排序。Fast 跳过模型重排。重排候选上限由 Normal 和 Deep 各自配置。
+Normal 和 Deep 可使用 `models.reranker`，在组装上下文前对融合后的候选文本评分。当符合条件的页面检索返回 Resource 候选时，Normal 使用下文的页面排序流程，即使两个页面模型排序开关都已关闭。两种模式的 `rerank_candidates` 默认均为 48。普通重排时，设为 null 会发送完整的有界融合列表。Fast 跳过模型重排。
 
-Resource 页面投影需要新建符合条件的索引代次。整篇文本的投影使用已配置的向量输入上限。更长的文本仍可通过已建立索引的原文段落检索。PDF 页面投影及其可选的版面单元要求同一向量绑定具备 `image_embeddings` 能力。纯文本向量绑定仍支持普通 PDF 段落检索。
+整篇文本及 PDF 页面投影需要开启 `resource.enable_img_embedding`、配置具备 `image_embeddings` 能力的向量绑定，并使用已建立页面投影的索引代次。整篇文本格式化后还须符合向量限制。普通段落检索仍可用。像素索引未启用时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。其他仅含图像的格式需要像素索引才能生成可检索的证据。
 
 页面检索对包含已配置向量前缀的完整查询生成向量。请为这类请求设置足够的向量输入额度。查询超限而无法生成向量时，`allow_partial: true` 可保留词法召回，并在诊断中报告向量检索降级。
 
-v0.3.0 将 `search.resource_document_guidance` 默认设为 `false`。开启后，Normal 召回可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求已配置重排模型、请求包含 chunks、请求无时间窗口，且候选均为符合条件的纯文本 Resource 段落。此检索选项可使用现有索引。
+`search.resource_document_guidance` 默认为 `false`。开启后，普通 Normal 重排可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求配置重排器、请求 `include.chunks` 或 `include.ranked_pages`、没有时间窗口，且候选列表由符合条件的纯文本 Resource 段落组成。可使用现有索引。
 
 PDF 段落及页面文本单元的向量请求按已配置的条目数和 token 上限分批。重试复用段落标识和文本匹配的已完成向量检查点；渲染页面的图像向量保留独立检查点。分批不改变引用的原文。[向量工作进程](../src/oam/workers/index_source.py) · [页面投影](../src/oam/resources/page_embeddings.py)
 
 ### Resource 排序流水线选项
 
-Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。使用已构建页面向量的索引代次。调整任一排序开关后，仍可复用该索引代次。纯文本绑定可以通过显式启用 `resource.index_page_embeddings` 为 Markdown 页面建立向量。为 PDF 页面建立向量时，`models.embedding` 必须支持 `image_embeddings`。
+Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include.chunks: true` 或 `include.ranked_pages: true` 时，以下配置生效。页面排序需要开启 `resource.enable_img_embedding`、配置具备 `image_embeddings` 能力的绑定，并使用已建立页面向量的索引代次。调整任一排序开关时，可复用该代次。
 
-所有配置都先融合可用的检索结果，包括词法和向量匹配。将下表中的两个开关都设为 `false`，页面候选就直接使用融合后的顺序。
+所有配置都先融合可用的检索结果，包括词法和向量匹配。排序阶段的开关开启且模型路由已激活时，该阶段才参与排序。
 
-| 基于模型的页面排序 | `resource.page_decision_enabled` | `resource.page_reranker_enabled` | 页面排序规则 |
+| 页面排序 | 实际决策阶段 | 实际重排阶段 | 页面排序规则 |
 |---|---|---|---|
-| 决策模型 | `true` | `false` | 配置的决策模型为符合条件的页面打分，并判断 PDF 的适用性。本地 PDF 文本单元排序可进一步调整排名较低的结果。 |
-| 决策模型加辅助重排 | `true` | `true` | 决策模型提供主排序并判断 PDF 的适用性。配置的重排器可在第二阶段进一步调整排序。 |
-| 重排器主排序 | `false` | `true` | 配置的重排器为检索得到的页面候选排序。 |
+| 检索融合 | 未启用 | 未启用 | 使用融合后的页面排序。 |
+| 决策模型 | 已启用 | 未启用 | 决策模型为符合条件的页面打分，并判断 PDF 的适用性。本地 PDF 文本单元排序可进一步调整排名较低的结果。 |
+| 决策模型加辅助重排 | 已启用 | 已启用 | 决策模型提供主排序并判断 PDF 的适用性。辅助重排分数可进一步调整排序。 |
+| 重排器主排序 | 未启用 | 已启用 | 重排器为检索得到的页面候选排序。 |
 
 `resource.page_decision_enabled` 默认为 `true`。决策模型为页面打分还需要设置 `models.decision.enabled: true` 并配置决策路由。默认绑定分别从 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY` 读取模型标识、端点和 API 密钥。`resource.page_reranker_enabled` 默认为 `false`。开启此开关时，请配置 `models.reranker`。同一绑定也可用于 Resource 页面搜索之外的普通 Normal 和 Deep 候选重排。
 
@@ -688,7 +691,7 @@ Normal 召回找到符合条件的 Resource 页面，且请求设置了 `include
 
 ```yaml
 resource:
-  index_page_embeddings: true
+  enable_img_embedding: true
   page_decision_enabled: false
   page_reranker_enabled: true
   page_reranker_mode: text_image
@@ -704,7 +707,7 @@ models:
 
 请在部署环境或密钥存储中设置示例引用的环境变量，并填写重排服务商提供的模型标识、基础 URL 和 API 密钥。
 
-独立配置 `resource.plain_text_embedding_opening` 默认为 `false`，控制新建索引是否将原文开头的前 40 个词与各纯文本段落一起送入向量模型。运行配置改变后，已有索引继续使用创建时的方案。升级 API 和处理该索引的全部 worker 后，可在新建索引上开启此配置。返回的段落及引用仍使用原始证据。
+独立配置 `resource.plain_text_embedding_opening` 默认为 `false`。在新索引代次中，如果原文开头与段落合计符合向量输入限制，则在纯文本段落的向量输入前加上原文开头最多 40 个词。已有代次沿用原方案。返回的段落及引用仍使用原始证据。
 
 ## 7. 时间遍历预算与请求覆盖
 

@@ -34,13 +34,20 @@ def _validate_weight(weight: float) -> None:
 
 
 def reciprocal_rank_fusion(
-    arms: Sequence[Sequence[str]], *, rrf_k: int, weights: Sequence[float] | None = None
+    arms: Sequence[Sequence[str]],
+    *,
+    rrf_k: int,
+    weights: Sequence[float] | None = None,
+    rank_offsets: Sequence[Mapping[str, int]] | None = None,
 ) -> tuple[RankedCandidate, ...]:
     scores: dict[str, float] = {}
     selected_weights = weights if weights is not None else (1.0,) * len(arms)
-    for arm, weight in zip(arms, selected_weights, strict=True):
+    selected_offsets = rank_offsets if rank_offsets is not None else ({},) * len(arms)
+    for arm, weight, offsets in zip(arms, selected_weights, selected_offsets, strict=True):
         for rank, node_id in enumerate(dict.fromkeys(arm), start=1):
-            scores[node_id] = scores.get(node_id, 0.0) + weight / (rrf_k + rank)
+            scores[node_id] = scores.get(node_id, 0.0) + weight / (
+                rrf_k + rank + offsets.get(node_id, 0)
+            )
     return tuple(
         RankedCandidate(node_id, score)
         for node_id, score in sorted(scores.items(), key=lambda item: (-item[1], item[0]))

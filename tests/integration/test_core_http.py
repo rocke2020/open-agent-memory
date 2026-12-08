@@ -676,8 +676,8 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
     values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["chunk"]["ingestion"]["target_estimated_tokens"] = 512
     values["chunk"]["ingestion"]["max_estimated_tokens"] = 1024
-    values["resource"]["index_page_embeddings"] = index_pages
-    values["resource"]["pdf_layout_embeddings"] = use_layout
+    values["resource"]["enable_img_embedding"] = index_pages
+    values["resource"]["pdf_layout_text_grouping"] = use_layout
     if index_pages:
         values["models"]["embedding"]["capabilities"].append("image_embeddings")
     values["models"]["decision"]["enabled"] = index_pages
@@ -1484,20 +1484,28 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
         assert work == ("failed_terminal" if failure_kind == "invalid" else "queued", 2)
 
 
-@pytest.mark.parametrize("index_pages", [False, True])
+@pytest.mark.parametrize(
+    ("image_capable", "explicit_off"), [(False, False), (True, False), (True, True)]
+)
 async def test_resource_without_abstract_binding_completes_and_is_recalled(
-    core_database, tmp_path, index_pages
+    core_database, tmp_path, image_capable, explicit_off
 ):
     from oam.config import load_config
     from oam.workers.index_source import process_one
 
     dsn, _, headers = core_database
+    index_pages = image_capable and not explicit_off
     path = tmp_path / "resources.yaml"
     path.write_text(
         "resource:\n  generate_abstract: false\n"
-        f"  index_page_embeddings: {str(index_pages).lower()}\n"
-        "models:\n  reasoning_effort:\n    abstract: null\n"
-        f"  decision:\n    enabled: {str(index_pages).lower()}\n"
+        + ("  enable_img_embedding: false\n" if explicit_off else "")
+        + "models:\n  reasoning_effort:\n    abstract: null\n"
+        + (
+            "  embedding:\n    capabilities: [embeddings, image_embeddings]\n"
+            if image_capable
+            else ""
+        )
+        + "  decision:\n    enabled: true\n"
     )
     config = load_config(path).config
     assert config.models.binding_for("abstract") is None
@@ -3645,7 +3653,7 @@ async def test_markdown_term_stats_count_current_sources_and_exact_body_lexemes(
     import yaml
 
     values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
-    values["resource"]["index_page_embeddings"] = True
+    values["models"]["embedding"]["capabilities"].append("image_embeddings")
     config_path = tmp_path / "markdown-stats.yaml"
     config_path.write_text(yaml.safe_dump(values))
     config = load_config(config_path).config

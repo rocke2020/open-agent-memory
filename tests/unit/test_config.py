@@ -11,28 +11,34 @@ from oam.config import ConfigurationError, load_config
 REPOSITORY_ROOT = Path(__file__).parents[2]
 
 
+def test_standalone_embedding_config_enables_image_indexing():
+    config = load_config(REPOSITORY_ROOT / "deploy" / "standalone" / "embedding.yaml").config
+
+    assert config.resource.enable_img_embedding is True
+    assert config.resource_page_embeddings_enabled is True
+
+
 @pytest.mark.parametrize(
-    "capabilities,override,expected_pages,expected_images",
+    ("operator", "selected", "expected"),
     [
-        (["embeddings", "image_embeddings"], None, True, True),
-        (["embeddings"], None, False, False),
-        (["embeddings", "image_embeddings"], False, False, False),
-        (["embeddings"], True, True, False),
+        ({"index_page_embeddings": False, "pdf_layout_embeddings": True}, {}, (False, True)),
+        ({"enable_img_embedding": True}, {"index_page_embeddings": False}, (False, False)),
+        ({"index_page_embeddings": False}, {"enable_img_embedding": True}, (True, False)),
+        ({"index_page_embeddings": False, "enable_img_embedding": True}, {}, (True, False)),
     ],
 )
-def test_page_embedding_default_and_operator_overrides(
-    tmp_path, capabilities, override, expected_pages, expected_images
+def test_legacy_resource_switches_preserve_operator_config_precedence(
+    monkeypatch, tmp_path, operator, selected, expected
 ):
-    path = tmp_path / "override.yaml"
-    values = {"models": {"embedding": {"capabilities": capabilities}}}
-    if override is not None:
-        values["resource"] = {"index_page_embeddings": override}
-    path.write_text(yaml.safe_dump(values))
+    operator_path = tmp_path / "operator.yaml"
+    operator_path.write_text(yaml.safe_dump({"resource": operator}))
+    monkeypatch.setattr("oam.config.paths.default_config_path", lambda: operator_path)
+    selected_path = tmp_path / "override.yaml"
+    selected_path.write_text(yaml.safe_dump({"resource": selected}))
 
-    config = load_config(path).config
+    resource = load_config(selected_path).config.resource
 
-    assert config.resource.index_page_embeddings is expected_pages
-    assert config.pdf_page_embeddings_enabled is expected_images
+    assert (resource.enable_img_embedding, resource.pdf_layout_text_grouping) == expected
 
 
 @pytest.mark.parametrize("invalid", ["mid", "unknown", None])
@@ -624,3 +630,42 @@ def test_audio_asr_uses_configured_environment_names(tmp_path):
     resource = load_config(path).config.resource
     assert (resource.asr_endpoint_env, resource.asr_api_key_env) == ("AUDIO_URL", "AUDIO_KEY")
     assert resource.max_audio_seconds == 245
+
+
+def test_pdf_layout_text_grouping_can_be_enabled_in_yaml(tmp_path):
+    selected = tmp_path / "selected.yaml"
+    selected.write_text("resource:\n  pdf_layout_text_grouping: true\n")
+
+    resolved = load_config(selected).config.resource
+    assert resolved.pdf_layout_text_grouping is True
+
+
+@pytest.mark.parametrize("capabilities", [None, ["embeddings"], ["embeddings", "image_embeddings"]])
+def test_default_resource_page_index_requires_image_embeddings(tmp_path, capabilities):
+    from oam.indexing.identity import index_generation
+
+    binding = None if capabilities is None else {"capabilities": capabilities}
+    values = {"models": {"embedding": binding}}
+    environment = {
+        "VLM_MODEL": "synthetic-vlm",
+        "VLM_BASE_URL": "http://127.0.0.1:9",
+        "VLM_API_KEY": "synthetic",
+        "OAM_EMBEDDING_MODEL": "synthetic-embedding",
+        "OAM_EMBEDDING_URL": "http://127.0.0.1:9",
+        "OAM_EMBEDDING_KEY": "synthetic",
+    }
+    config_file = tmp_path / "page-index.yaml"
+    config_file.write_text(yaml.safe_dump(values))
+    default = load_config(config_file).config
+    assert default.resource.enable_img_embedding is True
+
+    values["resource"] = {"enable_img_embedding": False}
+    config_file.write_text(yaml.safe_dump(values))
+    disabled = load_config(config_file).config
+    disabled_generation = index_generation(disabled, environment)
+    assert not disabled_generation.endswith("_resource_pages_v1")
+    generation = index_generation(default, environment)
+    if capabilities is not None and "image_embeddings" in capabilities:
+        assert generation.endswith("_resource_pages_v1")
+    else:
+        assert generation == disabled_generation

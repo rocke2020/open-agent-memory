@@ -617,14 +617,14 @@ def test_existing_pdf_generation_does_not_inherit_new_layout_setting(monkeypatch
     store = MemoryStore(content=original, media_type="application/pdf")
     store.config = store.config.model_copy(
         update={
-            "resource": store.config.resource.model_copy(update={"pdf_layout_embeddings": True})
+            "resource": store.config.resource.model_copy(update={"pdf_layout_text_grouping": True})
         }
     )
     requested_layout = []
 
     def inspect_pdf(original, limits, *, include_layout=None):
         requested_layout.append(
-            limits.pdf_layout_embeddings if include_layout is None else include_layout
+            limits.pdf_layout_text_grouping if include_layout is None else include_layout
         )
         return (pdf_isolated.InspectedPdfPage("pdf:page:0001", 1, "Report text", False),)
 
@@ -641,11 +641,9 @@ def test_page_index_with_text_only_embedding_keeps_native_pdf_searchable(add_ima
     original = (MEDICAL_FIXTURES / "bilingual/en-native.pdf").read_bytes()
     store = MemoryStore(content=original, media_type="application/pdf")
     store.config = store.config.model_copy(
-        update={
-            "resource": store.config.resource.model_copy(update={"index_page_embeddings": True})
-        }
+        update={"resource": store.config.resource.model_copy(update={"enable_img_embedding": True})}
     )
-    store.generation_id = index_generation(store.config, {})
+    store.generation_id = "gen_fixture_text_only_resource_pages_v1"
     if add_image_capability:
         store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
 
@@ -653,6 +651,20 @@ def test_page_index_with_text_only_embedding_keeps_native_pdf_searchable(add_ima
 
     assert store.units[0]["locator"]["extraction_method"] == "native_text"
     assert store.stages["parse_coverage"] == "complete"
+
+
+def test_legacy_text_page_generation_skips_projection_with_text_only_binding():
+    text = "Retain the sealed backup."
+    store = MemoryStore(content=text.encode())
+    store.config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    store.generation_id = "gen_fixture_text_only_resource_pages_v1"
+    models = LocalModels()
+
+    index_source._resource(store, models)
+
+    assert models.embedded == [text]
+    assert store.units[0]["text"] == text
+    assert store.stages["source_searchable"] is True
 
 
 def test_oversized_text_page_keeps_its_original_searchable_passages():
@@ -670,10 +682,11 @@ def test_oversized_text_page_keeps_its_original_searchable_passages():
     store = MemoryStore(content=text.encode())
     store.config = store.config.model_copy(
         update={
-            "resource": store.config.resource.model_copy(update={"index_page_embeddings": True})
+            "models": IMAGE_EMBEDDING_MODELS,
+            "resource": store.config.resource.model_copy(update={"enable_img_embedding": True}),
         }
     )
-    store.generation_id = index_generation(store.config, {})
+    store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
 
     index_source._resource(store, BoundedModels())
 
@@ -715,11 +728,12 @@ def test_page_embedding_generation_publishes_vectors_without_extra_citations(
     store = PageStore(content=content, media_type=media_type)
     store.page_embeddings = []
     base = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
-    store.config = base.model_copy(
-        update={"resource": base.resource.model_copy(update={"index_page_embeddings": True})}
+    disabled = base.model_copy(
+        update={"resource": base.resource.model_copy(update={"enable_img_embedding": False})}
     )
+    store.config = base
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
-    assert store.generation_id != index_generation(base, IMAGE_EMBEDDING_ENV)
+    assert store.generation_id != index_generation(disabled, IMAGE_EMBEDDING_ENV)
 
     models = PageModels()
     models.embedding_admission = replace(
@@ -759,7 +773,7 @@ def test_resource_page_embeddings_share_visual_render_pixel_allowance(monkeypatc
         update={
             "models": IMAGE_EMBEDDING_MODELS,
             "resource": store.config.resource.model_copy(
-                update={"index_page_embeddings": True, "max_total_pixels": 100}
+                update={"enable_img_embedding": True, "max_total_pixels": 100}
             ),
         }
     )
@@ -2341,7 +2355,8 @@ def test_uploaded_text_cites_original_location(filename, body, expected_heading,
     assert unit["heading"] == expected_heading
 
 
-def test_gemma_image_uses_pixels_for_cited_unit_without_ocr():
+@pytest.mark.parametrize("enabled", [True, False])
+def test_image_upload_switch_selects_pixel_embedding_or_vision_text(enabled):
     png = BytesIO()
     Image.new("RGB", (20, 20), "red").save(png, "PNG")
     store = MemoryStore(content=png.getvalue(), media_type="image/png")
@@ -2349,7 +2364,7 @@ def test_gemma_image_uses_pixels_for_cited_unit_without_ocr():
         update={
             "models": IMAGE_EMBEDDING_MODELS,
             "resource": store.config.resource.model_copy(
-                update={"index_page_embeddings": True, "generate_abstract": False}
+                update={"enable_img_embedding": enabled, "generate_abstract": False}
             ),
         }
     )
@@ -2358,9 +2373,14 @@ def test_gemma_image_uses_pixels_for_cited_unit_without_ocr():
     store.resource_metadata = lambda: saved
     models = LocalModels()
     index_source._resource(store, models)
-    assert models.generated_roles == []
-    assert len(models.embedded) == 1 and isinstance(models.embedded[0], ImageEmbeddingInput)
-    assert store.units[0]["locator"]["asset"] == "image:0001"
+    if enabled:
+        assert models.generated_roles == []
+        assert len(models.embedded) == 1 and isinstance(models.embedded[0], ImageEmbeddingInput)
+        assert store.units[0]["locator"]["asset"] == "image:0001"
+    else:
+        assert models.generated_roles == ["extraction"]
+        assert models.embedded and all(isinstance(text, str) for text in models.embedded)
+        assert store.units[0]["text"]
     assert store.units[0]["locator"]["source_version"] == 3
 
 
