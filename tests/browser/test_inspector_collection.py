@@ -349,6 +349,7 @@ def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
     page.get_by_text("1 of 1 shown", exact=True).wait_for()
     assert source.input_value() == ""
     assert page.get_by_label("Filter loaded items").input_value() == ""
+    assert page.get_by_label("Filter loaded items").is_hidden()
     assert page.locator("#item-list .item-title").all_text_contents() == ["A green binder"]
     assert page.locator("#load-more").is_hidden()
     page.get_by_role("button", name="A green binder", exact=True).click()
@@ -366,6 +367,7 @@ def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
     lookup.press("Enter")
     page.locator('#item-list svg [role="button"]').first.wait_for()
     assert source_map.get_attribute("aria-pressed") == "true"
+    assert page.get_by_label("Filter loaded items").is_visible()
 
 
 def test_home_totals_and_recent_insight_open_the_same_record(collection):

@@ -791,7 +791,7 @@
     if (collection) setText(byId("list-title"), msg("Memories"));
     if (view === "request-logs") setText(byId("list-title"), msg("Captured requests"));
     byId("workspace-grid").classList.toggle("logs-view", view === "request-logs");
-    byId("search-form").hidden = !collection && view !== "retrieve";
+    byId("search-form").hidden = Boolean(memoryId) || (!collection && view !== "retrieve");
     byId("reflect-form").hidden = view !== "reflect";
     setText(byId("query-label"), view === "retrieve" ? msg("What would you like to retrieve?") : msg("Filter loaded items"));
     setAttribute(byId("query"), "placeholder", msg(collection ? "Filter by text or source" : "Ask for supporting evidence"));
@@ -1771,7 +1771,7 @@
     }
   }
 
-  function highlightedChunk(text, mentions, quotes, spans) {
+  function highlightedChunk(text, mentions, quotes, { spans, mergeOverlaps = false } = {}) {
     const paragraph = element("pre", undefined, "entity-source-chunk");
     // Python offsets count Unicode code points, so convert before slicing in JS.
     const chars = Array.from(text);
@@ -1781,22 +1781,64 @@
       for (const name of new Set(mentions.filter(Boolean))) {
         const start = text.indexOf(name);
         // Ambiguous legacy occurrences stay unhighlighted.
-        if (start >= 0 && text.indexOf(name, start + name.length) < 0 &&
+        if (start >= 0 && text.indexOf(name, start + 1) < 0 &&
             quotes.some(quote => quote && quote.includes(name) && text.includes(quote))) {
           const left = Array.from(text.slice(0, start)).length;
           located.push([left, left + Array.from(name).length]);
         }
       }
     }
-    let start = 0;
+    let start = 0, mark;
     for (const [left, right] of located.filter(span => Array.isArray(span) && span.length === 2)
       .sort((a, b) => a[0] - b[0] || a[1] - b[1])) {
-      if (!Number.isInteger(left) || !Number.isInteger(right) || left < start || right <= left || right > chars.length) continue;
-      paragraph.append(document.createTextNode(chars.slice(start, left).join("")), element("mark", chars.slice(left, right).join("")));
+      if (!Number.isInteger(left) || !Number.isInteger(right) || left < 0 || right <= left || right > chars.length) continue;
+      if (left < start) {
+        if (mergeOverlaps && right > start) {
+          mark.append(document.createTextNode(chars.slice(start, right).join("")));
+          start = right;
+        }
+        continue;
+      }
+      mark = element("mark", chars.slice(left, right).join(""));
+      paragraph.append(document.createTextNode(chars.slice(start, left).join("")), mark);
       start = right;
     }
     paragraph.append(document.createTextNode(chars.slice(start).join("")));
     return paragraph;
+  }
+
+  function renderCitedEvidence(panel, citations, sources) {
+    const chunks = new Map();
+    for (const citation of citations) {
+      if (!citation.source_id || !citation.passage_id) continue;
+      const key = JSON.stringify([citation.source_id, citation.source_version, citation.passage_id]);
+      if (!chunks.has(key)) chunks.set(key, { citation, quotes: new Set() });
+      const { quote } = citation.span || {};
+      if (typeof quote === "string" && quote) chunks.get(key).quotes.add(quote);
+    }
+    if (!chunks.size) return;
+
+    const title = element("h4", msg("Cited evidence"));
+    title.id = "cited-evidence-title";
+    panel.setAttribute("aria-labelledby", title.id);
+    panel.append(title);
+    for (const { citation, quotes } of chunks.values()) {
+      const source = sources.get(citation.source_id);
+      const sameVersion = Number.isInteger(citation.source_version) && source?.active_version === citation.source_version;
+      const passage = sameVersion ? source.passages?.find(item => item.passage_id === citation.passage_id) : null;
+      const row = element("div", undefined, "citation");
+      if (passage?.text) {
+        const terms = [...quotes];
+        row.append(highlightedChunk(passage.text, terms, terms, { mergeOverlaps: true }));
+      } else {
+        row.append(element("p", msg("Cited passage unavailable."), "form-note"));
+        if (sameVersion && source.passages_truncated) {
+          for (const quote of quotes) row.append(element("blockquote", quote, "source-text"));
+        }
+      }
+      panel.append(row);
+    }
+    panel.hidden = false;
   }
 
   async function openEntity(item) {
@@ -1847,13 +1889,13 @@
               previous.mentions.push(...chunk.mentions);
               previous.quotes.push(chunk.quote);
               if (chunk.mention_spans != null) previous.spans = [...(previous.spans || []), ...chunk.mention_spans];
-              const paragraph = highlightedChunk(chunk.text, previous.mentions, previous.quotes, previous.spans);
+              const paragraph = highlightedChunk(chunk.text, previous.mentions, previous.quotes, { spans: previous.spans });
               previous.paragraph.replaceWith(paragraph);
               previous.paragraph = paragraph;
               continue;
             }
             const entry = element("div", undefined, "entity-timeline-entry");
-            const paragraph = highlightedChunk(chunk.text, chunk.mentions || [], [chunk.quote], chunk.mention_spans);
+            const paragraph = highlightedChunk(chunk.text, chunk.mentions || [], [chunk.quote], { spans: chunk.mention_spans });
             entry.append(element("small", () => displayTime(memory.mention_time || memory.created_at)), paragraph,
               element("small", msg("Source {source} · chunk {passage}", { source: chunk.source_id, passage: chunk.passage_id }), "form-note"),
               button(msg("Open learned memory"), () => { closeEntity(); openMemory(memory.memory_id); }, "secondary"));
@@ -2142,6 +2184,8 @@
     const targetId = isInsight ? item.insight_id : item.memory_id;
     const revision = item.insight_revision ?? item.memory_revision ?? item.revision;
     const sourceMessages = byId("source-messages");
+    const citedEvidence = element("section");
+    citedEvidence.hidden = true;
     sourceMessages.replaceChildren();
     byId("source-panel").hidden = false;
     byId("workspace-grid").classList.add("with-memory");
@@ -2157,6 +2201,7 @@
       heading,
       element("h4", msg(memoryTitle)),
       element("p", item.text, "source-text"),
+      citedEvidence,
       memoryConnections(item),
       labelValue(msg("Origin"), enumLabel(item.origin)),
       labelValue(msg("Canonical ID"), targetId),
@@ -2202,6 +2247,7 @@
       catch (_) { return null; }
     }));
     if (!current(generation) || !["memories", "insights", "retrieve"].includes(state.view) || requestId !== state.detailRequest) return;
+    renderCitedEvidence(citedEvidence, citations, new Map(sourceIds.map((id, index) => [id, sources[index]])));
     sourceMessages.replaceChildren();
     for (const [index, source] of sources.entries()) {
       const group = element("div", undefined, "citation");
