@@ -3,6 +3,7 @@
 import csv
 import posixpath
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from io import BytesIO, StringIO
@@ -14,7 +15,7 @@ from PIL import Image, UnidentifiedImageError
 from striprtf.striprtf import rtf_to_text
 
 from oam.config import ResourceConfig
-from oam.resources.structured_legacy import LEGACY_TYPES, parse_legacy
+from oam.resources.structured_legacy import LEGACY_TYPES, parse_legacy, ppt_slide_count
 
 STRUCTURED_TYPES = {
     **LEGACY_TYPES,
@@ -35,6 +36,46 @@ STRUCTURED_TYPES = {
     ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
     ".xlsm": "application/vnd.ms-excel.sheet.macroEnabled.12",
 }
+OPENXML_PRESENTATIONS = frozenset({".pptx", ".pptm", ".ppsx", ".ppsm"})
+PRESENTATION_TYPES = frozenset(
+    STRUCTURED_TYPES[suffix] for suffix in (".ppt", ".odp", *OPENXML_PRESENTATIONS)
+)
+_ODF_DRAW = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+_ODF_OFFICE = "{urn:oasis:names:tc:opendocument:xmlns:office:1.0}"
+_OPENXML_PRESENTATION = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+_STRICT_PRESENTATION = "{http://purl.oclc.org/ooxml/presentationml/main}"
+
+
+@contextmanager
+def _bounded_archive(content: bytes, limits: ResourceConfig):
+    with ZipFile(BytesIO(content)) as archive:
+        if sum(info.file_size for info in archive.infolist()) > limits.max_bytes:
+            raise ValueError("expanded structured file exceeds byte limit")
+        yield archive
+
+
+def _xml_part(archive: ZipFile, name: str):
+    data = archive.read(name)
+    if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
+        raise ValueError("XML declarations are not supported")
+    return ET.fromstring(data, forbid_dtd=True)
+
+
+def presentation_page_count(content: bytes, media_type: str, limits: ResourceConfig) -> int:
+    if media_type == STRUCTURED_TYPES[".ppt"]:
+        return ppt_slide_count(content, limits)
+    with _bounded_archive(content, limits) as archive:
+        if media_type == STRUCTURED_TYPES[".odp"]:
+            document = _xml_part(archive, "content.xml")
+            presentation = document.find(f"{_ODF_OFFICE}body/{_ODF_OFFICE}presentation")
+            if presentation is None:
+                raise ValueError("missing OpenDocument presentation body")
+            return len(presentation.findall(_ODF_DRAW + "page"))
+        presentation = _xml_part(archive, "ppt/presentation.xml")
+        for namespace in (_OPENXML_PRESENTATION, _STRICT_PRESENTATION):
+            if presentation.tag == namespace + "presentation":
+                return len(presentation.findall(f"{namespace}sldIdLst/{namespace}sldId"))
+        raise ValueError("missing PowerPoint presentation root")
 
 
 @dataclass(frozen=True)
@@ -166,15 +207,10 @@ def parse_structured(
             )
             if any(row)
         ]
-    with ZipFile(BytesIO(content)) as archive:
-        if sum(i.file_size for i in archive.infolist()) > limits.max_bytes:
-            raise ValueError("expanded structured file exceeds byte limit")
+    with _bounded_archive(content, limits) as archive:
 
         def xml(name):
-            data = archive.read(name)
-            if b"<!DOCTYPE" in data.upper() or b"<!ENTITY" in data.upper():
-                raise ValueError("XML declarations are not supported")
-            return ET.fromstring(data, forbid_dtd=True)
+            return _xml_part(archive, name)
 
         units = []
         total_pixels = 0
@@ -304,7 +340,7 @@ def parse_structured(
             return finish()
         if suffix in {".odt", ".ods", ".odp", ".odg"}:
             root = xml("content.xml")
-            draw = "{urn:oasis:names:tc:opendocument:xmlns:drawing:1.0}"
+            draw = _ODF_DRAW
             if suffix in {".odp", ".odg"}:
                 key = "slide" if suffix == ".odp" else "page"
                 for n, page in enumerate(root.iter(draw + "page"), 1):
@@ -402,14 +438,11 @@ def parse_structured(
                         StructuredUnit(text, f"block:{block}", {"block": block}, heading=heading)
                     )
             return finish()
-        if suffix in {".pptx", ".pptm", ".ppsx", ".ppsm"}:
+        if suffix in OPENXML_PRESENTATIONS:
             rels = {
                 r.attrib["Id"]: r.attrib["Target"] for r in xml("ppt/_rels/presentation.xml.rels")
             }
-            presentation = xml("ppt/presentation.xml")
-            slides = presentation.findall(
-                ".//{http://schemas.openxmlformats.org/presentationml/2006/main}sldId"
-            )
+            slides = xml("ppt/presentation.xml").findall(f".//{_OPENXML_PRESENTATION}sldId")
             for number, slide in enumerate(slides, 1):
                 target = rels[
                     slide.attrib[

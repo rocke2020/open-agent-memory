@@ -63,7 +63,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
 | `POST /v1/users/{user_id}/search-many` | 接收 `queries`，按一个模式共享绝对期限并分配上下文总量，按输入顺序返回每个查询结果 |
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |
-| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。`passages_truncated` 表示是否还有符合条件的段落。 |
+| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。传入 `?include_page_count=true` 时，原件可读取的 PDF 和演示文稿也会返回 `page_count`，包含空白页或幻灯片。`passages_truncated` 表示是否还有符合条件的段落。 |
 | `GET /v1/users/{user_id}/profile-data` and `/profile-data/{profile_data_id}` | 仅列出或检查结构化画像资料、当前版本和精确映射字段 |
 | `GET /v1/users/{user_id}/resources/{resource_id}/original` and `/profile-data/{profile_data_id}/original` | 下载相应集合中活跃版本的原件。原始 HTML 不作为网页执行 |
 | `GET /v1/users/{user_id}/evidence/{source_id}` | 依当前用户策略查看活跃会话原始请求及引用的 L0 段落 |

@@ -35,13 +35,21 @@ def test_resource_details_filter_by_physical_number(
     def respond(route):
         request = urlsplit(route.request.url)
         if request.path.endswith("/resources"):
-            body = {"items": [resource]}
+            # The original can be revised after the browser loads the collection.
+            body = {"items": [{**resource, "active_version": 0, "media_type": "text/plain"}]}
         elif request.path.endswith("/resources/handbook"):
+            preview = request.query in {"", "include_page_count=true"}
             body = {
                 **resource,
-                "passages": {"": [first, second], "page=21": later}.get(request.query, []),
-                "passages_truncated": not request.query,
+                "passages": [first, second]
+                if preview
+                else later
+                if request.query == "page=21"
+                else [],
+                "passages_truncated": preview,
             }
+            if request.query == "include_page_count=true":
+                body["page_count"] = 24
         else:
             body = {"items": []}
         route.fulfill(json=body)
@@ -59,6 +67,8 @@ def test_resource_details_filter_by_physical_number(
 
         details = page.locator("#detail")
         playwright.expect(details.get_by_text("Maintenance", exact=True)).to_be_visible()
+        total = details.get_by_text(f"Total {label.lower()}s", exact=True).locator("..").last
+        playwright.expect(total).to_contain_text("24")
         headings = details.get_by_role("heading", name=f"{label} ", exact=False)
         playwright.expect(headings).to_have_text([f"{label} 2", f"{label} 10"])
         number = details.get_by_role("spinbutton", name=label, exact=True)
@@ -68,6 +78,7 @@ def test_resource_details_filter_by_physical_number(
         playwright.expect(details.locator(".citation .source-text")).to_have_text(
             ["Emergency procedure", "Contact information"]
         )
+        playwright.expect(total).to_contain_text("24")
 
         number.fill("22")
         details.get_by_role("button", name="Apply filters", exact=True).click()

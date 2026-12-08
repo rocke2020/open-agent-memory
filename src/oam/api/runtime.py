@@ -7,7 +7,7 @@ import json
 import os
 import secrets
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Protocol
@@ -157,7 +157,13 @@ class APIRuntime(Protocol):
     ) -> dict: ...
 
     def get_resource(
-        self, actor: RequestActor, user_id: str, resource_id: str, *, page: int | None = None
+        self,
+        actor: RequestActor,
+        user_id: str,
+        resource_id: str,
+        *,
+        page: int | None = None,
+        include_page_count: bool = False,
     ) -> dict: ...
 
     def get_resource_original(
@@ -702,13 +708,35 @@ class DatabaseRuntime:
             return {"labels": saved}
 
     def get_resource(
-        self, actor: RequestActor, user_id: str, resource_id: str, *, page: int | None = None
+        self,
+        actor: RequestActor,
+        user_id: str,
+        resource_id: str,
+        *,
+        page: int | None = None,
+        include_page_count: bool = False,
     ) -> dict:
+        from oam.resources.assets_isolated import PAGED_MEDIA_TYPES, count_resource_pages
+        from oam.resources.types import ResourceParseError
+
+        inspector = SourceInspector()
+        original = None
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-            result = SourceInspector().get_resource(connection, authority, resource_id, page=page)
-        if result is None:
-            raise SourceNotFound(resource_id)
+            result = inspector.get_resource(connection, authority, resource_id, page=page)
+            if result is None:
+                raise SourceNotFound(resource_id)
+            if include_page_count and result["media_type"] in PAGED_MEDIA_TYPES:
+                original = inspector.get_original(
+                    connection, authority, resource_id, expected_version=result["active_version"]
+                )
+        if original is not None:
+            content, media_type = original
+            # A failed metadata read still leaves the indexed passages available.
+            with suppress(ResourceParseError, OSError):
+                result["page_count"] = count_resource_pages(
+                    content, media_type, self.config.resource
+                )
         return result
 
     def get_resource_original(

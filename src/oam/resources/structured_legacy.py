@@ -158,7 +158,11 @@ def parse_legacy(content: bytes, filename: str, limits: ResourceConfig):
     return units
 
 
-def _ppt_slide_documents(content: bytes, limits: ResourceConfig):
+def ppt_slide_count(content: bytes, limits: ResourceConfig) -> int:
+    return _ppt_slide_documents(content, limits, count_only=True)
+
+
+def _ppt_slide_documents(content: bytes, limits: ResourceConfig, *, count_only: bool = False):
     """Project one persist-resolved physical slide at a time into AnyDoc.
 
     Legacy AnyDoc flattens slide boundaries. Hide other slide-list records in
@@ -207,14 +211,11 @@ def _ppt_slide_documents(content: bytes, limits: ResourceConfig):
     with olefile.OleFileIO(BytesIO(content)) as original:
         stream = original.openstream("PowerPoint Document").read()
         current = original.openstream("Current User").read()
-        pictures = original.openstream("Pictures").read() if original.exists("Pictures") else b""
-    picture_offsets = {}
-    for index, (offset, _, _, _, _) in enumerate(children(pictures, 0, len(pictures)), 1):
-        picture_offsets[offset] = index
-    stores = []
-    for _, kind, body in walk(stream):
-        if kind == 0xF007:
-            stores.append(picture_offsets.get(u32(body, 28)))
+        pictures = (
+            original.openstream("Pictures").read()
+            if not count_only and original.exists("Pictures")
+            else b""
+        )
     if u32(current, 12) == 0xF3D1C4DF:
         raise ResourceParseError("encrypted PPT is unsupported")
     edit = u32(current, 16)
@@ -271,7 +272,18 @@ def _ppt_slide_documents(content: bytes, limits: ResourceConfig):
         segments.append(active)
     if len(segments) > limits.max_pdf_pages:
         raise ResourceLimitError("PPT slide count limit exceeded")
-    for number in range(len(segments)):
+    if count_only:
+        return len(segments)
+
+    picture_offsets = {
+        offset: index
+        for index, (offset, _, _, _, _) in enumerate(children(pictures, 0, len(pictures)), 1)
+    }
+    stores = [
+        picture_offsets.get(u32(body, 28)) for _, kind, body in walk(stream) if kind == 0xF007
+    ]
+
+    def project(number):
         masked = bytearray(stream)
         for index, segment in enumerate(segments):
             if index == number:
@@ -302,4 +314,6 @@ def _ppt_slide_documents(content: bytes, limits: ResourceConfig):
                     refs.append(stores[value - 1])
         # Asset names use physical Pictures-stream record ordinals in AnyDoc.
         parts = {ordinal: refs.index(ordinal) + 1 for ordinal in refs if ordinal is not None}
-        yield number + 1, copied.getvalue(), parts
+        return number + 1, copied.getvalue(), parts
+
+    return (project(number) for number in range(len(segments)))

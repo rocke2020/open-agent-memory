@@ -1284,10 +1284,15 @@ def _register_reserved_routes(
         user_id: str,
         resource_id: str,
         page: int | None = Query(default=None, ge=1),
+        include_page_count: bool = False,
     ) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).get_resource(
-                request.state.actor, user_id, resource_id, page=page
+                request.state.actor,
+                user_id,
+                resource_id,
+                page=page,
+                include_page_count=include_page_count,
             )
         )
 

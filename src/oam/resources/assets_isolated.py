@@ -10,13 +10,21 @@ import tempfile
 from dataclasses import asdict
 
 from oam.config import ResourceConfig
-from oam.resources.structured_files import StructuredUnit
+from oam.contracts.resources import ResourceMediaType
+from oam.resources.structured_files import PRESENTATION_TYPES, StructuredUnit
 from oam.resources.types import ResourceLimitError, ResourceParseError
 
+PAGED_MEDIA_TYPES = PRESENTATION_TYPES | {ResourceMediaType.PDF}
 
-def parse_assets(
-    content: bytes, filename: str, media_type: str, limits: ResourceConfig
-) -> list[StructuredUnit]:
+
+def _run_decoder(
+    content: bytes,
+    filename: str,
+    media_type: str,
+    limits: ResourceConfig,
+    *,
+    count_pages: bool = False,
+) -> bytes:
     if not content or len(content) > limits.max_bytes:
         raise ResourceLimitError("Resource input byte limit exceeded")
     cap = limits.max_bytes * 4
@@ -30,6 +38,7 @@ def parse_assets(
                     filename,
                     media_type,
                     limits.model_dump_json(),
+                    *(["--count-pages"] if count_pages else []),
                 ],
                 input=content,
                 stdout=output,
@@ -49,6 +58,26 @@ def parse_assets(
         encoded = output.read(cap + 1)
     if not encoded or len(encoded) > cap:
         raise ResourceLimitError("Resource decoder transfer limit exceeded")
+    return encoded
+
+
+def count_resource_pages(content: bytes, media_type: str, limits: ResourceConfig) -> int:
+    if media_type not in PAGED_MEDIA_TYPES:
+        raise ResourceParseError("Resource media type has no physical page count")
+    encoded = _run_decoder(content, "", media_type, limits, count_pages=True)
+    try:
+        count = int(encoded)
+    except ValueError as exc:
+        raise ResourceParseError("Resource decoder returned an invalid page count") from exc
+    if count < 0:
+        raise ResourceParseError("Resource decoder returned an invalid page count")
+    return count
+
+
+def parse_assets(
+    content: bytes, filename: str, media_type: str, limits: ResourceConfig
+) -> list[StructuredUnit]:
+    encoded = _run_decoder(content, filename, media_type, limits)
     try:
         data = json.loads(encoded)
         if not isinstance(data, list) or len(data) > limits.max_bytes:
@@ -77,7 +106,7 @@ def parse_assets(
 def _main():
     import resource
 
-    filename, media_type, config = sys.argv[1:]
+    filename, media_type, config, *options = sys.argv[1:]
     limits = ResourceConfig.model_validate_json(config)
     cap = limits.max_bytes * 4
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -90,6 +119,19 @@ def _main():
     content = sys.stdin.buffer.read(limits.max_bytes + 1)
     if len(content) > limits.max_bytes:
         raise ResourceLimitError("input too large")
+    if options == ["--count-pages"]:
+        if media_type == ResourceMediaType.PDF:
+            from oam.resources.originals import OriginalDescriptor
+            from oam.resources.pdf import parse_pdf
+
+            original = OriginalDescriptor.from_bytes(ResourceMediaType.PDF, content)
+            count = parse_pdf(original, limits, include_text=False).page_count
+        else:
+            from oam.resources.structured_files import presentation_page_count
+
+            count = presentation_page_count(content, media_type, limits)
+        print(count)
+        return
     from oam.resources.image_assets import IMAGE_TYPES, iter_image_assets
     from oam.resources.structured_files import parse_structured
 

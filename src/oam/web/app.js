@@ -1894,7 +1894,8 @@
     try {
       if (["resources", "profile-data"].includes(state.view)) {
         const view = state.view;
-        const detail = await json(route(resourcePath(item)));
+        const suffix = view === "resources" ? "?include_page_count=true" : "";
+        const detail = await json(route(`${resourcePath(item)}${suffix}`));
         if (current(generation) && state.view === view && requestId === state.detailRequest) showResource(detail);
       } else if (state.view === "retrieve" && item.kind === "resource_passage") {
         await showRetrievedResource(item, generation, view, requestId);
@@ -2384,13 +2385,13 @@
     actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
-    if (item.passages?.length) appendResourcePassages(detail, item);
+    if (item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
   }
 
   function appendResourcePassages(detail, item) {
     const pageKey = item.media_type === "application/pdf" ? "page" : "slide";
     const pageLabel = msg(pageKey === "page" ? "Page" : "Slide");
-    const hasPages = item.passages.some(passage => Number.isInteger(passage.locator?.[pageKey]));
+    const hasPages = item.page_count > 0 || item.passages.some(passage => Number.isInteger(passage.locator?.[pageKey]));
     const results = element("div");
 
     function render({ passages, passages_truncated }) {
@@ -2414,6 +2415,9 @@
     }
 
     detail.append(element("h4", msg("Extracted passages")));
+    if (Number.isInteger(item.page_count)) {
+      detail.append(labelValue(msg(pageKey === "page" ? "Total pages" : "Total slides"), item.page_count));
+    }
     if (hasPages) {
       const form = element("form", undefined, "actions resource-page-filter");
       const number = element("input");

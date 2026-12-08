@@ -221,7 +221,7 @@ async def test_inspection_reads_current_resources_memories_and_original_bytes():
             assert (user_id, after, labels, query) == ("lin", None, [], "")
             return {"items": [{"resource_id": "report", "active_version": 2}], "next_after": None}
 
-        def get_resource(self, actor, user_id, resource_id, *, page=None):
+        def get_resource(self, actor, user_id, resource_id, *, page=None, include_page_count=False):
             assert (user_id, resource_id) == ("lin", "report")
             return {
                 "resource_id": "report",

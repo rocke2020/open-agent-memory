@@ -129,7 +129,9 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                     assert "title" not in write.value.post_data_json
                 if destination == "selection":
                     hold_detail = True
-                    with page.expect_request("**/resources/second"):
+                    with page.expect_request(
+                        lambda request: urlparse(request.url).path.endswith("/resources/second")
+                    ):
                         page.locator("#item-list .list-item").nth(1).click()
                 else:
                     hold_lists = True
