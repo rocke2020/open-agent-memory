@@ -9,6 +9,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "筛选标签（逗号分隔）",
     "Passage text or ID": "段落文本或 ID",
     "Source ID": "来源 ID",
+    "Memory ID": "记忆 ID",
+    "Find memory": "查找记忆",
     "Apply filters": "应用筛选",
 
     "Memory links": "记忆关联",
@@ -592,6 +594,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "Filtrar etiquetas (separadas por comas)",
     "Passage text or ID": "Texto o ID del pasaje",
     "Source ID": "ID de la fuente",
+    "Memory ID": "ID del recuerdo",
+    "Find memory": "Buscar recuerdo",
     "Apply filters": "Aplicar filtros",
 
     "Memory links": "Enlaces de recuerdos",
@@ -1100,6 +1104,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "Filtrer les étiquettes (séparées par des virgules)",
     "Passage text or ID": "Texte ou ID du passage",
     "Source ID": "ID de la source",
+    "Memory ID": "ID de la mémoire",
+    "Find memory": "Rechercher une mémoire",
     "Apply filters": "Appliquer les filtres",
 
     "Memory links": "Liens entre souvenirs",
@@ -1607,6 +1613,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "Labels filtern (kommagetrennt)",
     "Passage text or ID": "Abschnittstext oder -ID",
     "Source ID": "Quellen-ID",
+    "Memory ID": "Erinnerungs-ID",
+    "Find memory": "Erinnerung suchen",
     "Apply filters": "Filter anwenden",
 
     "Memory links": "Erinnerungsverknüpfungen",
@@ -2114,6 +2122,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "Filtrar etiquetas (separadas por vírgulas)",
     "Passage text or ID": "Texto ou ID do trecho",
     "Source ID": "ID da fonte",
+    "Memory ID": "ID da memória",
+    "Find memory": "Buscar memória",
     "Apply filters": "Aplicar filtros",
 
     "Memory links": "Vínculos de memórias",
@@ -2621,6 +2631,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "ラベルで絞り込み（カンマ区切り）",
     "Passage text or ID": "パッセージのテキストまたは ID",
     "Source ID": "ソース ID",
+    "Memory ID": "メモリ ID",
+    "Find memory": "メモリを検索",
     "Apply filters": "フィルターを適用",
 
     "Memory links": "メモリのリンク",
@@ -3128,6 +3140,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "라벨 필터 (쉼표로 구분)",
     "Passage text or ID": "구절 텍스트 또는 ID",
     "Source ID": "출처 ID",
+    "Memory ID": "메모리 ID",
+    "Find memory": "메모리 찾기",
     "Apply filters": "필터 적용",
 
     "Memory links": "기억 연결",
@@ -3635,6 +3649,8 @@ const INSPECTOR_LOCALES = {
     "Filter labels (comma-separated)": "篩選標籤（逗號分隔）",
     "Passage text or ID": "段落文字或 ID",
     "Source ID": "來源 ID",
+    "Memory ID": "記憶 ID",
+    "Find memory": "尋找記憶",
     "Apply filters": "套用篩選",
 
     "Memory links": "記憶關聯",

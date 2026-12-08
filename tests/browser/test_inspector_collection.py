@@ -313,6 +313,61 @@ def test_source_id_filters_memories_across_pages_and_can_be_cleared(collection):
     assert source.input_value() == ""
 
 
+def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
+    page = collection
+    memory_id = "memory_outside_first_page"
+    memory = {
+        "unit_id": "outside-first-page",
+        "memory_id": memory_id,
+        "kind": "fact",
+        "text": "A green binder",
+        "locator": {"role": "user"},
+        "citations": [],
+        "relationships": [],
+    }
+    page.route(
+        f"**/memories/{memory_id}?memory_type=basic",
+        lambda route: route.fulfill(json=memory),
+    )
+    page.route(
+        "**/memories/memory_missing?memory_type=basic",
+        lambda route: route.fulfill(status=404, json={"detail": {"code": "MemoryUnavailable"}}),
+    )
+    page.get_by_role("button", name="A red notebook", exact=True).wait_for()
+    assert not page.get_by_role("button", name="A green binder", exact=True).is_visible()
+    source_map = page.get_by_role("button", name="Source map", exact=True)
+    source_map.click()
+    page.locator('#item-list svg [role="button"]').first.wait_for()
+    source = page.get_by_label("Source ID", exact=True)
+    source.fill("another-source")
+    source.press("Enter")
+    page.get_by_label("Filter loaded items").fill("no matching text")
+
+    lookup = page.get_by_label("Memory ID", exact=True)
+    lookup.fill(f"  {memory_id}  ")
+    lookup.press("Enter")
+    page.get_by_text("1 of 1 shown", exact=True).wait_for()
+    assert source.input_value() == ""
+    assert page.get_by_label("Filter loaded items").input_value() == ""
+    assert page.locator("#item-list .item-title").all_text_contents() == ["A green binder"]
+    assert page.locator("#load-more").is_hidden()
+    page.get_by_role("button", name="A green binder", exact=True).click()
+    page.locator("#detail").get_by_role("heading", name=memory_id).wait_for()
+
+    lookup.fill("memory_missing")
+    lookup.press("Enter")
+    page.get_by_text("No matching items.", exact=True).wait_for()
+    assert page.locator(".detail-panel").is_hidden()
+
+    lookup.fill("..")
+    lookup.press("Enter")
+    page.get_by_text("No matching items.", exact=True).wait_for()
+    lookup.clear()
+    lookup.press("Enter")
+    page.locator('#item-list svg [role="button"]').first.wait_for()
+    assert source_map.get_attribute("aria-pressed") == "true"
+
+
 def test_home_totals_and_recent_insight_open_the_same_record(collection):
     page = collection
     page.set_viewport_size({"width": 1440, "height": 900})
