@@ -12,6 +12,8 @@ resource:
   audio_decode_timeout_seconds: 60
   # Parser for newly accepted PDFs: builtin or local MinerU.
   pdf_parser: builtin
+  # Default reading-copy method for newly uploaded PDFs: local, vlm, or mineru.
+  pdf_markdown_method: local
   # On a new generation, prepend up to 40 opening words to plain-text Resource embeddings when they fit.
   plain_text_embedding_opening: false
   # title_text formats Resource passage text with the stored filename and a text prefix.

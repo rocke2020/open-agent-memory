@@ -12,7 +12,15 @@ from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
 from oam.db.context import bind_user
+from oam.db.pdf_renditions import (
+    PDF_CONVERSION_CAPABILITIES,
+    PDF_CONVERSION_KIND,
+    PDF_CONVERSION_METHODS,
+    require_active_pdf,
+    require_pdf_capabilities,
+)
 from oam.db.queue_admission import PENDING_ROOTS_SQL, QueueAdmissionFull, require_queue_capacity
+from oam.db.sources import SourceNotFound
 from oam.operations.state import OperationStatus
 
 
@@ -123,7 +131,10 @@ class OperationRepository:
         authority: AuthorizedUser,
         operation_id: str,
     ) -> OperationRecord:
-        self._require(authority, "memory:append")
+        pdf_access = authority.capabilities >= PDF_CONVERSION_CAPABILITIES
+        append_access = authority.allows("memory:append")
+        if not (pdf_access or append_access):
+            raise OperationNotFound(operation_id)
         with connection.transaction():  # type: ignore[attr-defined]
             cursor = connection.cursor()
             bind_user(cursor, authority)
@@ -131,15 +142,26 @@ class OperationRepository:
                 "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE",
                 (authority.tenant_id, authority.user_id),
             )
+            if pdf_access:
+                self._require_pdf_access(cursor, authority, operation_id)
             cursor.execute(
                 f"UPDATE operations SET status = 'cancelled', "  # noqa: S608
                 "cancellation_revision = cancellation_revision + 1, "
                 "updated_at = clock_timestamp() "
                 "WHERE tenant_id = %s AND user_id = %s AND operation_id = %s "
+                "AND ((kind=%s AND %s) OR (kind<>%s AND %s)) "
                 "AND kind NOT IN ('remove_memory', 'remove_insight') "
                 "AND status IN ('accepted', 'running') "
                 f"RETURNING {_FIELDS}",
-                (authority.tenant_id, authority.user_id, operation_id),
+                (
+                    authority.tenant_id,
+                    authority.user_id,
+                    operation_id,
+                    PDF_CONVERSION_KIND,
+                    pdf_access,
+                    PDF_CONVERSION_KIND,
+                    append_access,
+                ),
             )
             row = cursor.fetchone()
             if row is None:
@@ -208,7 +230,11 @@ class OperationRepository:
         attempts_remaining: int,
         max_pending_per_user: int | None = None,
     ) -> OperationRecord:
-        self._require(authority, "memory:append")
+        if not (
+            authority.allows("memory:append")
+            or authority.capabilities >= PDF_CONVERSION_CAPABILITIES
+        ):
+            raise OperationNotFound(original_operation_id)
         if len(request_hash) != hashlib.sha256().digest_size:
             raise ValueError("request_hash must be a SHA-256 digest")
         if attempts_remaining <= 0:
@@ -232,6 +258,11 @@ class OperationRepository:
             original_row = cursor.fetchone()
             if original_row is None or original_row[1] in {"remove_memory", "remove_insight"}:
                 raise OperationNotRetryable(original_operation_id)
+            pdf_retry = original_row[1] == PDF_CONVERSION_KIND
+            if pdf_retry:
+                self._require_pdf_access(cursor, authority, original_operation_id)
+            elif not authority.allows("memory:append"):
+                raise OperationNotFound(original_operation_id)
             if OperationStatus(original_row[2]) not in {
                 OperationStatus.PARTIAL_FAILED,
                 OperationStatus.FAILED_TERMINAL,
@@ -255,6 +286,18 @@ class OperationRepository:
                 if bytes(existing_retry[12]) != request_hash:
                     raise OperationIdempotencyConflict(idempotency_key)
                 return self._record(existing_retry)
+            pdf_group = None
+            if pdf_retry:
+                current = self._current_pdf_conversion(cursor, authority, original_row)
+                pdf_group = (original_row[11] or {}).get("pdf_root_operation_id")
+                if current.operation_id != original_operation_id:
+                    if current.status in {
+                        OperationStatus.ACCEPTED,
+                        OperationStatus.RUNNING,
+                        OperationStatus.SUCCEEDED,
+                    }:
+                        return current
+                    raise OperationNotRetryable("retry the latest PDF conversion operation")
             if original_row[1] == "refresh_profile":
                 cursor.execute(
                     f"SELECT {PROFILE_REFRESH_ID_SQL} FROM operations o "  # noqa: S608
@@ -264,7 +307,11 @@ class OperationRepository:
                 if cursor.fetchone() != ("user",):
                     # Re-admit through the named Profile's refresh route using its current policy.
                     raise RetryRequiresPlanning(original_operation_id)
-            if max_pending_per_user is not None and original_row[1] != "cleanup_source":
+            if (
+                max_pending_per_user is not None
+                and original_row[1] != "cleanup_source"
+                and not pdf_group
+            ):
                 require_queue_capacity(cursor, authority, max_pending_per_user)
             batch_id = (original_row[11] or {}).get("l2_batch_id")
             if batch_id:
@@ -310,6 +357,10 @@ class OperationRepository:
                 "THEN (SELECT root.stage_state FROM operations root WHERE "
                 "(root.tenant_id,root.user_id,root.operation_id)="
                 "(operations.tenant_id,operations.user_id,operations.stage_state->>'l2_batch_id')) "
+                "WHEN kind='convert_pdf_page' THEN jsonb_strip_nulls(jsonb_build_object("
+                "'pdf_page',stage_state->'pdf_page','pdf_method',stage_state->'pdf_method',"
+                "'pdf_root_operation_id',stage_state->'pdf_root_operation_id',"
+                "'pdf_auto',stage_state->'pdf_auto')) "
                 "WHEN stage_state ? 'indexing_settings' THEN "
                 "jsonb_build_object('indexing_settings',stage_state->'indexing_settings') "
                 "ELSE '{}'::jsonb END "
@@ -345,6 +396,20 @@ class OperationRepository:
                     original_operation_id,
                 ),
             )
+            if pdf_retry:
+                cursor.execute(
+                    "UPDATE pdf_page_renditions SET operation_id=%s "
+                    "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s "
+                    "AND markdown IS NULL RETURNING operation_id",
+                    (
+                        new_operation_id,
+                        authority.tenant_id,
+                        authority.user_id,
+                        original_operation_id,
+                    ),
+                )
+                if cursor.fetchone() is None:
+                    raise OperationNotRetryable(original_operation_id)
             if batch_id:
                 cursor.execute(
                     "WITH reopened AS (UPDATE l2_batch_members SET status='pending',error=NULL "
@@ -357,12 +422,63 @@ class OperationRepository:
                     "(r.tenant_id,r.user_id,r.source_operation_id)",
                     (authority.tenant_id, authority.user_id, batch_id),
                 )
-                if max_pending_per_user is not None:
-                    cursor.execute(PENDING_ROOTS_SQL, (authority.tenant_id, authority.user_id))
-                    after = cursor.fetchone()
-                    if after is None or int(after[0]) > max_pending_per_user:
-                        raise QueueAdmissionFull("user queue capacity is full")
+            if (batch_id or pdf_group) and max_pending_per_user is not None:
+                cursor.execute(PENDING_ROOTS_SQL, (authority.tenant_id, authority.user_id))
+                after = cursor.fetchone()
+                if after is None or int(after[0]) > max_pending_per_user:
+                    raise QueueAdmissionFull("user queue capacity is full")
             return self._record(retry_row)
+
+    @staticmethod
+    def _require_pdf_access(cursor: Cursor, authority: AuthorizedUser, operation_id: str) -> None:
+        if not authority.capabilities >= PDF_CONVERSION_CAPABILITIES:
+            raise OperationNotFound(operation_id)
+        try:
+            require_pdf_capabilities(
+                cursor,
+                (authority.tenant_id, authority.user_id),
+                authority.principal_id,
+                "memory:read",
+                "resource:write",
+            )
+        except PermissionError as error:
+            raise OperationNotFound(operation_id) from error
+
+    def _current_pdf_conversion(
+        self,
+        cursor: Cursor,
+        authority: AuthorizedUser,
+        original: tuple,
+    ) -> OperationRecord:
+        operation_id, source_id, version = original[0], original[7], original[8]
+        state = original[11] or {}
+        method = state.get("pdf_method")
+        page = state.get("pdf_page")
+        if method not in PDF_CONVERSION_METHODS or not isinstance(page, int) or page <= 0:
+            raise OperationNotRetryable("PDF conversion is unavailable")
+        group = state.get("pdf_root_operation_id")
+        automatic = state.get("pdf_auto", False)
+        key = (authority.tenant_id, authority.user_id)
+        try:
+            require_active_pdf(cursor, key, source_id, version)
+        except SourceNotFound as error:
+            raise OperationNotRetryable(operation_id) from error
+        cursor.execute(
+            f"SELECT {_FIELDS} FROM operations "  # noqa: S608
+            "WHERE tenant_id=%s AND user_id=%s AND operation_id=(SELECT r.operation_id "
+            "FROM pdf_page_renditions r JOIN source_versions v "
+            "USING (tenant_id,user_id,source_id,source_version) "
+            "WHERE (r.tenant_id,r.user_id,r.source_id,r.source_version,r.page_number,r.method)="
+            "(%s,%s,%s,%s,%s,%s) AND CASE WHEN %s THEN "
+            "v.pdf_markdown_method=r.method AND v.pdf_replacement_id IS NULL "
+            "WHEN %s::text IS NOT NULL THEN v.pdf_replacement_id=%s "
+            "ELSE v.pdf_markdown_method IS NULL AND v.pdf_replacement_id IS NULL END)",
+            (*key, *key, source_id, version, page, method, automatic, group, group),
+        )
+        current = cursor.fetchone()
+        if current is None:
+            raise OperationNotRetryable(operation_id)
+        return self._record(current)
 
     def recover_removal(
         self,
@@ -533,7 +649,9 @@ class OperationRepository:
                 "AND attempt.work_unit_id = %s AND attempt.attempt_id = %s "
                 "AND attempt.owner_id = %s AND attempt.fence = %s "
                 "AND attempt.disposition = 'unknown_external_outcome' "
-                "RETURNING attempt.attempt_id",
+                "AND (work.stage<>'convert_pdf_page' "
+                "OR work.status IN ('failed_terminal','cancelled')) "
+                "RETURNING attempt.attempt_id,work.stage",
                 (
                     disposition,
                     response_ref,
@@ -547,8 +665,17 @@ class OperationRepository:
                     fence,
                 ),
             )
-            if cursor.fetchone() is None:
+            updated = cursor.fetchone()
+            if updated is None:
                 raise AttemptOwnershipMismatch(attempt_id)
+            if updated[1] == PDF_CONVERSION_KIND:
+                cursor.execute(
+                    "UPDATE operations SET stage_state=stage_state||jsonb_build_object("
+                    "'usage',%s::jsonb,'error','PdfConversionFailed','retryable',true),"
+                    "updated_at=clock_timestamp() "
+                    "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+                    (usage_json, authority.tenant_id, authority.user_id, operation_id),
+                )
 
     @staticmethod
     def _record(row: tuple[object, ...]) -> OperationRecord:

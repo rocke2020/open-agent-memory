@@ -142,9 +142,17 @@ def process_one(
             user_concurrency=config.user.concurrency,
             claim_semantic_links=config.worker.claim_semantic_links,
             claim_consolidation_batches=True,
+            settle_pdf_conversions=True,
         )
     if claim is None:
         return False
+    if claim.stage == "convert_pdf_page":
+        from oam.workers.pdf_conversion import process_pdf_conversion
+
+        process_pdf_conversion(
+            config, content_dsn, models=models, claim=claim, worker_id=worker_id, pool=content_pool
+        )
+        return True
     if claim.stage in {"schedule_collection", "discover_collection"}:
         from oam.resources.collection_imports import process_collection, process_remote_collection
 
@@ -964,14 +972,42 @@ def _resource(store, models):
             for index, chunk in enumerate(chunks)
         )
     elif original.media_type is ResourceMediaType.PDF:
+        from oam.db.pdf_renditions import register_pdf_page_count
+
         parse_started = time.monotonic()
         pdf_limits = store.config.resource.model_copy(update={"pdf_parser": metadata.pdf_parser})
-        pages = inspect_pdf(
-            original,
-            pdf_limits,
-            include_layout=pdf_page_embeddings
-            and store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX),
+        needs_plan = (
+            store.source.get("pdf_markdown_method") is not None
+            and store.source.get("pdf_markdown_page_count") is None
         )
+
+        def register_pages(page_count):
+            with store.transaction() as connection:
+                store.guard(connection)
+                register_pdf_page_count(
+                    connection, *store.key, store.claim.operation_id, page_count
+                )
+
+        try:
+            pages = inspect_pdf(
+                original,
+                pdf_limits,
+                include_layout=pdf_page_embeddings
+                and store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX),
+            )
+        except ResourceParseError:
+            if needs_plan:
+                from oam.resources.assets_isolated import count_resource_pages
+
+                try:
+                    page_count = count_resource_pages(content, original.media_type, pdf_limits)
+                except (ResourceParseError, OSError):
+                    pass  # The existing indexing error records failed page discovery.
+                else:
+                    register_pages(page_count)
+            raise
+        if needs_plan:
+            register_pages(len(pages))
         if metadata.pdf_parser == "mineru":
             logging.getLogger(__name__).info(
                 "MinerU PDF parsed operation_id=%s pages=%d elapsed_ms=%.0f",

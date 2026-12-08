@@ -32,6 +32,8 @@ WITH active AS (
 ), obligations AS (
     SELECT CASE WHEN kind='consolidate' AND retry_of_operation_id IS NULL
                 THEN COALESCE(NULLIF(stage_state->>'source_operation_id',''),operation_id)
+                WHEN kind='convert_pdf_page'
+                THEN COALESCE(NULLIF(stage_state->>'pdf_root_operation_id',''),operation_id)
                 ELSE operation_id END AS root_id
     FROM active
     WHERE NOT (kind='consolidate' AND retry_of_operation_id IS NULL

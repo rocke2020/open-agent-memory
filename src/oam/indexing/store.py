@@ -138,7 +138,7 @@ class IndexStore:
                     "SELECT o.source_id,o.source_version,o.accepted_seq,w.input_digest,"
                     "w.generation_id,s.input_role,s.title,sv.original_bytes,sv.media_type,"
                     "q.policy_epoch,"
-                    "o.stage_state "
+                    "o.stage_state,sv.pdf_markdown_method,sv.pdf_markdown_page_count "
                     "FROM work_units w JOIN operations o USING(tenant_id,user_id,operation_id) "
                     "JOIN users q USING(tenant_id,user_id) "
                     "JOIN sources s ON (s.tenant_id,s.user_id,s.source_id)="

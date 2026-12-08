@@ -254,6 +254,7 @@ def _accept_prepared(
                 "collection_id": collection_id,
                 "input_sha256": hashlib.sha256(content).hexdigest(),
                 "member_count": len(prepared),
+                "pdf_markdown_method": config.resource.pdf_markdown_method,
             },
             sort_keys=True,
         ).encode(),
@@ -429,8 +430,11 @@ def collection_status(connection, authority, operation_id):
 
 def process_collection(store):
     """Schedule a bounded batch, then relinquish the parent slot while children run."""
+    from oam.contracts.resources import ResourceMediaType
     from oam.resources.originals import AcceptedEvidenceResource
 
+    manifest = json.loads(bytes(store.source["original_bytes"]))
+    pdf_markdown_method = manifest.get("pdf_markdown_method")
     with store.transaction() as connection:
         store.guard(connection)
         principal = connection.execute(
@@ -557,6 +561,9 @@ def process_collection(store):
                 generation_id=store.generation_id,
                 attempts_remaining=store.config.retry.max_attempts,
                 expected_active_version=current[1] if current else None,
+                pdf_markdown_method=(
+                    pdf_markdown_method if media == ResourceMediaType.PDF else None
+                ),
             )
             receipt = SourceRepository().accept_candidate(
                 connection, authority, child_command, indexing_config=store.config

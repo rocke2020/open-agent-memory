@@ -919,6 +919,38 @@ button:disabled {
 .resource-page-filter { align-items: end; margin: 0.5rem 0 1rem; }
 .resource-page-filter input { width: 6rem; }
 
+.pdf-reader {
+  min-width: 0;
+  padding-block: 0.75rem 1.25rem;
+  margin-bottom: 1.25rem;
+  border-bottom: 1px solid var(--border);
+}
+.pdf-reader .actions { margin-block: 0.55rem; }
+.pdf-reading-methods .actions:empty { display: none; }
+.pdf-replacement-controls { align-items: end; }
+.pdf-page-navigation { align-items: end; }
+.pdf-page-navigation input { width: 5rem; }
+.pdf-reader .form-note { color: var(--muted); }
+.pdf-reader-notice:not(:empty) { margin-top: 0.7rem; }
+.pdf-page-body { line-height: 1.6; max-width: 78ch; }
+.pdf-page-body p { white-space: pre-line; }
+.pdf-page-body :is(h4, h5, h6) { margin: 1rem 0 0.4rem; }
+.pdf-page-body h4 { font-size: 1.2rem; }
+.pdf-page-body h5 { font-size: 1.1rem; }
+.pdf-page-body h6 { font-size: 1rem; }
+.pdf-page-body :is(ol, ul) { padding-inline-start: 1.5rem; }
+.pdf-table-scroll { max-width: 100%; overflow-x: auto; margin-block: 0.8rem; }
+.pdf-table-scroll table { width: max-content; min-width: 100%; border-collapse: collapse; }
+.pdf-table-scroll :is(td, th) { padding: 0.4rem 0.55rem; max-width: 16rem; border: 1px solid var(--border); text-align: start; }
+.pdf-table-scroll th { background: var(--background); }
+.pdf-page-preview { margin-block: 0.75rem; }
+.pdf-reader:has(.pdf-page-body > *) .pdf-page-preview { max-height: min(45dvh, 24rem); overflow: auto; }
+.pdf-page-preview img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); }
+@media (max-width: 36rem) {
+  .pdf-reader .actions { gap: 0.45rem; }
+  .pdf-reader .actions button { padding-inline: 0.55rem; font-size: 0.875rem; }
+}
+
 .list-item small {
   color: var(--muted);
   font-weight: 400;

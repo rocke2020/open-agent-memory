@@ -114,6 +114,35 @@ def test_same_idempotency_key_and_hash_reuses_original_receipt_without_writes() 
     assert len(connection.cursor_value.calls) == 3
 
 
+def test_pdf_upload_commits_selected_method_before_page_discovery():
+    connection = RecordingConnection([(4, None), None, (0,), ("source-1",)])
+    receipt = sources.SourceRepository().accept(
+        connection,
+        _authority(),
+        _command(media_type="application/pdf", pdf_markdown_method="vlm"),
+        max_pending_per_user=1,
+    )
+
+    assert receipt.operation_id == "operation-1"
+    assert connection.transaction_events == ["begin", "end"]
+    calls = connection.cursor_value.calls
+    original = next(args for sql, args in calls if "INSERT INTO source_versions" in sql)
+    assert original[-1] == "vlm"
+    assert not any("INSERT INTO pdf_page_renditions" in sql for sql, _ in calls)
+
+
+def test_duplicate_pdf_upload_reuses_accepted_method_without_requeueing():
+    connection = RecordingConnection([(5, None), ("operation-1", b"r" * 32, 5)])
+    receipt = sources.SourceRepository().accept(
+        connection,
+        _authority(),
+        _command(media_type="application/pdf", pdf_markdown_method="mineru"),
+    )
+
+    assert receipt.reused and receipt.operation_id == "operation-1"
+    assert len(connection.cursor_value.calls) == 3
+
+
 def test_same_idempotency_key_with_different_payload_is_a_conflict() -> None:
     connection = RecordingConnection([(5,), ("operation-1", b"other" * 6 + b"xx", 5)])
 

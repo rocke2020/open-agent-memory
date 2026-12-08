@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StrictBool, TypeAdapter, field_validator, model_validator
 
-from oam.config import OAMConfig
+from oam.config import OAMConfig, PdfMarkdownMethod
 from oam.contracts.evidence import (
     FrozenContract,
     MessageRole,
@@ -94,15 +94,20 @@ class RetainTextDocument(DocumentMetadata):
             raise ValueError("document text must not be blank")
 
 
-class RetainFileDocument(DocumentMetadata):
+class RetainOriginalDocument(DocumentMetadata):
+    update_mode: Literal["replace"] = "replace"
+    pdf_markdown_method: PdfMarkdownMethod | None = Field(
+        default=None, description="Override the configured reading-copy method for this PDF."
+    )
+
+
+class RetainFileDocument(RetainOriginalDocument):
     cloud_source: CloudSource | None = None
     input_type: Literal["document"]
-    update_mode: Literal["replace"] = "replace"
 
 
-class RetainURLDocument(DocumentMetadata):
+class RetainURLDocument(RetainOriginalDocument):
     input_type: Literal["document_url"]
-    update_mode: Literal["replace"] = "replace"
     media_type: ResourceMediaType
     url: str = Field(min_length=1, max_length=2048)
 
@@ -110,6 +115,12 @@ class RetainURLDocument(DocumentMetadata):
     @classmethod
     def normalize_audio_alias(cls, value: object) -> object:
         return AUDIO_ALIASES.get(value, value) if isinstance(value, str) else value
+
+    @model_validator(mode="after")
+    def validate_pdf_markdown_override(self):
+        if self.pdf_markdown_method is not None and self.media_type != ResourceMediaType.PDF:
+            raise ValueError("pdf_markdown_method requires a PDF original")
+        return self
 
     def validate_limits(self, config: OAMConfig) -> None:
         """The fetched original receives the Resource limits after URL admission."""

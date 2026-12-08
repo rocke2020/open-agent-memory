@@ -273,6 +273,7 @@
 
   function clearSourceMessages() {
     closeAudioClip();
+    clearPdfReader();
     if (retrievedImageUrl) {
       URL.revokeObjectURL(retrievedImageUrl);
       retrievedImageUrl = null;
@@ -1936,7 +1937,7 @@
     try {
       if (["resources", "profile-data"].includes(state.view)) {
         const view = state.view;
-        const suffix = view === "resources" ? "?include_page_count=true" : "";
+        const suffix = view === "resources" && !isPdfResource(item) ? "?include_page_count=true" : "";
         const detail = await json(route(`${resourcePath(item)}${suffix}`));
         if (current(generation) && state.view === view && requestId === state.detailRequest) showResource(detail);
       } else if (state.view === "retrieve" && item.kind === "resource_passage") {
@@ -2332,8 +2333,15 @@
   const resourceId = (item) => item.profile_data_id || item.resource_id;
   const resourceTitle = (item) => item.profile_data_id || item.title || msg("Untitled resource");
   const resourcePath = (item) => `${item.profile_data_id ? "profile-data" : "resources"}/${encodeURIComponent(resourceId(item))}`;
+  const isPdfResource = (item) => !item.profile_data_id && item.media_type === "application/pdf" && item.active_version > 0;
 
   let retrievedImageUrl = null;
+  let disposePdfReader = null;
+
+  function clearPdfReader() {
+    disposePdfReader?.();
+    disposePdfReader = null;
+  }
 
   function appendExcerptNotice(detail, excerpt) {
     if (excerpt) detail.append(element("p", msg("Excerpt: characters {start}–{end} of {total}", {
@@ -2350,8 +2358,13 @@
     const detail = byId("detail");
     detail.replaceChildren(
       element("h3", resource.title || resource.metadata?.filename || resourceTitle(resource), "resource-title"),
-      element("h4", msg(citation.asset ? "Image" : "Paragraph")),
     );
+    if (isPdfResource(resource)) {
+      const page = citation.page ?? 1;
+      if (!Number.isSafeInteger(page) || page < 1) throw new Error("ResourceUnavailable");
+      appendPdfReader(detail, resource, page);
+    }
+    detail.append(element("h4", msg(citation.asset ? "Image" : "Paragraph")));
     if (citation.slide != null) detail.append(labelValue(msg("Slide"), citation.slide));
     if (citation.page != null) detail.append(labelValue(msg("Page"), citation.page));
     if (citation.asset) {
@@ -2380,9 +2393,13 @@
 
   function showResource(item) {
     const detail = byId("detail");
+    const pdf = isPdfResource(item);
     detail.replaceChildren(
       element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"),
       element("h3", resourceTitle(item), "resource-title"),
+    );
+    if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
+    detail.append(
       labelValue(msg("Media type"), item.media_type),
       labelValue(msg("Active version"), item.active_version),
       labelValue(msg("Original bytes"), item.byte_length),
@@ -2415,9 +2432,9 @@
             return;
           }
           item.labels = result.labels;
+          labels.value = result.labels.join(", ");
           const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, labels: result.labels } : row);
           applyList({ items: rows, next_after: state.nextAfter }, false, false);
-          showResource(item);
         } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
         finally { save.disabled = false; }
       });
@@ -2425,22 +2442,24 @@
     }
     if (item.abstract) detail.append(element("p", item.abstract, "source-text"));
     const actions = element("div", undefined, "actions");
-    actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
-    actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    if (!pdf) {
+      actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
+      actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    }
     actions.append(button(msg("Revise"), () => showResourceForm(item)));
     actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
-    if (item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
+    if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
   }
 
   function appendResourcePassages(detail, item) {
     const pageKey = item.media_type === "application/pdf" ? "page" : "slide";
     const pageLabel = msg(pageKey === "page" ? "Page" : "Slide");
-    const hasPages = item.page_count > 0 || item.passages.some(passage => Number.isInteger(passage.locator?.[pageKey]));
+    const hasPages = isPdfResource(item) || item.page_count > 0 || item.passages?.some(passage => Number.isInteger(passage.locator?.[pageKey]));
     const results = element("div");
 
-    function render({ passages, passages_truncated }) {
+    function render({ passages = [], passages_truncated }) {
       results.replaceChildren();
       let previousPage;
       for (const passage of passages) {
@@ -2460,7 +2479,10 @@
       if (passages_truncated) results.append(element("p", msg("More passages exist than this detail view displays.")));
     }
 
-    detail.append(element("h4", msg("Extracted passages")));
+    const heading = element("h4", msg("Extracted passages"));
+    heading.id = "extracted-passages";
+    heading.tabIndex = -1;
+    detail.append(heading);
     if (Number.isInteger(item.page_count)) {
       detail.append(labelValue(msg(pageKey === "page" ? "Total pages" : "Total slides"), item.page_count));
     }
@@ -2497,6 +2519,461 @@
     }
     detail.append(results);
     render(item);
+  }
+
+  function pdfTableCells(line) {
+    const cells = [""];
+    for (const token of line.trim().match(/\\.|[^\\|]+|./g) || []) {
+      if (token === "|") cells.push("");
+      else cells[cells.length - 1] += token;
+    }
+    if (line.trimStart().startsWith("|")) cells.shift();
+    if (!cells.at(-1)) cells.pop();
+    return cells.map(cell => cell.trim());
+  }
+
+  function pdfInlineElement(tag, value) {
+    const node = element(tag);
+    const escapes = /\\([\\`*_{}\[\]()#+.\-!|<>~])/g;
+    const tokens = /\\([\\`*_{}\[\]()#+.\-!|<>~])|(?<![\w*_])(\*{1,2}|_{1,2})(?![\s*_])((?:\\.|[^\\*_\n])+?)(?<!\s)\2(?![\w*_])/g;
+    let end = 0;
+    for (const match of value.matchAll(tokens)) {
+      const [token, escaped, marker, content] = match;
+      const start = match.index;
+      node.append(value.slice(end, start));
+      node.append(escaped || element(marker.length === 2 ? "strong" : "em", content.replace(escapes, "$1")));
+      end = start + token.length;
+    }
+    node.append(value.slice(end));
+    return node;
+  }
+
+  function renderPdfMarkdown(body, markdown) {
+    const lines = markdown.split(/\r?\n/);
+    const heading = line => /^(#{1,6})\s+(.+)$/.exec(line);
+    const listItem = line => /^ {0,3}([-+*]|\d+[.)])\s+(.+)$/.exec(line);
+
+    // Treat every page and converter body as untrusted document text.
+    for (let i = 0; i < lines.length;) {
+      const line = lines[i++].trimEnd();
+      if (!line.trim()) continue;
+      const title = heading(line);
+      const item = listItem(line);
+      const cells = pdfTableCells(line);
+      const divider = pdfTableCells(lines[i] || "");
+      if (title) body.append(pdfInlineElement(`h${Math.min(3 + title[1].length, 6)}`, title[2]));
+      else if (item) {
+        const ordered = /^\d/.test(item[1]);
+        const list = element(ordered ? "ol" : "ul");
+        if (ordered) list.start = parseInt(item[1], 10);
+        list.append(pdfInlineElement("li", item[2]));
+        while (i < lines.length) {
+          const next = listItem(lines[i]);
+          if (!next || /^\d/.test(next[1]) !== ordered) break;
+          list.append(pdfInlineElement("li", next[2]));
+          i++;
+        }
+        body.append(list);
+      } else if (cells.length > 1 && divider.length === cells.length && divider.every(cell => /^:?-{3,}:?$/.test(cell))) {
+        const wrapper = element("div", undefined, "pdf-table-scroll");
+        wrapper.tabIndex = 0;
+        wrapper.setAttribute("role", "region");
+        setAttribute(wrapper, "aria-label", msg("Table"));
+        const table = element("table");
+        const header = table.createTHead().insertRow();
+        for (const cell of cells) {
+          const label = pdfInlineElement("th", cell);
+          label.scope = "col";
+          header.append(label);
+        }
+        const rows = table.createTBody();
+        i++;
+        while (i < lines.length && lines[i].includes("|")) {
+          const values = pdfTableCells(lines[i]);
+          if (values.length !== cells.length) break;
+          const row = rows.insertRow();
+          for (const value of values) row.append(pdfInlineElement("td", value));
+          i++;
+        }
+        wrapper.append(table);
+        body.append(wrapper);
+      } else {
+        const paragraph = [line];
+        while (i < lines.length && lines[i].trim() && !heading(lines[i]) && !listItem(lines[i]) && !lines[i].includes("|")) {
+          paragraph.push(lines[i++]);
+        }
+        body.append(pdfInlineElement("p", paragraph.join("\n")));
+      }
+    }
+  }
+
+  function appendPdfReader(detail, item, initialPage, openPassages) {
+    const generation = state.generation, view = state.view;
+    const mount = element("div");
+    const reader = element("section", undefined, "pdf-reader");
+    setAttribute(reader, "aria-label", msg("PDF reader"));
+    const position = element("strong");
+    position.setAttribute("aria-live", "polite");
+    const number = element("input");
+    number.type = "number";
+    number.min = "1";
+    number.required = true;
+    const previous = button(msg("Previous page"), () => jump(page - 1));
+    const next = button(msg("Next page"), () => jump(page + 1));
+    const go = element("button", msg("Go to page"), "secondary");
+    go.type = "submit";
+    const navigation = element("form", undefined, "actions pdf-page-navigation");
+    navigation.append(previous, next, field(msg("Page number"), number), go);
+    navigation.addEventListener("submit", event => {
+      event.preventDefault();
+      jump(number.valueAsNumber);
+    });
+    const toolbar = element("div", undefined, "actions");
+    const original = button(msg("Original page"), () => {
+      if (!selected) return;
+      selected.showedOriginal = true;
+      if (preview.hidden) showImage(selected);
+      else hideImage();
+    });
+    original.setAttribute("aria-expanded", "false");
+    original.setAttribute("aria-controls", "pdf-original-page");
+    const download = () => button(msg("Download original"), () => downloadOriginal(item));
+    const close = button(msg("Close PDF reader"), closeReader);
+    const passages = openPassages && button(msg("Extracted passages"), openPassages);
+    toolbar.append(original, download());
+    if (passages) toolbar.append(passages);
+    toolbar.append(close);
+    const options = element("div", undefined, "pdf-reading-methods");
+    const choice = element("select");
+    const replacePage = button(msg("Replace this page"), () => startReplacement(selected, "page", choice.value));
+    const replaceDocument = button("", () => startReplacement(selected, "document", choice.value));
+    const replacementControls = element("div", undefined, "actions pdf-replacement-controls");
+    replacementControls.append(field(msg("Replacement method"), choice), replacePage, replaceDocument);
+    const providerNote = element("p", msg("VLM sends the selected page images and available text to the configured provider."), "form-note");
+    providerNote.hidden = true;
+    const operationActions = element("div", undefined, "actions");
+    const replacementNotice = element("p", undefined, "form-note");
+    replacementNotice.setAttribute("role", "status");
+    options.append(replacementControls, providerNote, replacementNotice, operationActions);
+    choice.addEventListener("change", () => {
+      preferredMethod = choice.value;
+      renderOptions(selected);
+    });
+    const method = element("p", undefined, "form-note");
+    const origin = element("p", undefined, "form-note");
+    const progress = element("p", undefined, "form-note");
+    progress.setAttribute("role", "status");
+    const notice = element("p", undefined, "pdf-reader-notice form-note");
+    notice.setAttribute("role", "status");
+    const body = element("article", undefined, "pdf-page-body");
+    const preview = element("div", undefined, "pdf-page-preview");
+    preview.id = "pdf-original-page";
+    preview.tabIndex = 0;
+    preview.setAttribute("role", "region");
+    setAttribute(preview, "aria-label", msg("Original page"));
+    preview.hidden = true;
+    reader.append(position, navigation, toolbar, method, progress, origin, options, notice, preview, body);
+    detail.append(mount);
+
+    const labels = { local: "Local", vlm: "VLM transcription", mineru: "MinerU" };
+    let summary = item.pdf_markdown;
+    let page = initialPage, count = summary?.page_count || item.page_count || null;
+    let selected = null, preferredMethod = null, imageUrl = null, imageRequest = 0;
+    let documentSubmitting = false;
+    const active = selection => selection && selected === selection && reader.isConnected && current(generation) && view === state.view;
+    const pending = status => status === "pending" || status === "processing";
+    const version = new URLSearchParams({ version: item.active_version });
+    const pagePath = (selection, suffix = "") => route(`${resourcePath(item)}/pages/${selection.page}${suffix}?${version}`);
+
+    function hideImage() {
+      imageRequest++;
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = null;
+      preview.replaceChildren();
+      preview.hidden = true;
+      original.setAttribute("aria-expanded", "false");
+    }
+
+    async function showImage(selection) {
+      if (!active(selection) || !preview.hidden) return;
+      const requestId = ++imageRequest;
+      const currentImage = () => active(selection) && requestId === imageRequest;
+      preview.hidden = false;
+      original.setAttribute("aria-expanded", "true");
+      preview.replaceChildren(element("p", msg("Loading original page…")));
+      try {
+        const response = await request(pagePath(selection, "/image"));
+        const blob = await response.blob();
+        if (!currentImage()) return;
+        if (blob.type !== "image/png" || !blob.size) throw new Error("PdfPageImageUnavailable");
+        imageUrl = URL.createObjectURL(blob);
+        const image = element("img");
+        setAttribute(image, "alt", msg("Original PDF page {page}", { page: selection.page }));
+        image.addEventListener("error", () => {
+          if (!currentImage()) return;
+          URL.revokeObjectURL(imageUrl);
+          imageUrl = null;
+          preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
+        });
+        image.src = imageUrl;
+        preview.replaceChildren(image);
+      } catch (_) {
+        if (currentImage()) preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
+      }
+    }
+
+    function disposeSelection() {
+      clearTimeout(selected?.timer);
+      selected = null;
+      hideImage();
+    }
+
+    function closeReader() {
+      clearPdfReader();
+      const open = button(msg("Open PDF reader"), () => {
+        mountReader();
+        number.focus({ preventScroll: true });
+      });
+      const actions = element("div", undefined, "actions");
+      actions.append(open, download());
+      mount.replaceChildren(actions);
+      open.focus({ preventScroll: true });
+    }
+
+    function updateNavigation() {
+      setText(position, msg(count ? "Page {page} of {count}" : "Page {page}", { page, count }));
+      if (count) number.max = String(count);
+      else number.removeAttribute("max");
+      previous.disabled = page <= 1;
+      next.disabled = !count || page >= count;
+      replaceDocument.hidden = !count;
+      if (count) setText(replaceDocument, msg("Replace all {count} pages", { count }));
+    }
+
+    function jump(target, focus = true) {
+      if (!Number.isSafeInteger(target) || target < 1 || (focus && count && target > count)) return;
+      if (focus) number.focus({ preventScroll: true });
+      if (target === selected?.page) {
+        number.value = String(page);
+        if (selected.checkFailed) readPage(selected);
+        return;
+      }
+      disposeSelection();
+      page = target;
+      number.value = String(page);
+      selected = { page, readId: 0, available: [] };
+      updateNavigation();
+      updateText(method, summary?.method ? msg("Reading method: {method}", { method: msg(labels[summary.method]) }) : "");
+      updateText(origin, "");
+      body.replaceChildren();
+      renderOptions(selected);
+      readPage(selected);
+    }
+
+    function mountReader() {
+      mount.replaceChildren(reader);
+      disposePdfReader = disposeSelection;
+      updateProgress();
+      jump(page, false);
+    }
+
+    function updateText(node, text) {
+      if (node.textContent !== translate(text)) setText(node, text);
+    }
+
+    function updateProgress() {
+      if (!summary) return;
+      if (!summary.page_count) {
+        updateText(progress, summary.state === "failed" ? "" : msg("Preparing PDF pages…"));
+        return;
+      }
+      const base = msg("{ready} of {count} pages ready", { ready: summary.ready, count: summary.page_count });
+      updateText(progress, summary.pending || summary.failed
+        ? msg("{status} · {pending} pending · {failed} failed", { status: base, pending: summary.pending, failed: summary.failed })
+        : base);
+    }
+
+    function renderOptions(selection) {
+      const { available, replacement, failure, checkFailed } = selection;
+      const submitting = documentSubmitting || selection.submitting;
+      const offered = Object.keys(labels).filter(key => available.includes(key));
+      if (offered.join() !== choice.dataset.methods) {
+        choice.dataset.methods = offered.join();
+        choice.replaceChildren(...offered.map(key => {
+          const option = element("option", msg(labels[key]));
+          option.value = key;
+          return option;
+        }));
+        const desired = preferredMethod || selection.method;
+        if (offered.includes(desired)) choice.value = desired;
+      }
+      replacementControls.hidden = offered.length === 0;
+      providerNote.hidden = replacementControls.hidden || choice.value !== "vlm";
+      const state = replacement?.state;
+      const busy = submitting || pending(state);
+      const blocked = state === "failed" && replacement.retryable !== true && replacement.method === choice.value;
+      choice.disabled = busy;
+      replacePage.disabled = busy || (blocked && replacement.scope === "page") ||
+        (selection.contentReady && selection.method === choice.value);
+      replaceDocument.disabled = busy || (blocked && replacement.scope === "document");
+      const replacementLabels = {
+        pending: "Replacement is queued.", processing: "Replacement is in progress.", failed: "Replacement failed.",
+      };
+      updateText(replacementNotice, submitting ? msg("Submitting replacement…") : state ? msg(replacementLabels[state]) : "");
+
+      const issue = state === "failed" ? replacement : failure;
+      const mayRetry = issue?.retryable === true && (issue.operation_id || issue.scope === "document") &&
+        (!issue.scope || offered.includes(issue.method));
+      const actionKey = JSON.stringify([checkFailed, issue?.operation_id, issue?.scope, issue?.method, mayRetry]);
+      if (actionKey !== operationActions.dataset.actionKey) {
+        operationActions.dataset.actionKey = actionKey;
+        const restoreFocus = operationActions.contains(document.activeElement);
+        operationActions.replaceChildren();
+        if (checkFailed) operationActions.append(button(msg("Check page status"), () => readPage(selection)));
+        if (issue?.operation_id) operationActions.append(button(msg("Operation status"), () => showOperation(issue.operation_id)));
+        if (mayRetry) operationActions.append(button(msg(issue.scope ? "Retry replacement" : "Retry page processing"), () => retryPage(selection, issue)));
+        if (restoreFocus) number.focus({ preventScroll: true });
+      }
+      for (const control of operationActions.querySelectorAll("button")) control.disabled = submitting;
+    }
+
+    function schedulePageRead(selection, delay) {
+      selection.timer = setTimeout(() => {
+        if (!active(selection)) return;
+        if (document.hidden) schedulePageRead(selection, delay);
+        else readPage(selection, true);
+      }, delay);
+    }
+
+    function renderPage(selection, result) {
+      const retained = {
+        retained_mineru: "Retained MinerU extraction",
+        retained_vision: "Retained vision descriptions",
+      }[result.content_origin];
+      updateText(origin, retained ? msg(retained) : "");
+      if (result.state === "ready") {
+        updateText(notice, result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
+        if (selection.markdown !== result.markdown || selection.retained !== retained) {
+          body.replaceChildren();
+          if (retained) body.append(element("p", result.markdown));
+          else renderPdfMarkdown(body, result.markdown);
+          selection.markdown = result.markdown;
+          selection.retained = retained;
+        }
+        return;
+      }
+      if (!result.replacement || result.state === "no_text") {
+        body.replaceChildren();
+        selection.markdown = null;
+      }
+      if (result.state === "pending") updateText(notice, msg(result.operation_status === "processing" ? "Processing this page…" : "Waiting to process this page…"));
+      else if (result.state === "failed") updateText(notice, msg("This page could not be processed."));
+      else updateText(notice, msg("No readable text on this page."));
+      if (!selection.showedOriginal && !body.childNodes.length) {
+        selection.showedOriginal = true;
+        showImage(selection);
+      }
+    }
+
+    async function readPage(selection, quiet = false, force = false) {
+      if (!active(selection) || (selection.reading && !force)) return;
+      clearTimeout(selection.timer);
+      const readId = ++selection.readId;
+      const currentRead = () => active(selection) && readId === selection.readId;
+      selection.reading = true;
+      if (!quiet) updateText(notice, msg("Loading PDF page…"));
+      try {
+        const result = await json(pagePath(selection));
+        if (!currentRead()) return;
+        if (result.resource_id !== item.resource_id || result.version !== item.active_version || result.page !== selection.page ||
+            !Object.hasOwn(labels, result.method)) throw new Error("ResourceUnavailable");
+        if (!["ready", "no_text", "pending", "failed"].includes(result.state) ||
+            (result.state === "ready" && typeof result.markdown !== "string")) throw new Error("InvalidPdfPageResponse");
+        if (count !== result.page_count) {
+          count = result.page_count;
+          updateNavigation();
+        }
+        summary = result.pdf_markdown || summary;
+        updateProgress();
+        selection.checkFailed = false;
+        selection.replacement = result.replacement || selection.rejectedReplacement;
+        selection.failure = result.state === "failed" ? result : null;
+        selection.method = result.method;
+        selection.contentReady = result.state === "ready" || result.state === "no_text";
+        selection.available = result.available_conversions || [];
+        updateText(method, msg("Reading method: {method}", { method: msg(labels[result.method]) }));
+        renderPage(selection, result);
+        renderOptions(selection);
+        if (result.state === "pending" || pending(result.replacement?.state)) schedulePageRead(selection, 2000);
+        else if (summary?.state === "discovering" || summary?.pending > 0) schedulePageRead(selection, 4000);
+      } catch (error) {
+        if (!currentRead()) return;
+        if (["AuthenticationFailed", "ResourceUnavailable", "SourceUnavailable", "UserUnavailable"].includes(error.message)) {
+          hideImage();
+          body.replaceChildren();
+          selection.markdown = null;
+          selection.replacement = null;
+          selection.rejectedReplacement = null;
+          selection.failure = null;
+          selection.available = [];
+          setText(progress, "");
+        }
+        updateText(notice, errorMessage(error));
+        selection.checkFailed = true;
+        renderOptions(selection);
+      } finally {
+        if (currentRead()) selection.reading = false;
+      }
+    }
+
+    async function submitPageAction(selection, submit, replacement = null) {
+      if (!active(selection) || selection.submitting || documentSubmitting) return;
+      const documentScope = replacement?.scope === "document";
+      const visibleSelection = () => documentScope ? selected : selection;
+      if (documentScope) documentSubmitting = true;
+      else selection.submitting = true;
+      renderOptions(selection);
+      try {
+        const receipt = await submit();
+        const visible = visibleSelection();
+        if (!active(visible)) return;
+        visible.rejectedReplacement = replacement && receipt.state === "failed" ? {
+          ...replacement, state: receipt.state, operation_id: receipt.operation_id, retryable: receipt.retryable,
+        } : null;
+        await readPage(visible, true, true);
+      } catch (error) {
+        if (active(visibleSelection())) updateText(notice, errorMessage(error));
+      } finally {
+        if (documentScope) documentSubmitting = false;
+        else selection.submitting = false;
+        const visible = visibleSelection();
+        if (active(visible)) renderOptions(visible);
+      }
+    }
+
+    function startReplacement(selection, scope, method) {
+      if (!active(selection) || !selection.available.includes(method)) return;
+      const path = scope === "document" ? route(`${resourcePath(item)}/conversions?${version}`) : pagePath(selection, "/conversions");
+      return submitPageAction(selection, () => json(path, {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ method }),
+      }), { scope, method });
+    }
+
+    function retryPage(selection, issue) {
+      if (issue.retryable !== true) return;
+      if (issue.scope === "document") return startReplacement(selection, "document", issue.method);
+      if (selection.retryFor !== issue.operation_id) selection.retryKey = null;
+      selection.retryFor = issue.operation_id;
+      selection.retryKey ||= crypto.randomUUID();
+      return submitPageAction(selection, async () => {
+        await json(route(`operations/${encodeURIComponent(issue.operation_id)}/retry`), {
+          method: "POST", headers: { "Idempotency-Key": selection.retryKey },
+        });
+        selection.retryKey = null;
+      });
+    }
+
+    mountReader();
   }
 
   let audioPreview = null;
@@ -2711,6 +3188,7 @@
         if (listRequest === state.listRequest) await loadList(false, false);
       } catch (error) { if (current(generation)) showError(error); }
     });
+    clearPdfReader();
     detail.replaceChildren(form);
     name.focus();
   }
@@ -2735,6 +3213,7 @@
     try {
       const operation = await json(route(`operations/${encodeURIComponent(operationId)}`));
       if (!current(generation) || state.view !== view || (view === "profiles" ? requestId !== state.profileRequest : requestId !== state.detailRequest)) return;
+      clearPdfReader();
       byId("detail").replaceChildren(
         element("h3", msg("Operation {id}", { id: operationId })),
         labelValue(msg("Status"), enumLabel(operation.status)),

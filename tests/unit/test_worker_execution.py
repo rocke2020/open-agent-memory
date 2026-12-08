@@ -237,8 +237,10 @@ def test_source_claim_uses_the_configured_user_concurrency(monkeypatch):
         user_concurrency,
         claim_semantic_links,
         claim_consolidation_batches,
+        settle_pdf_conversions,
     ):
         limits.append(user_concurrency)
+        assert settle_pdf_conversions
         return None
 
     config = runner.load_config(CONFIG_PATH).config

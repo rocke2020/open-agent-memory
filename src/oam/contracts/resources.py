@@ -13,7 +13,7 @@ from pydantic import (
     field_validator,
 )
 
-from oam.config import OAMConfig
+from oam.config import OAMConfig, PdfMarkdownMethod
 from oam.contracts.evidence import FrozenContract, NonBlank, SourceInputMetadata, TemporalAnnotation
 
 MAX_RESOURCE_LABELS = 32
@@ -49,6 +49,10 @@ DocumentLabels = Annotated[
 
 class ResourceLabelsRequest(FrozenContract):
     labels: DocumentLabels
+
+
+class PdfConversionRequest(FrozenContract):
+    method: PdfMarkdownMethod
 
 
 class ResourceMediaType(StrEnum):

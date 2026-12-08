@@ -279,6 +279,7 @@ class RuntimeModels:
         user: str,
         max_output_tokens: int,
         timeout_seconds: float,
+        before_dispatch: Callable[[], None] | None = None,
     ) -> ModelResult:
         if type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS:
             raise ValueError("generation requires at least 1024 output tokens")
@@ -293,7 +294,15 @@ class RuntimeModels:
             binding, system, user, max_output_tokens, image_url
         )
         call_id = uuid4().hex
-        body = self._post(binding, path, payload, timeout_seconds, headers=headers, call_id=call_id)
+        body = self._post(
+            binding,
+            path,
+            payload,
+            timeout_seconds,
+            headers=headers,
+            call_id=call_id,
+            before_dispatch=before_dispatch,
+        )
         return self._generation_result(binding, body, call_id)
 
     def _generation_result(
@@ -508,6 +517,7 @@ class RuntimeModels:
         *,
         headers: dict[str, str] | None = None,
         call_id: str | None = None,
+        before_dispatch: Callable[[], None] | None = None,
     ) -> dict[str, Any]:
         if headers is None:
             headers = {"content-type": "application/json"}
@@ -522,6 +532,7 @@ class RuntimeModels:
                 f"{binding.endpoint}{path}", headers=headers, json=payload, timeout=remaining
             ),
             call_id=call_id,
+            before_dispatch=before_dispatch,
         )
         response.raise_for_status()
         try:
@@ -552,6 +563,7 @@ class RuntimeModels:
         send: Callable[[dict[str, str], float], httpx.Response],
         *,
         call_id: str | None = None,
+        before_dispatch: Callable[[], None] | None = None,
     ) -> httpx.Response:
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise ValueError("model timeout must be positive and finite")
@@ -585,6 +597,9 @@ class RuntimeModels:
                 permit.dispatched()
                 headers["X-Request-ID"] = str(permit.permit_id)
             remaining = remaining_time()
+            if before_dispatch is not None:
+                before_dispatch()
+                remaining = remaining_time()
             started = time.monotonic()
             try:
                 sent = True

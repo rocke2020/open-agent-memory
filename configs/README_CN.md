@@ -103,6 +103,7 @@ models:
 | `resource.max_audio_seconds` | 整数 > 0 | `3600` | 每份录音允许的最长解码时长。每个 ASR 片段最长 120 秒。 |
 | `resource.audio_decode_timeout_seconds` | 整数 > 0 | `60` | 工作进程探测并解码单份音频原件的总超时秒数。 |
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
+| `resource.pdf_markdown_method` | `local`、`vlm`、`mineru` | `local` | 自动转换新接收 PDF 全部物理页的方法。可在上传时用 `pdf_markdown_method` 覆盖。Local 不调用模型，VLM 使用视觉提取模型，MinerU 要求工作进程安装本地 Basic 引擎。原件版本保留接收时的选择。 |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` 将 Resource 段落的向量输入格式设为 `title: FILENAME &#124; text: PASSAGE`，没有文件名时使用 `none`。请设置匹配的查询前缀。引用仍使用原始证据。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 在新索引代次中，若开头和段落正文合计符合向量输入限制，则在纯文本 Resource 段落的向量输入前加上原文开头最多 40 个词。 |
 | `resource.enable_img_embedding` | 布尔值 | `true` | 为上传图像和受支持的内嵌图像启用像素向量，同时启用 PDF 页面图像和文本向量及符合条件的整篇 Resource 文本向量。要求 `models.embedding` 具备 `image_embeddings` 能力。未启用像素索引时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。 |

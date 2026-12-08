@@ -184,6 +184,61 @@ def test_stopping_worker_does_not_dispatch_another_model_call():
             )
 
 
+def test_vision_scope_guard_after_provider_admission_can_abort_transport_and_release_capacity():
+    config = runtime_config()
+    config = config.model_copy(
+        update={"provider": config.provider.model_copy(update={"llm_concurrency": 1})}
+    )
+    events = []
+    can_read = True
+
+    class Permit:
+        permit_id = "synthetic-vision-permit"
+
+        def dispatched(self):
+            events.append("permit-dispatched")
+
+        def complete(self):
+            events.append("permit-released")
+
+    class Admission:
+        def acquire_model(self, kind, *, background, timeout):
+            nonlocal can_read
+            assert kind == "llm"
+            can_read = False
+            events.append("admitted")
+            return Permit()
+
+    def require_scope():
+        events.append("check-scope")
+        if not can_read:
+            raise PermissionError("scope changed during provider admission")
+
+    def transport(_request):
+        events.append("sent")
+        return httpx.Response(
+            200, json={"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]}
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(transport)) as http:
+        models = RuntimeModels(
+            config,
+            {"MODEL_URL": "https://synthetic.test", "MODEL_KEY": "synthetic"},
+            http,
+            admission=Admission(),
+        )
+        request = dict(
+            media_type="image/png", system="s", user="u", max_output_tokens=1024, timeout_seconds=1
+        )
+        with pytest.raises(PermissionError, match="scope changed"):
+            models.generate_vision(b"synthetic image", **request, before_dispatch=require_scope)
+        assert events == ["admitted", "permit-dispatched", "check-scope", "permit-released"]
+
+        # A capacity leak would block this second call with the sole local slot occupied.
+        assert models.generate_vision(b"synthetic image", **request).content == "ok"
+        assert events[-4:] == ["admitted", "permit-dispatched", "sent", "permit-released"]
+
+
 def test_capacity_timeout_before_dispatch_is_zero_call():
     from oam.capacity import CapacityUnavailable
 

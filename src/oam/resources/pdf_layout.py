@@ -10,6 +10,7 @@ from statistics import median
 
 from pypdfium2 import raw  # type: ignore[import-untyped]
 
+from oam.resources.pdf_markdown_format import literal_markdown, markdown_table
 from oam.resources.types import PdfLayoutBlock, PdfRegion
 
 _NOTE = re.compile(r"^(\d{1,2})\.\s+")
@@ -24,6 +25,7 @@ _MAX_PAGE_CHARACTERS = 16_000
 _MAX_PAGE_RULES = 800
 _PROSE_RUN_GAP_POINTS = 6
 _PROSE_RUN_GLYPH_JUMP = 20
+_LIST_ITEM = re.compile(r"^(?:[•◦▪]|([-*+] |\d+[.)] ))\s*(\S.*)$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +40,16 @@ class _Glyph:
     @property
     def x(self) -> float:
         return (self.box[0] + self.box[2]) / 2
+
+
+@dataclass(frozen=True, slots=True)
+class _ReadingTable:
+    body: str
+    glyph_indices: frozenset[int]
+
+    @property
+    def start(self) -> int:
+        return min(self.glyph_indices)
 
 
 def _bounds(glyphs: list[_Glyph]) -> PdfRegion:
@@ -458,7 +470,7 @@ def _ruled_year_header(glyphs, table, pairs, horizontal):
     return candidates[0] if len(candidates) == 1 else []
 
 
-def _table_blocks(glyphs, table, horizontal, vertical, *, heading_ceiling=None):
+def _table_blocks(glyphs, table, horizontal, vertical, *, heading_ceiling=None, reader=None):
     left, bottom, right, top = table
     columns = _columns(table, horizontal, vertical)
     if len(columns) < 3:
@@ -592,7 +604,68 @@ def _table_blocks(glyphs, table, horizontal, vertical, *, heading_ceiling=None):
     for n in attached_notes:
         _, box = notes[n]
         covered.extend(_in_box(glyphs, (box[0] - 1, box[1] - 1, box[2] + 1, box[3] + 1)))
+    if reader is not None and blocks:
+        textpage, reading_tables = reader
+        reading_tables.append(
+            _reading_table(
+                rows,
+                numeric_rows[0],
+                prefix_parts,
+                prefix_glyphs,
+                _text(caption) if caption else "",
+                textpage,
+                bool(spanning_header or continuation_header),
+            )
+        )
     return blocks, covered
+
+
+def _reading_table(rows, header_end, prefix_parts, prefix_glyphs, caption, textpage, spanning):
+    first = rows[0]
+    if (
+        header_end == 0
+        and len(rows) >= 3
+        and all(value for value, _, _ in first)
+        and all(_bold(textpage, glyph.index) for _, _, cell in first for glyph in cell)
+        and any(not _bold(textpage, glyph.index) for _, _, cell in rows[1] for glyph in cell)
+    ):
+        # Column headers can contain numeric values, such as a reporting year.
+        header_end = 1
+    used = {glyph.index for glyph in prefix_glyphs}
+    seen: set[int] = set()
+    repeated = False
+    table_rows = []
+    for row_number, row in enumerate(rows):
+        cells = []
+        for value, markers, glyphs in row:
+            indices = {glyph.index for glyph in glyphs}
+            if indices & seen:
+                repeated = True
+                value = _join([glyph for glyph in glyphs if glyph.index not in seen])
+            elif value and markers:
+                value += " " + ",".join(sorted(markers)).translate(_SUPERSCRIPTS)
+            seen.update(indices)
+            if row_number >= header_end and indices and indices <= used:
+                value = ""
+            cells.append(value)
+        table_rows.append(cells)
+    headers = [row for row in table_rows[:header_end] if any(row)]
+    data = [row for row in table_rows[header_end:] if any(row)]
+    if len(headers) == 1 and data and all(headers[0]) and not spanning and not repeated:
+        # The first row already supplies the headings. Keep the independent caption, if present.
+        body = markdown_table(headers[0], data)
+        if caption:
+            body = f"{literal_markdown(caption)}\n\n{body}"
+    else:
+        heading = "\n\n".join(map(literal_markdown, filter(None, prefix_parts)))
+        # Render merged cells once because a simple Markdown table cannot carry spans.
+        if not prefix_parts:
+            data = [*headers, *data]
+        listed = "\n".join(
+            "- " + " · ".join(literal_markdown(value) for value in row if value) for row in data
+        )
+        body = "\n\n".join(filter(None, (heading, listed)))
+    return _ReadingTable(body, frozenset(used | seen))
 
 
 def _grouped_dates(line, rule_rows):
@@ -868,3 +941,98 @@ def extract_pdf_layout(page) -> tuple[PdfLayoutBlock, ...]:
         return tuple([*table_blocks, *prose]) if table_blocks or structured else ()
     finally:
         textpage.close()
+
+
+def _reading_prose(
+    glyphs: list[_Glyph], textpage, width: float, tables: list[_ReadingTable]
+) -> str:
+    by_index: dict[int, str | list[_Glyph]] = {table.start: table.body for table in tables}
+    lines = _lines(glyphs, gap=max(15, width * 0.024), split_prose_runs=True)
+    if not lines:
+        return "\n\n".join(table.body for table in sorted(tables, key=lambda table: table.start))
+    # Keep native text when splitting baselines would move a subscript or superscript.
+    for upper, lower in zip(lines, lines[1:], strict=False):
+        step = upper[0].baseline - lower[0].baseline
+        if (
+            1.4 < step <= 4
+            and upper[0].box[0] < lower[-1].box[2]
+            and lower[0].box[0] < upper[-1].box[2]
+        ):
+            return ""
+    body_size = median(glyph.font_size for glyph in glyphs)
+    for line in lines:
+        by_index[min(g.index for g in line)] = line
+    paragraphs: list[str] = []
+    paragraph: list[str] = []
+    previous = None
+    structured = bool(tables)
+
+    def flush():
+        if paragraph:
+            paragraphs.append(" ".join(paragraph))
+            paragraph.clear()
+
+    for entry in (by_index[index] for index in sorted(by_index)):
+        if isinstance(entry, str):
+            flush()
+            paragraphs.append(entry)
+            previous = None
+            continue
+        value = _text(entry)
+        first = entry[0]
+        gap = previous.baseline - first.baseline if previous else 0
+        switched = previous is not None and abs(first.x - previous.x) > width * 0.2
+        heading = (
+            len(value) <= 120
+            and any(character.isalpha() for character in value)
+            and (
+                median(glyph.font_size for glyph in entry) >= body_size * 1.18
+                or all(_bold(textpage, glyph.index) for glyph in entry)
+            )
+        )
+        item = _LIST_ITEM.fullmatch(value) if gap >= 0 else None
+        continues_column = gap < -30 and paragraph and not paragraph[-1].endswith((".", "?", "!"))
+        if heading or item or gap > 24 or (switched and not continues_column):
+            flush()
+        if heading:
+            paragraphs.append(f"## {literal_markdown(value)}")
+            structured = True
+        elif item:
+            paragraph.append((item[1] or "- ") + literal_markdown(item[2]))
+            structured = True
+        else:
+            if previous and gap > 0 and _bold(textpage, first.index) and paragraph:
+                flush()
+            paragraph.append(literal_markdown(value))
+        previous = first
+    flush()
+    return "\n\n".join(paragraphs) if structured else ""
+
+
+def extract_pdf_reading_markdown(page, textpage) -> str:
+    """Adapt the indexed table geometry to a reading view without losing literal cell text."""
+    if page.get_rotation() != 0:
+        return ""
+    glyphs = _glyphs(textpage)
+    if not glyphs:
+        return ""
+    width, _ = page.get_size()
+    horizontal, vertical = _rulings(page)
+    rows = _horizontal_rows(horizontal)
+    tables: list[_ReadingTable] = []
+    covered: set[int] = set()
+    for table, heading_ceiling in _tables(rows, vertical, width, glyphs):
+        candidates: list[_ReadingTable] = []
+        _table_blocks(
+            glyphs,
+            table,
+            horizontal,
+            vertical,
+            heading_ceiling=heading_ceiling,
+            reader=(textpage, candidates),
+        )
+        for candidate in candidates:
+            if candidate.body and not covered.intersection(candidate.glyph_indices):
+                tables.append(candidate)
+                covered.update(candidate.glyph_indices)
+    return _reading_prose([g for g in glyphs if g.index not in covered], textpage, width, tables)

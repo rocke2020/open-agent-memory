@@ -72,6 +72,7 @@ from oam.contracts.memory import (
 )
 from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.contracts.operations import (
+    OperationError,
     OperationReadiness,
     OperationResponse,
     OperationStatus,
@@ -84,7 +85,12 @@ from oam.contracts.profile import (
     ProfilePolicyPatch,
     ProfileRefreshRequest,
 )
-from oam.contracts.resources import MAX_RESOURCE_LABELS, ResourceLabel, ResourceLabelsRequest
+from oam.contracts.resources import (
+    MAX_RESOURCE_LABELS,
+    PdfConversionRequest,
+    ResourceLabel,
+    ResourceLabelsRequest,
+)
 from oam.contracts.retain import (
     RETAIN_JSON,
     RecallRequest,
@@ -109,6 +115,7 @@ from oam.db.conversation_batching import (
 )
 from oam.db.inspection import MemoryNotFound, SourcePolicyChanged
 from oam.db.memory_settings import MemorySettingsConflict, MemorySettingsInvalid
+from oam.db.pdf_renditions import PdfReplacementConflict
 from oam.db.queue_admission import QueueAdmissionFull
 from oam.db.sources import IdempotencyConflict, SourceNotFound, SourceVersionConflict
 from oam.debug.traces import TraceNotFound
@@ -135,6 +142,7 @@ from oam.profiles.generation import (
 from oam.profiles.scheduling import ProfileAlreadyExists
 from oam.profiles.service import ProfileInputsNotReady, ProfileNotFound, ProfileRefreshUnresolved
 from oam.resources.audio import AUDIO_CLIP_MS
+from oam.resources.types import PdfPageOutOfRange
 from oam.resources.url_fetch import ResourceFetchUnavailable
 from oam.retrieval.service import RecallUnavailable
 from oam.startup import validate_model_environment
@@ -1165,7 +1173,9 @@ def _register_reserved_routes(
                                     "type": "string",
                                     "description": (
                                         "JSON with input_type=document, "
-                                        "optional title and labels. OAM assigns the resource ID."
+                                        "optional title and labels, and optional "
+                                        "pdf_markdown_method (local, vlm, or mineru) for PDF "
+                                        "originals. OAM assigns the resource ID."
                                     ),
                                 },
                                 "original": {"type": "string", "format": "binary"},
@@ -1295,6 +1305,94 @@ def _register_reserved_routes(
                 include_page_count=include_page_count,
             )
         )
+
+    pdf_page_path = "/v1/users/{user_id}/resources/{resource_id}/pages/{page}"
+
+    @app.get(pdf_page_path, tags=["Resources"])
+    def get_pdf_page(
+        request: Request,
+        response: Response,
+        user_id: str,
+        resource_id: str,
+        page: Annotated[int, Field(ge=1)],
+        version: int = Query(ge=1, le=2147483647),
+    ) -> dict:
+        response.headers["Cache-Control"] = "private, no-store"
+        return _content_call(
+            lambda: _require_runtime(runtime).read_pdf_page(
+                request.state.actor, user_id, resource_id, page, version
+            )
+        )
+
+    @app.get(
+        pdf_page_path + "/image",
+        tags=["Resources"],
+        response_class=Response,
+        responses={200: {"content": {"image/png": {}}}},
+    )
+    def get_pdf_page_image(
+        request: Request,
+        user_id: str,
+        resource_id: str,
+        page: Annotated[int, Field(ge=1)],
+        version: int = Query(ge=1, le=2147483647),
+    ) -> Response:
+        image = _content_call(
+            lambda: _require_runtime(runtime).read_pdf_image(
+                request.state.actor, user_id, resource_id, page, version
+            )
+        )
+        return Response(
+            image,
+            media_type="image/png",
+            headers={"X-Content-Type-Options": "nosniff", "Cache-Control": "private, no-store"},
+        )
+
+    @app.post(
+        pdf_page_path + "/conversions",
+        include_in_schema=False,
+        tags=["Resources"],
+        status_code=202,
+        responses={200: {"description": "Existing terminal conversion"}},
+    )
+    def request_pdf_conversion(
+        request: Request,
+        response: Response,
+        user_id: str,
+        resource_id: str,
+        page: Annotated[int, Field(ge=1)],
+        body: PdfConversionRequest,
+        version: int = Query(ge=1, le=2147483647),
+    ) -> dict:
+        receipt = _content_call(
+            lambda: _require_runtime(runtime).convert_pdf(
+                request.state.actor, user_id, resource_id, page, version, body.method
+            )
+        )
+        response.status_code = 202 if receipt["state"] == "pending" else 200
+        return receipt
+
+    @app.post(
+        "/v1/users/{user_id}/resources/{resource_id}/conversions",
+        tags=["Resources"],
+        status_code=202,
+        responses={200: {"description": "Existing terminal conversion"}},
+    )
+    def request_pdf_document_conversion(
+        request: Request,
+        response: Response,
+        user_id: str,
+        resource_id: str,
+        body: PdfConversionRequest,
+        version: int = Query(ge=1, le=2147483647),
+    ) -> dict:
+        receipt = _content_call(
+            lambda: _require_runtime(runtime).convert_pdf(
+                request.state.actor, user_id, resource_id, None, version, body.method
+            )
+        )
+        response.status_code = 202 if receipt["state"] == "pending" else 200
+        return receipt
 
     @app.get("/v1/users/{user_id}/resources/{resource_id}/original", tags=["Resources"])
     def get_resource_original(
@@ -1933,6 +2031,10 @@ def _content_call_inner(call):
         raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
     except (IdempotencyConflict, SourceVersionConflict) as exc:
         raise HTTPException(409, detail={"code": type(exc).__name__}) from exc
+    except PdfPageOutOfRange as exc:
+        raise HTTPException(422, detail={"code": "PdfPageOutOfRange"}) from exc
+    except PdfReplacementConflict as exc:
+        raise HTTPException(409, detail={"code": "PdfReplacementConflict"}) from exc
     except SourceNotFound as exc:
         raise HTTPException(404, detail={"code": "SourceUnavailable"}) from exc
     except (RemovalNotFound, MemoryNotFound) as exc:
@@ -2114,6 +2216,13 @@ def _operation_response(record: OperationRecord) -> OperationResponse:
                 )
             },
         ),
+        error=OperationError(
+            code=stage_state["error"],
+            stage="convert_pdf_page",
+            retryable=stage_state.get("retryable") is True,
+        )
+        if record.kind == "convert_pdf_page" and stage_state.get("error")
+        else None,
         stage_state=stage_state,
         usage=stage_state.get("usage", {}),
         embedding_usage=stage_state.get("embedding_usage", {}),

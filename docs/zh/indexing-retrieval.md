@@ -93,6 +93,8 @@ L2 是必需且有支持的表示，用于形成有用记忆，而非穷尽改�
 
 v0.3.0 支持 `resource.pdf_parser: mineru`。API 为每个接收的 PDF 版本记录解析器。工作进程校验原件，在隔离进程中运行本地 MinerU Basic OCR 和表格抽取，再按物理页切分文本并生成向量。Resource 召回在引用中返回原件页码及 `extraction_method: mineru`。[MinerU 配置](../../configs/README_CN.md#使用-mineru-解析-pdf) · [工作进程](../../src/oam/workers/index_source.py) · [MinerU 适配器](../../src/oam/resources/pdf_mineru.py)
 
+每个新 PDF 版本都会由工作进程自动生成逐页 Markdown。上传参数 `pdf_markdown_method` 优先于运维配置 `resource.pdf_markdown_method`（默认 `local`）。本地方法读取内嵌文本和版面几何，直接 VLM 将该页图像发给提取模型并使用 `resource.max_output_tokens`；内容密集时可能需要调高预算。MinerU 使用本地安装的 Basic 引擎。各页可在工作进程、用户和供应商并发限制内并行处理。显式替换单页时仅在该页成功后切换；整份替换则等全部成功才切换。检索段落仍由原有摄取流程生成。[资源 API](api.md)
+
 在 v0.3.1 后的开发版本中，音频证据资源保存原始录音。工作进程解码为 16 kHz 单声道 PCM，按先后顺序将每段最长 120 秒的音频提交给 DeepSeek ASR。每段转写先写入检查点，再沿用资源文本索引生成向量。每个段落携带原件版本及片段的毫秒起止位置。快速和普通召回共用转写索引。[音频输入与引文](api.md#3-保存与召回)
 
 证据可参与普通召回。L1、L2 和 L3 有独立的数据路径。更新资源时检查预期版本。删除立即排除所有版本，并排队清理存储。画像资料根据已注册子类型精确映射到对应字段，并有独立生命周期。

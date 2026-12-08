@@ -7,6 +7,14 @@ class ResourceParseError(ValueError):
     """A Resource cannot produce a valid local parse."""
 
 
+class PdfPageOutOfRange(ResourceParseError):
+    """The one-based page number is outside the accepted PDF."""
+
+
+class PdfConversionUnavailable(ResourceParseError):
+    """An optional PDF conversion engine lacks a required local dependency or binding."""
+
+
 class ResourceLimitError(ResourceParseError):
     """A Resource exceeds an admitted v0.0.1 processing limit."""
 

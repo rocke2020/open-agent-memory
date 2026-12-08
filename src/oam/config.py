@@ -54,6 +54,7 @@ class TokenizerConfig(FrozenModel):
 
 
 PdfParser = Literal["builtin", "mineru"]
+PdfMarkdownMethod = Literal["local", "vlm", "mineru"]
 
 
 class ResourceConfig(FrozenModel):
@@ -63,6 +64,7 @@ class ResourceConfig(FrozenModel):
     max_audio_seconds: PositiveInt = 3600
     audio_decode_timeout_seconds: PositiveInt = 60
     pdf_parser: PdfParser = "builtin"
+    pdf_markdown_method: PdfMarkdownMethod = "local"
     plain_text_embedding_opening: StrictBool = False
     passage_embedding_format: Literal["plain", "title_text"] = "plain"
     enable_img_embedding: StrictBool = True

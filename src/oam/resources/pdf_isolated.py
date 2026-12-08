@@ -15,7 +15,13 @@ from oam.config import ResourceConfig
 from oam.contracts.resources import ResourceMediaType
 from oam.resources.limits import enforce_byte_limit
 from oam.resources.originals import OriginalDescriptor
-from oam.resources.types import PdfLayoutBlock, ResourceLimitError, ResourceParseError
+from oam.resources.pdf_markdown_format import PDF_MARKDOWN_MAX_BYTES
+from oam.resources.types import (
+    PdfLayoutBlock,
+    PdfPageOutOfRange,
+    ResourceLimitError,
+    ResourceParseError,
+)
 
 PDF_CHILD_OUTPUT_MULTIPLIER = 4
 PDF_CHILD_ADDRESS_SPACE_BYTES = 1_073_741_824
@@ -41,6 +47,7 @@ def _run_child(
     page_numbers: tuple[int, ...] = (),
     timeout_seconds: float | None = None,
     include_layout: bool = False,
+    validate_source: bool = False,
 ) -> bytes:
     if original.media_type is not ResourceMediaType.PDF:
         raise ResourceParseError("PDF child requires application/pdf original bytes")
@@ -58,6 +65,8 @@ def _run_child(
         command.append("--search")
     if include_layout:
         command.append("--layout")
+    if validate_source:
+        command.append("--validate-source")
     if page_numbers:
         command.extend(("--pages", ",".join(map(str, page_numbers))))
     timeout = float(limits.pdf_child_timeout_seconds)
@@ -79,11 +88,42 @@ def _run_child(
         raise ResourceParseError("PDF child timed out") from exc
     if result.returncode == 2:
         raise ResourceLimitError("PDF child exceeded a Resource limit")
+    if result.returncode == 4:
+        raise PdfPageOutOfRange("PDF page number is out of range")
     if result.returncode != 0:
         raise ResourceParseError("PDF child failed")
     if not result.stdout or len(result.stdout) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:
         raise ResourceLimitError("PDF child result is empty or exceeds transfer limit")
     return result.stdout
+
+
+def extract_page_markdown(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> tuple[int, str, str]:
+    response = _run_child("markdown", original, limits, page_number=page_number)
+    try:
+        page_count, markdown, origin = json.loads(response)
+        if (
+            type(page_count) is not int
+            or not 1 <= page_number <= page_count <= limits.max_pdf_pages
+            or not isinstance(markdown, str)
+            or (markdown and origin not in ("native_layout", "native_text"))
+            or (not markdown and origin != "no_text")
+            or len(markdown.encode()) > PDF_MARKDOWN_MAX_BYTES
+        ):
+            raise ValueError
+    except (TypeError, ValueError) as exc:
+        raise ResourceParseError("PDF child returned invalid page Markdown") from exc
+    return page_count, markdown, origin
+
+
+def isolate_page_pdf(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> bytes:
+    response = _run_child("select", original, limits, page_number=page_number)
+    if not response.startswith(b"%PDF-") or len(response) > limits.max_bytes:
+        raise ResourceParseError("PDF child returned an invalid single-page PDF")
+    return response
 
 
 def inspect_pdf(
@@ -154,6 +194,7 @@ def render_page(
     *,
     remaining_pixels: int,
     for_search: bool = False,
+    validate_source: bool = False,
 ) -> tuple[bytes, int]:
     response = _run_child(
         "render",
@@ -162,6 +203,7 @@ def render_page(
         page_number=page_number,
         remaining_pixels=remaining_pixels,
         for_search=for_search,
+        validate_source=validate_source,
     )
     if len(response) < 16:
         raise ResourceParseError("PDF child returned invalid rendered page")
@@ -228,6 +270,53 @@ def _apply_linux_limits() -> None:
         resource.setrlimit(kind, (desired, desired))
 
 
+def _page_markdown_child(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> tuple[int, str, str]:
+    from unicodedata import bidirectional, category
+
+    import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+    from oam.resources.pdf import _normalize_text, native_text_usable, select_pdf_page
+    from oam.resources.pdf_layout import extract_pdf_reading_markdown
+    from oam.resources.pdf_markdown_format import literal_markdown
+
+    count, page = select_pdf_page(original, page_number, limits)
+    native = ""
+    markdown = ""
+    try:
+        with pdfium.PdfDocument(original.content) as document:
+            pdf_page = document[page_number - 1]
+            try:
+                textpage = pdf_page.get_textpage()
+                try:
+                    native = _normalize_text(textpage.get_text_bounded(errors="replace")).strip()
+                    if native_text_usable(native) and not any(
+                        bidirectional(character) in {"R", "AL"} for character in native
+                    ):
+                        markdown = extract_pdf_reading_markdown(pdf_page, textpage)
+                finally:
+                    textpage.close()
+            finally:
+                pdf_page.close()
+    except (OSError, RuntimeError, ValueError):
+        pass
+    if not native_text_usable(native):
+        native = _normalize_text(page.extract_text() or "").strip()
+    if not native_text_usable(native):
+        return count, "", "no_text"
+    native = "".join(
+        character for character in native if character in "\n\t" or category(character) != "Cc"
+    ).strip()
+    if not (native or markdown):
+        return count, "", "no_text"
+    origin = "native_layout" if markdown else "native_text"
+    markdown = markdown or literal_markdown(native)
+    if len(markdown.encode()) > PDF_MARKDOWN_MAX_BYTES:
+        raise ResourceLimitError("PDF page Markdown exceeds the rendition byte limit")
+    return count, markdown, origin
+
+
 def _main() -> int:
     _apply_linux_limits()
     from oam.resources.pdf import (
@@ -236,16 +325,19 @@ def _main() -> int:
         parse_pdf,
         render_pdf_page,
         render_pdf_rerank_pages,
+        select_pdf_page,
+        selected_page_pdf,
     )
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("inspect", "render", "rerank"))
+    parser.add_argument("mode", choices=("inspect", "render", "rerank", "markdown", "select"))
     parser.add_argument("limits")
     parser.add_argument("page_number", type=int)
     parser.add_argument("remaining_pixels", type=int)
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--pages", default="")
     parser.add_argument("--layout", action="store_true")
+    parser.add_argument("--validate-source", action="store_true")
     arguments = parser.parse_args()
     limits = ResourceConfig.model_validate_json(arguments.limits)
     content = sys.stdin.buffer.read(limits.max_bytes + 1)
@@ -287,6 +379,11 @@ def _main() -> int:
                             pdf_page.close()
                     pages.append(item)
             output = json.dumps({"pages": pages}, ensure_ascii=False).encode()
+        elif arguments.mode == "markdown":
+            rendition = _page_markdown_child(original, arguments.page_number, limits)
+            output = json.dumps(rendition, ensure_ascii=False).encode()
+        elif arguments.mode == "select":
+            output = selected_page_pdf(original, arguments.page_number, limits)
         elif arguments.mode == "rerank":
             selected = tuple(int(number) for number in arguments.pages.split(",") if number)
             images = render_pdf_rerank_pages(original, selected, limits)
@@ -297,6 +394,8 @@ def _main() -> int:
                 }
             ).encode()
         else:
+            if arguments.validate_source:
+                select_pdf_page(original, arguments.page_number, limits)
             image, pixels = render_pdf_page(
                 original,
                 arguments.page_number,
@@ -311,6 +410,8 @@ def _main() -> int:
         return 0
     except ResourceLimitError:
         return 2
+    except PdfPageOutOfRange:
+        return 4
     except Exception:
         return 3
 

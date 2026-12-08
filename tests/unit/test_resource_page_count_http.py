@@ -83,6 +83,9 @@ def blank_presentation(namespace="http://schemas.openxmlformats.org/presentation
 async def test_resource_details_count_blank_pages_from_original(
     monkeypatch, media_type, content, expected
 ):
+    from oam.db.pdf_renditions import PdfRenditionRepository
+
+    monkeypatch.setattr(PdfRenditionRepository, "summary", lambda *args, **kwargs: None)
     calls = []
     details = {"resource_id": "r", "media_type": media_type, "active_version": 2, "passages": []}
 

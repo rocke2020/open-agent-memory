@@ -166,6 +166,57 @@ def test_retry_fails_closed_for_unknown_external_outcome() -> None:
         )
 
 
+def test_pdf_retry_requires_resource_write_even_with_memory_append() -> None:
+    original = list(_operation_row(status="failed_terminal"))
+    original[1] = "convert_pdf_page"
+    original[11] = {"pdf_page": 3, "pdf_method": "vlm"}
+    connection = Connection(
+        [
+            (1,),
+            tuple(original),
+            None,
+            (0,),
+            None,
+            _operation_row(status="accepted", retry_of="op-1"),
+        ]
+    )
+
+    with pytest.raises(repository.OperationNotFound):
+        repository.OperationRepository().retry(
+            connection,
+            _authority("memory:append", "memory:read"),
+            original_operation_id="op-1",
+            new_operation_id="op-2",
+            idempotency_key="retry-1",
+            request_hash=b"r" * 32,
+            attempts_remaining=3,
+        )
+    assert not any("INSERT INTO" in query for query, _ in connection.cursor_value.calls)
+
+
+def test_pdf_retry_preserves_rendition_reservation_until_reconciliation() -> None:
+    original = list(_operation_row(status="failed_terminal"))
+    original[1] = "convert_pdf_page"
+    original[11] = {"pdf_page": 3, "pdf_method": "vlm"}
+    connection = Connection(
+        [(1,), tuple(original), (1,), None, (b"a" * 32,), tuple(original), (0,), (1,)]
+    )
+
+    with pytest.raises(repository.RetryRequiresReconciliation):
+        repository.OperationRepository().retry(
+            connection,
+            _authority("resource:write", "memory:read"),
+            original_operation_id="op-1",
+            new_operation_id="op-2",
+            idempotency_key="retry-1",
+            request_hash=b"r" * 32,
+            attempts_remaining=3,
+        )
+    assert not any(
+        "UPDATE pdf_page_renditions" in query for query, _ in connection.cursor_value.calls
+    )
+
+
 def test_retry_reuses_existing_linked_operation_for_same_idempotency_payload() -> None:
     existing = _operation_row(status="accepted", operation_id="op-2", retry_of="op-1")
     connection = Connection(
@@ -191,7 +242,7 @@ def test_retry_reuses_existing_linked_operation_for_same_idempotency_payload() -
 
 
 def test_reconcile_attempt_updates_only_exact_owner_and_fence() -> None:
-    connection = Connection([("attempt-1",)])
+    connection = Connection([("attempt-1", "index_source")])
 
     repository.OperationRepository().reconcile_attempt(
         connection,

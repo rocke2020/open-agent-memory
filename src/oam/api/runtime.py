@@ -54,6 +54,7 @@ from oam.contracts.resources import ResourceMediaType
 from oam.contracts.retain import (
     RetainFileDocument,
     RetainInteraction,
+    RetainOriginalDocument,
     RetainTextDocument,
     RetainURLDocument,
 )
@@ -165,6 +166,12 @@ class APIRuntime(Protocol):
         page: int | None = None,
         include_page_count: bool = False,
     ) -> dict: ...
+
+    def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict: ...
+
+    def read_pdf_image(self, actor, user_id, resource_id, page, version) -> bytes: ...
+
+    def convert_pdf(self, actor, user_id, resource_id, page, version, method) -> dict: ...
 
     def get_resource_original(
         self,
@@ -726,7 +733,21 @@ class DatabaseRuntime:
             result = inspector.get_resource(connection, authority, resource_id, page=page)
             if result is None:
                 raise SourceNotFound(resource_id)
-            if include_page_count and result["media_type"] in PAGED_MEDIA_TYPES:
+            if result["media_type"] == ResourceMediaType.PDF:
+                from oam.db.pdf_renditions import PdfRenditionRepository
+
+                summary = PdfRenditionRepository().summary(
+                    connection, authority, resource_id, version=result["active_version"]
+                )
+                if summary is not None:
+                    result["pdf_markdown"] = summary
+                    if include_page_count and summary["page_count"] is not None:
+                        result["page_count"] = summary["page_count"]
+            if (
+                include_page_count
+                and "pdf_markdown" not in result
+                and result["media_type"] in PAGED_MEDIA_TYPES
+            ):
                 original = inspector.get_original(
                     connection, authority, resource_id, expected_version=result["active_version"]
                 )
@@ -738,6 +759,168 @@ class DatabaseRuntime:
                     content, media_type, self.config.resource
                 )
         return result
+
+    def _pdf_original(self, actor, user_id, resource_id, version, *, require_write=False):
+        from oam.resources.originals import OriginalDescriptor
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            if require_write:
+                self._authorize(connection, actor, user_id, "resource:write")
+            result = SourceInspector().get_original(
+                connection, authority, resource_id, expected_version=version
+            )
+        if result is None or result[1] != ResourceMediaType.PDF:
+            raise SourceNotFound(resource_id)
+        return OriginalDescriptor.from_bytes(result[1], result[0])
+
+    def _pdf_page_count(self, original, page) -> int:
+        from oam.resources.assets_isolated import count_resource_pages
+        from oam.resources.types import PdfPageOutOfRange
+
+        count = count_resource_pages(original.content, original.media_type, self.config.resource)
+        if page is not None and not 1 <= page <= count:
+            raise PdfPageOutOfRange("PDF page number is out of range")
+        return count
+
+    def _pdf_state(self, actor, user_id, resource_id, version, page):
+        from oam.db.pdf_renditions import PdfRenditionRepository
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            try:
+                self._authorize(connection, actor, user_id, "resource:write")
+                methods = ["local", "vlm", "mineru"]
+            except AuthorizationFailed:
+                methods = []
+            return PdfRenditionRepository().page_state(
+                connection, authority, resource_id, version=version, page=page
+            ), methods
+
+    def _retained_pdf_text(self, actor, user_id, resource_id, version, page):
+        from oam.resources.pdf_markdown_format import PDF_MARKDOWN_MAX_BYTES
+
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            details = SourceInspector().get_resource(connection, authority, resource_id, page=page)
+            if details is None or details["active_version"] != version:
+                raise SourceNotFound(resource_id)
+        for extraction in ("mineru", "vision"):
+            texts = [
+                item["text"]
+                for item in details["passages"]
+                if item["locator"].get("extraction_method") == extraction and item["text"]
+            ]
+            if texts:
+                encoded = "\n\n".join(dict.fromkeys(texts)).encode()
+                truncated = details["passages_truncated"] or len(encoded) > PDF_MARKDOWN_MAX_BYTES
+                return (
+                    encoded[:PDF_MARKDOWN_MAX_BYTES].decode(errors="ignore"),
+                    "retained_" + extraction,
+                    truncated,
+                )
+        return "", "no_text", False
+
+    def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict:
+        from oam.resources.pdf_markdown import read_local_page
+        from oam.resources.types import PdfPageOutOfRange
+
+        state, methods = self._pdf_state(actor, user_id, resource_id, version, page)
+        count = (state["summary"] or {}).get("page_count")
+        markdown, origin, truncated = "", "no_text", False
+        legacy = state["summary"] is None or state.get("legacy_local")
+        if legacy and (state["current"] is None or count is None):
+            original = self._pdf_original(actor, user_id, resource_id, version)
+            if state["current"] is not None:
+                count = self._pdf_page_count(original, page)
+            else:
+                count, markdown, origin = read_local_page(original, page, self.config.resource)
+                if not markdown:
+                    markdown, origin, truncated = self._retained_pdf_text(
+                        actor, user_id, resource_id, version, page
+                    )
+            # A replacement may have published while the legacy PDF was being parsed.
+            state, methods = self._pdf_state(actor, user_id, resource_id, version, page)
+        current = state["current"]
+        summary = state["summary"] or {}
+        if count is not None and not 1 <= page <= count:
+            raise PdfPageOutOfRange("PDF page number is out of range")
+        operation_id = None
+        operation_status = None
+        retryable = False
+        method = summary.get("method", "local")
+        status = "ready" if markdown else "no_text"
+        if current is not None:
+            method = current.method
+            operation_id = current.operation_id
+            operation_status = {
+                "accepted": "pending",
+                "running": "processing",
+                "failed_terminal": "failed",
+                "partial_failed": "partial",
+            }.get(current.operation_status, current.operation_status)
+            origin = current.provenance.get("content_origin") or method
+            markdown = current.markdown or ""
+            truncated = False
+            if current.markdown is None:
+                status = "pending" if operation_status in ("pending", "processing") else "failed"
+                retryable = bool(methods and current.retryable)
+            else:
+                status = "ready" if markdown else "no_text"
+        elif summary and not state.get("legacy_local"):
+            status = "failed" if summary.get("state") == "failed" else "pending"
+        return {
+            "resource_id": resource_id,
+            "version": version,
+            "page": page,
+            "page_count": count,
+            "method": method,
+            "state": status,
+            "content_origin": origin,
+            "markdown": markdown,
+            "passages_truncated": truncated,
+            "pdf_markdown": state["summary"],
+            "available_conversions": methods,
+            "replacement": state["replacement"],
+            "operation_id": operation_id,
+            "operation_status": operation_status,
+            "retryable": retryable,
+        }
+
+    def read_pdf_image(self, actor, user_id, resource_id, page, version) -> bytes:
+        from oam.db.pdf_renditions import PdfRenditionRepository
+        from oam.resources.pdf_isolated import render_page
+
+        original = self._pdf_original(actor, user_id, resource_id, version)
+        self._pdf_page_count(original, page)
+        limits = self.config.resource
+        image, _ = render_page(original, page, limits, remaining_pixels=limits.max_total_pixels)
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            PdfRenditionRepository().require_active(
+                connection, authority, resource_id, version=version
+            )
+        return image
+
+    def convert_pdf(self, actor, user_id, resource_id, page, version, method) -> dict:
+        from oam.db.pdf_renditions import PDF_CONVERSION_CAPABILITIES, PdfRenditionRepository
+
+        original = self._pdf_original(actor, user_id, resource_id, version, require_write=True)
+        count = self._pdf_page_count(original, page)
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            self._authorize(connection, actor, user_id, "resource:write")
+            authority = replace(authority, capabilities=PDF_CONVERSION_CAPABILITIES)
+            return PdfRenditionRepository().submit_replacement(
+                connection,
+                authority,
+                resource_id,
+                version=version,
+                page=page,
+                page_count=count,
+                method=method,
+                max_pending_per_user=self.config.queue.max_pending_per_user,
+            )
 
     def get_resource_original(
         self,
@@ -1161,6 +1344,11 @@ class DatabaseRuntime:
         omitted = {
             name for name in ("labels", "title", "document_id") if getattr(body, name) is None
         }
+        pdf_markdown_method = (
+            body.pdf_markdown_method if isinstance(body, RetainOriginalDocument) else None
+        )
+        if pdf_markdown_method is None:
+            omitted.add("pdf_markdown_method")
         if isinstance(body, RetainFileDocument) and body.cloud_source is None:
             omitted.add("cloud_source")
         caller = body.model_dump(mode="json", exclude=omitted)
@@ -1224,6 +1412,10 @@ class DatabaseRuntime:
             with self.pool.connection() as connection:
                 self._authorize(connection, actor, body.user_id, "resource:write")
             stored_media_type = upload_media_type(content, stored_filename, media_type).value
+        if stored_media_type == ResourceMediaType.PDF:
+            pdf_markdown_method = pdf_markdown_method or self.config.resource.pdf_markdown_method
+        elif pdf_markdown_method is not None:
+            raise ValueError("pdf_markdown_method requires a PDF original")
         accepted_resource = AcceptedEvidenceResource(
             resource_id=source_id,
             media_type=stored_media_type,
@@ -1300,6 +1492,7 @@ class DatabaseRuntime:
                     labels=body.labels,
                     title=body.title,
                     require_existing=body.document_id is not None,
+                    pdf_markdown_method=pdf_markdown_method,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
                 indexing_config=self.config,
@@ -1473,9 +1666,34 @@ class DatabaseRuntime:
             raise OperationNotFound(operation_id)
         return record
 
+    def _authorize_operation_mutation(self, connection, actor, user_id: str, operation_id: str):
+        from oam.db.pdf_renditions import PDF_CONVERSION_CAPABILITIES, PDF_CONVERSION_KIND
+
+        try:
+            authority = self._authorize(connection, actor, user_id, "memory:append")
+        except AuthorizationFailed:
+            authority = self._authorize(connection, actor, user_id, "resource:write")
+        with connection.transaction():
+            bind_user(connection.cursor(), authority)
+            result = connection.execute(
+                "SELECT kind FROM operations WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+                (authority.tenant_id, authority.user_id, operation_id),
+            ).fetchone()
+        if result == (PDF_CONVERSION_KIND,):
+            self._authorize(connection, actor, user_id, "memory:read")
+            resource_authority = (
+                authority
+                if authority.allows("resource:write")
+                else self._authorize(connection, actor, user_id, "resource:write")
+            )
+            return replace(resource_authority, capabilities=PDF_CONVERSION_CAPABILITIES)
+        if not authority.allows("memory:append"):
+            raise AuthorizationFailed
+        return authority
+
     def cancel(self, actor: RequestActor, user_id: str, operation_id: str) -> OperationRecord:
         with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:append")
+            authority = self._authorize_operation_mutation(connection, actor, user_id, operation_id)
             record = self._operations.cancel(connection, authority, operation_id)
             if record.kind == "import_collection":
                 from oam.resources.collection_imports import cancel_collection_children
@@ -1494,7 +1712,7 @@ class DatabaseRuntime:
             f"operation-retry\0{user_id}\0{operation_id}\0{idempotency_key}".encode()
         ).digest()
         with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:append")
+            authority = self._authorize_operation_mutation(connection, actor, user_id, operation_id)
             bind_user(connection.cursor(), authority)
             parent = connection.execute(
                 "SELECT 1 FROM operations WHERE tenant_id=%s AND user_id=%s AND operation_id=%s "
@@ -1556,6 +1774,7 @@ class DatabaseRuntime:
                 user_id,
                 "operation:reconcile",
             )
+            read_authority = self._authorize(connection, actor, user_id, "memory:read")
             self._operations.reconcile_attempt(
                 connection,
                 authority,
@@ -1567,12 +1786,6 @@ class DatabaseRuntime:
                 disposition=request.disposition,
                 response_ref=request.response_ref,
                 usage=request.usage,
-            )
-            read_authority = self._authorize(
-                connection,
-                actor,
-                user_id,
-                "memory:read",
             )
             record = self._operations.get(connection, read_authority, operation_id)
         if record is None:

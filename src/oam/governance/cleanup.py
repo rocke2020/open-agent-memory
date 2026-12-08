@@ -341,6 +341,11 @@ def cleanup_claim(
                 (*key, source_id),
             )
             connection.execute(
+                "DELETE FROM pdf_page_renditions "
+                "WHERE tenant_id=%s AND user_id=%s AND source_id=%s",
+                (*key, source_id),
+            )
+            connection.execute(
                 "DELETE FROM resource_collection_members WHERE tenant_id=%s AND user_id=%s "
                 "AND (source_id=%s OR operation_id IN (SELECT operation_id FROM operations "
                 "WHERE tenant_id=%s AND user_id=%s AND source_id=%s))",

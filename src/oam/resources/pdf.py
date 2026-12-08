@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from io import BytesIO
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.errors import PdfReadError
 
 from oam.config import ResourceConfig
@@ -13,6 +13,7 @@ from oam.resources.originals import OriginalDescriptor
 from oam.resources.types import (
     PageRenderingMetadata,
     ParsedPdfPage,
+    PdfPageOutOfRange,
     PdfParseResult,
     ResourceLimitError,
     ResourceParseError,
@@ -26,13 +27,7 @@ TABLE_LINE_LENGTH_FRACTION = 0.08
 CORRUPT_TEXT_FRACTION = 0.1
 
 
-def parse_pdf(
-    original: OriginalDescriptor,
-    limits: ResourceConfig,
-    *,
-    include_render_metadata: bool = False,
-    include_text: bool = True,
-) -> PdfParseResult:
+def _open_pdf(original: OriginalDescriptor, limits: ResourceConfig) -> tuple[PdfReader, int]:
     if original.media_type is not ResourceMediaType.PDF:
         raise ResourceParseError("PDF parser requires application/pdf original bytes")
     enforce_byte_limit(original, limits)
@@ -47,6 +42,40 @@ def parse_pdf(
         raise ResourceLimitError(f"PDF page limit is {limits.max_pdf_pages}; received {page_count}")
     if page_count == 0:
         raise ResourceParseError("PDF Resource contains no pages")
+    return reader, page_count
+
+
+def select_pdf_page(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> tuple[int, PageObject]:
+    reader, page_count = _open_pdf(original, limits)
+    if not 1 <= page_number <= page_count:
+        raise PdfPageOutOfRange("PDF page number is out of range")
+    return page_count, reader.pages[page_number - 1]
+
+
+def selected_page_pdf(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> bytes:
+    _, page = select_pdf_page(original, page_number, limits)
+    writer = PdfWriter()
+    # Annotations and article threads can refer to other pages and are outside the printed content.
+    writer.add_page(page, excluded_keys=("/Annots", "/B"))
+    output = BytesIO()
+    writer.write(output)
+    if output.tell() > limits.max_bytes:
+        raise ResourceLimitError("Selected PDF derivative exceeds the Resource byte limit")
+    return output.getvalue()
+
+
+def parse_pdf(
+    original: OriginalDescriptor,
+    limits: ResourceConfig,
+    *,
+    include_render_metadata: bool = False,
+    include_text: bool = True,
+) -> PdfParseResult:
+    reader, page_count = _open_pdf(original, limits)
 
     pages = []
     for page_number, page in enumerate(reader.pages, start=1):
@@ -102,7 +131,7 @@ def render_pdf_page(
     try:
         with pdfium.PdfDocument(original.content) as document:
             if not 1 <= page_number <= len(document):
-                raise ResourceParseError("PDF page number is out of range")
+                raise PdfPageOutOfRange("PDF page number is out of range")
             page = document[page_number - 1]
             try:
                 width, height = page.get_size()

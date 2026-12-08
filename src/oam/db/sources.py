@@ -55,6 +55,7 @@ class AcceptSource:
     stage_candidate: bool = False
     title: str | None = None
     require_existing: bool = False
+    pdf_markdown_method: str | None = None
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -67,6 +68,12 @@ class AcceptSource:
             raise ValueError("request_hash must be a SHA-256 digest")
         if self.attempts_remaining <= 0:
             raise ValueError("attempts_remaining must be positive")
+        if self.pdf_markdown_method is not None and (
+            self.pdf_markdown_method not in {"local", "vlm", "mineru"}
+            or self.input_role != "evidence_resource"
+            or self.media_type != "application/pdf"
+        ):
+            raise ValueError("PDF Markdown method requires an Evidence Resource PDF")
 
 
 @dataclass(frozen=True, slots=True)
@@ -526,8 +533,8 @@ class SourceRepository:
             cursor.execute(
                 "INSERT INTO source_versions "
                 "(tenant_id, user_id, source_id, source_version, media_type, original_bytes, "
-                "content_sha256, byte_length, status) "
-                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'active')",
+                "content_sha256, byte_length, status, pdf_markdown_method) "
+                "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'active', %s)",
                 (
                     authority.tenant_id,
                     authority.user_id,
@@ -537,6 +544,7 @@ class SourceRepository:
                     command.original_bytes,
                     content_sha256,
                     len(command.original_bytes),
+                    command.pdf_markdown_method,
                 ),
             )
             cursor.execute(
@@ -711,6 +719,8 @@ class SourceRepository:
 
 def activate_resource_candidate(connection, tenant_id: str, user_id: str, operation_id: str):
     """Activate ready candidate in the caller's guarded worker-completion transaction."""
+    from oam.db.pdf_renditions import enqueue_automatic_pdf_pages
+
     candidate = connection.execute(
         "SELECT c.source_id,c.source_version,c.predecessor_version,o.stage_state "
         "FROM resource_candidates c JOIN operations o USING(tenant_id,user_id,operation_id) "
@@ -744,4 +754,18 @@ def activate_resource_candidate(connection, tenant_id: str, user_id: str, operat
         "DELETE FROM resource_candidates WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
         (tenant_id, user_id, operation_id),
     )
+    if predecessor is not None:
+        connection.execute(
+            "WITH cancelled AS (UPDATE operations SET status='cancelled',"
+            "cancellation_revision=cancellation_revision+1,updated_at=clock_timestamp() "
+            "WHERE (tenant_id,user_id,source_id,source_version)=(%s,%s,%s,%s) "
+            "AND kind='convert_pdf_page' AND status IN ('accepted','running') "
+            "RETURNING tenant_id,user_id,operation_id) "
+            "UPDATE work_units w SET status='cancelled',fence=fence+1,owner_id=NULL,"
+            "lease_expires_at=NULL,updated_at=clock_timestamp() FROM cancelled c "
+            "WHERE (w.tenant_id,w.user_id,w.operation_id)=(c.tenant_id,c.user_id,c.operation_id) "
+            "AND w.status IN ('queued','running','retry_wait')",
+            (tenant_id, user_id, source_id, predecessor),
+        )
+    enqueue_automatic_pdf_pages(connection, tenant_id, user_id, operation_id)
     return True
