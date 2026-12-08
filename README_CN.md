@@ -10,7 +10,17 @@
 
 Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会话记住有用的事实、偏好和经历，在 Agent 需要时召回相关证据并附上引用。
 
-将会话和文档保存在你自己的 PostgreSQL 数据库中，自由选择模型服务商，并随时检查 Agent 记住了什么。OAM 提供记忆，Agent 负责组织回答。
+## 我为什么做 OAM
+
+小时候，我很爱看《哆啦A梦》。现在有了 AI，也许我们每个人都能做一个自己的哆啦A梦。我希望它能分辨哪些事值得长期记住，也希望它足够了解我，能给我意想不到又确实有用的提醒。它现在是个数字伙伴，说不定有一天还会有自己的身体。
+
+2026 年 3 月，我开始用 OpenClaw 当个人 Agent。我先试了它自带的记忆功能，后来又试了 TencentDB Agent Memory、OpenViking、Mem0 和 Hindsight。我对这些系统的工作原理很好奇，于是开始给这些项目提 issue、交 PR。
+
+2026 年 8 月到 9 月间，我花了一个月的业余时间，对 Hindsight、Mem0 和 OpenViking 做了一次小规模评测，希望能公平地比较它们。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+
+这次评测促使我开始开发 OAM 这个面向个人 Agent 的开源记忆引擎。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。
+
+我一直留意 Agent 和记忆系统各自该做什么。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次、接下来问什么，由 Agent 自己决定。审查 OAM 提取的记忆时，我发现，绝大部分情况一条事实就包含了事情的经过和原因。比如，“因为 Acme 关闭了实验室，我在 2024 年加入了 Beta。”这一条就说清了发生了什么，也交代了原因。把它拆成两条记录再连起来，Agent 看到的还是同一份证据，信息却更零散，理解起来也更费劲。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。结合这些观察、我日常使用 OAM 的体验，以及在 LongMemEval S 和 BEAM-10M 上的评测，我决定默认关闭因果链接的提取和检索。
 
 ## 性能与准确率
 

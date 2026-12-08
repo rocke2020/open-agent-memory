@@ -10,7 +10,17 @@
 
 Open Agent Memory (OAM) is a fully open-source memory engine for AI agents. It remembers useful facts, preferences and experiences across conversations, then retrieves relevant evidence with citations when your agent needs it.
 
-Keep your conversations and documents in your own PostgreSQL database, choose your model providers, and inspect what the agent remembers. OAM supplies the memory; your agent writes the answer.
+## Why I started OAM
+
+I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surpursing and useful reminds. It is a digital companion now, though maybe one day it could have a body, too.
+
+In March 2026, I started using OpenClaw as my personal agent. I tried OpenClaw’s built-in memory first, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. Curiosity about how these systems worked led me to open issues and contribute pull requests.
+
+In August and September 2026, I spent a month of my spare time to make a small evaluation on Hindsight, Mem0, and OpenViking to give each system a fair test. Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+
+This evaluation let me build OAM, an open-source memory engine for personal agents. I began using OAM daily with OpenClaw in September 2026 and later switched to DeepSeek Harness. Sometimes, looking through the memories, entities, and insights in OAM helps me notice things about myself that I’d missed.
+
+I keep in mind the boundary of agent and agent memories. OAM retrieves the evidences and entities, generate insights and profiles; the agent decides whether to search again and what to ask. For example, watching the memories OAM extracted, I found that mostly one fact already captured both an event and the reason. “I joined Beta in 2024 because Acme closed its lab” tells what happened and why. Splitting it into two records and linking them back together would give the agent the same evidence in a more complicated and scattered form. If the first search leaves an important “why” unanswered, the agent can decide what it needs to know and search memory again by generating a more focused question in its ReAct loop. Those observations, my daily use of OAM, and my evaluations on LongMemEval S and BEAM-10M led me to leave causal link extraction and retrieval off by default.
 
 ## Performance & Accuracy
 
