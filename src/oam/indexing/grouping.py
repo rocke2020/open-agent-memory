@@ -16,6 +16,7 @@ from oam.indexing.extraction import (
     _generate_json,
     extraction_envelope,
     extraction_system,
+    indexing_input_system,
     model_input_tokens,
     pack_reference_facts,
     retry_split_extractions,
@@ -83,6 +84,9 @@ def plan_extraction_groups(
     config: OAMConfig,
     reference_timezone: str | None = None,
 ) -> tuple[tuple[ExtractionPassage, ...], ...]:
+    system = indexing_input_system(
+        config, "extraction", group_system(config), config.extraction.max_output_tokens
+    )
     groups = []
     current: list[ExtractionPassage] = []
     for passage in passages:
@@ -98,8 +102,7 @@ def plan_extraction_groups(
             passage.message_index > current[-1].message_index + 1
             or len(proposed)
             > min(config.extraction.group_max_passages, config.extraction.max_facts_per_group)
-            or model_input_tokens(group_system(config), envelope)
-            > config.extraction.max_input_tokens
+            or model_input_tokens(system, envelope) > config.extraction.max_input_tokens
             or expected_output > config.extraction.group_max_estimated_output_tokens
         ):
             groups.append(tuple(current))
@@ -128,7 +131,13 @@ def extract_group(
         )
     try:
         body, usage = _generate_json(
-            models, "extraction", system, envelope, config, timeout_seconds
+            models,
+            "extraction",
+            system,
+            envelope,
+            config,
+            timeout_seconds,
+            max_output_tokens=config.extraction.max_output_tokens,
         )
     except (ModelOutputTooLongError, ExtractionInputTooLongError) as error:
         halves: tuple[tuple[ExtractionPassage, ...], ...]

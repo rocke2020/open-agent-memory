@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -500,6 +501,36 @@ def _planner_config(tmp_path: Path):
         encoding="utf-8",
     )
     return load_config(config_path).config
+
+
+def test_messages_planner_counts_output_guidance_before_dispatch(tmp_path: Path) -> None:
+    from oam.api.search import PLANNER_SYSTEM_TEMPLATE, decompose_and_search
+    from oam.tokens import estimate_units, estimated_tokens
+
+    config = _planner_config(tmp_path)
+    assert config.models.vlm is not None
+    vlm = config.models.vlm.model_copy(
+        update={"protocol": "anthropic_messages", "reasoning_mode": "provider_default"}
+    )
+    request = SearchRequest(query="Lin city and response style")
+    system = PLANNER_SYSTEM_TEMPLATE.format(max_queries=config.search.max_queries - 1)
+    user = json.dumps({"question": request.query}, ensure_ascii=False)
+    config = config.model_copy(
+        update={
+            "models": config.models.model_copy(update={"vlm": vlm}),
+            "planner": config.planner.model_copy(
+                update={"max_context_tokens": estimated_tokens(estimate_units(system + user))}
+            ),
+        }
+    )
+
+    def unexpected(*args):
+        pytest.fail("planner context exceeded its budget before dispatch")
+
+    with httpx.Client(transport=httpx.MockTransport(unexpected)) as http:
+        models = RuntimeModels(config, {"MODEL_URL": "http://planner.test"}, http)
+        with pytest.raises(ValueError, match="planner input exceeds configured context limit"):
+            decompose_and_search(config, request, unexpected, models)
 
 
 def test_invalid_plan_falls_back_to_direct_query_with_measured_usage(tmp_path: Path) -> None:

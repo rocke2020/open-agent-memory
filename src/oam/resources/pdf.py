@@ -13,6 +13,7 @@ from oam.resources.originals import OriginalDescriptor
 from oam.resources.types import (
     PageRenderingMetadata,
     ParsedPdfPage,
+    PdfFigureOutOfRange,
     PdfPageOutOfRange,
     PdfParseResult,
     ResourceLimitError,
@@ -22,6 +23,8 @@ from oam.resources.types import (
 _RENDER_DPI = 72
 PDF_VISION_SCALE = 2
 PDF_SEARCH_LONGEST_EDGE = 1_536
+PDF_READER_MAX_FIGURES = 8
+PDF_READER_FIGURE_LONGEST_EDGE = 1_536
 MAJOR_IMAGE_PAGE_FRACTION = 0.25
 TABLE_LINE_LENGTH_FRACTION = 0.08
 CORRUPT_TEXT_FRACTION = 0.1
@@ -122,6 +125,7 @@ def render_pdf_page(
     *,
     remaining_pixels: int,
     for_search: bool = False,
+    figure: int | None = None,
 ) -> tuple[bytes, int]:
     """Render one bounded physical page for vision or search embedding."""
     import pypdfium2 as pdfium
@@ -135,21 +139,33 @@ def render_pdf_page(
             page = document[page_number - 1]
             try:
                 width, height = page.get_size()
+                crop = (0.0, 0.0, 0.0, 0.0)
+                pixel_limit = limits.max_pixels_per_image
+                if figure is not None:
+                    crops = _page_figure_crops(page)
+                    if not 1 <= figure <= len(crops):
+                        raise PdfFigureOutOfRange("PDF figure is out of range")
+                    crop = crops[figure - 1]
+                    width -= crop[0] + crop[2]
+                    height -= crop[1] + crop[3]
+                    pixel_limit = min(pixel_limit, remaining_pixels)
                 scale = (
                     PDF_SEARCH_LONGEST_EDGE / max(width, height, 1)
                     if for_search
                     else float(PDF_VISION_SCALE)
                 )
+                if figure is not None:
+                    scale = min(scale, PDF_READER_FIGURE_LONGEST_EDGE / max(width, height))
                 render_width, render_height = math.ceil(width * scale), math.ceil(height * scale)
-                if render_width * render_height > limits.max_pixels_per_image:
+                if render_width * render_height > pixel_limit:
                     target_width, target_height = downscaled_dimensions(
-                        render_width, render_height, limits.max_pixels_per_image
+                        render_width, render_height, pixel_limit
                     )
                     scale = math.nextafter(min(target_width / width, target_height / height), 0.0)
                 pixels = math.ceil(width * scale) * math.ceil(height * scale)
                 if pixels > limits.max_pixels_per_image or pixels > remaining_pixels:
                     raise ResourceLimitError("PDF rendered page exceeds Resource pixel limit")
-                bitmap = page.render(scale=scale)
+                bitmap = page.render(scale=scale, crop=crop)
                 try:
                     pixels = bitmap.width * bitmap.height
                     if pixels > limits.max_pixels_per_image or pixels > remaining_pixels:
@@ -169,6 +185,47 @@ def render_pdf_page(
         raise
     except (RuntimeError, ValueError, OSError) as exc:
         raise ResourceParseError("PDF page rendering failed") from exc
+
+
+def _page_figure_crops(page) -> tuple[tuple[float, float, float, float], ...]:
+    import pypdfium2 as pdfium
+
+    page_left, page_bottom, page_right, page_top = page.get_bbox()
+    quarter_turns = page.get_rotation() // 90
+    crops = []
+    # Only top-level images have bounds in the physical page coordinate system.
+    for image in page.get_objects(filter=(pdfium.raw.FPDF_PAGEOBJ_IMAGE,), max_depth=1):
+        left, bottom, right, top = image.get_bounds()
+        if not all(map(math.isfinite, (left, bottom, right, top))):
+            continue
+        if min(right, page_right) - max(left, page_left) < 2:
+            continue
+        if min(top, page_top) - max(bottom, page_bottom) < 2:
+            continue
+        margins = (
+            max(0.0, left - page_left),
+            max(0.0, bottom - page_bottom),
+            max(0.0, page_right - right),
+            max(0.0, page_top - top),
+        )
+        crops.append(margins[quarter_turns:] + margins[:quarter_turns])
+        if len(crops) == PDF_READER_MAX_FIGURES:
+            break
+    return tuple(crops)
+
+
+def count_pdf_page_figures(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> int:
+    import pypdfium2 as pdfium
+
+    select_pdf_page(original, page_number, limits)
+    with pdfium.PdfDocument(original.content) as document:
+        page = document[page_number - 1]
+        try:
+            return len(_page_figure_crops(page))
+        finally:
+            page.close()
 
 
 def page_has_visual_structure(page) -> bool:

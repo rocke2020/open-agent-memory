@@ -2680,10 +2680,62 @@
     let page = initialPage, count = summary?.page_count || item.page_count || null;
     let selected = null, preferredMethod = null, imageUrl = null, imageRequest = 0;
     let documentSubmitting = false;
+    const figureUrls = new Set();
     const active = selection => selection && selected === selection && reader.isConnected && current(generation) && view === state.view;
     const pending = status => status === "pending" || status === "processing";
     const version = new URLSearchParams({ version: item.active_version });
     const pagePath = (selection, suffix = "") => route(`${resourcePath(item)}/pages/${selection.page}${suffix}?${version}`);
+
+    async function pdfPng(path) {
+      const response = await request(path);
+      const blob = await response.blob();
+      if (blob.type !== "image/png" || !blob.size) throw new Error("PdfPageImageUnavailable");
+      return blob;
+    }
+
+    function clearPageBody() {
+      for (const url of figureUrls) URL.revokeObjectURL(url);
+      figureUrls.clear();
+      body.replaceChildren();
+    }
+
+    function figureCount(selection, { markdown, reading_markdown: reading }) {
+      // Only the suffix minted by the server can supply figure selectors.
+      const prefix = markdown + "\n\n";
+      if (typeof reading !== "string" || !reading.startsWith(prefix)) return 0;
+      const maxFigures = 8;
+      const lines = reading.slice(prefix.length).split("\n\n", maxFigures + 1);
+      if (lines.length > maxFigures) return 0;
+      return lines.every((line, index) => {
+        const figure = index + 1;
+        return line === `![Figure ${figure}](./${selection.page}/image?${version}&figure=${figure})`;
+      }) ? lines.length : 0;
+    }
+
+    async function showFigure(selection, number) {
+      const slot = element("figure", undefined, "pdf-inline-figure");
+      const available = () => active(selection) && slot.isConnected;
+      const failed = () => slot.replaceChildren(element("span", msg("Unavailable")));
+      body.append(slot);
+      try {
+        const blob = await pdfPng(pagePath(selection, "/image") + `&figure=${number}`);
+        if (!available()) return;
+        const url = URL.createObjectURL(blob);
+        figureUrls.add(url);
+        const image = element("img");
+        image.alt = `${translate(msg("Image"))} ${number}`;
+        image.addEventListener("error", () => {
+          if (!available()) return;
+          URL.revokeObjectURL(url);
+          figureUrls.delete(url);
+          failed();
+        }, { once: true });
+        image.src = url;
+        slot.append(image);
+      } catch (_) {
+        if (available()) failed();
+      }
+    }
 
     function hideImage() {
       imageRequest++;
@@ -2702,10 +2754,8 @@
       original.setAttribute("aria-expanded", "true");
       preview.replaceChildren(element("p", msg("Loading original page…")));
       try {
-        const response = await request(pagePath(selection, "/image"));
-        const blob = await response.blob();
+        const blob = await pdfPng(pagePath(selection, "/image"));
         if (!currentImage()) return;
-        if (blob.type !== "image/png" || !blob.size) throw new Error("PdfPageImageUnavailable");
         imageUrl = URL.createObjectURL(blob);
         const image = element("img");
         setAttribute(image, "alt", msg("Original PDF page {page}", { page: selection.page }));
@@ -2726,6 +2776,7 @@
       clearTimeout(selected?.timer);
       selected = null;
       hideImage();
+      clearPageBody();
     }
 
     function closeReader() {
@@ -2765,7 +2816,6 @@
       updateNavigation();
       updateText(method, summary?.method ? msg("Reading method: {method}", { method: msg(labels[summary.method]) }) : "");
       updateText(origin, "");
-      body.replaceChildren();
       renderOptions(selected);
       readPage(selected);
     }
@@ -2853,17 +2903,20 @@
       updateText(origin, retained ? msg(retained) : "");
       if (result.state === "ready") {
         updateText(notice, result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
-        if (selection.markdown !== result.markdown || selection.retained !== retained) {
-          body.replaceChildren();
+        const figures = figureCount(selection, result);
+        if (selection.markdown !== result.markdown || selection.retained !== retained || selection.figures !== figures) {
+          clearPageBody();
           if (retained) body.append(element("p", result.markdown));
           else renderPdfMarkdown(body, result.markdown);
+          for (let figure = 1; figure <= figures; figure++) showFigure(selection, figure);
           selection.markdown = result.markdown;
           selection.retained = retained;
+          selection.figures = figures;
         }
         return;
       }
       if (!result.replacement || result.state === "no_text") {
-        body.replaceChildren();
+        clearPageBody();
         selection.markdown = null;
       }
       if (result.state === "pending") updateText(notice, msg(result.operation_status === "processing" ? "Processing this page…" : "Waiting to process this page…"));
@@ -2910,7 +2963,7 @@
         if (!currentRead()) return;
         if (["AuthenticationFailed", "ResourceUnavailable", "SourceUnavailable", "UserUnavailable"].includes(error.message)) {
           hideImage();
-          body.replaceChildren();
+          clearPageBody();
           selection.markdown = null;
           selection.replacement = null;
           selection.rejectedReplacement = null;

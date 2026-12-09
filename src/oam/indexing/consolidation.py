@@ -11,14 +11,17 @@ from threading import Lock
 from psycopg import sql
 from psycopg.rows import dict_row
 
+from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS
 from oam.db.ann import configure_ann
 from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE
+from oam.indexing.budget import batch_sources_with_implicit_chat_cap
 from oam.indexing.extraction import (
     INCREMENTAL_INSIGHT_SYSTEM,
     ConsolidationResult,
     InsightInput,
     consolidate_insights,
     consolidation_envelope,
+    indexing_input_system,
     insight_annotations,
     model_input_tokens,
 )
@@ -247,17 +250,25 @@ def _fact_input(row):
     )
 
 
-def _pack_facts(facts, seeds, targets, config):
+def _pack_facts(facts, seeds, targets, config, *, capped_batch_seeds=None):
     """Keep every seed and complete admitted target; sample historical bodies only."""
     selected = tuple(fact for fact in facts if fact.id in seeds)
     if {fact.id for fact in selected} != set(seeds):
         raise StaleConsolidationInputs("Insight seeds became ineligible")
+    max_output_tokens = config.index.insight_max_output_tokens
+    if capped_batch_seeds and not capped_batch_seeds.isdisjoint(seeds):
+        max_output_tokens = DEFAULT_INDEXING_COMPLETION_TOKENS
+    system = indexing_input_system(
+        config,
+        "insights",
+        INCREMENTAL_INSIGHT_SYSTEM,
+        max_output_tokens,
+        shared_batch=capped_batch_seeds is not None,
+    )
 
     def fits(candidate):
         return (
-            model_input_tokens(
-                INCREMENTAL_INSIGHT_SYSTEM, consolidation_envelope(candidate, seeds, targets)
-            )
+            model_input_tokens(system, consolidation_envelope(candidate, seeds, targets))
             <= config.extraction.max_input_tokens
         )
 
@@ -267,6 +278,20 @@ def _pack_facts(facts, seeds, targets, config):
         if fact.id not in seeds and fits((*selected, fact)):
             selected = (*selected, fact)
     return selected
+
+
+def _capped_batch_seeds(store, connection, seeds, config):
+    if getattr(store, "batch_id", None) is None:
+        return None
+    capped = batch_sources_with_implicit_chat_cap(
+        store,
+        connection,
+        config,
+        ((seed["source_id"], seed["source_version"]) for seed in seeds),
+    )
+    return {
+        seed["memory_id"] for seed in seeds if (seed["source_id"], seed["source_version"]) in capped
+    }
 
 
 def _seed_target_candidates(store, connection, seeds, *, deadline=None):
@@ -321,6 +346,7 @@ def _target_projections(store, connection, targets, languages_by_target):
 
 
 def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline=None):
+    capped_seeds = _capped_batch_seeds(store, connection, seeds, store.config)
     ranked = (
         _seed_target_candidates(store, connection, seeds, deadline=deadline)
         if initial_candidates is None
@@ -347,7 +373,9 @@ def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline
                 _fact_input(row)
                 for row in _fact_context(store, connection, seeds, targets, seed_only=True)
             )
-            packed = _pack_facts(minimum, seed_ids, public_targets, store.config)
+            packed = _pack_facts(
+                minimum, seed_ids, public_targets, store.config, capped_batch_seeds=capped_seeds
+            )
             if packed is None:
                 history_loads_avoided += 1
             if packed is not None:
@@ -356,7 +384,9 @@ def _freeze_group(store, connection, seeds, *, initial_candidates=None, deadline
                 facts = tuple(
                     _fact_input(row) for row in _fact_context(store, connection, seeds, targets)
                 )
-                packed = _pack_facts(facts, seed_ids, public_targets, store.config)
+                packed = _pack_facts(
+                    facts, seed_ids, public_targets, store.config, capped_batch_seeds=capped_seeds
+                )
             if packed is not None:
                 if len(targets) != candidate_count:
                     print(
@@ -485,6 +515,7 @@ def _freeze_source_batch(
     store, connection, seeds, *, deadline, blocked_targets=frozenset(), config=None
 ):
     config = config or store.config
+    capped_seeds = _capped_batch_seeds(store, connection, seeds, config)
     initial_count = len(seeds)
     ranked = _source_seed_targets(store, connection, seeds, deadline, blocked_targets)
     if ranked is None:
@@ -509,7 +540,12 @@ def _freeze_source_batch(
         )
 
         def fits(rows, required=minimum, required_ids=seed_ids):
-            return _pack_facts(required, required_ids, public(rows), config) is not None
+            return (
+                _pack_facts(
+                    required, required_ids, public(rows), config, capped_batch_seeds=capped_seeds
+                )
+                is not None
+            )
 
         if len(targets) <= config.index.insight_candidate_max and fits(targets):
             break
@@ -528,7 +564,7 @@ def _freeze_source_batch(
     public_targets = public(targets)
     _set_preparation_timeout(connection, deadline)
     facts = tuple(_fact_input(row) for row in _fact_context(store, connection, seeds, targets))
-    packed = _pack_facts(facts, seed_ids, public_targets, config)
+    packed = _pack_facts(facts, seed_ids, public_targets, config, capped_batch_seeds=capped_seeds)
     if packed is None:
         raise StaleConsolidationInputs("Protected source batch became ineligible")
     print(

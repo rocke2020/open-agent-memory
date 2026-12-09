@@ -108,8 +108,8 @@ async def test_http_overflow_consumes_all_source_spans_and_keeps_role_budgets(
                     await use_created_user_key(client, "overflow")
                     capabilities = (await client.get("/v1/capabilities")).json()
                     assert capabilities["limits"]["search"]["fast"]["context_max_tokens"] == 8000
-                    assert capabilities["limits"]["resource"]["max_output_tokens"] == 4096
-                    assert capabilities["limits"]["extraction"]["max_output_tokens"] == 64000
+                    assert capabilities["limits"]["resource"]["max_output_tokens"] is None
+                    assert capabilities["limits"]["extraction"]["max_output_tokens"] is None
                     texts = (
                         "a" * 300 + ". " + "b" * 300 + ". ",
                         "c" * 300 + ". " + "d" * 300 + ". ",
@@ -154,7 +154,7 @@ async def test_http_overflow_consumes_all_source_spans_and_keeps_role_budgets(
                     assert operation["status"] == "succeeded"
                     assert operation["usage"]["total_tokens"] == 210
                     assert operation["usage"]["coverage"] == "complete"
-                    assert calls.count(("extraction", 64000)) == 7
+                    assert calls.count(("extraction", None)) == 7
                     original = base64.b64decode(
                         (MEDICAL / "synthetic-lab-report.png.b64").read_text()
                     )
@@ -176,8 +176,8 @@ async def test_http_overflow_consumes_all_source_spans_and_keeps_role_budgets(
                     assert process_one(
                         config, queue, content, models=models, worker_id="resource-http"
                     )
-                    assert ("extraction", 4096) in calls
-                    assert ("abstract", 4096) in calls
+                    assert calls.count(("extraction", None)) == 8
+                    assert ("abstract", None) in calls
                     for mode in ("fast", "normal"):
                         recalled = await client.post(
                             "/v1/recall",

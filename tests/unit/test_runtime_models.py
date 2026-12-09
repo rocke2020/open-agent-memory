@@ -12,6 +12,8 @@ import pytest
 from PIL import Image
 
 from oam.config import ModelsConfig, load_config
+from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
+from oam.models.protocols import generation_request, system_for_generation_input
 from oam.models.runtime import ModelOutputError, RuntimeModels, retry_after_seconds
 
 
@@ -80,7 +82,7 @@ def test_canonical_extraction_preserves_reasoning_effort_on_the_wire(effort):
     else:
         assert seen[0]["reasoning_effort"] == effort
         assert seen[0]["thinking"] == {"type": "enabled"}
-    assert seen[0]["max_tokens"] == 64000
+    assert "max_tokens" not in seen[0]
 
 
 def runtime_config():
@@ -257,7 +259,7 @@ def test_explicit_reasoning_effort_reaches_generation_request_and_index_identity
         )
     assert seen[0]["reasoning_effort"] == effort
     assert seen[0]["thinking"] == {"type": "enabled"}
-    assert seen[0]["max_tokens"] == 64000
+    assert "max_tokens" not in seen[0]
     assert index_generation(base, environment) != index_generation(configured, environment)
 
 
@@ -309,24 +311,32 @@ def test_runtime_generation_preserves_visible_content_and_does_not_add_reasoning
         "coverage": "complete",
     }
     payload = json.loads(requests[0].content)
-    assert payload["messages"] == [
-        {"role": "system", "content": "Extract supported facts."},
-        {"role": "user", "content": "I prefer quiet rooms."},
-    ]
+    system, user = payload["messages"]
+    assert system["role"] == "system"
+    assert system["content"].startswith("Extract supported facts.\n\n")
+    assert "870 tokens total" in system["content"]
+    assert user == {"role": "user", "content": "I prefer quiet rooms."}
     assert payload["model"] == "synthetic-chat"
     assert payload["max_tokens"] == 1024
     assert 0 < requests[0].extensions["timeout"]["read"] <= 4.5
     assert requests[0].headers["authorization"] == "Bearer synthetic-secret"
 
 
-def test_runtime_vision_uses_extraction_binding_and_preserves_image_bytes():
+@pytest.mark.parametrize("completion_limit", [None, 1024])
+def test_runtime_vision_uses_extraction_binding_and_preserves_image_bytes(completion_limit):
     image = BytesIO()
     Image.new("RGB", (12, 8), "white").save(image, format="PNG")
 
     def respond(request):
         payload = json.loads(request.content)
         assert payload["model"] == "synthetic-chat"
-        assert payload["max_tokens"] >= 1024
+        system = payload["messages"][0]["content"]
+        if completion_limit is None:
+            assert "max_tokens" not in payload
+            assert system == "Extract cited details."
+        else:
+            assert payload["max_tokens"] == completion_limit
+            assert "870 tokens total" in system
         content = payload["messages"][1]["content"]
         assert content[0] == {"type": "text", "text": "Read the report table."}
         prefix, encoded = content[1]["image_url"]["url"].split(",", 1)
@@ -354,11 +364,72 @@ def test_runtime_vision_uses_extraction_binding_and_preserves_image_bytes():
             media_type="image/png",
             system="Extract cited details.",
             user="Read the report table.",
-            max_output_tokens=1024,
+            max_output_tokens=completion_limit,
             timeout_seconds=2,
         )
 
     assert json.loads(result.content) == {"blocks": [{"text": "Glucose 92 mg/dL"}]}
+
+
+@pytest.mark.parametrize(
+    ("role", "image_url", "limit", "expected", "target"),
+    [
+        ("extraction", None, None, 64000, 54400),
+        ("extraction", "data:image/png;base64,YQ==", None, 8192, 6963),
+        ("insights", None, None, 64000, 54400),
+        ("profile", None, None, 4096, 3300),
+        ("abstract", None, None, 8192, 6963),
+        ("planner", None, None, 1024, 870),
+        ("profile", None, 4096, 4096, 3300),
+        ("profile", None, 2048, 2048, 1740),
+    ],
+)
+def test_messages_supplies_required_completion_limit(role, image_url, limit, expected, target):
+    binding = ResolvedModelBinding(
+        role=role,
+        alias="vlm",
+        protocol="anthropic_messages",
+        model="synthetic-chat",
+        endpoint="https://models.example.test",
+        capabilities=frozenset(),
+        credential_configured=False,
+    )
+    _, _, payload = generation_request(binding, "Use concise JSON.", "Input", limit, image_url)
+    assert payload["max_tokens"] == expected
+    assert payload["system"].startswith("Use concise JSON.\n\n")
+    assert f"{target} tokens total" in payload["system"]
+
+
+@pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses"])
+def test_profile_default_prompt_target_is_counted_and_sent(protocol):
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    assert config.models.vlm is not None
+    vlm = config.models.vlm.model_copy(
+        update={"protocol": protocol, "reasoning_mode": "provider_default"}
+    )
+    models = config.models.model_copy(update={"vlm": vlm})
+    binding = resolve_model_binding(
+        models,
+        "profile",
+        {
+            "VLM_MODEL": "synthetic",
+            "VLM_BASE_URL": "https://models.example.test/v1",
+            "VLM_API_KEY": "synthetic",
+        },
+    )
+    assert binding is not None
+    cap = config.profile.max_output_tokens
+    system = "Write a source-backed Profile."
+    _, _, payload = generation_request(binding, system, "Profile evidence", cap)
+    if protocol == "openai_chat":
+        assert payload["max_tokens"] == 4096
+        sent_system = payload["messages"][0]["content"]
+    else:
+        assert "max_tokens" not in payload and "max_output_tokens" not in payload
+        sent_system = payload["instructions"]
+    assert sent_system.startswith(system + "\n\n")
+    assert "3300 tokens total" in sent_system
+    assert system_for_generation_input(models, "profile", system, cap) == sent_system
 
 
 @pytest.mark.parametrize(
@@ -705,6 +776,8 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
         if protocol == "openai_responses":
             assert request.url.path == "/v1/responses"
             assert request.headers["authorization"] == "Bearer test"
+            assert "max_output_tokens" not in payload
+            assert payload["instructions"] == "Return JSON."
             return httpx.Response(
                 200,
                 json={
@@ -722,6 +795,7 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
         assert request.url.path == "/v1/messages"
         assert request.headers["x-api-key"] == "test"
         assert request.headers["anthropic-version"]
+        assert payload["max_tokens"] == (8192 if vision else 64000)
         return httpx.Response(
             200,
             json={
@@ -748,7 +822,7 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
                 media_type="image/png",
                 system="Return JSON.",
                 user="Describe image.",
-                max_output_tokens=1024,
+                max_output_tokens=None,
                 timeout_seconds=2,
             )
         else:
@@ -756,7 +830,7 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
                 "extraction",
                 system="Return JSON.",
                 user="Hello.",
-                max_output_tokens=1024,
+                max_output_tokens=None,
                 timeout_seconds=2,
             )
     assert result.content == "{}"

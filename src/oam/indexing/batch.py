@@ -13,9 +13,19 @@ import time
 from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import ExtractionConfig, IndexConfig, ModelRuntimeConfig
+from oam.config import (
+    DEFAULT_INDEXING_COMPLETION_TOKENS,
+    ExtractionConfig,
+    IndexConfig,
+    ModelRuntimeConfig,
+)
 from oam.db.eligibility import ELIGIBLE_UNITS
-from oam.indexing.budget import BatchBudgetModels, BatchGenerationBudgetRejection
+from oam.indexing.budget import (
+    BatchBudgetModels,
+    BatchGenerationBudgetRejection,
+    _batch_seed_weights,
+    batch_sources_with_implicit_chat_cap,
+)
 from oam.indexing.extraction import ConsolidationResult, InsightInput, consolidate_insights
 from oam.indexing.store import IndexStore, StaleConsolidationInputs, StaleIndexWork, input_digest
 from oam.models.embedding_inputs import EmbeddingInputLimitError
@@ -422,6 +432,21 @@ def run_batch(store, models):
                     continue
                 inputs = _group_inputs(store, facts, seeds, targets, private_targets, config=config)
                 inputs["batch_config"] = config.model_dump(mode="json")
+            if (
+                config.index.insight_max_output_tokens is None
+                and config.models.vlm is not None
+                and config.models.vlm.protocol == "openai_chat"
+                and batch_sources_with_implicit_chat_cap(
+                    store, connection, config, _batch_seed_weights(inputs)
+                )
+            ):
+                config = config.model_copy(
+                    update={
+                        "index": config.index.model_copy(
+                            update={"insight_max_output_tokens": DEFAULT_INDEXING_COMPLETION_TOKENS}
+                        )
+                    }
+                )
         try:
             output = store.checkpoint(
                 "insight",

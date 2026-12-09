@@ -14,7 +14,7 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Live settings can override the YAML recall mode and three rendered-context budgets. Explicit request options take precedence. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
 4. `resource.enable_img_embedding` defaults to true and takes effect when `models.embedding.capabilities` includes `image_embeddings`. This enables pixel indexing for image uploads and permits Resource page projections in a suitable generation. The plain-text opening recipe and PDF layout grouping have separate switches.
-5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
+5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. If the workload ceiling is unset, bounded indexing sends and reserves 64,000 output tokens on Chat or Messages. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
 
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
@@ -27,9 +27,9 @@ The five generative **roles** are extraction, insights, abstract, profile and pl
 
 | Protocol | Endpoint environment value | Appended path | Wire format / output ceiling |
 | --- | --- | --- | --- |
-| `openai_chat` | API base, commonly ending in `/v1` | `/chat/completions` | Chat messages, JSON-object format, workload `max_tokens`. |
+| `openai_chat` | API base, commonly ending in `/v1` | `/chat/completions` | Chat messages and JSON-object format. Sends `max_tokens` for a configured ceiling, bounded indexing, or an explicitly bounded probe. |
 | `openai_responses` | API base, commonly ending in `/v1` | `/responses` | Instructions plus typed input, JSON-object format, `store: false`. No output-token ceiling is sent. |
-| `anthropic_messages` | Origin/base without duplicate `/v1` | `/v1/messages` | System and Messages content, `anthropic-version: 2023-06-01`, workload `max_tokens`. |
+| `anthropic_messages` | Origin/base without duplicate `/v1` | `/v1/messages` | System and Messages content, `anthropic-version: 2023-06-01`, and the required `max_tokens`. |
 
 Chat/Responses use Bearer credentials. Messages uses `x-api-key`. URLs must be HTTP(S), with valid ports and no userinfo, query or fragment. Model identifiers pass through unchanged. Operators select compatible providers, protocols and effort levels.
 
@@ -112,7 +112,7 @@ Existing YAML can still use `resource.index_page_embeddings` for `resource.enabl
 | `resource.page_reranker_enabled` | boolean | `false` | Use `models.reranker` to rank eligible Resource pages in Normal recall. It supplies the primary order when page decision scoring is inactive and may refine the decision order when it is active. |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | Resource reranker input: text only, or text plus selected PDF page images with DashScope. |
 | `resource.pdf_visual_rerank_gate` | boolean | `false` | With decision scoring and the `text_image` companion reranker active, check image-ranking agreement before dispatching the optional PDF companion request. |
-| `resource.max_output_tokens` | integer > 0 | `4096` | Per-call completion budget for Resource abstracts and vision. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. |
+| `resource.max_output_tokens` | integer ≥ 1024 or null | `null` | Optional per-call ceiling for Resource abstracts and vision. With null, Chat omits the ceiling and Messages uses 8,192 tokens. Responses omits it. |
 | `resource.max_bytes` | integer > 0 | `104857600` | Maximum original file size per Resource: 100 MB, combined when there are multiple images. |
 | `resource.url_fetch_timeout_seconds` | integer > 0 | `30` | Total URL-fetch deadline, including DNS, connection and body transfer. |
 | `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Wall-clock limit per isolated PDF inspection, rendering, or MinerU process. Rendering during recall is also bounded by the time remaining in the request. |
@@ -163,7 +163,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `extraction` | object | mapping | Nested settings. Child fields follow. |
 | `extraction.max_input_tokens` | integer > 0 | `8192` | Default estimated input ceiling for L1 extraction and L2 synthesis or repair, including system instructions and serialized input. Source-policy L2 packing may use `index.insight_source_batch.input_max_tokens`. |
 | `extraction.group_max_estimated_output_tokens` | integer > 0 | `4096` | Group planning estimates output as 3 * source tokens + 128 * passage count. Multi-passage groups must fit this estimate and max_input_tokens. Size is not fixed. |
-| `extraction.max_output_tokens` | integer > 0 | `64000` | Completion budget for L1 extraction and L2 repair, including reasoning where applicable. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. Group planning uses its separate estimate. |
+| `extraction.max_output_tokens` | integer ≥ 1024 or null | `null` | Optional ceiling for L1 extraction and L2 repair, including reasoning where applicable. With null, ordinary Chat omits the ceiling. Messages and bounded Chat indexing use 64,000 tokens. Responses omits it. Group planning uses its separate estimate. |
 | `extraction.max_facts_per_group` | integer > 0 | `64` | Maximum extracted facts per grouped L1 response, shared across its passages. Also caps the input fact count for L2 synthesis. |
 | `extraction.group_max_passages` | integer > 0 | `64` | Adjacent eligible passages within one source share a bounded call by default. This is a passage cap, not a turn count. 1 restores one call per passage. |
 | `extraction.reference_max_facts` | integer ≥ 0 | `10` | Existing-memory context is enabled by default. Zero disables it. |
@@ -252,7 +252,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `index.insight_source_batch.target_max` | integer > 0 ≤ 128 | required when parent is configured | Source-policy combined L2 target cap, 1–128. Individual target lookups retain their own caps. |
 | `index.insight_seed_max` | integer > 0 ≤ 64 | `8` | Default maximum seed facts per L2 request. `index.insight_source_batch` can override it for the source policy. |
 | `index.insight_candidate_max` | integer > 0 ≤ 64 | `8` | Maximum existing complete Insight bodies proposed per L2 request. |
-| `index.insight_max_output_tokens` | integer ≥ 1024 | `64000` | Completion ceiling for L2 consolidation, including reasoning where applicable. Chat and Messages send the cap. Responses omits it. L2 repair uses `extraction.max_output_tokens`. |
+| `index.insight_max_output_tokens` | integer ≥ 1024 or null | `null` | Optional ceiling for L2 consolidation, including reasoning where applicable. With null, ordinary Chat omits the ceiling. Messages and bounded Chat indexing use 64,000 tokens. Responses omits it. L2 repair uses `extraction.max_output_tokens`. |
 | `index.embedding_dimensions` | integer > 0 ≤ 2000 | `1024` | Vector length required from the embedding model. Must match the database schema. |
 | `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Minimum cosine similarity for index-time semantic links. Similarity must also be positive. |
 | `index.semantic_link_max_neighbors` | integer > 0 | `20` | Maximum outgoing semantic neighbors stored per fact, including existing links. |
@@ -291,7 +291,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
 | `profile.max_response_tokens` | integer > 0 | `18000` | Estimated content limit for Profile reads and unchanged refresh results. Oversized content is omitted and metadata is still returned. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |
-| `profile.max_output_tokens` | integer > 0 | `4096` | Completion budget for refresh and transient Profile generation. Runtime requires at least 1024. Chat and Messages send the cap. Responses omits it. |
+| `profile.max_output_tokens` | integer ≥ 1024 or null | `4096` | Hard output ceiling for Profile refresh and transient generation on Chat and Messages. With null, Chat omits the ceiling and Messages uses 4,096 tokens. Responses omits the ceiling. The system prompt targets at most 3,300 tokens, reduced to 85% of any lower ceiling when that produces a smaller target. |
 | `profile.attempt_timeout_seconds` | number > 0 | `180.0` | Timeout for refresh model calls, including query embedding, and total deadline for synchronous `/profile/generate`. |
 
 Global `profile` settings provide automatic-policy defaults. User `/profile/policy` and saved-Profile `/profiles/{profile_id}/policy` overrides inherit in that order; responses distinguish effective `policy` from explicit `overrides`. PATCH omission retains a field, `null` clears its override, and `false` and `0` remain explicit; an empty cron string disables an inherited schedule. Activating ordinary cron or consolidation refresh at a narrower level takes precedence over the inherited alternative. The default saved Profile ID is `user`; other named Profiles have separate instructions and refresh state. See the [Profile guide](../docs/profiles.md).

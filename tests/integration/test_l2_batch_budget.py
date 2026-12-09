@@ -174,7 +174,7 @@ async def batch_budget(core_database, tmp_path):
 
 REQUEST = {"system": "s", "user": "u", "max_output_tokens": 1024, "timeout_seconds": 5}
 # Public seed projections serialize to 22 and 54 bytes; historical context is not a seed.
-# The configured OpenAI chat request serializes to 234 bytes, plus its 1024 output allowance.
+# The Chat request serializes to 359 bytes with prompt guidance, plus 1024 output tokens.
 
 
 def legacy_source_settings(fixture):
@@ -204,7 +204,7 @@ async def test_batch_uses_each_accepted_source_budget_over_worker_default(batch_
     )
     models = RecordingModels()
     budget.BatchBudgetModels(fixture.store, models, fixture.inputs).generate("insights", **REQUEST)
-    assert fixture.states() == [None, {"limit": 10000, "reserved_upper_tokens": 924}]
+    assert fixture.states() == [None, {"limit": 10000, "reserved_upper_tokens": 1013}]
     assert len(models.calls) == 1
 
 
@@ -222,14 +222,14 @@ async def test_shared_allowance_is_weighted_by_public_new_seed_bytes(batch_budge
                     "SELECT allocation FROM l2_batch_groups WHERE batch_id='batch'"
                 ).fetchone()[0]
             assert len(allocation["calls"]) == 1
-            assert allocation["calls"][0]["request_upper_tokens"] == 1258
+            assert allocation["calls"][0]["request_upper_tokens"] == 1383
             return super().generate(role, **kwargs)
 
     models = InspectingModels()
     wrapped = budget.BatchBudgetModels(fixture.store, models, fixture.inputs)
     assert wrapped.generate("insights", **REQUEST) == {"one_actual_result": True}
     state = fixture.states()
-    assert [value["reserved_upper_tokens"] for value in state] == [371, 903]
+    assert [value["reserved_upper_tokens"] for value in state] == [407, 992]
     assert len(models.calls) == 1
     assert models.calls[0] == ("insights", REQUEST)
     with psycopg.connect(fixture.dsn) as connection:
@@ -237,10 +237,10 @@ async def test_shared_allowance_is_weighted_by_public_new_seed_bytes(batch_budge
             "SELECT allocation FROM l2_batch_groups WHERE batch_id='batch'"
         ).fetchone()[0]
     assert len(allocation["calls"]) == 1
-    assert allocation["calls"][0]["request_upper_tokens"] == 1258
+    assert allocation["calls"][0]["request_upper_tokens"] == 1383
     assert sorted(
         share["attributed_upper_tokens"] for share in allocation["calls"][0]["source_shares"]
-    ) == [364, 894]
+    ) == [400, 983]
 
 
 async def test_one_exhausted_owner_rejects_without_any_balance_changes(batch_budget):
@@ -264,7 +264,7 @@ async def test_disabled_owner_keeps_its_share_without_transferring_it(batch_budg
     budget.BatchBudgetModels(fixture.store, RecordingModels(), fixture.inputs).generate(
         "insights", **REQUEST
     )
-    assert fixture.states() == [None, {"limit": 10000, "reserved_upper_tokens": 903}]
+    assert fixture.states() == [None, {"limit": 10000, "reserved_upper_tokens": 992}]
 
 
 async def test_disabled_budgets_still_record_attribution_without_adding_limits(batch_budget):
@@ -278,7 +278,7 @@ async def test_disabled_budgets_still_record_attribution_without_adding_limits(b
         allocation = connection.execute(
             "SELECT allocation FROM l2_batch_groups WHERE batch_id='batch'"
         ).fetchone()[0]
-    assert allocation["calls"][0]["request_upper_tokens"] == 1258
+    assert allocation["calls"][0]["request_upper_tokens"] == 1383
     assert all(not share["budget_enabled"] for share in allocation["calls"][0]["source_shares"])
 
 
@@ -420,10 +420,10 @@ async def test_new_budget_includes_paid_invalidated_groups_and_known_failures(
     budget.BatchBudgetModels(fixture.store, RecordingModels(), fixture.inputs).generate(
         "insights", **REQUEST
     )
-    # Source extraction: 30 each; old shared call: 24/58; new allowance: 364/894.
+    # Source extraction: 30 each; old shared call: 24/58; new allowance: 400/983.
     assert fixture.states() == [
-        {"limit": 10000, "reserved_upper_tokens": 418},
-        {"limit": 10000, "reserved_upper_tokens": 982},
+        {"limit": 10000, "reserved_upper_tokens": 454},
+        {"limit": 10000, "reserved_upper_tokens": 1071},
     ]
 
 
@@ -458,7 +458,7 @@ async def test_pinned_reservations_do_not_recount_historical_batch_usage(batch_b
     budget.BatchBudgetModels(fixture.store, RecordingModels(), fixture.inputs).generate(
         "insights", **REQUEST
     )
-    assert [value["reserved_upper_tokens"] for value in fixture.states()] == [371, 903]
+    assert [value["reserved_upper_tokens"] for value in fixture.states()] == [407, 992]
 
 
 async def test_worker_rejects_exhausted_member_and_completes_healthy_source(batch_runtime):
@@ -565,14 +565,14 @@ async def test_source_repair_budget_includes_prior_shared_generation(batch_budge
     )
     fixture.store.config = fixture.store.config.model_copy(
         update={
-            "index": fixture.store.config.index.model_copy(update={"generation_token_budget": 1300})
+            "index": fixture.store.config.index.model_copy(update={"generation_token_budget": 1425})
         }
     )
     source_id, version = fixture.members[0]
     fixture.store.source = {"source_id": source_id, "source_version": version}
     models = RecordingModels()
-    # Extraction used 30; known shared generation adds 24; this request needs 1258.
-    # 1312 exceeds 1300. An unknown shared outcome cannot establish any safe balance.
+    # Extraction used 30; known shared generation adds 24; this request needs 1383.
+    # 1437 exceeds 1425. An unknown shared outcome cannot establish any safe balance.
     rejection = (
         budget.GenerationBudgetUnavailable
         if outcome == "unknown"
@@ -604,7 +604,7 @@ async def test_source_budget_ignores_usage_from_other_members_only_group(
             )
     fixture.store.config = fixture.store.config.model_copy(
         update={
-            "index": fixture.store.config.index.model_copy(update={"generation_token_budget": 1300})
+            "index": fixture.store.config.index.model_copy(update={"generation_token_budget": 1425})
         }
     )
     source_id, version = fixture.members[0]
@@ -613,4 +613,4 @@ async def test_source_budget_ignores_usage_from_other_members_only_group(
     assert budget.SourceBudgetModels(fixture.store, models).generate("insights", **REQUEST) == {
         "one_actual_result": True
     }
-    assert fixture.states()[0] == {"limit": 1300, "reserved_upper_tokens": 1288}
+    assert fixture.states()[0] == {"limit": 1425, "reserved_upper_tokens": 1413}

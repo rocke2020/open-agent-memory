@@ -25,6 +25,9 @@ from pydantic import (
 
 from oam import paths
 
+MIN_GENERATION_OUTPUT_TOKENS = 1024
+DEFAULT_INDEXING_COMPLETION_TOKENS = 64_000
+
 
 class ConfigurationError(ValueError):
     """The public OAM behavior configuration is invalid."""
@@ -73,7 +76,7 @@ class ResourceConfig(FrozenModel):
     page_reranker_enabled: StrictBool = False
     page_reranker_mode: Literal["text", "text_image"] = "text"
     pdf_visual_rerank_gate: StrictBool = False
-    max_output_tokens: PositiveInt
+    max_output_tokens: PositiveInt | None = None
     max_bytes: PositiveInt
     url_fetch_timeout_seconds: PositiveInt
     pdf_child_timeout_seconds: PositiveInt
@@ -112,7 +115,7 @@ class IngestionChunkConfig(FrozenModel):
 class ExtractionConfig(FrozenModel):
     max_input_tokens: PositiveInt
     group_max_estimated_output_tokens: PositiveInt
-    max_output_tokens: PositiveInt
+    max_output_tokens: PositiveInt | None = None
     max_facts_per_group: PositiveInt
     group_max_passages: PositiveInt
     reference_max_facts: NonNegativeInt
@@ -221,7 +224,7 @@ class ProfileConfig(FrozenModel):
     max_memory_tokens: PositiveInt
     max_response_tokens: PositiveInt
     max_content_bytes: PositiveInt
-    max_output_tokens: PositiveInt
+    max_output_tokens: PositiveInt | None = None
     attempt_timeout_seconds: PositiveFloat
 
     @property
@@ -370,7 +373,7 @@ class IndexConfig(FrozenModel):
     insight_source_batch: InsightSourceBatchConfig | None = None
     insight_seed_max: PositiveInt = Field(le=64)
     insight_candidate_max: PositiveInt = Field(le=64)
-    insight_max_output_tokens: int = Field(ge=1024)
+    insight_max_output_tokens: Annotated[int, Field(ge=1024)] | None = None
     embedding_dimensions: PositiveInt = Field(le=2000)
     semantic_link_min_similarity: float = Field(ge=0, le=1)
     semantic_link_max_neighbors: PositiveInt

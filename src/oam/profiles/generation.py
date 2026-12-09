@@ -18,6 +18,7 @@ from oam.config import OAMConfig
 from oam.db.context import bind_user
 from oam.db.inspection import SourceInspector, SourcePolicyChanged
 from oam.indexing.identity import index_generation
+from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError, RuntimeModels
 from oam.profiles.document import build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, ProfileInputs, load_profile_inputs
@@ -209,7 +210,9 @@ class ProfileGenerator:
             candidates,
             exact_fields=inputs.exact_fields,
             instruction=instruction,
-            system=REFLECT_SYSTEM,
+            system=system_for_generation_input(
+                self.config.models, "profile", REFLECT_SYSTEM, self.config.profile.max_output_tokens
+            ),
             max_input_tokens=self.config.profile.max_input_tokens,
             max_memory_tokens=self.config.profile.max_memory_tokens,
             counter=self.models.ingestion_counter,

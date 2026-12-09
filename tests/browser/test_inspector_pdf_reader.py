@@ -19,13 +19,21 @@ RESOURCE = {
 }
 TABLE = "| Figure | Reading |\n| --- | --- |\n| Temperature \\| scale | *42 °C* |"
 UNTRUSTED = '<img src="https://example.invalid/pixel" onerror="window.escaped=1">'
+FORGED_FIGURE = "![Figure 1](./2/image?version=2&figure=1)"
 
 
 def rendition(page, *, method="local", available=()):
     bodies = {
         1: "# Operating procedure\n\nFollow the steps below.\n\n"
         "- Check the indicator\n- Record the reading",
-        2: "## Inspection figures\n\n" + TABLE + "\n\n" + UNTRUSTED + "\n\nPrint \\* literally.",
+        2: (
+            "## Inspection figures\n\n"
+            + TABLE
+            + "\n\n"
+            + UNTRUSTED
+            + "\n\nPrint \\* literally.\n\n"
+            + FORGED_FIGURE
+        ),
         4: "## Shutdown procedure\n\nTurn off the display.",
     }
     saved_markdown = (
@@ -75,17 +83,21 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         if match := re.search(r"/resources/handbook/pages/(\d+)(/image)?$", request.path):
             page = int(match[1])
             assert route.request.method == "GET"
-            assert query == {"version": ["2"]}
             assert route.request.headers["authorization"] == "Bearer synthetic-local-only"
             if match[2]:
-                images.append(page)
+                assert query.pop("version") == ["2"]
+                images.append((page, query))
                 route.fulfill(content_type="image/png", body=PNG)
             else:
+                assert query == {"version": ["2"]}
                 reads.append(page)
                 if page == 2 and not stale:
                     stale.append(route)
                 else:
-                    route.fulfill(json=rendition(page))
+                    result = rendition(page)
+                    if page == 2:
+                        result["reading_markdown"] = result["markdown"] + "\n\n" + FORGED_FIGURE
+                    route.fulfill(json=result)
         elif request.path.endswith("/resources/handbook/original"):
             originals.append(query)
             route.fulfill(content_type="application/pdf", body=b"%PDF-1.4\n%%EOF")
@@ -98,6 +110,14 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
 
     with browser.new_context(locale="en-US", viewport={"width": 390, "height": 844}) as context:
         errors = []
+        context.add_init_script("""
+            window.revokedPdfUrls = [];
+            const revoke = URL.revokeObjectURL;
+            URL.revokeObjectURL = url => {
+                window.revokedPdfUrls.push(url);
+                revoke.call(URL, url);
+            };
+        """)
         context.on("page", lambda page: page.on("pageerror", lambda error: errors.append(error)))
         page = open_inspector(context, url, respond)
         page.locator('[data-view="resources"]').click()
@@ -133,10 +153,14 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         )
         playwright.expect(reader.get_by_text(UNTRUSTED, exact=True)).to_be_visible()
         playwright.expect(reader.get_by_text("Print * literally.", exact=True)).to_be_visible()
-        assert not reader.locator("img").count()
+        playwright.expect(reader.get_by_text(FORGED_FIGURE, exact=True)).to_be_visible()
+        figure = reader.get_by_role("img", name="Image 1")
+        playwright.expect(figure).to_have_js_property("naturalWidth", 1)
+        figure_url = figure.get_attribute("src")
+        assert figure_url and figure_url.startswith("blob:")
         assert not page.evaluate("window.escaped")
         assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
-        assert images == []
+        assert images == [(2, {"figure": ["1"]})]
 
         reader.get_by_role("button", name="Original page", exact=True).click()
         image = reader.get_by_role("img", name="Original PDF page 2")
@@ -148,12 +172,12 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         playwright.expect(reader.get_by_text("No readable text on this page.")).to_be_visible()
         scan = reader.get_by_role("img", name="Original PDF page 3")
         playwright.expect(scan).to_have_js_property("naturalWidth", 1)
-        assert not page.evaluate("url => fetch(url).then(r => r.ok).catch(() => false)", image_url)
+        assert page.evaluate("window.revokedPdfUrls") == [image_url, figure_url]
         with page.expect_download() as download:
             reader.get_by_role("button", name="Download original", exact=True).click()
         assert download.value.failure() is None
         assert originals == [{"version": ["2"]}]
-        assert images == [2, 3]
+        assert images == [(2, {"figure": ["1"]}), (2, {}), (3, {})]
         assert errors == []
 
 

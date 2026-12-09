@@ -56,7 +56,7 @@ async def test_public_batch_and_planned_search_use_current_authorized_index(
     class LocalModels(FixedModels):
         def generate(self, role, **kwargs):
             assert role == "planner"
-            assert kwargs["max_output_tokens"] >= 1024
+            assert kwargs["max_output_tokens"] is None
             return ModelResult(
                 content='{"queries":["apple orchard","pear orchard"]}',
                 usage=Usage(

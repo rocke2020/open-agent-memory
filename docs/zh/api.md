@@ -65,8 +65,8 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |
 | `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。传入 `?include_page_count=true` 时，原件可读取的 PDF 和演示文稿也会返回 `page_count`，包含空白页或幻灯片。`passages_truncated` 表示是否还有符合条件的段落。 |
 | `GET /v1/users/{user_id}/profile-data` and `/profile-data/{profile_data_id}` | 仅列出或检查结构化画像资料、当前版本和精确映射字段 |
-| `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}?version=N` | 读取活跃 PDF 版本指定物理页当前发布的 Markdown，包括实际方法、页码和总页数、状态、正文与替换进度。自动转换尚未完成时可返回待处理或失败状态。旧 PDF 可继续使用本地阅读。 |
-| `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` | 读取限定像素的原页 PNG 以核对版式和内容。 |
+| `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}?version=N` | 读取活跃 PDF 版本指定物理页当前发布的 Markdown，包括实际方法、页码和总页数、状态、正文与替换进度。页面已就绪且含受支持的栅格插图时，`reading_markdown` 在 `markdown` 正文后附上插图链接。自动转换尚未完成时可返回待处理或失败状态。旧 PDF 可继续使用本地阅读。 |
+| `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` | 读取限定像素的原页 PNG 以核对版式和内容。可选参数 `figure` 从 1 起计，用于读取该页栅格插图的裁剪区域。 |
 | `POST /v1/users/{user_id}/resources/{resource_id}/conversions?version=N` | 通过 `{"method":"local"}`、`{"method":"vlm"}` 或 `{"method":"mineru"}` 替换整份 PDF 的 Markdown。需要资源读写权限。待处理任务返回 202，可通过资源详情的 `pdf_markdown` 查看进度。全部页面转换成功后才切换正文。 |
 | `GET /v1/users/{user_id}/resources/{resource_id}/original` and `/profile-data/{profile_data_id}/original` | 下载相应集合中活跃版本的原件。原始 HTML 不作为网页执行 |
 | `GET /v1/users/{user_id}/evidence/{source_id}` | 依当前用户策略查看活跃会话原始请求及引用的 L0 段落 |
@@ -131,6 +131,8 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 | MP3、WAV、Ogg、FLAC、AAC、M4A、Opus、AC-3 | 语音转写段落携带原录音上的毫秒范围，包含 `start_ms`，不含 `end_ms`。同一音频片段拆出的文本块共享此范围。 |
 
 PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 请求中添加 `"pdf_markdown_method":"vlm"`（也可选 `"local"` 或 `"mineru"`）。所选方法应用于全部物理页。未指定时采用 `resource.pdf_markdown_method`，内置默认值为 `local`。OAM 按原件版本记录方法，返回接收回执，并在后台处理各页。资源详情中的 `pdf_markdown` 用于查看页数发现、进度和失败状态。
+
+以页面读取端点为基准解析 `reading_markdown` 中的相对图片链接。插图和整页 PNG 共用访问权限和活跃版本检查。OAM 按 PDF 绘制顺序查找最多八个顶层栅格插图在页面上的可见区域，并从合成页面渲染裁剪图，保留叠在插图上的内容。较早上传的 PDF 也可按需读取插图。扫描页、原始版式、矢量图和嵌套表单对象中的图像均可通过整页 PNG 查看。
 
 按引文中的 `source_version` 请求 `GET /v1/users/{user_id}/resources/{resource_id}/original?version=N`。若引文是图像单元，再传入定位信息中经 URL 编码的 `asset` 即可获得对应 PNG。目标版本不可用时返回 404。播放音频时，将引文的 `start_ms` 作为 `audio_start_ms` 与 `version` 一起传入，即可获得单声道 PCM WAV。播放器从片段零点开始，引文保留该片段在原录音中的位置。省略衍生文件参数即可下载原始字节。
 

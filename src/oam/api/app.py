@@ -142,7 +142,8 @@ from oam.profiles.generation import (
 from oam.profiles.scheduling import ProfileAlreadyExists
 from oam.profiles.service import ProfileInputsNotReady, ProfileNotFound, ProfileRefreshUnresolved
 from oam.resources.audio import AUDIO_CLIP_MS
-from oam.resources.types import PdfPageOutOfRange
+from oam.resources.pdf import PDF_READER_MAX_FIGURES
+from oam.resources.types import PdfFigureOutOfRange, PdfPageOutOfRange
 from oam.resources.url_fetch import ResourceFetchUnavailable
 from oam.retrieval.service import RecallUnavailable
 from oam.startup import validate_model_environment
@@ -1336,10 +1337,11 @@ def _register_reserved_routes(
         resource_id: str,
         page: Annotated[int, Field(ge=1)],
         version: int = Query(ge=1, le=2147483647),
+        figure: int | None = Query(default=None, ge=1, le=PDF_READER_MAX_FIGURES),
     ) -> Response:
         image = _content_call(
             lambda: _require_runtime(runtime).read_pdf_image(
-                request.state.actor, user_id, resource_id, page, version
+                request.state.actor, user_id, resource_id, page, version, figure=figure
             )
         )
         return Response(
@@ -2031,8 +2033,8 @@ def _content_call_inner(call):
         raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
     except (IdempotencyConflict, SourceVersionConflict) as exc:
         raise HTTPException(409, detail={"code": type(exc).__name__}) from exc
-    except PdfPageOutOfRange as exc:
-        raise HTTPException(422, detail={"code": "PdfPageOutOfRange"}) from exc
+    except (PdfPageOutOfRange, PdfFigureOutOfRange) as exc:
+        raise HTTPException(422, detail={"code": type(exc).__name__}) from exc
     except PdfReplacementConflict as exc:
         raise HTTPException(409, detail={"code": "PdfReplacementConflict"}) from exc
     except SourceNotFound as exc:

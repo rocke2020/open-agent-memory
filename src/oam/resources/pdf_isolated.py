@@ -17,6 +17,7 @@ from oam.resources.limits import enforce_byte_limit
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.pdf_markdown_format import PDF_MARKDOWN_MAX_BYTES
 from oam.resources.types import (
+    PdfFigureOutOfRange,
     PdfLayoutBlock,
     PdfPageOutOfRange,
     ResourceLimitError,
@@ -48,6 +49,7 @@ def _run_child(
     timeout_seconds: float | None = None,
     include_layout: bool = False,
     validate_source: bool = False,
+    figure: int | None = None,
 ) -> bytes:
     if original.media_type is not ResourceMediaType.PDF:
         raise ResourceParseError("PDF child requires application/pdf original bytes")
@@ -67,6 +69,8 @@ def _run_child(
         command.append("--layout")
     if validate_source:
         command.append("--validate-source")
+    if figure is not None:
+        command.extend(("--figure", str(figure)))
     if page_numbers:
         command.extend(("--pages", ",".join(map(str, page_numbers))))
     timeout = float(limits.pdf_child_timeout_seconds)
@@ -90,6 +94,8 @@ def _run_child(
         raise ResourceLimitError("PDF child exceeded a Resource limit")
     if result.returncode == 4:
         raise PdfPageOutOfRange("PDF page number is out of range")
+    if result.returncode == 5:
+        raise PdfFigureOutOfRange("PDF figure is out of range")
     if result.returncode != 0:
         raise ResourceParseError("PDF child failed")
     if not result.stdout or len(result.stdout) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:
@@ -124,6 +130,17 @@ def isolate_page_pdf(
     if not response.startswith(b"%PDF-") or len(response) > limits.max_bytes:
         raise ResourceParseError("PDF child returned an invalid single-page PDF")
     return response
+
+
+def count_page_figures(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
+) -> int:
+    from oam.resources.pdf import PDF_READER_MAX_FIGURES
+
+    response = _run_child("figures", original, limits, page_number=page_number)
+    if len(response) != 1 or response[0] > PDF_READER_MAX_FIGURES:
+        raise ResourceParseError("PDF child returned an invalid figure count")
+    return response[0]
 
 
 def inspect_pdf(
@@ -195,6 +212,7 @@ def render_page(
     remaining_pixels: int,
     for_search: bool = False,
     validate_source: bool = False,
+    figure: int | None = None,
 ) -> tuple[bytes, int]:
     response = _run_child(
         "render",
@@ -204,6 +222,7 @@ def render_page(
         remaining_pixels=remaining_pixels,
         for_search=for_search,
         validate_source=validate_source,
+        figure=figure,
     )
     if len(response) < 16:
         raise ResourceParseError("PDF child returned invalid rendered page")
@@ -320,6 +339,7 @@ def _page_markdown_child(
 def _main() -> int:
     _apply_linux_limits()
     from oam.resources.pdf import (
+        count_pdf_page_figures,
         native_text_usable,
         page_has_visual_structure,
         parse_pdf,
@@ -330,7 +350,9 @@ def _main() -> int:
     )
 
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=("inspect", "render", "rerank", "markdown", "select"))
+    parser.add_argument(
+        "mode", choices=("inspect", "render", "rerank", "markdown", "select", "figures")
+    )
     parser.add_argument("limits")
     parser.add_argument("page_number", type=int)
     parser.add_argument("remaining_pixels", type=int)
@@ -338,6 +360,7 @@ def _main() -> int:
     parser.add_argument("--pages", default="")
     parser.add_argument("--layout", action="store_true")
     parser.add_argument("--validate-source", action="store_true")
+    parser.add_argument("--figure", type=int)
     arguments = parser.parse_args()
     limits = ResourceConfig.model_validate_json(arguments.limits)
     content = sys.stdin.buffer.read(limits.max_bytes + 1)
@@ -384,6 +407,8 @@ def _main() -> int:
             output = json.dumps(rendition, ensure_ascii=False).encode()
         elif arguments.mode == "select":
             output = selected_page_pdf(original, arguments.page_number, limits)
+        elif arguments.mode == "figures":
+            output = bytes((count_pdf_page_figures(original, arguments.page_number, limits),))
         elif arguments.mode == "rerank":
             selected = tuple(int(number) for number in arguments.pages.split(",") if number)
             images = render_pdf_rerank_pages(original, selected, limits)
@@ -402,6 +427,7 @@ def _main() -> int:
                 limits,
                 remaining_pixels=arguments.remaining_pixels,
                 for_search=arguments.search,
+                figure=arguments.figure,
             )
             output = pixels.to_bytes(8, "big") + image
         if len(output) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:
@@ -412,6 +438,8 @@ def _main() -> int:
         return 2
     except PdfPageOutOfRange:
         return 4
+    except PdfFigureOutOfRange:
+        return 5
     except Exception:
         return 3
 

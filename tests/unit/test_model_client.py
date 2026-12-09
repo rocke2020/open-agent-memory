@@ -125,7 +125,11 @@ def test_openai_compatible_client_decodes_embedding_and_rerank_responses() -> No
 def test_openai_compatible_vision_probe_sends_a_real_image_part() -> None:
     def handler(request: httpx.Request) -> httpx.Response:
         payload = json.loads(request.content)
-        content = payload["messages"][0]["content"]
+        system, user = payload["messages"]
+        assert system["role"] == "system"
+        assert "870 tokens total" in system["content"]
+        assert user["role"] == "user"
+        content = user["content"]
         assert content[1]["type"] == "image_url"
         prefix, encoded = content[1]["image_url"]["url"].split(",", 1)
         assert prefix == "data:image/png;base64"

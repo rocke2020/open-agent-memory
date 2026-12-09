@@ -14,11 +14,8 @@ from pydantic import ValidationError
 
 from oam.config import OAMConfig
 from oam.contracts.search import SearchManyRequest, SearchRequest, TimeBasis
-from oam.models.runtime import (
-    MIN_GENERATION_OUTPUT_TOKENS,
-    ModelDispatchUnavailable,
-    ModelOutputError,
-)
+from oam.models.protocols import system_for_generation_input
+from oam.models.runtime import ModelDispatchUnavailable, ModelOutputError
 from oam.retrieval.context import CONTEXT_TOKENIZER
 from oam.retrieval.query_time import infer_query_time
 from oam.retrieval.service import RecallUnavailable
@@ -73,7 +70,11 @@ def decompose_and_search(
     else:
         system = PLANNER_SYSTEM_TEMPLATE.format(max_queries=config.search.max_queries - 1)
         user = json.dumps({"question": request.query}, ensure_ascii=False)
-        if estimated_tokens(estimate_units(system + user)) > config.planner.max_context_tokens:
+        input_system = system_for_generation_input(config.models, "planner", system, None)
+        if (
+            estimated_tokens(estimate_units(input_system + user))
+            > config.planner.max_context_tokens
+        ):
             raise ValueError("planner input exceeds configured context limit")
         try:
             generated = _call_planner_until_deadline(config, models, system, user, deadline)
@@ -129,7 +130,7 @@ def _call_planner_until_deadline(
         "planner",
         system=system,
         user=user,
-        max_output_tokens=MIN_GENERATION_OUTPUT_TOKENS,
+        max_output_tokens=None,
         timeout_seconds=min(config.model.attempt_timeout_seconds, remaining),
     )
     try:

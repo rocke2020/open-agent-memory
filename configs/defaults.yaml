@@ -31,9 +31,8 @@ resource:
   page_reranker_mode: text
   # Defer optional PDF companion reranking until image agreement is checked.
   pdf_visual_rerank_gate: false
-  # Per-call budget for Resource abstracts and vision. Runtime minimum is 1024.
-  # Chat and Messages send the cap to the provider. Responses omits it.
-  max_output_tokens: 4096
+  # Optional per-call completion cap for Resource abstracts and vision.
+  max_output_tokens: null
   # Maximum original file size per Resource: 100 MB, combined when there are multiple images.
   max_bytes: 104857600
   # Total URL-fetch deadline, including DNS, connection and body transfer.
@@ -84,9 +83,9 @@ extraction:
   # Group planning estimates output as 3 * source tokens + 128 * passage count.
   # Multi-passage groups must fit this estimate and max_input_tokens; size is not fixed.
   group_max_estimated_output_tokens: 4096
-  # Chat/Messages completion budget, leaving room for reasoning and visible JSON; Responses omits it.
+  # Optional per-call extraction cap, including reasoning and visible JSON.
   # Runtime minimum is 1024. This is separate from the group-planning estimate above.
-  max_output_tokens: 64000
+  max_output_tokens: null
   # Shared fact cap per grouped L1 response. Also bounds the input facts for L2 synthesis.
   max_facts_per_group: 64
   # Adjacent eligible passages within one source share a bounded call by default.
@@ -247,8 +246,8 @@ index:
   insight_seed_max: 8
   # Default cap on existing Insight candidates for one L2 request.
   insight_candidate_max: 8
-  # Completion ceiling for L2 consolidation in Chat/Messages, including reasoning. Responses omits it.
-  insight_max_output_tokens: 64000
+  # Optional per-call completion cap for L2 consolidation, including reasoning.
+  insight_max_output_tokens: null
   # Vector length required from the embedding model; must match the database schema.
   embedding_dimensions: 1024
   # Create index-time semantic links at or above this score, with positive cosine similarity.
@@ -283,8 +282,7 @@ profile:
   max_response_tokens: 18000
   # Maximum accepted UTF-8 Profile content: 16 KB; separate from the model's token cap.
   max_content_bytes: 16384
-  # Completion budget for refresh and transient generation. Runtime minimum is 1024.
-  # Chat and Messages send the cap. Responses omits it.
+  # Per-call completion cap for Profile refresh and transient generation where supported.
   max_output_tokens: 4096
   # Timeout for refresh model calls and total deadline for transient Profile generation.
   attempt_timeout_seconds: 180

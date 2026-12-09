@@ -95,6 +95,21 @@ def test_resource_completion_budget_invalidates_generated_resource_checkpoints()
     assert index_generation(config, {}) != index_generation(tuned, {})
 
 
+def test_optional_completion_limits_reuse_default_index_generation():
+    from oam.indexing.identity import index_generation
+
+    config = load_config(default_config_path()).config.model_copy(update={"models": ModelsConfig()})
+    previous_defaults = config.model_copy(
+        update={
+            "resource": config.resource.model_copy(update={"max_output_tokens": 4096}),
+            "extraction": config.extraction.model_copy(update={"max_output_tokens": 64000}),
+            "index": config.index.model_copy(update={"insight_max_output_tokens": 64000}),
+        }
+    )
+    assert config.resource.max_output_tokens is None
+    assert index_generation(config, {}) == index_generation(previous_defaults, {})
+
+
 def test_vision_pixel_target_invalidates_resource_projection_generation():
     from oam.indexing.identity import index_generation
 

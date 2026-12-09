@@ -6,7 +6,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
+import pytest
+from PIL import Image
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, NameObject
 
 from oam.api.app import create_app
 from oam.api.runtime import AuthorizationFailed, DatabaseRuntime
@@ -59,6 +62,8 @@ async def test_pdf_routes_require_version_and_positive_page():
 
 
 def blank_original(monkeypatch):
+    from oam.db.pdf_renditions import PdfRenditionRepository
+
     writer = PdfWriter()
     for _ in range(3):
         writer.add_blank_page(width=120, height=160)
@@ -72,6 +77,7 @@ def blank_original(monkeypatch):
         return None
 
     monkeypatch.setattr(SourceInspector, "get_original", read)
+    monkeypatch.setattr(PdfRenditionRepository, "require_active", lambda *args, **kwargs: None)
     return output.getvalue()
 
 
@@ -126,6 +132,7 @@ async def test_read_only_auto_page_serves_single_current_body_during_replacement
     from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
 
     runtime = ReaderHarness()
+    blank_original(monkeypatch)
     runtime.can_write = False
     summary = {
         "method": "vlm",
@@ -218,6 +225,90 @@ async def test_existing_native_fallback_retained_partial_and_png_are_version_bou
         allowed = False
         assert (await http.get(PAGE + "?version=7")).status_code == 404
         assert (await http.get(PAGE + "/image?version=7")).status_code == 404
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+async def test_mixed_pdf_reading_markdown_links_original_figures_in_source_order(
+    monkeypatch, rotated
+):
+    from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
+    from oam.db.sources import SourceNotFound
+
+    writer = PdfWriter()
+    writer.add_blank_page(width=120, height=160)
+    writer.append("conformance/fixtures/medical/bilingual/en-native.pdf", pages=(0, 1))
+    for offset, color in enumerate(("#d02030", "#2040d0")):
+        image_pdf = BytesIO()
+        Image.new("RGB", (90, 50), color).save(image_pdf, "PDF")
+        figure = PdfWriter()
+        figure.append(image_pdf)
+        writer.pages[1].merge_translated_page(figure.pages[0], 60 + 120 * offset, 400)
+    body = writer.pages[1].get_contents()
+    assert body is not None
+    cover = DecodedStreamObject()
+    cover.set_data(body.get_data() + b"\nq 0 0 0 rg 60 400 30 50 re f Q\n")
+    writer.pages[1][NameObject("/Contents")] = writer._add_object(cover)
+    if rotated:
+        writer.pages[1].rotate(90)
+        writer.pages[1].cropbox.lower_left = (70, 390)
+        writer.pages[1].cropbox.upper_right = (500, 750)
+    output = BytesIO()
+    writer.write(output)
+    runtime = ReaderHarness()
+    saved = PdfRendition("local", "# Published reading", {"engine": "local"}, "op", "succeeded")
+    page_state = {"current": saved, "summary": {"page_count": 2}, "replacement": None}
+    still_active = True
+
+    def require_active(self, connection, authority, resource_id, *, version):
+        if not still_active or version != 7:
+            raise SourceNotFound(resource_id)
+
+    def read(self, connection, authority, resource_id, *, expected_version):
+        assert authority.allows("memory:read")
+        if resource_id == "report" and expected_version == 7:
+            return output.getvalue(), "application/pdf"
+        return None
+
+    monkeypatch.setattr(SourceInspector, "get_original", read)
+    monkeypatch.setattr(PdfRenditionRepository, "page_state", lambda *a, **kw: page_state)
+    monkeypatch.setattr(PdfRenditionRepository, "require_active", require_active)
+
+    async with client(runtime) as http:
+        response = await http.get(PAGE + "?version=7")
+        assert response.status_code == 200
+        source = response.json()
+        assert source["markdown"] == "# Published reading"
+        assert source["reading_markdown"] == (
+            "# Published reading\n\n"
+            "![Figure 1](./2/image?version=7&figure=1)\n\n"
+            "![Figure 2](./2/image?version=7&figure=2)"
+        )
+        for figure, expected in enumerate(((208, 32, 48), (32, 64, 208)), start=1):
+            image = await http.get(PAGE + f"/image?version=7&figure={figure}")
+            assert image.status_code == 200 and image.headers["content-type"] == "image/png"
+            with Image.open(BytesIO(image.content)) as decoded:
+                width = 160 if rotated and figure == 1 else 180
+                assert decoded.size == ((100, width) if rotated else (width, 100))
+                rgb = decoded.convert("RGB")
+                actual = rgb.getpixel((50, 90) if rotated else (90, 50))
+                assert isinstance(actual, tuple)
+                assert all(abs(a - b) <= 4 for a, b in zip(actual, expected, strict=True))
+                if figure == 1:
+                    assert rgb.getpixel((50, 20) if rotated else (20, 50)) == (0, 0, 0)
+        assert (await http.get(PAGE + "/image?version=7&figure=3")).status_code == 422
+        assert (await http.get(PAGE + "/image?version=7&figure=0")).status_code == 422
+        assert (await http.get(PAGE + "/image?version=6&figure=1")).status_code == 404
+        assert (
+            await http.get(PAGE.replace("/reader/", "/other/") + "/image?version=7&figure=1")
+        ).status_code == 404
+        page_state.update(current=None, summary=None)
+        legacy = (await http.get(PAGE + "?version=7")).json()
+        assert legacy["state"] == "ready"
+        assert legacy["reading_markdown"].startswith(legacy["markdown"] + "\n\n![Figure 1]")
+        # The original lookup still succeeds, but a revision makes it inactive before return.
+        still_active = False
+        assert (await http.get(PAGE + "?version=7")).status_code == 404
+        assert (await http.get(PAGE + "/image?version=7&figure=1")).status_code == 404
 
 
 async def test_legacy_saved_page_can_navigate_without_a_persisted_count(monkeypatch):

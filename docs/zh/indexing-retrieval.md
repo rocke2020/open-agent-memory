@@ -87,13 +87,13 @@ L2 是必需且有支持的表示，用于形成有用记忆，而非穷尽改�
 
 证据资源将文件与网页原件保存在 PostgreSQL 中。解析器先记录行、文本块、单元格范围、幻灯片、页面或插图位置，再切分段落。启用页面嵌入并配置支持图像的嵌入模型后，每张插图均可成为独立的引用单元，文本查询可以直接检索图像像素。[支持的输入与带版本的引文读取](api.md)
 
-资源索引默认提供摘要。已有标题且不超过 400 个词的纯文本资源直接使用原文作为摘要。其他资源由模型生成摘要，目标长度为 400 个词；需要生成摘要时，同一次调用会补充缺失的标题。用户填写的标题优先。关闭 `resource.generate_abstract` 后，新索引操作会记录 `abstract_state=skipped` 并发布可搜索段落。
+资源索引默认提供摘要。已有标题且不超过 400 个词的纯文本资源直接使用原文作为摘要。其他资源由模型生成摘要，目标长度为最多 400 个词；需要生成摘要时，同一次调用会补充缺失的标题。用户填写的标题优先。关闭 `resource.generate_abstract` 后，新索引操作会记录 `abstract_state=skipped` 并发布可搜索段落。
 
 默认 PDF 解析器先收集每个物理页的原生文本，再对选定页面进行视觉提取。视觉提取失败后，已验证的原生段落仍可搜索，包括后续页面的文本。用户存在 `parse_coverage=partial` 的活跃 PDF 时，严格召回拒绝请求；调用方可设 `allow_partial=true` 获取已有的带引用段落。若视觉失败发生在生成校验调用方标注所需的区块之前，工作进程保留视觉错误，在标注可验证前不发布新段落。
 
 v0.3.0 支持 `resource.pdf_parser: mineru`。API 为每个接收的 PDF 版本记录解析器。工作进程校验原件，在隔离进程中运行本地 MinerU Basic OCR 和表格抽取，再按物理页切分文本并生成向量。Resource 召回在引用中返回原件页码及 `extraction_method: mineru`。[MinerU 配置](../../configs/README_CN.md#使用-mineru-解析-pdf) · [工作进程](../../src/oam/workers/index_source.py) · [MinerU 适配器](../../src/oam/resources/pdf_mineru.py)
 
-每个新 PDF 版本都会由工作进程自动生成逐页 Markdown。上传参数 `pdf_markdown_method` 优先于运维配置 `resource.pdf_markdown_method`（默认 `local`）。本地方法读取内嵌文本和版面几何，直接 VLM 将该页图像发给提取模型并使用 `resource.max_output_tokens`；内容密集时可能需要调高预算。MinerU 使用本地安装的 Basic 引擎。各页可在工作进程、用户和供应商并发限制内并行处理。显式替换单页时仅在该页成功后切换；整份替换则等全部成功才切换。检索段落仍由原有摄取流程生成。[资源 API](api.md)
+每个新 PDF 版本都会由工作进程自动生成逐页 Markdown。上传参数 `pdf_markdown_method` 优先于运维配置 `resource.pdf_markdown_method`（默认 `local`）。本地方法读取内嵌文本和版面几何，直接 VLM 将该页图像发给提取模型转录。`resource.max_output_tokens` 可设置 Chat 或 Messages 的输出上限，应给内容密集的页面留足空间。MinerU 使用本地安装的 Basic 引擎。各页可在工作进程、用户和供应商并发限制内并行处理。显式替换单页时仅在该页成功后切换；整份替换则等全部成功才切换。检索段落仍由原有摄取流程生成。[资源 API](api.md)
 
 在 v0.3.1 后的开发版本中，音频证据资源保存原始录音。工作进程解码为 16 kHz 单声道 PCM，按先后顺序将每段最长 120 秒的音频提交给 DeepSeek ASR。每段转写先写入检查点，再沿用资源文本索引生成向量。每个段落携带原件版本及片段的毫秒起止位置。快速和普通召回共用转写索引。[音频输入与引文](api.md#3-保存与召回)
 

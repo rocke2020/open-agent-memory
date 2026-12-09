@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.db.context import bind_user
+from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError
 from oam.operations.repository import PROFILE_REFRESH_ID_SQL
 from oam.profiles.delta import (
@@ -363,7 +364,9 @@ def process_profile_claim(
                     candidates,
                     exact_fields=inputs.exact_fields,
                     instruction=instruction,
-                    system=system,
+                    system=system_for_generation_input(
+                        config.models, "profile", system, config.profile.max_output_tokens
+                    ),
                     max_input_tokens=config.profile.max_input_tokens,
                     max_memory_tokens=config.profile.max_memory_tokens,
                     counter=counter,

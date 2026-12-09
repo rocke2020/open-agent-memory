@@ -14,7 +14,7 @@
 2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
 4. `resource.enable_img_embedding` 默认为 true。当 `models.embedding.capabilities` 包含 `image_embeddings` 时生效，为上传图像建立像素索引，并允许在符合条件的代次中建立 Resource 页面投影。纯文本开头及 PDF 版面分组各有独立开关。
-5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。
+5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。任务未配置上限时，受预算约束的 Chat 或 Messages 索引请求发送并预留 64,000 个输出 token。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
 
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
@@ -27,9 +27,9 @@
 
 | 协议 | 端点环境变量的值 | 追加路径 | 请求格式与输出上限 |
 | --- | --- | --- | --- |
-| `openai_chat` | API 基础 URL，通常以 `/v1` 结尾 | `/chat/completions` | Chat 消息、JSON 对象格式及任务的 `max_tokens`。 |
+| `openai_chat` | API 基础 URL，通常以 `/v1` 结尾 | `/chat/completions` | 使用 Chat 消息与 JSON 对象格式。显式配置输出上限、启用严格索引预算或执行带上限的探测时发送 `max_tokens`。 |
 | `openai_responses` | API 基础 URL，通常以 `/v1` 结尾 | `/responses` | 指令与带类型的输入、JSON 对象格式及 `store: false`。省略输出 token 上限。 |
-| `anthropic_messages` | 源站或基础 URL，避免重复 `/v1` | `/v1/messages` | 系统指令与 Messages 内容、`anthropic-version: 2023-06-01` 及任务的 `max_tokens`。 |
+| `anthropic_messages` | 源站或基础 URL，避免重复 `/v1` | `/v1/messages` | 使用系统指令、Messages 内容、`anthropic-version: 2023-06-01` 和协议必需的 `max_tokens`。 |
 
 Chat 和 Responses 使用 Bearer 凭据，Messages 使用 `x-api-key`。URL 必须使用 HTTP(S)，端口必须有效，且不得包含用户信息、查询参数或片段。模型标识原样传递。运维人员需选择相互兼容的供应商、协议和推理强度。
 
@@ -112,7 +112,7 @@ models:
 | `resource.page_reranker_enabled` | 布尔值 | `false` | 在 Normal 召回中，使用 `models.reranker` 为符合条件的 Resource 页面排序。页面决策评分未启用时提供主排序，启用时可辅助调整决策排序。 |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | 控制 Resource 重排的输入。 `text` 仅发送文本，`text_image` 通过 DashScope 发送文本及选定的 PDF 页面图像。 |
 | `resource.pdf_visual_rerank_gate` | 布尔值 | `false` | 同时启用决策评分和 `text_image` 辅助重排时，先检查图像排序的一致性，再决定是否发送 PDF 辅助重排请求。 |
-| `resource.max_output_tokens` | 整数 > 0 | `4096` | Resource 摘要及视觉处理的单次调用生成预算。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。 |
+| `resource.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | Resource 摘要及视觉处理的可选单次调用上限。设为 null 时，Chat 省略上限，Messages 使用 8,192 token。Responses 省略上限。 |
 | `resource.max_bytes` | 整数 > 0 | `104857600` | 每个 Resource 的原始文件大小上限为 100 MB，多图合计。 |
 | `resource.url_fetch_timeout_seconds` | 整数 > 0 | `30` | URL 获取的总超时秒数，包含 DNS、连接和响应体。 |
 | `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | 独立 PDF 检查、渲染或 MinerU 进程各自的实际耗时上限。召回期间的渲染还受请求剩余时间限制。 |
@@ -163,7 +163,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `extraction` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `extraction.max_input_tokens` | 整数 > 0 | `8192` | L1 提取与 L2 生成或修复的默认输入估算上限，计入系统指令和序列化输入。source 策略的 L2 批处理可改用 `index.insight_source_batch.input_max_tokens`。 |
 | `extraction.group_max_estimated_output_tokens` | 整数 > 0 | `4096` | 分组规划的输出估算为 `3 × 来源 token 数 + 128 × 段落数`。多段组成的分组同时受此估算上限和 `max_input_tokens` 限制，段落数可变。 |
-| `extraction.max_output_tokens` | 整数 > 0 | `64000` | L1 提取和 L2 修复的生成预算，包括适用时的推理。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。分组规划使用独立的估算值。 |
+| `extraction.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L1 提取和 L2 修复的可选上限，计入适用的推理 token。设为 null 时，普通 Chat 调用省略上限。Messages 和受预算约束的 Chat 索引使用 64,000 token。Responses 省略上限。分组规划使用独立的估算值。 |
 | `extraction.max_facts_per_group` | 整数 > 0 | `64` | 每个 L1 分组响应的提取事实总上限，由组内段落共享。也限制 L2 生成的输入事实数量。 |
 | `extraction.group_max_passages` | 整数 > 0 | `64` | 默认将同一来源内相邻的合格段落合并到一次有上限的调用中。上限按段落数计算，设为 1 时每段调用一次。 |
 | `extraction.reference_max_facts` | 整数 ≥ 0 | `10` | 用作上下文的既有记忆事实数上限。默认启用，设为 0 时禁用。 |
@@ -252,7 +252,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `index.insight_source_batch.target_max` | 整数 > 0 ≤ 128 | 配置父项时必填 | source 批次合并目标数上限，1–128。单种子目标查找另有上限。 |
 | `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | 每次 L2 请求的种子事实数量默认上限。source 策略可通过 `index.insight_source_batch` 覆盖此值。 |
 | `index.insight_candidate_max` | 整数 > 0 ≤ 64 | `8` | 每个 L2 请求可作为候选提交的既有 Insight 完整正文的数量上限。 |
-| `index.insight_max_output_tokens` | 整数 ≥ 1024 | `64000` | L2 巩固的生成上限，包括适用时的推理。Chat 和 Messages 发送该上限，Responses 省略该字段。L2 修复使用 `extraction.max_output_tokens`。 |
+| `index.insight_max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L2 巩固的可选上限，计入适用的推理 token。设为 null 时，普通 Chat 调用省略上限。Messages 和受预算约束的 Chat 索引使用 64,000 token。Responses 省略上限。L2 修复使用 `extraction.max_output_tokens`。 |
 | `index.embedding_dimensions` | 整数 > 0 ≤ 2000 | `1024` | 嵌入模型输出的向量长度，必须与数据库模式一致。 |
 | `index.semantic_link_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.7` | 索引时生成语义链接所需的最低余弦相似度，相似度还必须为正。 |
 | `index.semantic_link_max_neighbors` | 整数 > 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
@@ -291,7 +291,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
 | `profile.max_response_tokens` | 整数 > 0 | `18000` | Profile 读取和无需更新的刷新结果中，返回正文的估算 token 上限。正文超限时省略正文，仍返回元数据。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |
-| `profile.max_output_tokens` | 整数 > 0 | `4096` | Profile 刷新及临时生成的输出预算。运行时要求至少 1024。Chat 和 Messages 发送该上限，Responses 省略该字段。 |
+| `profile.max_output_tokens` | 整数 ≥ 1024 或 null | `4096` | Chat 和 Messages 用于 Profile 刷新及临时生成的硬性输出上限。设为 null 时，Chat 省略上限，Messages 使用 4,096 token。Responses 省略上限。提示词以最多 3,300 token 为目标；若硬上限的 85% 更低，则使用更低的目标并向下取整。 |
 | `profile.attempt_timeout_seconds` | 数值 > 0 | `180.0` | Profile 刷新的模型调用超时，包括查询向量调用。也是同步 `/profile/generate` 的总时间上限。 |
 
 全局 `profile` 设置是自动策略的默认值。用户级 `/profile/policy` 及画像级 `/profiles/{profile_id}/policy` 可逐层覆盖，响应区分生效 `policy` 和显式 `overrides`。PATCH 省略字段保留，`null` 清除覆盖，`false` 和 `0` 保留显式含义；空 cron 字符串关闭继承计划。较窄层级启用普通 cron 或整合后刷新时，会优先于继承的另一触发。默认持久化画像 ID 为 `user`，其他具名画像拥有各自指令和刷新状态；见[画像指南](../docs/zh/profiles.md)。

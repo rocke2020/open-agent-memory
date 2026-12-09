@@ -68,14 +68,17 @@ def synthesize(model, config=CONFIG):
     )
 
 
-@pytest.mark.parametrize("completion_bound", [8192, 64000])
+@pytest.mark.parametrize("completion_bound", [8192, 64000, None])
 def test_incremental_update_accepts_one_new_fact_and_uses_dedicated_completion_bound(
     completion_bound,
 ):
     model = Reply([update()])
     config = CONFIG.model_copy(
         update={
-            "index": CONFIG.index.model_copy(update={"insight_max_output_tokens": completion_bound})
+            "index": CONFIG.index.model_copy(
+                update={"insight_max_output_tokens": completion_bound}
+            ),
+            "extraction": CONFIG.extraction.model_copy(update={"max_output_tokens": 4096}),
         }
     )
     result = synthesize(model, config)
@@ -519,7 +522,8 @@ def test_two_distinct_seed_decisions_cannot_address_one_target():
         )
 
 
-def test_label_budget_matches_dispatch_and_ignores_private_source_metadata():
+@pytest.mark.parametrize("shared_batch", [False, True])
+def test_label_budget_matches_dispatch_and_ignores_private_source_metadata(shared_batch):
     from oam.indexing.consolidation import _pack_facts
 
     facts, target = inputs()
@@ -546,11 +550,29 @@ def test_label_budget_matches_dispatch_and_ignores_private_source_metadata():
         update={"extraction": CONFIG.extraction.model_copy(update={"max_input_tokens": bound})}
     )
     assert _pack_facts(facts, ("new",), (target,), config) == facts
+    if shared_batch:
+        assert _pack_facts(facts, ("new",), (target,), config, capped_batch_seeds=set()) == facts
+        assert _pack_facts(facts, ("new",), (target,), config, capped_batch_seeds={"new"}) != facts
     model = Reply([update()])
 
     def synthesize_facts():
+        captured_request = (
+            {
+                "system": extraction.INCREMENTAL_INSIGHT_SYSTEM,
+                "envelope": extraction.consolidation_envelope(facts, ("new",), (target,)),
+                "batch_config": config.model_dump(mode="json"),
+            }
+            if shared_batch
+            else None
+        )
         return extraction.consolidate_insights(
-            model, facts=facts, seeds=("new",), targets=(target,), config=config, timeout_seconds=10
+            model,
+            facts=facts,
+            seeds=("new",),
+            targets=(target,),
+            config=config,
+            timeout_seconds=10,
+            captured_request=captured_request,
         )
 
     synthesize_facts()

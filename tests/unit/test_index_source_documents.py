@@ -929,8 +929,12 @@ def test_caller_annotated_pdf_keeps_legacy_page_text_locator_and_annotation(monk
     assert passage_rows[0][4] == 1
 
 
-@pytest.mark.parametrize("max_input_tokens", (180, 8192))
-def test_resource_abstract_preserves_complete_input_or_covers_later_passages(max_input_tokens):
+@pytest.mark.parametrize(
+    ("max_input_tokens", "max_output_tokens"), [(180, None), (210, 8192), (8192, 8192)]
+)
+def test_resource_abstract_preserves_complete_input_or_covers_later_passages(
+    max_input_tokens, max_output_tokens
+):
     from oam.indexing.extraction import model_input_tokens
 
     content = "".join(
@@ -938,11 +942,16 @@ def test_resource_abstract_preserves_complete_input_or_covers_later_passages(max
         for index in range(10)
     )
     store = MemoryStore(content=content.encode(), media_type="text/html")
+    vlm = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config.models.vlm
     store.config = store.config.model_copy(
         update={
+            "models": store.config.models.model_copy(update={"vlm": vlm}),
+            "resource": store.config.resource.model_copy(
+                update={"max_output_tokens": max_output_tokens}
+            ),
             "extraction": store.config.extraction.model_copy(
                 update={"max_input_tokens": max_input_tokens}
-            )
+            ),
         }
     )
     models = LocalModels()
@@ -951,9 +960,13 @@ def test_resource_abstract_preserves_complete_input_or_covers_later_passages(max
 
     assert models.generated_roles == ["abstract"]
     passages = models.abstract_inputs[0]
-    assert model_input_tokens(index_source.ABSTRACT_SYSTEM, {"passages": passages}) <= (
-        max_input_tokens
-    )
+    system = index_source.ABSTRACT_SYSTEM
+    if max_output_tokens is not None:
+        system += (
+            "\n\nAim to use at most 6963 tokens total for reasoning and the final answer. "
+            "Follow any shorter task-specific length guidance."
+        )
+    assert model_input_tokens(system, {"passages": passages}) <= max_input_tokens
     assert passages[0]["text"].startswith("Section 0:")
     assert passages[-1]["text"].startswith("Section 9:")
     assert [item["locator"] for item in passages] == sorted(item["locator"] for item in passages)
@@ -1041,7 +1054,7 @@ def test_fact_completion_cap_does_not_raise_resource_vision_or_abstract_budgets(
             return super().generate_vision(image, **kwargs)
 
     index_source._resource(store, BudgetModels())
-    assert budgets == [("extraction", 4096), ("abstract", 4096)]
+    assert budgets == [("extraction", None), ("abstract", None)]
 
 
 def test_invalid_vision_output_does_not_complete_vision_checkpoint():
@@ -1064,7 +1077,16 @@ def test_scanned_pdf_resource_renders_page_for_vision_and_cites_page():
     with Image.open(BytesIO(image_bytes)) as image:
         image.convert("RGB").save(pdf_bytes, format="PDF")
     store = MemoryStore(content=pdf_bytes.getvalue(), media_type="application/pdf")
-    models = LocalModels()
+
+    class RegionContractModels(LocalModels):
+        def generate_vision(self, image, **kwargs):
+            system = kwargs["system"]
+            assert '"blocks": [{"text":' in system
+            assert "[left, top, right, bottom]" in system
+            assert "Omit region" in system
+            return super().generate_vision(image, **kwargs)
+
+    models = RegionContractModels()
 
     index_source._resource(store, models)
 
@@ -1097,7 +1119,17 @@ def test_pdf_inspection_marks_unusable_text_for_vision(monkeypatch):
     assert all(unit["locator"]["extraction_method"] == "vision" for unit in store.units)
 
 
-def test_pdf_page_with_native_text_and_large_image_indexes_both_details():
+@pytest.mark.parametrize(
+    ("region", "block_kind"),
+    [
+        ([0.1, 0.2, 0.9, 0.8], "region"),
+        ([0.125, 0.095, 0.75, 0.03], "block"),
+        ([80, 120, 600, 550], "block"),
+        ([0.9, 0.1, 0.2, 0.8], "block"),
+        ([False, 0.2, 0.9, 0.8], "block"),
+    ],
+)
+def test_pdf_page_with_native_text_and_large_image_indexes_both_details(region, block_kind):
     native_bytes = base64.b64decode(
         (MEDICAL_FIXTURES / "synthetic-lab-report.pdf.b64").read_text(encoding="ascii")
     )
@@ -1117,12 +1149,16 @@ def test_pdf_page_with_native_text_and_large_image_indexes_both_details():
     mixed_pdf = BytesIO()
     writer.write(mixed_pdf)
     store = MemoryStore(content=mixed_pdf.getvalue(), media_type="application/pdf")
-    models = LocalModels(vision_blocks=[{"text": "Potassium 4.2 mmol/L"}])
+    models = LocalModels(vision_blocks=[{"text": "Potassium 4.2 mmol/L", "region": region}])
 
     index_source._resource(store, models)
 
     assert any("Sodium: 140 mmol/L" in unit["text"] for unit in store.units)
-    assert "Potassium 4.2 mmol/L" in [unit["text"] for unit in store.units]
+    visual = next(unit for unit in store.units if unit["text"] == "Potassium 4.2 mmol/L")
+    assert visual["locator"]["page"] == 1
+    assert visual["locator"]["block"] == f"pdf:page:0001:{block_kind}:0001"
+    assert visual["locator"].get("region") == (region if block_kind == "region" else None)
+    assert store.stages["parse_coverage"] == "complete"
     assert models.generated_roles == ["extraction", "abstract"]
 
 
@@ -2415,20 +2451,29 @@ def test_uploaded_file_embedding_uses_selected_title_recipe():
 
 @pytest.mark.parametrize("word_count", [400, 401])
 @pytest.mark.parametrize("word_with_separator", ["中国", "word,"])
-def test_titled_text_resource_counts_words_without_spaces(word_count, word_with_separator):
-    source_text = word_with_separator * word_count
+def test_titled_text_resource_reuses_only_abstracts_within_word_limit(
+    word_count, word_with_separator
+):
+    source_text = "  " + word_with_separator * word_count + "\n\t"
     store = MemoryStore(content=source_text.encode())
-    store.source["title"] = "报告"
-    models = LocalModels()
+    store.source["title"] = "Resource title"
 
+    class AbstractModels(LocalModels):
+        def generate(self, role, **kwargs):
+            assert "at most 400 words" in kwargs["system"]
+            result = super().generate(role, **kwargs)
+            return result.model_copy(update={"content": json.dumps({"abstract": "word " * 401})})
+
+    models = AbstractModels()
     index_source._resource(store, models)
 
+    assert store.stages["abstract_state"] == "current"
     assert store.stages["abstract_coverage"] == "full"
     if word_count == 400:
         assert store.stages["abstract"] == source_text
         assert models.generated_roles == []
     else:
-        assert store.stages["abstract"] == "A document summary."
+        assert store.stages["abstract"] == "word " * 401
         assert models.generated_roles == ["abstract"]
 
 

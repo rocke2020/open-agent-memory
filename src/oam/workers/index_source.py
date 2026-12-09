@@ -56,6 +56,7 @@ from oam.indexing.store import (
     stable_id,
 )
 from oam.models.embedding_inputs import configured_embedding_admission
+from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError, retryable_model_http_error
 from oam.workers.claims import claim_one
 
@@ -1389,6 +1390,12 @@ def _resource(store, models):
     texts = _select_abstract_passages(
         [{"locator": block.locator, "text": block.text} for block in blocks],
         store.config.extraction.max_input_tokens,
+        system_for_generation_input(
+            store.config.models,
+            "abstract",
+            ABSTRACT_SYSTEM,
+            store.config.resource.max_output_tokens,
+        ),
     )
     try:
         if not texts:
@@ -1460,10 +1467,10 @@ def _text_fits_reused_abstract(text: str) -> bool:
 
 
 def _select_abstract_passages(
-    passages: list[dict[str, str]], max_input_tokens: int
+    passages: list[dict[str, str]], max_input_tokens: int, system: str
 ) -> list[dict[str, str]]:
     """Keep complete input when possible; otherwise cover the source with complete passages."""
-    if model_input_tokens(ABSTRACT_SYSTEM, {"passages": passages}) <= max_input_tokens:
+    if model_input_tokens(system, {"passages": passages}) <= max_input_tokens:
         return passages
     order = [0] if passages else []
     if len(passages) > 1:
@@ -1480,7 +1487,7 @@ def _select_abstract_passages(
     chosen = []
     for index in order:
         candidate = [*selected, passages[index]]
-        if model_input_tokens(ABSTRACT_SYSTEM, {"passages": candidate}) <= max_input_tokens:
+        if model_input_tokens(system, {"passages": candidate}) <= max_input_tokens:
             selected = candidate
             chosen.append(index)
     return [passages[index] for index in sorted(chosen)]
@@ -1536,17 +1543,13 @@ def _visual_blocks(content: str, prefix: str, base_locator: dict):
         region = item.get("region")
         locator = f"{prefix}:block:{index:04d}"
         detail = {**base_locator, "parse_revision": 1, "extraction_method": "vision"}
-        if region is not None:
-            if (
-                not isinstance(region, list)
-                or len(region) != 4
-                or any(
-                    type(value) not in (int, float) or not math.isfinite(value) for value in region
-                )
-                or not (0 <= region[0] < region[2] <= 1)
-                or not (0 <= region[1] < region[3] <= 1)
-            ):
-                raise ResourceParseError("visual extraction region is invalid")
+        if (
+            isinstance(region, list)
+            and len(region) == 4
+            and all(type(value) in (int, float) for value in region)
+            and 0 <= region[0] < region[2] <= 1
+            and 0 <= region[1] < region[3] <= 1
+        ):
             locator = f"{prefix}:region:{index:04d}"
             detail["region"] = region
         blocks.append(ParsedBlock(locator=locator, text=extracted))

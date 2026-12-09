@@ -19,7 +19,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
 
 from oam.capacity import CapacityUnavailable, PostgresCapacity
-from oam.config import OAMConfig, ResourceConfig
+from oam.config import MIN_GENERATION_OUTPUT_TOKENS, OAMConfig, ResourceConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.embedding_inputs import EmbeddingInputLimitError, configured_embedding_admission
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
@@ -29,8 +29,6 @@ if TYPE_CHECKING:
     from oam.models.decision import DecisionQuestion, DecisionResult
 
 logger = logging.getLogger(__name__)
-
-MIN_GENERATION_OUTPUT_TOKENS = 1_024
 
 
 def retryable_model_http_error(error: BaseException) -> bool:
@@ -257,11 +255,13 @@ class RuntimeModels:
         *,
         system: str,
         user: str,
-        max_output_tokens: int,
+        max_output_tokens: int | None,
         timeout_seconds: float,
     ) -> ModelResult:
-        if type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS:
-            raise ValueError("generation requires at least 1024 output tokens")
+        if max_output_tokens is not None and (
+            type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS
+        ):
+            raise ValueError("generation output token limits must be at least 1024")
         if not system.strip() or not user.strip():
             raise ValueError("generation requires nonempty system and user content")
         binding = self._binding(role, "text")
@@ -277,12 +277,14 @@ class RuntimeModels:
         media_type: str,
         system: str,
         user: str,
-        max_output_tokens: int,
+        max_output_tokens: int | None,
         timeout_seconds: float,
         before_dispatch: Callable[[], None] | None = None,
     ) -> ModelResult:
-        if type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS:
-            raise ValueError("generation requires at least 1024 output tokens")
+        if max_output_tokens is not None and (
+            type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS
+        ):
+            raise ValueError("generation output token limits must be at least 1024")
         if not image or media_type not in {"image/png", "image/jpeg"}:
             raise ValueError("vision requires nonempty PNG or JPEG bytes")
         if not system.strip() or not user.strip():

@@ -24,11 +24,12 @@ from pydantic import (
     model_validator,
 )
 
-from oam.config import OAMConfig
+from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
 from oam.contracts.evidence import MessageRole, TemporalAnnotation
 from oam.contracts.memory import MAX_INSIGHT_TITLE_CHARS, insight_title
 from oam.indexing.chunker import TextChunk, split_chunk_for_output_retry
 from oam.indexing.entity_names import entity_name_key
+from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import UNDISPATCHED_USAGE, ModelOutputTooLongError, RuntimeModels, Usage
 from oam.quotes import unique_quote
 from oam.tokens import (
@@ -401,6 +402,7 @@ def consolidate_insights(
         config,
         timeout_seconds,
         max_output_tokens=config.index.insight_max_output_tokens,
+        shared_batch=captured_request is not None and "batch_config" in captured_request,
     )
     try:
         result = InsightDecisions.model_validate(body)
@@ -479,14 +481,31 @@ def model_input_tokens(system: str, envelope: dict) -> int:
     return estimated_tokens(estimate_units(messages))
 
 
+def indexing_input_system(
+    config: OAMConfig,
+    role: str,
+    system: str,
+    max_output_tokens: int | None,
+    *,
+    shared_batch: bool = False,
+) -> str:
+    # Shared batches resolve the cap from their members, separately from the worker's defaults.
+    if max_output_tokens is None and not shared_batch and config.index.generation_token_budget:
+        max_output_tokens = DEFAULT_INDEXING_COMPLETION_TOKENS
+    return system_for_generation_input(config.models, role, system, max_output_tokens)
+
+
 def pack_insight_facts(
     facts: tuple[InsightInput, ...], config: OAMConfig
 ) -> tuple[InsightInput, ...]:
+    system = indexing_input_system(
+        config, "insights", INSIGHT_SYSTEM, config.extraction.max_output_tokens
+    )
     packed = []
     for fact in facts[: config.extraction.max_facts_per_group]:
         candidate = [*packed, fact]
         envelope = insight_envelope(candidate)
-        if model_input_tokens(INSIGHT_SYSTEM, envelope) > config.extraction.max_input_tokens:
+        if model_input_tokens(system, envelope) > config.extraction.max_input_tokens:
             break
         packed = candidate
     return tuple(packed)
@@ -512,6 +531,7 @@ def synthesize_insight(
         insight_envelope(facts),
         config,
         timeout_seconds,
+        max_output_tokens=config.extraction.max_output_tokens,
     )
     required = {"outcome", "text", "support_ids", "subtype"}
     if not required <= set(body):
@@ -585,6 +605,9 @@ def pack_reference_facts(
 ):
     if system is None:
         system = extraction_system(config, with_references=True)
+    system = indexing_input_system(
+        config, "extraction", system, config.extraction.max_output_tokens
+    )
     selected = references[: config.extraction.reference_max_facts]
     metadata = [{**reference, "text": ""} for reference in selected]
     metadata_units = estimate_units(json.dumps(metadata, ensure_ascii=False, separators=(",", ":")))
@@ -669,16 +692,25 @@ def extract_facts(
         envelope["reference_facts"] = pack_reference_facts(
             references, envelope, config, system=system
         )
+        input_system = indexing_input_system(
+            config, "extraction", system, config.extraction.max_output_tokens
+        )
         if (
             not envelope["reference_facts"]
-            and model_input_tokens(system, envelope) > config.extraction.max_input_tokens
+            and model_input_tokens(input_system, envelope) > config.extraction.max_input_tokens
         ):
             envelope.pop("reference_facts")
             system = extraction_system(config)
     offered_ids = {reference["id"] for reference in envelope.get("reference_facts", [])}
     try:
         body, usage = _generate_json(
-            models, "extraction", system, envelope, config, timeout_seconds
+            models,
+            "extraction",
+            system,
+            envelope,
+            config,
+            timeout_seconds,
+            max_output_tokens=config.extraction.max_output_tokens,
         )
     except (ModelOutputTooLongError, ExtractionInputTooLongError) as error:
         halves = split_chunk_for_output_retry(chunk, config.chunk.ingestion)
@@ -1247,10 +1279,14 @@ def _generate_json(
     config: OAMConfig,
     timeout_seconds: float,
     *,
-    max_output_tokens: int | None = None,
+    max_output_tokens: int | None,
+    shared_batch: bool = False,
 ) -> tuple[dict, Usage]:
     user = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-    if model_input_tokens(system, envelope) > config.extraction.max_input_tokens:
+    input_system = indexing_input_system(
+        config, role, system, max_output_tokens, shared_batch=shared_batch
+    )
+    if model_input_tokens(input_system, envelope) > config.extraction.max_input_tokens:
         raise ExtractionInputTooLongError(
             "complete extraction input exceeds configured token bound"
         )
@@ -1258,7 +1294,7 @@ def _generate_json(
         role,
         system=system,
         user=user,
-        max_output_tokens=max_output_tokens or config.extraction.max_output_tokens,
+        max_output_tokens=max_output_tokens,
         timeout_seconds=timeout_seconds,
     )
     try:

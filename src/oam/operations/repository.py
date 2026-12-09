@@ -363,6 +363,11 @@ class OperationRepository:
                 "'pdf_auto',stage_state->'pdf_auto')) "
                 "WHEN stage_state ? 'indexing_settings' THEN "
                 "jsonb_build_object('indexing_settings',stage_state->'indexing_settings') "
+                "ELSE '{}'::jsonb END || CASE "
+                "WHEN kind='index_resource' AND stage_state->>'abstract_state'='current' THEN "
+                "jsonb_build_object('abstract_state',stage_state->'abstract_state',"
+                "'abstract',stage_state->'abstract',"
+                "'abstract_coverage',stage_state->'abstract_coverage') "
                 "ELSE '{}'::jsonb END "
                 "FROM operations WHERE tenant_id = %s AND user_id = %s AND operation_id = %s "
                 f"RETURNING {_FIELDS}",

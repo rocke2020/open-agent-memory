@@ -7,13 +7,8 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from oam.config import OAMConfig, ResourceConfig
-from oam.models.runtime import (
-    MIN_GENERATION_OUTPUT_TOKENS,
-    ModelOutputError,
-    ModelResult,
-    RuntimeModels,
-)
+from oam.config import MIN_GENERATION_OUTPUT_TOKENS, OAMConfig, ResourceConfig
+from oam.models.runtime import ModelOutputError, ModelResult, RuntimeModels
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.pdf_isolated import extract_page_markdown, isolate_page_pdf, render_page
 from oam.resources.pdf_markdown_format import PDF_MARKDOWN_MAX_BYTES as PDF_MARKDOWN_MAX_BYTES
@@ -109,9 +104,12 @@ def convert_optional_page(
         return markdown, {"engine": "mineru"}
     if method != "vlm":
         raise ValueError("Unknown optional PDF conversion method")
-    if models is None or limits.max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS:
+    if models is None or (
+        limits.max_output_tokens is not None
+        and limits.max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS
+    ):
         raise PdfConversionUnavailable(
-            "PDF VLM requires a vision binding and at least 1024 output tokens"
+            "PDF VLM requires vision and any output cap to be at least 1024"
         )
     try:
         binding = models._binding("extraction", "vision")

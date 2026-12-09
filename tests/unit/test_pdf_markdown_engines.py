@@ -212,7 +212,7 @@ def test_vlm_dispatch_sends_only_selected_page_and_returns_usage():
     assert event == "dispatch"
     assert payload["response_format"] == {"type": "json_object"}
     assert "JSON" in payload["messages"][0]["content"]
-    assert payload["max_tokens"] >= 1024
+    assert "max_tokens" not in payload
     png, _ = render_page(
         source, 2, CONFIG.resource, remaining_pixels=CONFIG.resource.max_total_pixels
     )

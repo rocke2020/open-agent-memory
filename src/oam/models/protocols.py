@@ -4,7 +4,60 @@ from __future__ import annotations
 
 from typing import Any
 
+from oam.config import (
+    DEFAULT_INDEXING_COMPLETION_TOKENS,
+    MIN_GENERATION_OUTPUT_TOKENS,
+    ModelsConfig,
+)
 from oam.models.bindings import ResolvedModelBinding
+
+DEFAULT_ANTHROPIC_COMPLETION_TOKENS = 8192
+DEFAULT_ANTHROPIC_PROFILE_COMPLETION_TOKENS = 4096
+OUTPUT_TARGET_PERCENT = 85
+PROFILE_OUTPUT_TARGET_TOKENS = 3300
+
+
+def _generation_output_cap(
+    protocol: str, role: str, max_tokens: int | None, *, vision: bool = False
+) -> int | None:
+    if protocol == "openai_chat":
+        return max_tokens
+    if protocol != "anthropic_messages":
+        return None
+    if max_tokens is not None:
+        return max_tokens
+    if role == "planner":
+        return MIN_GENERATION_OUTPUT_TOKENS
+    if role == "profile":
+        return DEFAULT_ANTHROPIC_PROFILE_COMPLETION_TOKENS
+    if not vision and role in {"extraction", "insights"}:
+        return DEFAULT_INDEXING_COMPLETION_TOKENS
+    return DEFAULT_ANTHROPIC_COMPLETION_TOKENS
+
+
+def _generation_system(system: str, role: str, cap: int | None) -> str:
+    target = PROFILE_OUTPUT_TARGET_TOKENS if role == "profile" else None
+    if cap is not None:
+        relative_target = cap * OUTPUT_TARGET_PERCENT // 100
+        target = relative_target if target is None else min(target, relative_target)
+    if target is None:
+        return system
+    guidance = (
+        f"Aim to use at most {target} tokens total for reasoning and the final answer. "
+        "Follow any shorter task-specific length guidance."
+    )
+    return f"{system}\n\n{guidance}" if system else guidance
+
+
+def system_for_generation_input(
+    models: ModelsConfig, role: str, system: str, max_output_tokens: int | None
+) -> str:
+    """Include the final text request's output guidance when estimating its input size."""
+    if models.vlm is None:
+        return system
+    return _generation_system(
+        system, role, _generation_output_cap(models.vlm.protocol, role, max_output_tokens)
+    )
 
 
 def rerank_request(
@@ -34,10 +87,14 @@ def generation_request(
     binding: ResolvedModelBinding,
     system: str,
     user: str,
-    max_tokens: int,
+    max_tokens: int | None,
     image_url: str | None = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     headers = {"content-type": "application/json"}
+    max_tokens = _generation_output_cap(
+        binding.protocol, binding.role, max_tokens, vision=image_url is not None
+    )
+    system = _generation_system(system, binding.role, max_tokens)
     if binding.protocol == "anthropic_messages":
         if binding._api_key is not None:
             headers["x-api-key"] = binding._api_key
@@ -94,10 +151,11 @@ def generation_request(
         "model": binding.model,
         "messages": ([{"role": "system", "content": system}] if system else [])
         + [{"role": "user", "content": chat_content}],
-        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
         **binding.chat_parameters(),
     }
+    if max_tokens is not None:
+        body["max_tokens"] = max_tokens
     return "/chat/completions", headers, body
 
 

@@ -16,6 +16,7 @@ from test_core_http import (
 )
 
 from oam.config import load_config
+from oam.indexing.store import IndexStore
 from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
@@ -57,6 +58,7 @@ async def test_worker_publishes_resource_title_and_abstract(
         body = {"input_type": "document", "text": source_text}
         if supplied:
             body["title"] = supplied
+            body["text"] = "Annual revenue increased. " * 150
         response = await client.post(
             "/v1/users/scope/resources", json=body, headers={"Idempotency-Key": "resource"}
         )
@@ -85,3 +87,54 @@ async def test_worker_publishes_resource_title_and_abstract(
     )
     assert resource["title"] == expected_title
     assert models.generation_calls == ([] if reuse_text else ["abstract"])
+
+
+async def test_resource_operation_retry_preserves_a_published_generated_abstract(
+    core_database, monkeypatch
+):
+    dsn, _, headers = core_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    app = create_api_only_app(ROOT / "configs/oam.yaml")
+    models = SyntheticIndexModels()
+    queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
+    content_dsn = make_conninfo(dsn, options="-c role=oam_content")
+    source_text = "Annual revenue increased."
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        response = await client.post(
+            "/v1/users/scope/resources",
+            json={"input_type": "document", "text": source_text},
+            headers={"Idempotency-Key": "resource"},
+        )
+        assert response.status_code == 202, response.text
+        receipt = response.json()
+        resource = f"/v1/users/scope/resources/{receipt['source_id']}"
+        operation = f"/v1/users/scope/operations/{receipt['operation_id']}"
+
+        # Leave the work claimed after publishing the abstract, before terminal completion.
+        with monkeypatch.context() as patch:
+            patch.setattr(IndexStore, "finish", lambda self: None)
+            assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="first")
+        before = (await client.get(resource)).json()
+        assert before["abstract_status"] == "current"
+        assert before["abstract"] and before["abstract"] != source_text and before["title"]
+
+        cancelled = await client.post(operation + "/cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        retried = await client.post(operation + "/retry", headers={"Idempotency-Key": "retry"})
+        assert retried.status_code == 201, retried.text
+        during = (await client.get(resource)).json()
+        assert during["abstract"] == before["abstract"]
+
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="retry")
+        after = (await client.get(resource)).json()
+        assert after["operation_id"] == retried.json()["operation_id"]
+        assert after["operation_status"] == "succeeded"
+        assert (after["abstract"], after["title"]) == (before["abstract"], before["title"])
+        assert models.generation_calls == ["abstract"]

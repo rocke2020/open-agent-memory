@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any, cast
 import psycopg
 from psycopg.types.json import Jsonb
 
-from oam.models.bindings import resolve_model_binding
+from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS
+from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.protocols import generation_request
 from oam.models.runtime import (
     UNDISPATCHED_USAGE,
@@ -73,6 +74,13 @@ def _known_tokens(usage: Any) -> int:
     ):
         raise GenerationBudgetUnavailable("generation budget requires complete historical usage")
     return total
+
+
+def _request_upper_tokens(
+    binding: ResolvedModelBinding, kwargs: dict[str, Any], max_output_tokens: int
+) -> int:
+    _, _, payload = generation_request(binding, kwargs["system"], kwargs["user"], max_output_tokens)
+    return len(json.dumps(payload, ensure_ascii=False).encode()) + max_output_tokens
 
 
 class SourceBudgetModels:
@@ -172,12 +180,9 @@ class SourceBudgetModels:
                 raise GenerationBudgetUnavailable(
                     "bounded generation requires a text protocol output ceiling"
                 )
-            _, _, payload = generation_request(
-                binding, kwargs["system"], kwargs["user"], kwargs["max_output_tokens"]
-            )
-            allowance = (
-                len(json.dumps(payload, ensure_ascii=False).encode()) + kwargs["max_output_tokens"]
-            )
+            if kwargs["max_output_tokens"] is None:
+                kwargs["max_output_tokens"] = DEFAULT_INDEXING_COMPLETION_TOKENS
+            allowance = _request_upper_tokens(binding, kwargs, kwargs["max_output_tokens"])
             rejected = reserved + allowance > limit
             if not rejected:
                 state["reserved_upper_tokens"] = reserved + allowance
@@ -286,6 +291,48 @@ def _batch_shares(total: int, weights: dict[tuple[str, int], int]) -> dict[tuple
     for member in order[: total - sum(shares.values())]:
         shares[member] += 1
     return shares
+
+
+def _batch_budget_owner(store, connection, member):
+    return connection.execute(
+        "SELECT o.operation_id,o.stage_state FROM operations o JOIN work_units w "
+        "USING(tenant_id,user_id,operation_id) JOIN sources s "
+        "ON (s.tenant_id,s.user_id,s.source_id,s.active_version)="
+        "(o.tenant_id,o.user_id,o.source_id,o.source_version) "
+        "JOIN source_versions sv ON "
+        "(sv.tenant_id,sv.user_id,sv.source_id,sv.source_version)="
+        "(o.tenant_id,o.user_id,o.source_id,o.source_version) "
+        "WHERE o.tenant_id=%s AND o.user_id=%s AND o.source_id=%s "
+        "AND o.source_version=%s AND w.generation_id=%s "
+        "AND o.kind='index_interaction' AND w.stage='index_source' "
+        "AND s.status='active' AND sv.status='active' "
+        "ORDER BY o.accepted_seq,o.created_at,o.operation_id LIMIT 1",
+        (*store.key, *member, store.generation_id),
+    ).fetchone()
+
+
+def batch_sources_with_implicit_chat_cap(store, connection, config, members):
+    from oam.db.memory_settings import apply_indexing_snapshot
+
+    if (
+        config.index.insight_max_output_tokens is not None
+        or config.models.vlm is None
+        or config.models.vlm.protocol != "openai_chat"
+    ):
+        return set()
+    capped = set()
+    for member in sorted(set(members)):
+        owner = _batch_budget_owner(store, connection, member)
+        if owner is None:
+            continue  # Dispatch reports missing owners before any model call.
+        state = owner[1]
+        if (
+            state.get("index_generation_budget") is not None
+            or apply_indexing_snapshot(store.config, state).index.generation_token_budget
+            is not None
+        ):
+            capped.add(member)
+    return capped
 
 
 def _historical_batch_tokens(store: Any, connection: Any, member: tuple[str, int]) -> int:
@@ -398,21 +445,7 @@ class BatchBudgetModels:
         with store.transaction() as connection:
             store.guard(connection)
             for member in sorted(weights):
-                owner = connection.execute(
-                    "SELECT o.operation_id,o.stage_state FROM operations o JOIN work_units w "
-                    "USING(tenant_id,user_id,operation_id) JOIN sources s "
-                    "ON (s.tenant_id,s.user_id,s.source_id,s.active_version)="
-                    "(o.tenant_id,o.user_id,o.source_id,o.source_version) "
-                    "JOIN source_versions sv ON "
-                    "(sv.tenant_id,sv.user_id,sv.source_id,sv.source_version)="
-                    "(o.tenant_id,o.user_id,o.source_id,o.source_version) "
-                    "WHERE o.tenant_id=%s AND o.user_id=%s AND o.source_id=%s "
-                    "AND o.source_version=%s AND w.generation_id=%s "
-                    "AND o.kind='index_interaction' AND w.stage='index_source' "
-                    "AND s.status='active' AND sv.status='active' "
-                    "ORDER BY o.accepted_seq,o.created_at,o.operation_id LIMIT 1",
-                    (*store.key, *member, store.generation_id),
-                ).fetchone()
+                owner = _batch_budget_owner(store, connection, member)
                 if owner is None:
                     unavailable.append(member)
                     continue
@@ -440,22 +473,21 @@ class BatchBudgetModels:
                     "batch source budget owner is unavailable", unavailable
                 )
             limited_members = [member for member, (_, state) in owners.items() if state is not None]
+            max_output_tokens = kwargs["max_output_tokens"]
+            if limited_members and max_output_tokens is None:
+                max_output_tokens = DEFAULT_INDEXING_COMPLETION_TOKENS
+                kwargs["max_output_tokens"] = max_output_tokens
             allowance = None
             try:
-                binding = resolve_model_binding(
-                    store.config.models, role, getattr(self._models, "_environment", os.environ)
-                )
-                if binding is not None and binding.protocol in {
-                    "openai_chat",
-                    "anthropic_messages",
-                }:
-                    _, _, payload = generation_request(
-                        binding, kwargs["system"], kwargs["user"], kwargs["max_output_tokens"]
+                if max_output_tokens is not None:
+                    binding = resolve_model_binding(
+                        store.config.models, role, getattr(self._models, "_environment", os.environ)
                     )
-                    allowance = (
-                        len(json.dumps(payload, ensure_ascii=False).encode())
-                        + kwargs["max_output_tokens"]
-                    )
+                    if binding is not None and binding.protocol in {
+                        "openai_chat",
+                        "anthropic_messages",
+                    }:
+                        allowance = _request_upper_tokens(binding, kwargs, max_output_tokens)
             except ValueError as error:
                 if limited_members:
                     raise BatchGenerationBudgetUnavailable(

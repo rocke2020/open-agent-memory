@@ -169,7 +169,9 @@ class APIRuntime(Protocol):
 
     def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict: ...
 
-    def read_pdf_image(self, actor, user_id, resource_id, page, version) -> bytes: ...
+    def read_pdf_image(
+        self, actor, user_id, resource_id, page, version, *, figure=None
+    ) -> bytes: ...
 
     def convert_pdf(self, actor, user_id, resource_id, page, version, method) -> dict: ...
 
@@ -822,12 +824,14 @@ class DatabaseRuntime:
         return "", "no_text", False
 
     def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict:
+        from oam.resources.pdf_isolated import count_page_figures
         from oam.resources.pdf_markdown import read_local_page
-        from oam.resources.types import PdfPageOutOfRange
+        from oam.resources.types import PdfPageOutOfRange, ResourceParseError
 
         state, methods = self._pdf_state(actor, user_id, resource_id, version, page)
         count = (state["summary"] or {}).get("page_count")
         markdown, origin, truncated = "", "no_text", False
+        original = None
         legacy = state["summary"] is None or state.get("legacy_local")
         if legacy and (state["current"] is None or count is None):
             original = self._pdf_original(actor, user_id, resource_id, version)
@@ -869,7 +873,7 @@ class DatabaseRuntime:
                 status = "ready" if markdown else "no_text"
         elif summary and not state.get("legacy_local"):
             status = "failed" if summary.get("state") == "failed" else "pending"
-        return {
+        result = {
             "resource_id": resource_id,
             "version": version,
             "page": page,
@@ -886,20 +890,47 @@ class DatabaseRuntime:
             "operation_status": operation_status,
             "retryable": retryable,
         }
+        if status == "ready":
+            original = original or self._pdf_original(actor, user_id, resource_id, version)
+            figures = 0
+            with suppress(ResourceParseError, OSError):
+                figures = count_page_figures(original, page, self.config.resource)
+            self._require_active_pdf(actor, user_id, resource_id, version)
+            if figures:
+                result["reading_markdown"] = "\n\n".join(
+                    (
+                        markdown,
+                        *(
+                            f"![Figure {figure}](./{page}/image?version={version}&figure={figure})"
+                            for figure in range(1, figures + 1)
+                        ),
+                    )
+                )
+        return result
 
-    def read_pdf_image(self, actor, user_id, resource_id, page, version) -> bytes:
+    def _require_active_pdf(self, actor, user_id, resource_id, version) -> None:
         from oam.db.pdf_renditions import PdfRenditionRepository
-        from oam.resources.pdf_isolated import render_page
 
-        original = self._pdf_original(actor, user_id, resource_id, version)
-        self._pdf_page_count(original, page)
-        limits = self.config.resource
-        image, _ = render_page(original, page, limits, remaining_pixels=limits.max_total_pixels)
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
             PdfRenditionRepository().require_active(
                 connection, authority, resource_id, version=version
             )
+
+    def read_pdf_image(self, actor, user_id, resource_id, page, version, *, figure=None) -> bytes:
+        from oam.resources.pdf_isolated import render_page
+
+        original = self._pdf_original(actor, user_id, resource_id, version)
+        limits = self.config.resource
+        image, _ = render_page(
+            original,
+            page,
+            limits,
+            remaining_pixels=limits.max_total_pixels,
+            validate_source=True,
+            figure=figure,
+        )
+        self._require_active_pdf(actor, user_id, resource_id, version)
         return image
 
     def convert_pdf(self, actor, user_id, resource_id, page, version, method) -> dict:

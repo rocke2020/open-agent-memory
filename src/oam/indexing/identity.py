@@ -4,7 +4,7 @@ import hashlib
 import json
 from collections.abc import Mapping
 
-from oam.config import OAMConfig
+from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
 from oam.models.bindings import resolve_model_binding
 from oam.models.embedding_inputs import configured_embedding_admission
 from oam.retrieval.fts import FTS_RECIPE
@@ -12,6 +12,7 @@ from oam.tokens import ESTIMATOR
 
 INDEX_RECIPE = "oam-source-fact-insight-v42"
 RESOURCE_VISION_RECIPE = "oam-vision-downscale-v1"
+LEGACY_RESOURCE_COMPLETION_TOKENS = 4096
 PLAIN_TEXT_OPENING_WORDS = 40
 PLAIN_TEXT_OPENING_GENERATION_PREFIX = "gen_opening_v1_"
 RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX = "_resource_pages_v1"
@@ -53,6 +54,9 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
                 role_identity.update({"model": binding.model, "endpoint": binding.endpoint})
             roles[role] = role_identity
     extraction = config.extraction.model_dump(mode="json")
+    # Default transport ceilings can change without moving existing indexed content.
+    if extraction["max_output_tokens"] is None:
+        extraction["max_output_tokens"] = DEFAULT_INDEXING_COMPLETION_TOKENS
     references_enabled = bool(config.extraction.reference_max_facts)
     grouping_enabled = config.extraction.group_max_passages > 1
     if not grouping_enabled:
@@ -67,12 +71,20 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
         "estimator": ESTIMATOR,
         "chunk": config.chunk.ingestion.model_dump(mode="json"),
         "extraction": extraction,
-        "resource_max_output_tokens": config.resource.max_output_tokens,
+        "resource_max_output_tokens": (
+            config.resource.max_output_tokens or LEGACY_RESOURCE_COMPLETION_TOKENS
+        ),
         "resource_vision": {
             "recipe": RESOURCE_VISION_RECIPE,
             "max_pixels_per_image": config.resource.max_pixels_per_image,
         },
-        "index": config.index.model_dump(
+        "index": config.index.model_copy(
+            update={
+                "insight_max_output_tokens": (
+                    config.index.insight_max_output_tokens or DEFAULT_INDEXING_COMPLETION_TOKENS
+                )
+            }
+        ).model_dump(
             mode="json",
             exclude={
                 "insight_consolidation_delay_hours",

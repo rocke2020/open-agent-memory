@@ -945,7 +945,8 @@ button:disabled {
 .pdf-table-scroll th { background: var(--background); }
 .pdf-page-preview { margin-block: 0.75rem; }
 .pdf-reader:has(.pdf-page-body > *) .pdf-page-preview { max-height: min(45dvh, 24rem); overflow: auto; }
-.pdf-page-preview img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); }
+.pdf-inline-figure { margin: 0.75rem 0; }
+:is(.pdf-page-preview, .pdf-inline-figure) img { display: block; max-width: 100%; height: auto; border: 1px solid var(--border); }
 @media (max-width: 36rem) {
   .pdf-reader .actions { gap: 0.45rem; }
   .pdf-reader .actions button { padding-inline: 0.55rem; font-size: 0.875rem; }

@@ -49,18 +49,43 @@ def test_default_extraction_enables_low_reasoning_on_the_wire():
     assert requests[0]["thinking"] == {"type": "enabled"}
 
 
-def test_default_extraction_requests_a_64000_token_completion_budget():
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("output_cap", [None, 4096])
+def test_extraction_sends_completion_cap_only_when_configured(grouped, output_cap):
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    if output_cap is not None:
+        config = config.model_copy(
+            update={
+                "extraction": config.extraction.model_copy(update={"max_output_tokens": output_cap})
+            }
+        )
     requests = []
-    with extraction_models({"outcome": "no_facts", "facts": []}, requests) as (models, config):
-        result = extract_facts(
-            models,
-            chunk=TextChunk("Hello.", 0, 6, "", 2),
-            config=config,
-            message_role="user",
-            timeout_seconds=1,
+    chunk = TextChunk("Hello.", 0, 6, "", 2)
+    with extraction_models({"outcome": "no_facts", "facts": []}, requests, config=config) as (
+        models,
+        config,
+    ):
+        result = (
+            extract_group(
+                models,
+                passages=(ExtractionPassage("first", chunk, "user", None, 0),),
+                config=config,
+                timeout_seconds=1,
+            )
+            if grouped
+            else extract_facts(
+                models,
+                chunk=chunk,
+                config=config,
+                message_role="user",
+                timeout_seconds=1,
+            )
         )
     assert result.outcome == "no_facts"
-    assert requests[0]["max_tokens"] == 64000
+    if output_cap is None:
+        assert "max_tokens" not in requests[0]
+    else:
+        assert requests[0]["max_tokens"] == output_cap
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -450,7 +475,6 @@ def test_extraction_keeps_grounded_records_and_original_reference_indices():
     assert envelope["message_role"] == "user"
     assert envelope["mentioned_at"] is None
     assert envelope["center"] == {"text": "Rent rose. I moved because rent rose."}
-    assert requests[0]["max_tokens"] >= 1024
     system = requests[0]["messages"][0]["content"]
     assert "one concise, self-contained sentence" in " ".join(system.split())
     assert "Keep a goal with its supporting action" in system

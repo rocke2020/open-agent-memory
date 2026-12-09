@@ -11,6 +11,10 @@ class PdfPageOutOfRange(ResourceParseError):
     """The one-based page number is outside the accepted PDF."""
 
 
+class PdfFigureOutOfRange(ResourceParseError):
+    """The selected figure is unavailable on the physical PDF page."""
+
+
 class PdfConversionUnavailable(ResourceParseError):
     """An optional PDF conversion engine lacks a required local dependency or binding."""
 
