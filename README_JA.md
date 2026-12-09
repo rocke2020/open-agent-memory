@@ -32,7 +32,7 @@ Open Agent Memory（OAM）は、セルフホストできる AI エージェン�
 
 ## パフォーマンスと精度
 
-![LongMemEval S の正答率とコンテキスト量、BEAM-10M の評価点と合格数、ViDoRe V3 Finance English の PDF 検索スコア](docs/assets/memory-performance.svg)
+![LongMemEval S の正答率とコンテキスト量、BEAM-10M の評価点と合格数、ViDoRe V3 Finance English の PDF 検索スコアと検索時間の 95 パーセンタイル](docs/assets/memory-performance.svg)
 
 評価コストを抑えるため、LongMemEval S と BEAM-10M では、メモリの抽出に DeepSeek Flash を、回答と判定に MiniMax M3.1 Flash を使いました。
 
@@ -48,7 +48,7 @@ OAM の評価には Past.dev のプロンプトと採点ルールを採用し、
 
 ### ViDoRe V3 Finance English
 
-PDF の **2,942 ページ**を対象に **309 クエリ**を評価したところ、OAM は根拠の上限を 8,000 トークンとして **nDCG@10 で 74.77%**、**Recall@10 で 79.10%** を記録しました。Hindsight の公開 PDF スコアはそれぞれ **74.78%**、**78.56%** でした。検索時間の 95 パーセンタイルは OAM が **4.63 秒**、Hindsight が **6.21 秒**でした。[ViDoRe の PDF 評価結果と方法](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+PDF の **2,942 ページ**を対象に **309 クエリ**を評価したところ、OAM は **nDCG@10 で 74.77%**、**Recall@10 で 79.10%** を記録しました。Hindsight の公開 PDF スコアはそれぞれ **74.78%**、**78.56%** でした。検索時間の 95 パーセンタイルは OAM が **4.63 秒**、Hindsight が **6.21 秒**でした。[ViDoRe の PDF 評価結果と方法](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
 ## はじめに
 

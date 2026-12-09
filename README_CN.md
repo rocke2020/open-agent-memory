@@ -32,7 +32,7 @@ Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引�
 
 ## 性能与准确率
 
-![LongMemEval S 的通过率和上下文大小、BEAM-10M 的得分和通过题数，以及 ViDoRe V3 Finance English 的 PDF 检索得分](docs/assets/memory-performance.svg)
+![LongMemEval S 的通过率和上下文大小、BEAM-10M 的得分和通过题数，以及 ViDoRe V3 Finance English 的 PDF 检索得分和第 95 百分位检索耗时](docs/assets/memory-performance.svg)
 
 为了控制评测成本，我用 DeepSeek Flash 提取记忆，并在 LongMemEval S 和 BEAM-10M 上用 MiniMax M3.1 Flash 作答和评分。
 
@@ -48,7 +48,7 @@ OAM 在 **8,000 tokens** 上限下获得 **476/500（95.2%）**。OAM 的 Fast �
 
 ### ViDoRe V3 Finance English
 
-这项评测包含 **309 条查询**，检索范围是 **2,942 页 PDF**。在 8,000 个 token 的证据上限下，OAM 的 **nDCG@10 为 74.77%**，**Recall@10 为 79.10%**。Hindsight 公布的 PDF 检索成绩分别为 **74.78%** 和 **78.56%**。OAM 和 Hindsight 的第 95 百分位检索耗时分别为 **4.63 秒**和 **6.21 秒**。[ViDoRe PDF 结果与评测方法（英文）](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+这项评测包含 **309 条查询**，检索范围是 **2,942 页 PDF**。OAM 的 **nDCG@10 为 74.77%**，**Recall@10 为 79.10%**。Hindsight 公布的 PDF 检索成绩分别为 **74.78%** 和 **78.56%**。OAM 和 Hindsight 的第 95 百分位检索耗时分别为 **4.63 秒**和 **6.21 秒**。[ViDoRe PDF 结果与评测方法（英文）](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
 ## 快速开始
 

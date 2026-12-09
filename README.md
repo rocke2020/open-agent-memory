@@ -32,7 +32,7 @@ I wanted a fully open-source memory engine with fast recall and self-hosting. Th
 
 ## Performance & Accuracy
 
-![LongMemEval S pass rates and context sizes, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF retrieval scores](docs/assets/memory-performance.svg)
+![LongMemEval S pass rates and context sizes, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF scores and 95th-percentile retrieval times](docs/assets/memory-performance.svg)
 
 To keep evaluation costs down, I used DeepSeek Flash to extract memories and MiniMax M3.1 Flash to answer and judge questions on LongMemEval S and BEAM-10M.
 
@@ -48,7 +48,7 @@ OAM used Past.dev's prompts and scoring rules, but with MiniMax M3.1 Flash model
 
 ### ViDoRe V3 Finance English
 
-On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10** with an 8,000-token evidence cap. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10**. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
 ## Quick Start
 
