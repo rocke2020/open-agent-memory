@@ -1,14 +1,16 @@
 # Open Agent Memory
-
-**让日常 AI Agent 用好记忆。**
-
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
-
-[![Open Agent Memory MCP 服务](https://glama.ai/mcp/servers/rocke2020/open-agent-memory/badges/score.svg)](https://glama.ai/mcp/servers/rocke2020/open-agent-memory)
 
 [快速开始](#快速开始) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
 
-Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会话记住有用的事实、偏好和经历，在 Agent 需要时召回相关证据并附上引用。
+Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引擎。你和 Agent 一起工作时，它会记住有用的事实和偏好，把你的文档作为外部知识来源，从中检索相关信息，还会生成便于查看和复用的洞察与画像。
+
+## OAM 是什么？
+
+- **OAM 不卖云服务。** 你可以用内置的多模态嵌入模型和数据库，在自己的机器上为个人 Agent 运行 OAM，也可以接入外部嵌入服务和数据库，为商业应用部署多个节点。数据和模型都由你掌控。
+- **召回快，成本低。** 我做 OAM 看重实用，不想为了展示功能把系统做复杂。根据日常使用和基准评测的结果，我选择默认关闭因果图，以控制召回的上下文大小和延迟。
+- **支持多种文档格式。** Agent 可以把这些文档作为知识资源，从中检索需要的信息。
+- **开源。** 源码采用 Apache-2.0 许可证。
 
 ## 我为什么做 OAM
 
@@ -18,21 +20,21 @@ Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会�
 
 2026 年 8 月到 9 月间，我花了一个月的业余时间，对 Hindsight、Mem0 和 OpenViking 做了一次小规模评测，希望能公平地比较它们。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
 
-这次评测促使我开始开发 OAM 这个面向个人 Agent 的开源记忆引擎。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。
+这次评测促使我动手做了 OAM。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。我还发现，OAM 提取的一条事实往往已经说清了发生了什么、为什么会发生，所以我选择默认关闭因果链接。
 
-我一直留意 Agent 和记忆系统各自该做什么。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次、接下来问什么，由 Agent 自己决定。审查 OAM 提取的记忆时，我发现，绝大部分情况一条事实就包含了事情的经过和原因。比如，“因为 Acme 关闭了实验室，我在 2024 年加入了 Beta。”这一条就说清了发生了什么，也交代了原因。把它拆成两条记录再连起来，Agent 看到的还是同一份证据，信息却更零散，理解起来也更费劲。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。结合这些观察、我日常使用 OAM 的体验，以及在 LongMemEval S 和 BEAM-10M 上的评测，我决定默认关闭因果链接的提取和检索。
+我刻意控制记忆系统和 Agent的边界。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次，由 Agent 自己决定。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。
 
 ## 等等，你这是要卖我什么？
 
-什么都不卖。我为自己的 Agent 做了 OAM，也把它开源给大家用。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们和 gbrain 都给了我不少启发。我试过的系统里，没有一个达到我的需求。
+什么都不卖。我做 OAM，是想让 Agent 用上尽可能好用的记忆插件。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们和 gbrain 都给了我不少启发。我试过的系统里，没有一个能满足我的需求。
 
-我想要的是一个完全开源的记忆引擎，能快速召回，也能在自己的多台机器上部署。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
+我想要的是一个完全开源的记忆引擎，能快速召回，也能自己部署。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
 
 ## 性能与准确率
 
-![ViDoRe V3 Finance English 与其他检索基准：相关性得分、通过率、平均评分及平均上下文 tokens](docs/assets/memory-performance.svg)
+![LongMemEval S 的通过率和上下文大小、BEAM-10M 的得分和通过题数，以及 ViDoRe V3 Finance English 的 PDF 检索得分](docs/assets/memory-performance.svg)
 
-在相同的基准题目和计分指标下，OAM 在 LongMemEval S 与 BEAM-10M 上的得分超过图中的对照结果，使用的是两款处于最低价位的视觉语言模型。**DeepSeek Flash** 负责 LongMemEval S 和 BEAM-10M 构建索引时的记忆事实提取，**MiniMax M3.1 Flash** 负责两项评测的回答和评判。
+为了控制评测成本，我用 DeepSeek Flash 提取记忆，并在 LongMemEval S 和 BEAM-10M 上用 MiniMax M3.1 Flash 作答和评分。
 
 ### LongMemEval S（LME-500）
 
@@ -40,35 +42,17 @@ OAM 在 **8,000 tokens** 上限下获得 **476/500（95.2%）**。OAM 的 Fast �
 
 ### BEAM-10M
 
-OAM 在 **12,000 tokens** 的召回上下文上限下获得 **85.24% 的平均评分**，通过 **179/200 题**。11 月 27 日的评测覆盖十段千万 token 规模会话的全部 200 道题，使用 OAM Normal 召回，并在评测程序中加入实验性的原文恢复步骤。[BEAM-10M 方法及结果（英文）](docs/benchmarks/beam10m-20261127.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+召回上下文上限为 **12,000 个 token** 时，OAM 按评分细则计算的平均得分为 **84.49%**，通过了 **178/200 题**。评测覆盖十段千万 token 规模会话的全部 200 道题。[BEAM-10M 方法及结果（英文）](docs/benchmarks/beam10m-20261127.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-OAM 超过了 Past.dev 在其公开 BEAM-10M 对照表中列出的最高分 **85.03%**，也比 Hindsight 公布的 **64.08%** 高 **21.16 个百分点**，多通过 **32 道题**。OAM 的召回上下文平均为 **11,973** tokens，Hindsight 为 **27,373**，减少 **56.26%**。三项评测都覆盖同样的 200 道题。OAM 使用 Past.dev 的提示词与计分规则。[Past.dev 成绩表](https://past.dev/benchmarks/beam) · [OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md)
-
-**与 Past.dev 的配对重放**采用同样的 12,000 tokens 上限、提示词和 MiniMax M3.1 Flash adaptive 回答与评判配置。OAM 为 **85.49%（通过 180/200 题）**，Past.dev 已保存的召回结果为 **80.54%（通过 172/200 题）**。OAM 高 **4.95 个百分点**，双方平均上下文分别为 **11,973** 和 **10,142** tokens。[配对重放详情](docs/zh/benchmarks.md#beam-10m-matched-replay)
-
-重新运行回答与评判模型时，评分可能变化。在一个[输入相同的 MiniMax 实例](docs/zh/benchmarks.md#回答和评判的波动)中，一次回答正确，另一次回答错误；这展示了已观察到的波动，而非其发生频率。
+这次评测沿用了 Past.dev 的提示词和评分规则。为了节省成本，我用 MiniMax M3.1 Flash 作答和评分。Past.dev 公布的平均得分是 **85.03%**，在这组公开的 BEAM-10M 结果中排名第一。选用的模型确实会影响得分！用同样的提示词，让 MiniMax M3.1 Flash 在自适应模式下根据 Past.dev 保存的检索结果重新作答并评分，得到的平均分是 **80.54%（通过 172/200 题）**。这次比较使用了相同的模型，OAM 高出 **3.95 个百分点**。OAM 和 Past.dev 的平均上下文长度分别为 **11,973** 和 **10,142** 个 token。[Past.dev 成绩表](https://past.dev/benchmarks/beam) · [OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [重放详情（英文）](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 
-评测覆盖 **2,942 页**，每种格式均使用全部 **309 条查询**。OAM 在 Markdown 上的 nDCG@10 / Recall@10 为 **72.61% / 75.66%**，在 PDF 上为 **74.77% / 79.10%**。两项指标之和较 Hindsight 公布的结果分别高 **0.609 个百分点**和 **0.526 个百分点**。Markdown 的调用端 p95 延迟为 **2.205 秒对 5.005 秒**，PDF 为 **4.631 秒对 6.206 秒**。OAM 使用原生 Resource 排序召回，返回证据的上限为 **8,000 tokens**。[ViDoRe V3 Finance English 评测方法与结果](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
-
-### LegalBench-RAG mini
-
-OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果为 **87.22%**。评测覆盖全部 **776 条查询**和 **714 份文档**，按前五条结果平均召回的标注证据字符比例计分。按 Agent Memory Benchmark 的格式统计，OAM 和 Hindsight 的平均上下文分别为 **3,702** 和 **3,821** tokens。OAM 使用文档引导的 Normal 召回，原生上下文上限为 **4,096 tokens**。[LegalBench-RAG mini 方法及结果（英文）](docs/benchmarks/legalbench-ragmini-20261125.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/legalbench-ragmini-20261125)
-
-[评测结果与方法](docs/zh/benchmarks.md) · [OAMB 评测结果索引](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
-
-## 用 OAM 能做什么
-
-- **跨会话记忆。** 保存有用的偏好、决定和经历，让 Agent 在新会话中继续使用。
-- **核对原始证据。** 召回的记忆可以追溯到原始消息。在 Memory Inspector 中浏览和删除记忆。
-- **一起搜索会话与文档。** 同时召回相关的学习记忆、源代码、Office 文档、PDF、图片和网页快照，并打开对应的原始引文。[资源格式及导入方式](docs/zh/api.md)
-- **保存多份画像。** 默认画像用于个性化，额外的具名画像根据记忆回答需要持续更新的问题。每份画像可手动或自动刷新。[画像指南](docs/zh/profiles.md)
-- **掌控数据与模型。** 使用 PostgreSQL/pgvector 自托管，配置自己的模型端点，并控制召回上下文预算。
+这项评测包含 **309 条查询**，检索范围是 **2,942 页 PDF**。在 8,000 个 token 的证据上限下，OAM 的 **nDCG@10 为 74.77%**，**Recall@10 为 79.10%**。Hindsight 公布的 PDF 检索成绩分别为 **74.78%** 和 **78.56%**。OAM 和 Hindsight 的第 95 百分位检索耗时分别为 **4.63 秒**和 **6.21 秒**。[ViDoRe PDF 结果与评测方法（英文）](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
 ## 快速开始
 
-使用 DSH 网页版时，可以选择源码版的个人记忆设置。只需填写 DeepSeek API 密钥，嵌入模型会在本地运行。[在 DSH 中设置个人记忆](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)
+使用 DSH 网页版？先从源码安装插件，并构建一次 OAM 个人版 Docker 镜像。然后打开 **设置 → 个人记忆**，输入 DeepSeek API 密钥并选择 **连接**。嵌入模型在本地运行。[DSH 设置指南](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)
 
 ### Docker 镜像类型
 
@@ -106,15 +90,13 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 ### 3. 保存并召回第一条记忆
 
-打开 **Memory Inspector：<http://127.0.0.1:17333/ui/>**。按照[创建个人记忆集合](docs/zh/start-here.md#2-创建个人记忆集合)和[保存并召回一项偏好](docs/zh/start-here.md#3-保存并召回一项偏好)操作：创建用户密钥、保存一条简单偏好、等待索引完成，再召回带引用的记忆。
-
-第一次成功的标志是：召回了一项偏好，而且引用可以追溯到原始消息。随后接入 Agent，在新会话中请它使用这项偏好。
-
-**[首次记忆完整指南 →](docs/zh/start-here.md)**
+1. 确认已安装 `curl` 和 `jq`，然后在 Bash 中[创建用户](docs/zh/start-here.md#2-创建个人记忆集合)。按提示输入 `deploy/.env` 中的根密钥。命令会把用户密钥保存在 `OAM_USER_API_KEY` 变量中。
+2. 在同一个 Bash 会话中[运行偏好示例](docs/zh/quickstart.md#2-运行完整示例)。示例会保存一条消息，等待索引完成，再召回这条记忆。看看结果中是否包含素食和乘火车出行这两项偏好。
+3. 打开 [Memory Inspector](http://127.0.0.1:17333/ui/)，用租户 `default`、你的用户 ID 和用户密钥连接。在 **检索** 中输入示例问题“What are my travel and food preferences?”（我的出行和饮食偏好是什么？）。选中一条结果，在 **来源消息** 中查看原文。
 
 ## 接入你的 Agent
 
-先启动服务并创建用户密钥。客户端包用于连接 OAM，不会启动服务端。
+用相同的用户 ID 和密钥将客户端连接到运行中的 OAM 服务。新开一段对话，让 Agent 回忆你的出行和饮食偏好。
 
 | Agent 或应用 | 接入方式 |
 | --- | --- |
@@ -131,17 +113,11 @@ Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、�
 
 ## 记忆如何工作
 
-OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**），再根据相关事实构建有证据支持的洞察（**L2**）。已保存的**画像（L3）**记录长期个人信息，并持续更新特定问题的答案。文档、代码和图片**资源（Resources）**作为独立证据保留，可与学习记忆一起检索。
+OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**），再根据相关事实构建有证据支持的洞察（**L2**）。已保存的 **画像（L3）** 记录长期个人信息，并持续更新特定问题的答案。文档、代码和图片等 **资源（Resources）** 作为独立证据保留，可与学习记忆一起检索。
 
 召回默认使用 **Fast**，并将带引用的上下文返回给 Agent。Fast、Normal 和 Deep 的默认上下文上限分别为 **8,000**、**16,000** 和 **24,000** tokens。可在 YAML 中将 `search.default_recall_level` 设为 `fast`、`normal` 或 `deep`，用于未指定 `recall_level` 的 API 请求。显式指定的模式优先。
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
-
-## v0.3.1
-
-v0.3.1 新增文档集合、更丰富的资源格式与引用，以及 Inspector 中独立的记忆、洞察和文档视图。DSH 和 OpenClaw 可随已完成的用户轮次保留助手的最终回复，并将符合条件的定时任务输出单独保存为证据资源。
-
-升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.1.md)。[DSH 和 OpenClaw 0.3.2 插件](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)独立发布。
 
 ## 文档与开发
 
@@ -161,6 +137,8 @@ v0.3.1 新增文档集合、更丰富的资源格式与引用，以及 Inspector
 ## 致谢
 
 OAM 参考了 [Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) 和 [gbrain](https://github.com/garrytan/gbrain) 的开源工作。感谢 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) 和 [BEAM](https://github.com/mohammadtavakoli78/BEAM) 的作者与贡献者。详见[完整致谢](ACKNOWLEDGMENTS.md)和[第三方声明](THIRD_PARTY.md)。
+
+[![Open Agent Memory MCP 服务](https://glama.ai/mcp/servers/rocke2020/open-agent-memory/badges/score.svg)](https://glama.ai/mcp/servers/rocke2020/open-agent-memory)
 
 ## 许可证
 
