@@ -22,6 +22,12 @@ Open Agent Memory（OAM）是完全开源的 AI Agent 记忆引擎。它跨会�
 
 我一直留意 Agent 和记忆系统各自该做什么。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次、接下来问什么，由 Agent 自己决定。审查 OAM 提取的记忆时，我发现，绝大部分情况一条事实就包含了事情的经过和原因。比如，“因为 Acme 关闭了实验室，我在 2024 年加入了 Beta。”这一条就说清了发生了什么，也交代了原因。把它拆成两条记录再连起来，Agent 看到的还是同一份证据，信息却更零散，理解起来也更费劲。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。结合这些观察、我日常使用 OAM 的体验，以及在 LongMemEval S 和 BEAM-10M 上的评测，我决定默认关闭因果链接的提取和检索。
 
+## 等等，你这是要卖我什么？
+
+什么都不卖。我为自己的 Agent 做了 OAM，也把它开源给大家用。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们和 gbrain 都给了我不少启发。我试过的系统里，没有一个达到我的需求。
+
+我想要的是一个完全开源的记忆引擎，能快速召回，也能在自己的多台机器上部署。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
+
 ## 性能与准确率
 
 ![ViDoRe V3 Finance English 与其他检索基准：相关性得分、通过率、平均评分及平均上下文 tokens](docs/assets/memory-performance.svg)
@@ -52,7 +58,7 @@ OAM 文档检索的字符级 Recall@5 为 **88.45%**，Hindsight 公布的结果
 
 [评测结果与方法](docs/zh/benchmarks.md) · [OAMB 评测结果索引](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
 
-## 为什么选择 OAM？
+## 用 OAM 能做什么
 
 - **跨会话记忆。** 保存有用的偏好、决定和经历，让 Agent 在新会话中继续使用。
 - **核对原始证据。** 召回的记忆可以追溯到原始消息。在 Memory Inspector 中浏览和删除记忆。

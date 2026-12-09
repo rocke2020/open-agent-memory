@@ -22,6 +22,12 @@ This evaluation let me build OAM, an open-source memory engine for personal agen
 
 I keep in mind the boundary of agent and agent memories. OAM retrieves the evidences and entities, generate insights and profiles; the agent decides whether to search again and what to ask. For example, watching the memories OAM extracted, I found that mostly one fact already captured both an event and the reason. “I joined Beta in 2024 because Acme closed its lab” tells what happened and why. Splitting it into two records and linking them back together would give the agent the same evidence in a more complicated and scattered form. If the first search leaves an important “why” unanswered, the agent can decide what it needs to know and search memory again by generating a more focused question in its ReAct loop. Those observations, my daily use of OAM, and my evaluations on LongMemEval S and BEAM-10M led me to leave causal link extraction and retrieval off by default.
 
+## Wait, what are you selling me?
+
+Nothing. I built OAM for my own agents and shared it with the community. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them and from gbrain. None of the systems I tried met my needs.
+
+I wanted a fully open-source memory engine with fast recall and multi-node self-hosting. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
+
 ## Performance & Accuracy
 
 ![ViDoRe V3 Finance English and retrieval benchmarks: relevance scores, pass rate, rubric credit, and mean context tokens](docs/assets/memory-performance.svg)
@@ -52,7 +58,7 @@ OAM's document retrieval reached **88.45% character Recall@5**, compared with Hi
 
 [Benchmark results and methodology](docs/benchmarks.md) · [OAMB results index](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)
 
-## Why OAM?
+## What you can do with OAM
 
 - **Remember across sessions.** Retain useful preferences, decisions and experiences so your agent can use them in a new conversation.
 - **Check the evidence.** Recalled memories link back to original source messages. Browse and remove memory through the Memory Inspector.
