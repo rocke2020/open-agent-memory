@@ -33,6 +33,7 @@
     "locale/zh.json",
     "LICENSE",
     "scheduled-resource.mjs",
+    "scheduled-file.mjs",
     "personal-setup.mjs",
     "personal-runtime.mjs",
     "personal",

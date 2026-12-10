@@ -8,7 +8,22 @@ This personal memory plugin uses the OAM HTTP API to recall cited context for hu
 
 For a completed human turn with an eligible final reply, OAM retains one tool-role message with the first 20 calls in order, including repeat calls. Each tool name comes from DSH and uses up to 128 ASCII letters, digits, underscores or hyphens. Each line records an attempt and can include shortened arguments, for example `Tool called: shipment_lookup {"tracking_id":"ZX-001"}`. OAM omits recognized credential fields such as `api_key`, `password`, and `authorization` by field name. Values are capped at 120 characters and each line carries up to eight fields and 2 KiB. Secrets embedded in ordinary fields such as `query` may still be captured. Tool results and execution status stay in DSH. The message uses the first captured call’s timestamp and appears before the final reply. If the user sends another message before the turn ends, only calls after that input are included. Scheduled turns and turns without an eligible final reply omit the tool message.
 
-Scheduled turns are identified by DSH’s typed schedule message source. After successful completion, the plugin sends the generated final document and its output time to OAM as an Evidence Resource. Scheduler prompts, job definitions, delivery receipts and intermediate model/tool steps are excluded. The host final reply is preserved verbatim; the plugin does not classify its meaning, so the scheduled task must return the actual finished content. Files and linked artifacts are never read. Failed, interrupted, empty and mixed human/schedule turns are skipped. When using a user-scoped OAM key, it needs `resource:write` to save scheduled output. Capture failures are logged without a durable retry queue.
+On successful scheduled turns, the plugin saves the final assistant reply verbatim and its output time as an Evidence Resource. The task should return the finished document in its reply. A user-scoped OAM key needs `resource:write`. The plugin logs capture failures.
+
+### Recover a scheduled file after an error
+
+In the source build, a job running in the local DSH filesystem can designate one file as its finished output. Add its schedule ID under `scheduledOutputFiles` in your profile’s `cordis.patch.yml`. Keep the other settings in the existing `oam-memory` entry when applying the example. Use the file’s canonical absolute path. For dated filenames, `{date}` expands to the scheduled occurrence’s calendar date in `timeZone`.
+
+```yaml
+- id: oam-memory
+  config:
+    scheduledOutputFiles:
+      schedule-example:
+        path: "/srv/briefings/daily-{date}.md"
+        timeZone: "Asia/Shanghai"
+```
+
+If the run errors before the final reply, the plugin checks DSH’s successful full-file `write` receipt for that job and turn. It saves the text and write time only if the designated local regular file still matches the written bytes. Aborted turns, mixed human input, and deliveries containing multiple jobs skip recovery. Scheduling prompts, tool logs, and files linked in a reply stay in DSH.
 
 ## Connect to an existing OAM server
 
