@@ -9,7 +9,7 @@ Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agent
 
 - **OAM doest not sell cloud services.** You can use at your hosts for personal agent with built-in VLM embedder and DB locally, or with external embedder and DB for the multi-node deployment for commercial usage. You own your data and models.
 - **Accurate, fast, and economical** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token context cap of retrieved context per question, with DeepSeek 4.1 Flash to extract memories and MiniMax M3.1 Flash to answer and judge the questions. OAM is practical. For example, daily use and benchmarking led me to leave causal links off by default to keep context small and retrieval fast.
-- **Rich support on documents.** OAM support various documents types as knowledge resources.
+- **Multimodal search.** OAM indexes documents, images, and audio recordings as searchable knowledge resources. An optional decision model can rank document pages by relevance.
 - **Open.** Source code is MIT licensed.
 
 ## Why I started OAM
