@@ -69,7 +69,7 @@ VLM_API_KEY=your-provider-api-key
 From the repository root, pull the official standalone image. If the pull fails, the commands below build the same version locally.
 
 ```bash
-image=ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.2
 if ! docker pull "$image"; then
   image=open-agent-memory-standalone:0.3.2
   docker build --target runtime -t open-agent-memory:0.3.2 . &&
@@ -114,14 +114,14 @@ Use a fresh volume and the settings below for the published 0.3.2 image and DSH 
 Pull the published image from GitHub Container Registry.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
-In mainland China, you can use Docker Proxy instead. Tag the downloaded image with the name used by the 0.3.2 startup command.
+In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.2 startup command.
 
 ```bash
-docker pull ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2
-docker tag ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2 ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 ### Prepare settings for a keyed installation
@@ -154,7 +154,7 @@ From the private directory containing `oam.env`, start the keyed instance.
 ```bash
 docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 When `docker ps` shows `oam-032` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-032-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.

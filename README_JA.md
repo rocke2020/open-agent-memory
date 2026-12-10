@@ -69,7 +69,7 @@ VLM_API_KEY=your-provider-api-key
 リポジトリのルートで以下を実行します。まず公式のスタンドアロンイメージを取得し、取得できない場合は同じバージョンをローカルでビルドします。
 
 ```bash
-image=ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.2
 if ! docker pull "$image"; then
   image=open-agent-memory-standalone:0.3.2
   docker build --target runtime -t open-agent-memory:0.3.2 . &&
@@ -114,14 +114,14 @@ DSH に「食事はベジタリアン料理が好きで、旅行では鉄道を�
 GitHub Container Registry から公開済みのイメージを取得します。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
-中国本土では Docker Proxy からも取得できます。取得したイメージに、後述の 0.3.2 の起動コマンドで使うタグを付けます。
+中国本土では 1ms ミラーからも取得できます。取得したイメージに、後述の 0.3.2 の起動コマンドで使うタグを付けます。
 
 ```bash
-docker pull ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2
-docker tag ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2 ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 ### キー認証の設定を準備する
@@ -154,7 +154,7 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 ```bash
 docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 `docker ps` で `oam-032` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-032-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。

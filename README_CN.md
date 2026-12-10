@@ -69,7 +69,7 @@ VLM_API_KEY=your-provider-api-key
 在仓库根目录运行以下命令，优先拉取官方独立镜像。如果拉取失败，将从本地源码构建同一版本。
 
 ```bash
-image=ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.2
 if ! docker pull "$image"; then
   image=open-agent-memory-standalone:0.3.2
   docker build --target runtime -t open-agent-memory:0.3.2 . &&
@@ -114,14 +114,14 @@ OAM_DSH_USER_ID=dsh-personal
 从 GitHub Container Registry 拉取已发布的镜像。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
-在中国大陆也可以从 Docker Proxy 拉取镜像，再为它添加下文 0.3.2 启动命令使用的标签。
+在中国大陆也可以从 1ms 镜像站拉取镜像，再为它添加下文 0.3.2 启动命令使用的标签。
 
 ```bash
-docker pull ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2
-docker tag ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2 ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 ### 准备启用密钥认证的配置
@@ -154,7 +154,7 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 ```bash
 docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
 ```
 
 等 `docker ps` 显示 `oam-032` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-032-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
