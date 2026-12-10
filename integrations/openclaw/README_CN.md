@@ -1,6 +1,6 @@
 # 在 OpenClaw 中使用 Open Agent Memory
 
-[中文文档](../../docs/zh/README.md) · [English](README.md)
+[English](README.md)
 
 ## 概述
 
@@ -49,8 +49,6 @@ openclaw gateway restart --safe
 如果已配置过插件且安装时提示 `plugin already exists`，在上方命令行安装命令末尾加上 `--no-enable` 原位重装，然后刷新**插件**页。此操作保留现有启用状态和 OAM 配置。
 
 ## 会话批处理
-
-客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
 OpenClaw 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 

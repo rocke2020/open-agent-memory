@@ -29,6 +29,7 @@
     "openclaw.plugin.json",
     "README.md",
     "README_CN.md",
+    "oam-openclaw-zh.md",
     "LICENSE"
   ],
   "openclaw": {

@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { join, posix, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
 import { registerCronCapture } from './cron.ts';
@@ -342,6 +343,34 @@ const plugin = {
     let batcher;
     let batcherIdentity;
     if (api.registrationMode === 'full') {
+      const uiBase = api.config?.gateway?.controlUi?.basePath?.trim() || '/';
+      // The installed plugin and its catalog entry have different dashboard URLs.
+      const manualPaths = [
+        'plugins/oam-openclaw-zh.md',
+        'settings/plugins/oam-openclaw-zh.md',
+        'plugins/rocke2020/oam-openclaw-zh.md',
+        'plugins/rocke2020/README_CN.md', // Published 0.3.3 catalog link.
+      ];
+      const paths = manualPaths.map((name) => posix.join('/', uiBase, name));
+      paths.push('/integrations/openclaw/README_CN.md'); // Previously installed origin-root URL.
+      for (const path of paths) {
+        api.registerHttpRoute({
+          path,
+          match: 'exact',
+          auth: 'plugin',
+          async handler(request, response) {
+            if (request.method !== 'GET' && request.method !== 'HEAD') {
+              response.writeHead(405, { Allow: 'GET, HEAD' });
+              response.end();
+              return true;
+            }
+            const readme = await readFile(join(api.rootDir, 'README_CN.md'));
+            response.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Content-Length': readme.length });
+            response.end(request.method === 'GET' ? readme : undefined);
+            return true;
+          },
+        });
+      }
       api.registerService({
         id: 'oam-openclaw-conversation-batching',
         async start() {

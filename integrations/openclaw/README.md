@@ -1,6 +1,6 @@
 # Open Agent Memory for OpenClaw
 
-[Documentation](../../docs/README.md) · [简体中文](README_CN.md)
+[简体中文](oam-openclaw-zh.md)
 
 ## Overview
 
@@ -49,8 +49,6 @@ For authenticated OAM, add `--key-env OAM_USER_API_KEY` to the setup command and
 If **Install** reports `plugin already exists` for a previously configured installation, append `--no-enable` to the CLI install command above and refresh **Plugins**. This preserves your existing enablement and OAM settings.
 
 ## Conversation batching
-
-See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
 Since version 0.3.2, the OpenClaw plugin has sent completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 

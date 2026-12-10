@@ -44,7 +44,7 @@ OAM 在 **8,000 个 token** 上限下获得 **476/500（95.2%）**。OAM 的 Fas
 
 召回上下文上限为 **12,000 个 token** 时，OAM 的普通 Normal 检索按评分细则计算的平均得分为 **84.49%**，通过了 **178/200 题**。评测覆盖十段千万 token 规模会话历史的全部 200 道题。[BEAM-10M 方法及结果（英文）](docs/benchmarks/beam10m-20261127.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。为了在相同条件下比较检索结果，我们重放了全部 200 道题，两组都使用相同的提示词、评分规则和 12,000 token 的上下文上限，并用自适应模式的 MiniMax M3.1 Flash 作答和评分。OAM 实验版 Normal 检索的得分为 **85.49%（通过 180/200 题）**，Past.dev 已保存的检索结果在同一上限下得分为 **80.54%（通过 172/200 题）**。OAM 领先 **4.95 个百分点**，两者的平均上下文分别为 **11,973** 和 **10,142** 个 token。 [Past.dev 成绩表](https://past.dev/benchmarks/beam) · [OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [重放详情（英文）](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
+Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。模型选择确实会影响得分！我们另行重放了全部 200 道题，使用 Past.dev 保存的检索结果，将上下文上限设为 12,000 个 token，并用 MiniMax M3.1 Flash 的自适应模式作答和评分。按评分细则计算，平均得分为 **80.54%**，通过了 **172/200 题**。在配对重放中，OAM 的实验版 Normal 检索领先 **4.95 个百分点**。OAM 和 Past.dev 的平均上下文长度分别为 **11,973** 和 **10,142** 个 token。 [Past.dev 成绩表](https://past.dev/benchmarks/beam) · [OAMB 对比方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [重放详情（英文）](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 
