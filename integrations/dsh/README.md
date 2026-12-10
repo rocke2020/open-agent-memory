@@ -10,17 +10,20 @@ For a completed human turn with an eligible final reply, OAM retains one tool-ro
 
 Scheduled turns are identified by DSH’s typed schedule message source. After successful completion, the plugin sends the generated final document and its output time to OAM as an Evidence Resource. Scheduler prompts, job definitions, delivery receipts and intermediate model/tool steps are excluded. The host final reply is preserved verbatim; the plugin does not classify its meaning, so the scheduled task must return the actual finished content. Files and linked artifacts are never read. Failed, interrupted, empty and mixed human/schedule turns are skipped. When using a user-scoped OAM key, it needs `resource:write` to save scheduled output. Capture failures are logged without a durable retry queue.
 
-## Install in DSH Desktop or DSH Web
+## Connect to an existing OAM server
 
-1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
-2. Enter `@rocke-dong/oam-dsh@0.3.2` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
-3. Click **Install** (安装), then **Enable now** (立即启用).
+Install the 0.3.3 plugin as described below, enable it in your private DSH profile, and start OAM 0.3.2. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
 
-To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+For an authenticated server, set `OAM_DSH_API_KEY` to its shared bearer or your user-scoped key. Use an HTTPS origin or a loopback HTTP origin. The model can call `memory_remove` for explicit user removal requests.
 
 ## Personal setup in DSH Web
 
-These instructions apply to the source build. Use a private DSH profile on a computer you control. Run Docker with Compose on that computer. In the DSH plugin manager, choose the option to install a local directory and select this plugin folder. For this source-only DSH setup, build its local runtime once from the OAM repository root with `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.1-personal .`.
+These instructions apply to the source build. Use a private DSH profile on a computer you control. Run Docker with Compose on that computer. In the DSH plugin manager, choose the option to install a local directory and select this plugin folder. For this source-only DSH setup, build its local runtime once from the OAM repository root with `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.2-personal .`.
 
 1. In DSH, open **Settings → Personal memory**, enter your DeepSeek API key, and select **Connect**. The plugin checks the key and starts OAM. Your data lives in a Docker volume dedicated to this profile.
 2. Say “My bicycle is named Juniper.” After the chat turn completes, open **Personal memory** again. OAM normally collects turns for three minutes before indexing. Wait for **Ready to recall**.
@@ -28,22 +31,21 @@ These instructions apply to the source build. Use a private DSH profile on a com
 
 The default DeepSeek URL is `https://api.deepseek.com`. You can enter a custom URL under **Advanced settings**. The default generation model is `deepseek-flash`. The image includes multilingual E5-small and runs embeddings locally on the CPU. Under **Advanced settings** you can supply a different generation model or an external embedding URL on first setup. For an embedding server that needs a model ID or its own key, enter those there. The DeepSeek key is used for generation only. The DSH chat model is configured by DSH.
 
-## Connect to an existing OAM server
+## Install DSH plugin 0.3.3
 
-On a fresh standalone OAM source build, install the local `integrations/dsh` folder in the plugin manager and enable it in your private DSH profile. In the DSH host's environment file (by default `~/.dsh/.env` on macOS), set the address and collection ID. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
+The same npm package supports keyless standalone and authenticated OAM deployments.
 
-```dotenv
-OAM_DSH_URL=http://127.0.0.1:17333
-OAM_DSH_USER_ID=dsh-personal
-```
+1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
+2. Enter `@rocke-dong/oam-dsh@0.3.3` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
+3. Click **Install** (安装), then **Enable now** (立即启用).
 
-For an authenticated server, set `OAM_DSH_API_KEY` to its shared bearer or your user-scoped key. The released DSH plugin 0.3.2 requires a key. Use an HTTPS origin or a loopback HTTP origin. The model can call `memory_remove` for explicit user removal requests.
+To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
 
 ## Conversation batching
 
 See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
-DSH 0.3.2 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
+Since version 0.3.2, the DSH plugin has sent completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
 
 ```yaml
 - id: oam-memory
@@ -81,10 +83,10 @@ When automatic recall or `memory_search` supplies nonempty context with a struct
 
 ## npm installation
 
-To install 0.3.2 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
+To install 0.3.3 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
 
 ```bash
-dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.2
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.3
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

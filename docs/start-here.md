@@ -10,7 +10,7 @@ Give your agent a preference in one chat, then ask it to recall the preference i
 
 ## 1. Run the service
 
-Follow [Install OAM](../README.md#install-oam) to build and run the local standalone image. It includes PostgreSQL and EmbeddingGemma 2. Provide the generation endpoint and wait for the container to become healthy. To run PostgreSQL separately, use the [Docker Compose guide](../deploy/README.md#1-prepare-configuration). If using the published v0.3.1 image, follow its [keyed setup](../README.md#released-031-image-and-plugins).
+Follow the [Quick Start](../README.md#quick-start) to start the local standalone image without user authentication. It includes PostgreSQL and EmbeddingGemma 2. Provide the generation endpoint and wait for the container to become healthy. To run PostgreSQL separately, use the [Docker Compose guide](../deploy/README.md#1-prepare-configuration).
 
 ## 2. Choose your personal collection
 

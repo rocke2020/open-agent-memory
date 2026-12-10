@@ -4,7 +4,7 @@
 
 ## 概述
 
-标准镜像 `open-agent-memory` 以非 root 用户运行 API、Memory Inspector、工作进程和运维命令。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。标准镜像使用用户级 API 密钥。默认 Compose 端口映射只在宿主机的环回地址发布 API。当前源码构建的独立镜像默认对新数据库关闭 API 认证，示例同样只发布环回端口。此独立镜像行为计划随 v0.3.2 发布。多副本部署使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，用于模拟本地应用恢复。
+标准镜像 `open-agent-memory` 以非 root 用户运行 API、Memory Inspector、工作进程和运维命令。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。标准镜像使用用户级 API 密钥。默认 Compose 端口映射只在宿主机的环回地址发布 API。当前源码构建的独立镜像默认对新数据库关闭 API 认证，示例同样只发布环回端口。多副本部署使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，用于模拟本地应用恢复。
 
 首次安装可跟随[第一条有用的记忆](../docs/zh/start-here.md)完成部署、创建用户密钥、带引用召回及新 Agent 会话验证。本页说明部署与运维细节。
 
@@ -19,7 +19,7 @@
 
 ## 1. 准备配置
 
-使用镜像仓库安装时，在仓库根目录拉取 v0.3.2 多架构镜像。发布状态见[版本记录（英文）](../docs/releases/0.3.2.md)。若在发布前测试当前检出版本，请使用下文的源码构建命令。
+使用镜像仓库安装时，在仓库根目录拉取 v0.3.2 多架构镜像。
 
 ```bash
 docker pull ghcr.io/rocke2020/open-agent-memory:0.3.2
@@ -94,8 +94,8 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.2-amd64 .
 本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
 
 ```bash
-docker build --target runtime -t open-agent-memory:local .
-docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
+docker build --target runtime -t open-agent-memory:0.3.2 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.2 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.2 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
@@ -109,7 +109,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:local
+  open-agent-memory-standalone:0.3.2
 ```
 
 容器通过健康检查后，给 Agent 配置 `http://127.0.0.1:17333` 和用户 ID。首次保存会话或资源后，在 `http://127.0.0.1:17333/ui/` 查看对应集合。替换容器时继续使用同一个卷，并妥善保管已配置的密钥。

@@ -2,16 +2,14 @@
 
 [English](README.md) · [插件参考](../../integrations/openclaw/README_CN.md)
 
-将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.2 服务。先完成 [OAM 服务和用户密钥配置](../../docs/zh/operations.md)；OAM 必须使用 `api_key` 认证和用户级密钥。本示例安装发布的插件并调用其配置命令。
+将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.2 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
 
 ## 1. 安装并选择所有者通道
 
-从 [插件 0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2) 下载 `rocke-dong-oam-openclaw-0.3.2.tgz` 和 `SHA256SUMS`，在下载目录执行：
+从 ClawHub 安装 0.3.3 插件。
 
 ```bash
-set -o pipefail
-grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
 ```
 
 将下列安装目录占位符替换为安装命令报告的路径，并填写已有 OAM 用户 ID。`main` 是 OpenClaw 代理 ID，与 OAM 用户 ID 不同。
@@ -20,12 +18,11 @@ openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-ca
 node '<installed-plugin-directory>/setup.mjs' \
   --url http://127.0.0.1:17333 \
   --user-id '<your-oam-user-id>' \
-  --key-env OAM_USER_API_KEY \
   --agent-id main
 openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 24000 --strict-json
 ```
 
-配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。脚本保存 SecretRef 密钥引用，不保存密钥本身。私下向实际 Gateway 进程环境提供 `OAM_USER_API_KEY`，然后执行：
+配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。首次配置时，上述命令连接无需密钥的独立 OAM。连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 进程提供共享 Bearer 密钥或用户级密钥。脚本保存 SecretRef 密钥引用。应用配置并检查记忆槽。
 
 ```bash
 openclaw gateway restart --safe

@@ -22,11 +22,11 @@ One wrapper process serves one OAM user. Use a source build to connect to a defa
 
 ## Installation
 
-Choose the installation for your OAM service. The 0.0.3 archive supports all three recall modes with OAM 0.3.1. The npm package remains available for Fast and Normal.
+Choose the installation for your OAM service. The 0.0.3 archive supports all three recall modes with OAM 0.3.2. The npm package remains available for Fast and Normal.
 
 ### Release archive installation
 
-Download `rocke-dong-oam-mcp-0.0.3.tgz` and `SHA256SUMS` from the [OAM v0.3.1 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.1). In the download directory, verify the checksum for the archive. Then run it with your environment configured as described below.
+Download `rocke-dong-oam-mcp-0.0.3.tgz` and `SHA256SUMS` from the [OAM v0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.2). In the download directory, verify the checksum for the archive. Then run it with your environment configured as described below.
 
 ```bash
 grep '  rocke-dong-oam-mcp-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
@@ -102,7 +102,7 @@ Other MCP clients use the same stdio command, arguments, and environment variabl
 
 ## Tools
 
-`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. MCP 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires an OAM server with Deep support. The published npm package 0.0.1 accepts `fast` and `normal`. OAM 0.3.1 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. MCP 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires an OAM server with Deep support. The published npm package 0.0.1 accepts `fast` and `normal`. OAM 0.3.2 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
 
 | Tool | OAM call | Input | Returns |
 |---|---|---|---|
@@ -113,7 +113,7 @@ Other MCP clients use the same stdio command, arguments, and environment variabl
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | None | Stored Profile content, references, and freshness; never generates |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` or `/insights/{id}` | `memory_id`, `memory_type` (`basic` or `insight`) | Removal operation receipt |
 
-With OAM 0.3.1, omit `document_id` to create a Resource and use the returned ID for later updates. An explicit ID must identify an existing Resource, so older MCP clients that always send a caller-assigned ID cannot create a new Resource on OAM 0.3.1. Use the MCP 0.0.3 archive to create Resources on OAM 0.3.1. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
+With OAM 0.3.2, omit `document_id` to create a Resource and use the returned ID for later updates. An explicit ID must identify an existing Resource, so older MCP clients that always send a caller-assigned ID cannot create a new Resource on OAM 0.3.2. Use the MCP 0.0.3 archive to create Resources on OAM 0.3.2. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
 
 `memory_add` sends one explicit user message. Use it only when the user asks to remember something. `memory_add_document` supports text and HTTPS URL originals in this version; multipart file upload is not supported.
 

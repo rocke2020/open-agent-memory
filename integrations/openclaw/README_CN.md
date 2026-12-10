@@ -4,30 +4,11 @@
 
 ## 概述
 
-此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。请先启动 OAM。独立 OAM 与插件均从源码安装时，可直接用服务地址和用户 ID 连接。已发布的插件需要密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
-
-## 从 OpenClaw 控制台安装
-
-1. 在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)）。
-2. 搜索 `open-agent-memory`，在 **@rocke2020** 发布的 **Open Agent Memory** 卡片上点击**安装**。卡片上的绿点表示插件已启用。
-3. 首次配置时，将 OAM 用户密钥放入 Gateway 的环境变量 `OAM_USER_API_KEY`，用你的 OAM 用户 ID 运行以下命令，然后确认左侧**已安装**列表中出现 **Open Agent Memory**。示例使用默认插件目录和本机 OAM 地址（`http://127.0.0.1:17333`）。
-
-   ```bash
-   node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
-   openclaw gateway restart --safe
-   ```
-
-如果之前已配置过插件，点击**安装**时提示 `plugin already exists`，可运行以下命令原位重装 0.3.2，然后刷新 **插件** 页。此操作保留现有启用状态和 OAM 配置。
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.2 --force --accept-capabilities --no-enable
-```
-
-如需通过 npm 安装，可运行 `openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities`，再按上面的步骤完成首次配置。
+此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装 0.3.3 插件前请先启动 OAM 0.3.2。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。连接启用认证的 OAM 时，还需提供共享 Bearer 密钥或用户级密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装插件，配置 OAM 地址和用户 ID。
+先启动 OAM。在当前目录安装本地 0.3.3 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -42,11 +23,36 @@ npm run setup -- --user-id '<oam-user-id>'
 
 本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及所有者的其他 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
 
+## 安装 OpenClaw 0.3.3 插件
+
+选择通过 ClawHub 或 npm 安装。
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
+```
+
+```bash
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.3 --force --accept-capabilities
+```
+
+也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
+
+连接无需密钥的独立 OAM 时，使用你的 OAM 用户 ID 运行以下命令。示例使用默认插件目录和本机 OAM 地址（`http://127.0.0.1:17333`）。
+
+```bash
+node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
+openclaw gateway restart --safe
+```
+
+连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 提供共享 Bearer 密钥或用户级密钥。其他参数及已有配置切换到独立 OAM 的方法见[配置与会话准入](#从源码安装)。确认**已安装**列表中出现 **Open Agent Memory**。
+
+如果已配置过插件且安装时提示 `plugin already exists`，在上方命令行安装命令末尾加上 `--no-enable` 原位重装，然后刷新**插件**页。此操作保留现有启用状态和 OAM 配置。
+
 ## 会话批处理
 
 客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
-OpenClaw 插件 0.3.2 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
+OpenClaw 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，可设置 `plugins.entries.oam-openclaw.config.conversationBatching`。客户端模式默认在累计 30 个已完成轮次、空闲 30 分钟或累计 100,000 个估算 token 时提交，可通过 `maxTurns`、`idleSeconds` 和 `maxEstimatedTokens` 调整。
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json

@@ -10,7 +10,7 @@
 
 ## 1. 启动服务
 
-按[安装 OAM](../../README_CN.md#安装-oam)从源码构建并启动本地独立镜像。镜像包含 PostgreSQL 和 EmbeddingGemma 2。配置生成模型端点后，等待容器通过健康检查。单独运行 PostgreSQL 时，使用 [Docker Compose 指南](../../deploy/README_CN.md#1-准备配置)。如使用已发布的 v0.3.1 镜像，请按[密钥配置步骤](../../README_CN.md#已发布的-031-镜像与插件)操作。
+按[快速开始](../../README_CN.md#快速开始)启动无需用户认证的本地独立镜像。镜像包含 PostgreSQL 和 EmbeddingGemma 2。配置生成模型端点后，等待容器通过健康检查。单独运行 PostgreSQL 时，使用 [Docker Compose 指南](../../deploy/README_CN.md#1-准备配置)。
 
 ## 2. 选择个人记忆集合
 

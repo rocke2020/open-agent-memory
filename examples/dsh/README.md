@@ -2,24 +2,22 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/dsh/README.md)
 
-Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.2 service. This recipe uses the released plugin; it does not contain another plugin implementation. Complete the [OAM service and user-key setup](../../docs/operations.md) first. Use a user-scoped key and a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
+Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.2 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
 
 ## 1. Install and connect
 
-Download `rocke-dong-oam-dsh-0.3.2.tgz` and `SHA256SUMS` from the [plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). In the download directory, run:
+Install DSH plugin 0.3.3 from npm.
 
 ```bash
-set -o pipefail
-grep '  rocke-dong-oam-dsh-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add "$PWD/rocke-dong-oam-dsh-0.3.2.tgz"
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.3
 ```
 
-Replace `headless` with your owner-only profile. Keep the archive at its installed path. Supply these variables to the actual DSH process, using your existing secret manager for the key:
+Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, supply the shared bearer or user-scoped key through your secret manager.
 
 ```bash
 export OAM_DSH_URL=http://127.0.0.1:17333
 export OAM_DSH_USER_ID='<your-oam-user-id>'
-# Supply OAM_DSH_API_KEY privately; do not commit it or paste it into chat.
+# For authenticated OAM, supply OAM_DSH_API_KEY privately.
 dsh --profile headless
 ```
 
@@ -27,7 +25,7 @@ Restart or reload an already running profile after installation or configuration
 
 ## 2. Choose when new memory becomes available
 
-With no `conversationBatching` setting, the 0.3.2 plugin uses server batching on OAM 0.3.2: the first accepted turn opens a fixed 180-second window; indexing follows window closure. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
+With no `conversationBatching` setting, the 0.3.3 plugin uses server batching on OAM 0.3.2: the first accepted turn opens a fixed 180-second window; indexing follows window closure. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
 
 For optional client-side thresholds, merge this into the existing `oam-memory` entry in `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml`, preserve its other values, and restart the profile:
 

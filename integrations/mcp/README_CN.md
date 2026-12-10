@@ -22,11 +22,11 @@
 
 ## 安装
 
-根据你的 OAM 服务选择安装方式。0.0.3 归档搭配 OAM 0.3.1 支持三档召回。npm 包可用于 Fast 和 Normal。
+根据你的 OAM 服务选择安装方式。0.0.3 归档搭配 OAM 0.3.2 支持三档召回。npm 包可用于 Fast 和 Normal。
 
 ### 通过发布归档安装
 
-从 [OAM v0.3.1 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.1)下载 `rocke-dong-oam-mcp-0.0.3.tgz` 和 `SHA256SUMS`。在下载目录核对归档的校验和，按下文配置环境后运行。
+从 [OAM v0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.2)下载 `rocke-dong-oam-mcp-0.0.3.tgz` 和 `SHA256SUMS`。在下载目录核对归档的校验和，按下文配置环境后运行。
 
 ```bash
 grep '  rocke-dong-oam-mcp-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
@@ -102,7 +102,7 @@ claude mcp add oam \
 
 ## 工具
 
-`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。MCP 0.0.3 接受 `fast`、`normal` 和 `deep`。Deep 需要支持 Deep 的 OAM 服务。已发布的 npm 包 0.0.1 接受 `fast` 和 `normal`。OAM 0.3.1 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
+`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。MCP 0.0.3 接受 `fast`、`normal` 和 `deep`。Deep 需要支持 Deep 的 OAM 服务。已发布的 npm 包 0.0.1 接受 `fast` 和 `normal`。OAM 0.3.2 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
 
 | 工具 | OAM 请求 | 输入 | 返回 |
 |---|---|---|---|
@@ -113,7 +113,7 @@ claude mcp add oam \
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | 无 | 已保存的用户画像内容、引用和新鲜度，读取不触发生成 |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` 或 `/insights/{id}` | `memory_id`、`memory_type`（`basic` 或 `insight`） | 移除操作回执 |
 
-在 OAM 0.3.1 上创建资源时省略 `document_id`，后续更新使用服务端返回的 ID。显式提供的 ID 必须对应已有资源，因此总是发送客户端自定 ID 的旧版 MCP 客户端无法在 OAM 0.3.1 上新建资源。请使用 MCP 0.0.3 归档在 OAM 0.3.1 上创建资源。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
+在 OAM 0.3.2 上创建资源时省略 `document_id`，后续更新使用服务端返回的 ID。显式提供的 ID 必须对应已有资源，因此总是发送客户端自定 ID 的旧版 MCP 客户端无法在 OAM 0.3.2 上新建资源。请使用 MCP 0.0.3 归档在 OAM 0.3.2 上创建资源。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
 
 `memory_add` 发送一条用户明确提供的原话。只在用户要求记住某项内容时调用。`memory_add_document` 支持文本和通过 HTTPS URL 获取的原件，当前不支持 multipart 文件上传。
 

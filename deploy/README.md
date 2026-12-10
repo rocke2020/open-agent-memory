@@ -4,7 +4,7 @@
 
 ## Overview
 
-The standard `open-agent-memory` image runs the API, Memory Inspector, worker and operator commands as a non-root user. It installs the locked Python dependencies and packaged configuration and migrations. The standard image uses per-user API keys. The default Compose port mapping publishes the API on host loopback. The standalone image built from this checkout defaults to no API authentication on a fresh database and remains loopback-bound in the examples. This standalone behavior is planned for v0.3.2. The replica setup adds a local reverse proxy, two APIs and two workers over the same database to simulate local application recovery.
+The standard `open-agent-memory` image runs the API, Memory Inspector, worker and operator commands as a non-root user. It installs the locked Python dependencies and packaged configuration and migrations. The standard image uses per-user API keys. The default Compose port mapping publishes the API on host loopback. The standalone image built from this checkout defaults to no API authentication on a fresh database and remains loopback-bound in the examples. The replica setup adds a local reverse proxy, two APIs and two workers over the same database to simulate local application recovery.
 
 For a first installation, [Your first useful memory](../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
 
@@ -19,7 +19,7 @@ For either image, configure a generation endpoint that accepts text and image in
 
 ## 1. Prepare configuration
 
-For the registry installation, pull the v0.3.2 multi-architecture image from the repository root. Check the [release record](../docs/releases/0.3.2.md) for publication status. Use the source-build command below if you are testing this checkout before publication.
+For the registry installation, pull the v0.3.2 multi-architecture image from the repository root.
 
 ```bash
 docker pull ghcr.io/rocke2020/open-agent-memory:0.3.2
@@ -94,8 +94,8 @@ The `open-agent-memory-standalone` build bundles PostgreSQL 18.7 with pgvector, 
 To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
 
 ```bash
-docker build --target runtime -t open-agent-memory:local .
-docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
+docker build --target runtime -t open-agent-memory:0.3.2 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.2 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.2 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
@@ -109,7 +109,7 @@ The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision g
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:local
+  open-agent-memory-standalone:0.3.2
 ```
 
 Once the container is healthy, configure your agent with `http://127.0.0.1:17333` and a user ID. Open the Inspector at `http://127.0.0.1:17333/ui/` to inspect that collection after saving its first conversation or Resource. Keep the same volume and retain any configured key privately when replacing the container.

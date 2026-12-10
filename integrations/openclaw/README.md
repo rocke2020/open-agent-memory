@@ -4,30 +4,11 @@
 
 ## Overview
 
-This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM before installing the plugin. A standalone OAM source build and source plugin can connect using the OAM URL and a user ID. The published plugin needs a key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
-
-## Install from the OpenClaw dashboard
-
-1. Open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)).
-2. Search for `open-agent-memory` and click **Install** on **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
-3. On first setup, make your OAM user key available to the Gateway as `OAM_USER_API_KEY`. Run the following with your OAM user ID, then check that **Open Agent Memory** appears under **Installed**. The example uses the default plugin directory and local OAM URL (`http://127.0.0.1:17333`).
-
-   ```bash
-   node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
-   openclaw gateway restart --safe
-   ```
-
-If **Install** reports `plugin already exists` for a previously configured installation, reinstall 0.3.2 in place and refresh **Plugins**. This preserves your existing enablement and OAM settings.
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.2 --force --accept-capabilities --no-enable
-```
-
-For npm installation, use `openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities` and follow the same first-time setup.
+This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM 0.3.2 before installing the 0.3.3 plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
 
 ## Source installation
 
-Start OAM first. From this directory, install the plugin and configure your OAM address and user ID.
+Start OAM first. From this directory, install the local 0.3.3 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
 
 ```bash
 npm ci
@@ -42,11 +23,36 @@ Setup refuses an existing nonempty direct-conversation allowlist rather than sil
 
 The local route accepts the selected agent's default WebChat session, Dashboard and Responses sessions, and other owner WebChat session keys. OpenClaw must identify the caller as an owner before exposing either memory tool; automatic recall requires the turn-bound tool grant, and capture rechecks owner admission and the exact completed plain-text user prompt. Incognito, scheduled, internal, subagent, channel-origin, other-agent, and nonowner turns are excluded from this local route. Other channels require an explicitly approved direct-conversation tuple. Keep the Gateway loopback-bound with token authentication for a personal installation, and include a `user` value in each Responses request to create a separate session.
 
+## Install OpenClaw plugin 0.3.3
+
+Choose ClawHub or npm:
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
+```
+
+```bash
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.3 --force --accept-capabilities
+```
+
+You can also open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)), search for `open-agent-memory`, and install **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
+
+For keyless standalone OAM, set up the installed plugin with your OAM user ID. The example uses the default plugin directory and local OAM URL (`http://127.0.0.1:17333`).
+
+```bash
+node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
+openclaw gateway restart --safe
+```
+
+For authenticated OAM, add `--key-env OAM_USER_API_KEY` to the setup command and make the shared bearer or user-scoped key available to the Gateway through that variable. See [setup and session admission](#source-installation) for other flags and how to switch an existing installation to standalone mode. Check that **Open Agent Memory** appears under **Installed**.
+
+If **Install** reports `plugin already exists` for a previously configured installation, append `--no-enable` to the CLI install command above and refresh **Plugins**. This preserves your existing enablement and OAM settings.
+
 ## Conversation batching
 
 See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
-OpenClaw plugin 0.3.2 sends completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
+Since version 0.3.2, the OpenClaw plugin has sent completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, set `plugins.entries.oam-openclaw.config.conversationBatching`. Client mode defaults to 30 completed turns, 30 minutes idle, or 100,000 estimated tokens. Customize those values with `maxTurns`, `idleSeconds`, and `maxEstimatedTokens`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.conversationBatching '{"mode":"client"}' --strict-json

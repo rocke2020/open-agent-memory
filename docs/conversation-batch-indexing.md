@@ -6,7 +6,7 @@
 
 Conversation batch indexing gives OAM a broader view of related turns. A decision in one turn and the reason given in the next can reach extraction together. Eligible passages that fit in one extraction group can share a model call, so batching can reduce L1 extraction calls. The savings depend on how the turns fit within the indexing limits.
 
-OAM 0.3.2 and the DeepSeek Harness (DSH) and OpenClaw 0.3.2 plugins can group turns before indexing. The plugins capture human messages and final visible assistant replies from completed runs. Grouping retains the messages' text, order, timestamps, and learning eligibility. New memories become available for recall after the batch closes and the worker finishes indexing.
+OAM 0.3.2 and the DeepSeek Harness (DSH) and OpenClaw 0.3.3 plugins can group turns before indexing. The plugins capture human messages and final visible assistant replies from completed runs. Grouping retains the messages' text, order, timestamps, and learning eligibility. New memories become available for recall after the batch closes and the worker finishes indexing.
 
 ## 1. Choose where turns are grouped
 
@@ -21,7 +21,7 @@ In a fixed window, later turns join the batch without moving its deadline. Under
 
 ## 2. Configure DSH and OpenClaw
 
-For server batching by default, install the 0.3.2 plugin, connect it to OAM 0.3.2, and omit `conversationBatching`. Use explicit server mode if the plugin must require the batching endpoint. Use client mode when you want the host to decide how long a batch waits.
+For server batching by default, install the 0.3.3 plugin, connect it to OAM 0.3.2, and omit `conversationBatching`. Use explicit server mode if the plugin must require the batching endpoint. Use client mode when you want the host to decide how long a batch waits.
 
 In DSH, update the existing `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml`. Preserve the other configuration in that entry, then restart or reload the profile.
 

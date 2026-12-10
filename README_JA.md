@@ -1,7 +1,7 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
 
-[OAM をインストール](#oam-をインストールする) · [クイックスタート](#クイックスタート) · [性能](#パフォーマンスと精度) · [エージェント連携](#エージェントを接続する) · [ドキュメント](docs/README.md) · [リリース](https://github.com/rocke2020/open-agent-memory/releases)
+[クイックスタート](#クイックスタート) · [OAM をインストール](#oam-をインストールする) · [性能](#パフォーマンスと精度) · [エージェント連携](#エージェントを接続する) · [ドキュメント](docs/README.md) · [リリース](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory（OAM）は、セルフホストできる AI エージェント向けのオープンソースのメモリエンジンです。エージェントを使う中で役立つ事実や好みを学習し、外部の知識リソースとして登録した文書から関連情報を取り出し、見返したり再利用したりしやすい洞察やプロファイルを作成します。
 
@@ -50,67 +50,81 @@ Past.dev が GPT-5.6 Luna を使って公表した平均評価点は **85.03%** 
 
 PDF の **2,942 ページ**を対象に **309 クエリ**を評価したところ、OAM は **nDCG@10 で 74.77%**、**Recall@10 で 79.10%** を記録しました。Hindsight の公開 PDF スコアはそれぞれ **74.78%**、**78.56%** でした。検索時間の 95 パーセンタイルは OAM が **4.63 秒**、Hindsight が **6.21 秒**でした。[ViDoRe の PDF 評価結果と方法](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
-## OAM をインストールする
+## クイックスタート
 
-ローカル環境に新規インストールする場合は、このチェックアウトから OAM をビルドします。この構成は v0.3.2 で提供予定です。Docker はお使いのコンピューターのループバックインターフェースに OAM のポートを公開します。エージェントを接続する際は、`dsh-personal` などのユーザー ID を指定してください。そのユーザーの会話または Resource を初めて保存すると、OAM がコレクションを作成します。API 認証を使わない場合は、信頼できるマシンで運用し、公開ポートをループバックに限定してください。
-
-### Docker イメージの種類
-
-| イメージ | PostgreSQL | セマンティック埋め込み | 既定の API 認証 | セットアップ |
-| --- | --- | --- | --- | --- |
-| `open-agent-memory-standalone` | pgvector を含む PostgreSQL を同梱 | 同梱の EmbeddingGemma 2 または外部エンドポイント | 新規インストール時は認証なし | [以下の手順でビルドして起動](#1-設定を準備する) |
-| `open-agent-memory` | pgvector を含む PostgreSQL を別途用意 | 別途設定した埋め込みサービス | ユーザーごとの API キー | [Docker Compose](deploy/README.md#1-prepare-configuration) |
+信頼できるローカルマシンで、新しいデータボリュームを使って `open-agent-memory-standalone:0.3.2` を起動します。このイメージには PostgreSQL と埋め込みモデルが同梱されています。すぐに試せて個人でも使いやすいように、OAM のスタンドアロン版では既定でユーザーログインも API キーも不要です。
 
 ### 1. 設定を準備する
 
-このガイドを含むソースのルートから設定テンプレートをコピーし、テキストと画像の入力に対応する生成エンドポイントの URL、モデル、キーを設定します。同梱のモデルで埋め込みをローカル処理できます。独自の埋め込みエンドポイントを使う場合は、[スタンドアロン版のデプロイガイド](deploy/README.md#5-run-the-standalone-image)を参照してください。
+リポジトリのルートにある `deploy/standalone/.env` を作成し、テキストと画像を扱えるモデルの接続先 URL、モデル名、プロバイダーの API キーを設定します。
 
-```bash
-cp deploy/standalone/.env.example deploy/standalone/.env
+```dotenv
+VLM_BASE_URL=https://your-provider.example/v1
+VLM_MODEL=your-model-name
+VLM_API_KEY=your-provider-api-key
 ```
-
-ローカル利用では `OAM_ROOT_API_KEY` を未設定のままにします。共有 Bearer トークンを使う場合は、新しいデータベースを初期化する前に、安全に生成したランダムな値を設定し、各クライアントでも同じトークンを使ってください。モデルプロバイダーが要求する API キーは引き続き必要です。インデックス作成にはプロバイダーの利用料金がかかる場合があります。
 
 ### 2. OAM を起動する
 
-チェックアウトのルートディレクトリで、以下のコマンドを実行します。
+リポジトリのルートで以下を実行します。まず公式のスタンドアロンイメージを取得し、取得できない場合は同じバージョンをローカルでビルドします。
 
 ```bash
-docker build --target runtime -t open-agent-memory:local .
-docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
-docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+image=ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+if ! docker pull "$image"; then
+  image=open-agent-memory-standalone:0.3.2
+  docker build --target runtime -t open-agent-memory:0.3.2 . &&
+    docker build -f deploy/standalone/Dockerfile -t "$image" .
+fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
-  -v oam-data:/var/lib/postgresql open-agent-memory-standalone:local
+  -v oam-quickstart-data:/var/lib/postgresql "$image"
 ```
 
-`docker ps` で `oam` の状態が healthy になったら、次に進みます。メモリは `oam-data` ボリュームに保存されます。
+`docker ps` で `oam` が healthy になったら、DSH を接続します。
 
-## クイックスタート
+### 3. DSH プラグインをインストールする
 
-### 1. ユーザー ID を選ぶ
+1. OAM と同じマシンで DeepSeek Harness（DSH）を開き、**Plugins → Add plugin** を選びます。
+2. パッケージ名でインストールする場合は、入力欄に `@rocke-dong/oam-dsh@0.3.3` と入力し、**Official npm registry** または **Mainland China mirror** を選びます。選んだレジストリに 0.3.3 がない場合は、リポジトリのルートで `realpath integrations/dsh` を実行し、出力されたパスを同じ欄に貼り付けます。
+3. **Install** をクリックし、プライベートプロファイルで **Enable now** を選びます。
 
-最初のコレクションには `dsh-personal` を使います。同じメモリを参照するセッションやクライアントには、同じアドレスと ID を設定します。
-
-### 2. DSH プラグインをインストールする
-
-DeepSeek Harness（DSH）のプラグインマネージャーで、このチェックアウトにあるローカルの `integrations/dsh` フォルダーをインストールし、プライベートプロファイルで有効にします。DSH を実行するホストに以下の環境変数を設定します。共有キー認証を有効にした場合は、`OAM_DSH_API_KEY` にもそのキーを設定してください。設定後にプロファイルを再起動します。 [DSH の接続設定](integrations/dsh/README.md#connect-to-an-existing-oam-server)
+`~/.dsh/.env` に以下の 2 項目を設定し、`OAM_DSH_API_KEY` は未設定のまま DSH を再起動します。
 
 ```dotenv
 OAM_DSH_URL=http://127.0.0.1:17333
 OAM_DSH_USER_ID=dsh-personal
 ```
 
-DSH のチャットモデルは DSH 側で選びます。中国本土で使う場合は、**Settings → Models** の **DeepSeek API** カードに DeepSeek API キーを入力できます。
+### 4. メモリの保存と検索を試す
 
-### 3. メモリの保存と検索を試す
+DSH に「食事はベジタリアン料理が好きで、旅行では鉄道を使うのが好きだと覚えておいて」と伝えます。返信後、バッチ処理に約 3 分、その後のインデックス作成に少し時間を置きます。新しいチャットで「食事と旅行の好みは？」と尋ねます。[Memory Inspector](http://127.0.0.1:17333/ui/) で `dsh-personal` を選ぶと、保存されたメモリとその出典を確認できます。
 
-DSH に「食事はベジタリアン料理が好きで、旅行では鉄道を使うのが好きだと覚えておいて」と伝えます。そのターンが終わったら、バッチ処理に約 3 分、さらにインデックス作成に必要な時間を待ちます。**新しいチャット**を開き、「私の食事と旅行の好みは何ですか？」と尋ねます。両方の好みと先ほどの会話への引用があることを確認します。元の会話を読むには、[Memory Inspector](http://127.0.0.1:17333/ui/) で `dsh-personal` コレクションを選びます。[HTTP の例](docs/quickstart.md)を実行することもできます。
+## OAM をインストールする
 
-## 公開済みの 0.3.1 イメージとプラグイン
+### Docker イメージの種類
 
-公開済みの `oam-standalone:0.3.1` イメージと DSH プラグイン 0.3.2 を使う場合は、以下の手順でユーザーキーを設定します。
+| イメージ | PostgreSQL | セマンティック埋め込み | 既定の API 認証 | セットアップ |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory-standalone` | pgvector を含む PostgreSQL を同梱 | 同梱の EmbeddingGemma 2 または外部エンドポイント | 新規インストール時は認証なし | [クイックスタート](#1-設定を準備する) |
+| `open-agent-memory` | pgvector を含む PostgreSQL を別途用意 | 別途設定した埋め込みサービス | ユーザーごとの API キー | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
-### 公開済みイメージの設定を準備する
+## 公式の 0.3.2 イメージを起動する
+
+以下の手順では、新しいボリュームを使い、公開済みの 0.3.2 イメージと DSH プラグイン 0.3.3 を設定します。
+
+GitHub Container Registry から公開済みのイメージを取得します。
+
+```bash
+docker pull ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+```
+
+中国本土では Docker Proxy からも取得できます。取得したイメージに、後述の 0.3.2 の起動コマンドで使うタグを付けます。
+
+```bash
+docker pull ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2
+docker tag ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2 ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+```
+
+### キー認証の設定を準備する
 
 Docker とエージェントを実行するコンピューターで、以下の設定を非公開ディレクトリ内の `oam.env` に保存します。`OAM_ROOT_API_KEY` は `openssl rand -hex 24` で生成します。中国本土で使う場合は、両方のプロバイダーキー欄に Tencent TokenHub の API キーを入力します。[Tencent のモデルカタログ](https://cloud.tencent.com/document/product/1823/130051)
 
@@ -126,35 +140,24 @@ OAM_EMBEDDING_KEY=your-tokenhub-key
 
 Tencent Cloud International（シンガポール）を使う場合は、両方の URL を `https://tokenhub-intl.tencentcloudmaas.com/v1` に変更し、シンガポールの API キーを使います。テキストと画像の入力に対応する生成モデルと、1,024 次元の埋め込み用に、独自の OpenAI 互換エンドポイントを指定することもできます。[国際版のエンドポイント](https://www.tencentcloud.com/document/product/1300/78941) · [モデル設定](docs/operations.md#1-configuration)
 
-### 公開済みイメージを起動する
+### 取得したイメージを起動する
 
-Bash で以下のダウンロード経路から一つを選びます。DSH プラグインの手順でも同じシェルを使います。
-
-**中国本土** · [Docker Proxy](https://dockerproxy.net/docs) · [npmmirror](https://npmmirror.com/)
+同じシェルで DSH プラグイン用の npm レジストリを選びます。
 
 ```bash
-OAM_IMAGE=ghcr.dockerproxy.net/rocke2020/oam-standalone:0.3.1
-OAM_NPM_REGISTRY=https://registry.npmmirror.com
-```
-
-イメージのダウンロードがタイムアウトする場合は、`OAM_IMAGE=ghcr.1ms.run/rocke2020/oam-standalone:0.3.1` に変更してもう一度試してください。[1ms ミラー](https://1ms.run/guide/temp)
-
-**グローバル**
-
-```bash
-OAM_IMAGE=ghcr.io/rocke2020/oam-standalone:0.3.1
 OAM_NPM_REGISTRY=https://registry.npmjs.org
+# 中国本土: OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
-`oam.env` のあるディレクトリから、以下のコマンドでイメージの取得とサービスの起動をまとめて行います。
+`oam.env` を保存した非公開ディレクトリから、キー認証を有効にしたインスタンスを起動します。
 
 ```bash
-docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
-  --env-file oam.env -p 127.0.0.1:17333:17333 \
-  -v oam-data:/var/lib/postgresql "${OAM_IMAGE}@sha256:319969d5f90fd1b37155f7e6d6ba0a19ef6c25db08205a947216db820e1ea261"
+docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
+  --env-file oam.env -p 127.0.0.1:17334:17333 \
+  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
 ```
 
-`docker ps` で `oam` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。
+`docker ps` で `oam-032` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-032-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。
 
 ### ユーザーキーを作成する
 
@@ -164,14 +167,14 @@ OAM の状態が healthy になったら、同じディレクトリで Bash、`c
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh.env || exit 0
-  url=http://127.0.0.1:17333
+  test ! -e dsh-032.env || exit 0
+  url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-032.env
 )
 ```
 
@@ -180,12 +183,12 @@ OAM の状態が healthy になったら、同じディレクトリで Bash、`c
 プライベートな DeepSeek Harness（DSH）Web プロファイルにプラグインを追加します。`pnpm` が必要な場合は、先に `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` を実行します。このプロファイルがすでに実行中なら停止し、同じシェルから起動し直します。
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.2 --registry="$OAM_NPM_REGISTRY"
-. ./dsh.env
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
+. ./dsh-032.env
 dsh web
 ```
 
-次回以降も、DSH を起動する前に `dsh.env` を読み込みます。DSH をサービスとして実行する場合は、このファイルにある 3 つの変数をサービスに設定し、再起動します。
+次回以降も、DSH を起動する前に `dsh-032.env` を読み込みます。DSH をサービスとして実行する場合は、このファイルにある 3 つの変数をサービスに設定し、再起動します。
 
 DSH のチャットモデルは DSH 側で選びます。中国本土で使う場合は、**Settings → Models** の **DeepSeek API** カードに DeepSeek API キーを入力できます。
 
@@ -197,7 +200,7 @@ DSH のチャットモデルは DSH 側で選びます。中国本土で使う�
 | --- | --- |
 | Claude Code または Cursor | [MCP サーバーとクライアントの設定](integrations/mcp/README.md#source-installation)、Node.js 22+ |
 | OpenClaw | [プラグインのインストール](integrations/openclaw/README.md#source-installation)、自動検索と対象データの自動保存に対応 |
-| DeepSeek Harness（DSH） | [プラグインをインストール](#2-dsh-プラグインをインストールする) |
+| DeepSeek Harness（DSH） | [プラグインをインストール](#3-dsh-プラグインをインストールする) |
 | 独自アプリケーション | [コピーして使える HTTP の例](docs/quickstart.md)と [API リファレンス](docs/api.md) |
 
 ソースからビルドし、DSH Web からローカル埋め込みを使う OAM を起動する場合は、[DSH の個人用セットアップガイド](integrations/dsh/README.md#personal-setup-in-dsh-web)を参照してください。
@@ -216,11 +219,11 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 [メモリと検索の設計](docs/indexing-retrieval.md) · [アーキテクチャ](docs/architecture.md) · [設定](configs/README.md)
 
-## v0.3.2
+## リリース v0.3.2
 
 v0.3.2 では Inspector の出典ナビゲーションと検索結果の再表示が改善され、ページごとの Markdown を表示する PDF リーダーと、タイムスタンプ付きの音声エビデンスが追加されます。スタンドアロン Docker イメージには PostgreSQL とローカルのテキスト・画像埋め込みが同梱されています。
 
-アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。[DSH と OpenClaw の 0.3.2 プラグイン](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)は別途リリースされています。
+アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.3 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
 
 ## ドキュメントと開発
 

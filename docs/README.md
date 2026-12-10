@@ -4,7 +4,7 @@ English (default) · [简体中文](zh/README.md)
 
 ## Overview
 
-Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The local quickstart builds the standalone image from source. Use the API and configuration references to choose your recall mode and evidence limits.
+Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The local Quick Start pulls the official standalone image and falls back to building it from the checkout. Use the API and configuration references to choose your recall mode and evidence limits.
 
 ## 1. Get started
 

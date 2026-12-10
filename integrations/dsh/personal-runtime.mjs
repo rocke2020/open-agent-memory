@@ -8,7 +8,7 @@ import { promisify } from 'node:util';
 
 const runFile = promisify(execFile);
 const composePath = fileURLToPath(new URL('./personal/compose.yaml', import.meta.url));
-const image = 'ghcr.io/rocke2020/open-agent-memory:0.3.1-personal';
+const image = 'ghcr.io/rocke2020/open-agent-memory:0.3.2-personal';
 const officialDeepSeekUrl = 'https://api.deepseek.com';
 const personalUser = 'dsh-personal';
 const bundled = { baseUrl: null, model: 'oam-local', dimensions: 384 };

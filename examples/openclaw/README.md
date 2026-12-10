@@ -2,16 +2,14 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.2 service. Complete the [OAM service and user-key setup](../../docs/operations.md) first. OAM must use `api_key` authentication and a user-scoped key. This recipe installs the released plugin and uses its setup command.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.2 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
 
 ## 1. Install and select the owner route
 
-Download `rocke-dong-oam-openclaw-0.3.2.tgz` and `SHA256SUMS` from the [plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). In the download directory, run:
+Install OpenClaw plugin 0.3.3 from ClawHub.
 
 ```bash
-set -o pipefail
-grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
 ```
 
 Replace the installed-directory and user-ID placeholders below with the directory reported by the installer and your existing OAM user. `main` is the OpenClaw agent ID, not the OAM user ID.
@@ -20,12 +18,11 @@ Replace the installed-directory and user-ID placeholders below with the director
 node '<installed-plugin-directory>/setup.mjs' \
   --url http://127.0.0.1:17333 \
   --user-id '<your-oam-user-id>' \
-  --key-env OAM_USER_API_KEY \
   --agent-id main
 openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 24000 --strict-json
 ```
 
-Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. It stores a SecretRef, not the secret. Privately supply `OAM_USER_API_KEY` to the Gateway's actual process environment, then run:
+Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. The command above connects to keyless standalone OAM on a fresh plugin configuration. To connect to an authenticated OAM service, add `--key-env OAM_USER_API_KEY` to the setup command and supply the shared bearer or user-scoped key to the Gateway process through that variable. Setup stores a SecretRef. Apply the configuration and check the memory slot.
 
 ```bash
 openclaw gateway restart --safe

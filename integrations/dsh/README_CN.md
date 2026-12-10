@@ -10,17 +10,20 @@
 
 插件通过 DSH 消息来源中的调度类型识别定时轮次。成功完成后，只将最终生成的文档及输出时间作为 Evidence Resource 发送到 OAM，不保存任务提示词、定义、投递回执或中间模型及工具步骤，不读取文件或链接产物。插件逐字保留宿主的最终回复，不分类其语义，因此定时任务必须在最终回复中返回实际成品正文。失败、中断、空输出及混有用户输入的调度轮次均跳过。采集失败会写入日志，不加入持久化重试队列。使用 OAM 用户级密钥时，该密钥需要 `resource:write` 权限。
 
-## 在 DSH 桌面版或网页版安装
+## 连接现有 OAM 服务
 
-1. 在桌面版或网页版的主侧栏，打开 **插件** → **添加插件**。
-2. 输入 `@rocke-dong/oam-dsh@0.3.2`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
-3. 点击 **安装**，然后点击 **立即启用**。
+按下文安装 0.3.3 插件，在私有配置档中启用插件，并启动 OAM 0.3.2。连接无需 Bearer 密钥的独立 OAM 时，将以下地址和用户 ID 写入 DSH 宿主的环境文件，并确保未设置 `OAM_DSH_API_KEY`。在 macOS 上，环境文件默认为 `~/.dsh/.env`。使用 DSH 网页版时，在运行 Web 服务的机器上配置。修改配置后重启对应配置档。
 
-要检查召回，请新建对话，让 DSH 使用 `memory_search` 查询之前保存的一条事实，并在工具结果中核对该事实及其来源引用。
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+认证部署还需设置 `OAM_DSH_API_KEY`，填写共享密钥或用户级密钥。服务地址支持 HTTPS 或环回 HTTP。用户明确要求移除记忆时，模型可以调用 `memory_remove`。
 
 ## 在 DSH 网页中设置个人记忆
 
-此流程适用于源码构建版本。请在本人管理的电脑上运行 Docker 和 Compose，并使用仅限本人访问的 DSH 配置。在 DSH 插件管理器中选择从本地目录安装，然后选择此插件文件夹。此 DSH 源码安装流程使用本地构建的运行环境，请先在 OAM 仓库根目录运行一次 `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.1-personal .`。
+此流程适用于源码构建版本。请在本人管理的电脑上运行 Docker 和 Compose，并使用仅限本人访问的 DSH 配置。在 DSH 插件管理器中选择从本地目录安装，然后选择此插件文件夹。此 DSH 源码安装流程使用本地构建的运行环境，请先在 OAM 仓库根目录运行一次 `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.2-personal .`。
 
 1. 打开 **设置 → 个人记忆**，填写 DeepSeek API 密钥，然后选择 **连接**。插件检查密钥并启动 OAM，将数据保存在此配置专用的 Docker 卷中。
 2. 在对话中说“我的自行车叫杜松”。此轮完成后，再次打开 **个人记忆**，OAM 默认先收集三分钟的对话轮次，再建立索引。等待页面显示 **记忆已就绪**。
@@ -28,22 +31,21 @@
 
 DeepSeek 地址默认为 `https://api.deepseek.com`，可在 **高级设置** 中填写其他地址。生成模型默认为 `deepseek-flash`。镜像内置 multilingual E5-small，默认使用 CPU 在本地生成向量。首次设置时，可在 **高级设置** 中填写其他生成模型 ID 或外部嵌入服务地址。如果嵌入服务需要模型 ID 或密钥，也可单独填写。DeepSeek 密钥仅用于生成请求。DSH 自身的对话模型由 DSH 配置。
 
-## 连接现有 OAM 服务
+## 在 DSH 中安装 0.3.3 插件
 
-连接从源码构建的独立 OAM 时，在 DSH 插件管理器中安装本地 `integrations/dsh` 目录，在私有配置档中启用插件。将以下地址和用户 ID 写入 DSH 宿主的环境文件，在 macOS 上默认为 `~/.dsh/.env`。使用 DSH 网页版时，在运行 Web 服务的机器上配置。修改配置后重启对应配置档。
+同一个 npm 包支持连接无需 Bearer 密钥的独立 OAM 或启用了认证的 OAM。
 
-```dotenv
-OAM_DSH_URL=http://127.0.0.1:17333
-OAM_DSH_USER_ID=dsh-personal
-```
+1. 在桌面版或网页版的主侧栏，打开 **插件** → **添加插件**。
+2. 输入 `@rocke-dong/oam-dsh@0.3.3`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
+3. 点击 **安装**，然后点击 **立即启用**。
 
-认证部署还需设置 `OAM_DSH_API_KEY`，填写共享密钥或用户级密钥。已发布的 DSH 插件 0.3.2 需要密钥。服务地址支持 HTTPS 或环回 HTTP。用户明确要求移除记忆时，模型可以调用 `memory_remove`。
+要检查召回，请新建对话，让 DSH 使用 `memory_search` 查询之前保存的一条事实，并在工具结果中核对该事实及其来源引用。
 
 ## 会话批处理
 
 客户端与服务端的完整配置见[会话批量索引指南](../../docs/zh/conversation-batch-indexing.md)。
 
-DSH 插件 0.3.2 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，请更新 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中的 `oam-memory` 条目，并保留其他设置。下面是客户端模式的默认值。
+DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。OAM 从首个轮次接收时起按 180 秒固定窗口聚合，管理员也可以选择阈值策略。连接 OAM 0.2.1 时，插件默认即时提交。如需在客户端聚合，请更新 `$DSH_HOME/profiles/<profile>/cordis.patch.yml` 中的 `oam-memory` 条目，并保留其他设置。下面是客户端模式的默认值。
 
 ```yaml
 - id: oam-memory
@@ -81,10 +83,10 @@ DSH 插件 0.3.2 默认向兼容的 OAM 服务端提交已完成轮次。OAM 从
 
 ## 通过 npm 安装
 
-通过命令行从 npm 安装 0.3.2 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
+通过命令行从 npm 安装 0.3.3 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
 
 ```bash
-dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.2
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.3
 ```
 
 安装公开包无需登录 npm。设置上述 OAM 环境变量，然后重启或重新加载该配置档。如果已经安装过本地的旧版 `@rocke2020/oam-dsh`，请先通过同一配置档的插件管理器将其移除，再安装更名后的包。

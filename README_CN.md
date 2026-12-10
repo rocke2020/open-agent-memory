@@ -1,7 +1,7 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
 
-[安装 OAM](#安装-oam) · [快速开始](#快速开始) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
+[快速开始](#快速开始) · [安装 OAM](#安装-oam) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引擎。你和 Agent 一起工作时，它会记住有用的事实和偏好，把你的文档作为外部知识来源，从中检索相关信息，还会生成便于查看和复用的洞察与画像。
 
@@ -50,67 +50,81 @@ Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。为了在相�
 
 这项评测包含 **309 条查询**，检索范围是 **2,942 页 PDF**。OAM 的 **nDCG@10 为 74.77%**，**Recall@10 为 79.10%**。Hindsight 公布的 PDF 检索成绩分别为 **74.78%** 和 **78.56%**。OAM 和 Hindsight 的第 95 百分位检索耗时分别为 **4.63 秒**和 **6.21 秒**。[ViDoRe PDF 结果与评测方法（英文）](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
-## 安装 OAM
+## 快速开始
 
-在本机全新安装时，从当前检出的源码构建 OAM。这种安装方式计划在 v0.3.2 提供。Docker 将 OAM 端口映射到本机环回地址。连接 Agent 时，选择一个用户 ID，例如 `dsh-personal`。首次为该用户保存会话或资源时，OAM 会创建对应的记忆集合。未启用 API 认证的实例只应在可信机器上运行，且端口应保持绑定到环回地址。
-
-### Docker 镜像类型
-
-| 镜像 | PostgreSQL | 语义嵌入 | 默认 API 认证 | 安装方式 |
-| --- | --- | --- | --- | --- |
-| `open-agent-memory-standalone` | 内置 PostgreSQL 和 pgvector | 内置 EmbeddingGemma 2 或外部端点 | 全新安装时无认证 | [按下文构建并运行](#1-准备配置) |
-| `open-agent-memory` | 独立 PostgreSQL 和 pgvector | 单独配置嵌入服务 | 每用户 API 密钥 | [Docker Compose](deploy/README_CN.md#1-准备配置) |
+在可信的本机上使用新的数据卷运行 `open-agent-memory-standalone:0.3.2`。镜像自带 PostgreSQL 和本地嵌入模型。为方便快速上手和个人使用，OAM 独立版默认无需用户登录或 API 密钥。
 
 ### 1. 准备配置
 
-在包含本指南的源码目录中复制配置模板，为支持文本和图像输入的生成端点设置 URL、模型名和密钥。单机镜像默认在本地生成嵌入向量。要使用自己的嵌入端点，请参阅[单机部署指南](deploy/README_CN.md#5-运行独立镜像)。
+在仓库根目录创建 `deploy/standalone/.env`，填写支持文本和图像输入的模型服务地址、模型名和服务商 API 密钥。
 
-```bash
-cp deploy/standalone/.env.example deploy/standalone/.env
+```dotenv
+VLM_BASE_URL=https://your-provider.example/v1
+VLM_MODEL=your-model-name
+VLM_API_KEY=your-provider-api-key
 ```
-
-本地使用时请留空 `OAM_ROOT_API_KEY`。如果需要共享 Bearer 密钥，请在初始化新数据库之前将其设为私有随机值，并在每个客户端使用同一密钥。模型服务商要求的密钥仍需提供，索引也可能产生服务商费用。
 
 ### 2. 启动 OAM
 
-在源码仓库的根目录运行以下命令。
+在仓库根目录运行以下命令，优先拉取官方独立镜像。如果拉取失败，将从本地源码构建同一版本。
 
 ```bash
-docker build --target runtime -t open-agent-memory:local .
-docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
-docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+image=ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+if ! docker pull "$image"; then
+  image=open-agent-memory-standalone:0.3.2
+  docker build --target runtime -t open-agent-memory:0.3.2 . &&
+    docker build -f deploy/standalone/Dockerfile -t "$image" .
+fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
-  -v oam-data:/var/lib/postgresql open-agent-memory-standalone:local
+  -v oam-quickstart-data:/var/lib/postgresql "$image"
 ```
 
-等 `docker ps` 显示 `oam` 为 healthy 后继续。`oam-data` 卷用于保存你的记忆。
+等 `docker ps` 显示 `oam` 为 healthy 后，连接 DSH。
 
-## 快速开始
+### 3. 安装 DSH 插件
 
-### 1. 选择用户 ID
+1. 在运行 OAM 的机器上打开 DeepSeek Harness（DSH），点击 **插件 → 添加插件**。
+2. 按包名安装时，在输入框中填写 `@rocke-dong/oam-dsh@0.3.3`，在 **安装源** 中选择 **中国大陆镜像源** 或 **npm 官方源**。如果所选源尚未提供 0.3.3，请在仓库根目录运行 `realpath integrations/dsh`，将输出的完整路径粘贴到同一输入框。
+3. 点击 **安装**，然后在私有配置档中点击 **立即启用**。
 
-使用 `dsh-personal` 作为第一个记忆集合的用户 ID。需要共享同一份记忆的会话或客户端应使用相同的服务地址和用户 ID。
-
-### 2. 安装 DSH 插件
-
-在 DeepSeek Harness（DSH）的插件管理器中，从当前检出的源码安装本地 `integrations/dsh` 目录中的插件，并在你的私有配置中启用它。在运行 DSH 的主机上设置以下环境变量。如果启用了共享密钥认证，也将 `OAM_DSH_API_KEY` 设为该密钥。设置完成后重启该配置档。 [DSH 连接设置](integrations/dsh/README_CN.md#连接现有-oam-服务)
+在 `~/.dsh/.env` 中设置以下两项，保持 `OAM_DSH_API_KEY` 未设置，然后重启 DSH。
 
 ```dotenv
 OAM_DSH_URL=http://127.0.0.1:17333
 OAM_DSH_USER_ID=dsh-personal
 ```
 
-DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **设置 → 模型** 中打开 **DeepSeek API** 卡片，并填写你的 DeepSeek API 密钥。
+### 4. 保存并召回记忆
 
-### 3. 保存并召回记忆
+告诉 DSH：“记住我喜欢素食和坐火车旅行。”收到回复后，预留三分钟等待组批，再等待索引完成。打开新会话，问“我对饮食和旅行有什么偏好？”打开 [Memory Inspector](http://127.0.0.1:17333/ui/)，选择 `dsh-personal` 查看保存的记忆及其来源。
 
-告诉 DSH：“记住我喜欢素食和坐火车旅行。”等本轮对话结束，预留约三分钟等待批处理，再等索引完成。打开一个**新会话**，问“我对饮食和旅行有什么偏好？”确认回答包含这两项偏好，以及对之前对话的引用。打开 [Memory Inspector](http://127.0.0.1:17333/ui/)，选择 `dsh-personal` 集合查看原始消息，也可以运行 [HTTP 示例](docs/zh/quickstart.md)。
+## 安装 OAM
 
-## 已发布的 0.3.1 镜像与插件
+### Docker 镜像类型
 
-以下步骤使用已发布的 `oam-standalone:0.3.1` 镜像和 0.3.2 版 DSH 插件。使用它们时，需要按下文创建用户密钥。
+| 镜像 | PostgreSQL | 语义嵌入 | 默认 API 认证 | 安装方式 |
+| --- | --- | --- | --- | --- |
+| `open-agent-memory-standalone` | 内置 PostgreSQL 和 pgvector | 内置 EmbeddingGemma 2 或外部端点 | 全新安装时无认证 | [快速开始](#1-准备配置) |
+| `open-agent-memory` | 独立 PostgreSQL 和 pgvector | 单独配置嵌入服务 | 每用户 API 密钥 | [Docker Compose](deploy/README_CN.md#1-准备配置) |
 
-### 准备已发布镜像的配置
+## 运行官方 0.3.2 镜像
+
+以下步骤使用新的数据卷，配置已发布的 0.3.2 镜像和 0.3.3 版 DSH 插件。
+
+从 GitHub Container Registry 拉取已发布的镜像。
+
+```bash
+docker pull ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+```
+
+在中国大陆也可以从 Docker Proxy 拉取镜像，再为它添加下文 0.3.2 启动命令使用的标签。
+
+```bash
+docker pull ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2
+docker tag ghcr.dockerproxy.net/rocke2020/open-agent-memory-standalone:0.3.2 ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
+```
+
+### 准备启用密钥认证的配置
 
 在运行 Docker 和 Agent 的计算机上，将以下设置保存为私有目录中的 `oam.env`。用 `openssl rand -hex 24` 生成 `OAM_ROOT_API_KEY`。在中国大陆使用时，把腾讯 TokenHub API 密钥填入两个服务商密钥字段。[腾讯模型目录](https://cloud.tencent.com/document/product/1823/130051)
 
@@ -126,35 +140,24 @@ OAM_EMBEDDING_KEY=your-tokenhub-key
 
 如使用腾讯云国际站（新加坡），请将两个 URL 都设为 `https://tokenhub-intl.tencentcloudmaas.com/v1`，并使用你的新加坡 API 密钥。你也可以提供自己的 OpenAI 兼容端点，分别用于支持文本和图像输入的生成服务，以及输出 1,024 维向量的嵌入服务。[国际站端点](https://www.tencentcloud.com/document/product/1300/78941) · [模型配置](docs/zh/operations.md#1-配置)
 
-### 启动已发布的镜像
+### 启动已下载的镜像
 
-在 Bash 中选择一种下载方式，安装 DSH 插件时继续使用同一个 Shell 会话。
-
-**中国大陆** · [Docker Proxy](https://dockerproxy.net/docs) · [npmmirror](https://npmmirror.com/)
+在同一个 Shell 中选择 DSH 插件的 npm 源。
 
 ```bash
-OAM_IMAGE=ghcr.dockerproxy.net/rocke2020/oam-standalone:0.3.1
-OAM_NPM_REGISTRY=https://registry.npmmirror.com
-```
-
-如果镜像下载超时，设置 `OAM_IMAGE=ghcr.1ms.run/rocke2020/oam-standalone:0.3.1` 后重试。[1ms 镜像站](https://1ms.run/guide/temp)
-
-**全球**
-
-```bash
-OAM_IMAGE=ghcr.io/rocke2020/oam-standalone:0.3.1
 OAM_NPM_REGISTRY=https://registry.npmjs.org
+# 中国大陆: OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
-在包含 `oam.env` 的目录中，运行以下命令拉取镜像并启动服务。
+在保存 `oam.env` 的私有目录中启动启用密钥认证的实例。
 
 ```bash
-docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
-  --env-file oam.env -p 127.0.0.1:17333:17333 \
-  -v oam-data:/var/lib/postgresql "${OAM_IMAGE}@sha256:319969d5f90fd1b37155f7e6d6ba0a19ef6c25db08205a947216db820e1ea261"
+docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
+  --env-file oam.env -p 127.0.0.1:17334:17333 \
+  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/open-agent-memory-standalone:0.3.2
 ```
 
-等 `docker ps` 显示 `oam` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
+等 `docker ps` 显示 `oam-032` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-032-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
 
 ### 创建用户密钥
 
@@ -164,14 +167,14 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh.env || exit 0
-  url=http://127.0.0.1:17333
+  test ! -e dsh-032.env || exit 0
+  url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-032.env
 )
 ```
 
@@ -180,12 +183,12 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 将插件添加到你的私有 DeepSeek Harness（DSH）Web 配置中。如果需要安装 `pnpm`，先运行 `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"`。如果该配置已在运行，请先停止，再从当前 Shell 重新启动。
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.2 --registry="$OAM_NPM_REGISTRY"
-. ./dsh.env
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
+. ./dsh-032.env
 dsh web
 ```
 
-以后每次启动 DSH 前，都要重新加载 `dsh.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
+以后每次启动 DSH 前，都要重新加载 `dsh-032.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
 
 DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **设置 → 模型** 中打开 **DeepSeek API** 卡片，并填写你的 DeepSeek API 密钥。
 
@@ -197,7 +200,7 @@ DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **�
 | --- | --- |
 | Claude Code 或 Cursor | [MCP 服务和客户端配置](integrations/mcp/README_CN.md#从源码安装)，需要 Node.js 22+ |
 | OpenClaw | [安装插件](integrations/openclaw/README_CN.md#从源码安装)，支持自动召回及符合条件的内容采集 |
-| DeepSeek Harness（DSH） | [安装插件](#2-安装-dsh-插件) |
+| DeepSeek Harness（DSH） | [安装插件](#3-安装-dsh-插件) |
 | 自定义应用 | [可复制的 HTTP 示例](docs/zh/quickstart.md)和 [API 参考](docs/zh/api.md) |
 
 如果需要从源码构建，并由 DSH 网页版启动使用本地嵌入模型的 OAM，请参阅 [DSH 个人设置指南](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)。
@@ -216,11 +219,11 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
-## v0.3.2
+## v0.3.2 版本
 
 v0.3.2 改善了 Inspector 中的引用导航和召回结果回看，新增逐页 Markdown PDF 阅读器和带时间戳的音频证据，并提供自带 PostgreSQL 和本地文本、图像嵌入的独立 Docker 镜像。
 
-升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。[DSH 和 OpenClaw 0.3.2 插件](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)独立发布。
+升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.3。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
 
 ## 文档与开发
 

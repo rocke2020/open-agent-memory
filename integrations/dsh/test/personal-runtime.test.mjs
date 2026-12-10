@@ -65,8 +65,8 @@ const { appendFileSync, readFileSync } = require('node:fs');
 const args = process.argv.slice(2);
 const containerProbe = args.includes('run') && args.includes('api') && args.includes('python');
 const input = containerProbe ? JSON.parse(readFileSync(0, 'utf8')) : undefined;
-const { VLM_API_KEY, VLM_MODEL, VLM_BASE_URL, OAM_EMBEDDING_URL, OAM_EMBEDDING_MODEL, OAM_EMBEDDING_KEY, OAM_ROOT_API_KEY, OAM_PERSONAL_HTTP_PORT, OAM_PERSONAL_CONFIG, POSTGRES_PASSWORD } = process.env;
-appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input, VLM_API_KEY, VLM_MODEL, VLM_BASE_URL, OAM_EMBEDDING_URL, OAM_EMBEDDING_MODEL, OAM_EMBEDDING_KEY, OAM_ROOT_API_KEY, OAM_PERSONAL_HTTP_PORT, OAM_PERSONAL_CONFIG, POSTGRES_PASSWORD }) + '\\n');
+const { VLM_API_KEY, VLM_MODEL, VLM_BASE_URL, OAM_EMBEDDING_URL, OAM_EMBEDDING_MODEL, OAM_EMBEDDING_KEY, OAM_ROOT_API_KEY, OAM_PERSONAL_IMAGE, OAM_PERSONAL_HTTP_PORT, OAM_PERSONAL_CONFIG, POSTGRES_PASSWORD } = process.env;
+appendFileSync(${JSON.stringify(log)}, JSON.stringify({ args, input, VLM_API_KEY, VLM_MODEL, VLM_BASE_URL, OAM_EMBEDDING_URL, OAM_EMBEDDING_MODEL, OAM_EMBEDDING_KEY, OAM_ROOT_API_KEY, OAM_PERSONAL_IMAGE, OAM_PERSONAL_HTTP_PORT, OAM_PERSONAL_CONFIG, POSTGRES_PASSWORD }) + '\\n');
 if (args.includes('context')) console.log('unix:///tmp/mock-docker.sock');
 if (args.includes('run')) console.log('-- canonical runtime-role SQL fixture');
 if (args.includes('port')) console.log('127.0.0.1:${port}');
@@ -99,6 +99,7 @@ async function personalModule() {
 
 test('personal connection persists a scoped key and reuses it on reconnect', async (t) => {
   const { directory, requests, options, url, dockerCalls } = await setup(t);
+  delete process.env.OAM_PERSONAL_IMAGE;
   const { connectPersonal, loadPersonal } = await personalModule();
   assert.equal(await loadPersonal(directory), undefined);
   const first = await connectPersonal(options);
@@ -109,6 +110,9 @@ test('personal connection persists a scoped key and reuses it on reconnect', asy
   assert.equal(requests.filter(({ path }) => path === '/v1/users').length, 1);
   assert.equal(requests.filter(({ path, key }) => path === `/v1/users/${first.userId}/profiles` && key === 'Bearer oam_personal_test_key').length, 2);
   const calls = await dockerCalls();
+  const runtimeImages = calls.filter(({ args }) => args.includes('--file'))
+    .map(({ OAM_PERSONAL_IMAGE }) => OAM_PERSONAL_IMAGE);
+  assert.deepEqual([...new Set(runtimeImages)], ['ghcr.io/rocke2020/open-agent-memory:0.3.2-personal']);
   assert.equal(new Set(calls.map(({ POSTGRES_PASSWORD }) => POSTGRES_PASSWORD).filter(Boolean)).size, 1);
   assert.equal(new Set(calls.map(({ OAM_ROOT_API_KEY }) => OAM_ROOT_API_KEY).filter(Boolean)).size, 1);
   assert.ok(calls.some((call) => call.OAM_PERSONAL_HTTP_PORT === String(new URL(url).port)));
