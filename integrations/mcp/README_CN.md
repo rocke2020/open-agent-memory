@@ -155,4 +155,4 @@ npm run build
 
 ## 许可证
 
-Apache-2.0。参见[许可证](LICENSE)和[第三方声明](THIRD_PARTY.md)。
+[MIT 许可证](LICENSE)。参见[第三方声明](THIRD_PARTY.md)。

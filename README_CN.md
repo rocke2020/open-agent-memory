@@ -10,7 +10,7 @@ Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引�
 - **OAM 不卖云服务。** 你可以用内置的多模态嵌入模型和数据库，在自己的机器上为个人 Agent 运行 OAM，也可以接入外部嵌入服务和数据库，为商业应用部署多个节点。数据和模型都由你掌控。
 - **准确、快速、省成本。** 在 LongMemEval S 上，每道题的检索上下文上限为 8,000 个 token，OAM 用 DeepSeek 4.1 Flash 提取记忆，用 MiniMax M3.1 Flash 作答和评分，获得了 95.2%（476/500）。我做 OAM 看重实用。比如，根据日常使用和基准评测的结果，我选择默认关闭因果链接，让检索上下文更短、召回更快。
 - **支持多种文档格式。** OAM 可以将各种格式的文档作为知识资源。
-- **开源。** 源码采用 Apache-2.0 许可证。
+- **开源。** 源码采用 MIT 许可证。
 
 ## 我为什么做 OAM
 
@@ -237,4 +237,4 @@ OAM 参考了 [Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViki
 
 ## 许可证
 
-[Apache License 2.0](LICENSE)。
+[MIT License](LICENSE)。

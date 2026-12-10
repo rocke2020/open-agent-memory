@@ -155,4 +155,4 @@ See the [OAM HTTP API](https://github.com/rocke2020/open-agent-memory/blob/main/
 
 ## License
 
-Apache-2.0. See [LICENSE](LICENSE) and [third-party notices](THIRD_PARTY.md).
+[MIT License](LICENSE). See [third-party notices](THIRD_PARTY.md).

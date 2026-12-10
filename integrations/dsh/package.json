@@ -23,7 +23,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs"
   },
-  "license": "Apache-2.0",
+  "license": "MIT",
   "files": [
     "index.mjs",
     "conversation-batching.mjs",

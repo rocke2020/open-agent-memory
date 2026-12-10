@@ -2,7 +2,7 @@
 
 ## Overview
 
-OAM-authored source code is Apache-2.0; adapted source portions retain their listed license. Python packages, system packages, model endpoints, model weights, evaluation datasets, and generated artifacts retain their own licenses and terms; inclusion in a lockfile or example does not relicense them.
+OAM-authored source code is licensed under the MIT License. Adapted source portions retain their listed license. Python packages, system packages, model endpoints, model weights, evaluation datasets, and generated artifacts retain their own licenses and terms; inclusion in a lockfile or example does not relicense them.
 
 ## Runtime Dependencies
 

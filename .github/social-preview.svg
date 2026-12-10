@@ -15,7 +15,7 @@
 <rect x="80" y="466" width="232" height="48" rx="24" fill="#214B59"/>
 <text x="196" y="498" font-size="22" fill="#80E2D6" text-anchor="middle">Self-hosted</text>
 <rect x="330" y="466" width="232" height="48" rx="24" fill="#214B59"/>
-<text x="446" y="498" font-size="22" fill="#80E2D6" text-anchor="middle">Apache-2.0</text>
+<text x="446" y="498" font-size="22" fill="#80E2D6" text-anchor="middle">MIT</text>
 <rect x="580" y="466" width="260" height="48" rx="24" fill="#214B59"/>
 <text x="710" y="498" font-size="22" fill="#80E2D6" text-anchor="middle">HTTP + local MCP</text>
 <text x="80" y="590" font-size="22" fill="#F3CF86">github.com/rocke2020/open-agent-memory</text>

@@ -39,7 +39,8 @@ tokenizer = json.loads(path.read_text())
 tokenizer["added_tokens"] = [token for token in tokenizer["added_tokens"] if not token["special"]]
 path.write_text(json.dumps(tokenizer, ensure_ascii=False, separators=(",", ":")))
 PY
-COPY LICENSE /opt/oam-embedding/LICENSE
+# EmbeddingGemma and the bundled Qwen tokenizers share this Apache-2.0 text.
+COPY third_party_licenses/qwen-tokenizer-Apache-2.0.txt /opt/oam-embedding/LICENSE
 # The versioned base provides OAM; the embedding server ships with this variant.
 COPY src/oam/gemma_embeddings_api.py src/oam/standalone_embeddings.py /opt/venv/lib/python3.12/site-packages/oam/
 
