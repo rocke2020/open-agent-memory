@@ -60,6 +60,8 @@ npm --prefix integrations/dsh test
 
 针对 v0.3.1，在含有现存数据的隔离 v0.3.0 数据库上应用迁移 0052–0057，并按 [v0.3.1 变更验收](acceptance.md#14-v031-变更验收)验证。分别记录客户端归档和实际接入结果。
 
+针对 v0.3.2，在含有现存数据的隔离 v0.3.1 数据库上应用迁移 0058–0060，并运行[变更验收](acceptance.md#15-v032-变更验收)。验证标准镜像的用户密钥访问和独立镜像的两种启动模式。
+
 针对 v0.2.1，执行[变更验收](acceptance.md#12-v021-变更验收)，并在已有索引的数据上验证[迁移 0040 升级](operations.md#3-初始化与凭据)。历史版本 v0.1.0 使用[对应标签的验收标准（英文）](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks)和[升级说明（英文）](../releases/0.1.0.md#upgrade)。
 
 发布检查只使用本次任务专用的 PostgreSQL/pgvector 实例和合成用户，避开持久保存的个人和评测数据库。保留历史基准证据，发布冒烟测试与重新执行 LME-500 或 BEAM-10M 是各自独立的工作。[验收标准](acceptance.md)和该版本的发布记录说明实际测量的范围与尚存限制。

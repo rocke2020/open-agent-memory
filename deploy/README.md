@@ -19,14 +19,14 @@ For either image, configure a generation endpoint that accepts text and image in
 
 ## 1. Prepare configuration
 
-Pull the v0.3.1 multi-architecture image from the repository root. See the [release record](../docs/releases/0.3.1.md) for artifact verification and publication status:
+For the registry installation, pull the v0.3.2 multi-architecture image from the repository root. Check the [release record](../docs/releases/0.3.2.md) for publication status. Use the source-build command below if you are testing this checkout before publication.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.1
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.2
 cp deploy/.env.example deploy/.env
 ```
 
-The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.1-candidate .` and set `OAM_IMAGE=oam:0.3.1-candidate` in `deploy/.env`.
+The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.2-candidate .` and set `OAM_IMAGE=oam:0.3.2-candidate` in `deploy/.env`.
 
 Fill `deploy/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
@@ -51,9 +51,9 @@ Open `http://127.0.0.1:17333/ui/`. Use an administrator/root key to create a use
 
 ### Upgrade an existing deployment
 
-Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.1` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
+Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.2` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
 
-Schedule a write maintenance window for the pending migrations through 0057. Migrations 0052–0057 add Resource labels, collections, import tracking, provenance, discovery and titles. Upgrading from v0.2.0 also applies migration 0040, which backfills the BM25 projection from stored lexical fields without model calls. Schema migration does not itself reindex existing documents; review the indexing requirements before enabling new retrieval options. Run the following from the repository root. If migration fails, inspect the error before starting the upgraded API and workers. [Migration details](../docs/operations.md#3-bootstrap-and-credentials)
+Schedule a write maintenance window for the pending migrations through 0060. From v0.3.1, migrations 0058–0060 add PDF page renditions, Markdown conversion and the standalone collection directory. Upgrading from v0.2.0 also applies migration 0040, which backfills the BM25 projection from stored lexical fields without model calls. Schema migration does not itself reindex existing documents; review the indexing requirements before enabling new retrieval options. Run the following from the repository root. If migration fails, inspect the error before starting the upgraded API and workers. [Migration details](../docs/operations.md#3-bootstrap-and-credentials)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
@@ -81,8 +81,8 @@ Keep at least one healthy API and worker available during rolling replacement. S
 The Dockerfile pins its multi-architecture Python base by digest. Update that digest deliberately and rerun both architecture checks when changing the base. On a Mac with Docker emulation enabled:
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.1-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.1-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.2-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.2-amd64 .
 ```
 
 Record which checks ran natively or under emulation. The manual candidate workflow exports an OCI archive without publishing it. A local image ID, an OCI manifest digest and a published registry digest are different identities; record the one actually tested. Candidate evidence and the opt-in public HTTP probe are described in [release evidence](../docs/release-evidence.md). Source visibility, release uploads, registry publication and release-triggering pushes remain manual release actions after content review.

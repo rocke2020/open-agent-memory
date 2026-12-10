@@ -216,6 +216,12 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
 
+## v0.3.2
+
+v0.3.2 makes it easier to follow citations and reopen retrieval results in the Inspector. It adds a PDF reader with page-by-page Markdown, timestamped audio evidence, and a standalone Docker image with PostgreSQL and local text and image embeddings.
+
+See the [release notes](docs/releases/0.3.2.md) for the upgrade and verification scope. The [DSH and OpenClaw 0.3.2 plugins](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2) have their own release.
+
 ## Documentation & Development
 
 Browse the [English documentation](docs/README.md) or [Simplified Chinese documentation](docs/zh/README.md).
@@ -226,7 +232,7 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
 | Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |
-| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.1.md) |
+| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.2.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
 Future work includes smoother onboarding, lower indexing and answer-context token usage, and shared Resource ownership. The Python SDK, hosted service, database high availability and OIDC/LDAP support remain future work. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).

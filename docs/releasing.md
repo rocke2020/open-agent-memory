@@ -60,6 +60,8 @@ For v0.3.0, apply migrations 0041–0051 to an isolated populated v0.2.1 databas
 
 For v0.3.1, apply migrations 0052–0057 to an isolated populated v0.3.0 database and follow the [v0.3.1 changed-surface checks](acceptance.md#14-v031-changed-surface-checks). Record client archive and live integration results separately.
 
+For v0.3.2, apply migrations 0058–0060 to an isolated populated v0.3.1 database and run the [changed-surface checks](acceptance.md#15-v032-changed-surface-checks). Verify standard user-key access and both standalone startup modes.
+
 For v0.2.1, apply the [changed-surface criteria](acceptance.md#12-v021-changed-surface-checks) and verify the [migration 0040 upgrade](operations.md#3-bootstrap-and-credentials) on existing indexed data. For the historical v0.1.0 release, use its [tagged acceptance criteria](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks) and [upgrade instructions](releases/0.1.0.md#upgrade).
 
 Use a task-owned PostgreSQL/pgvector instance and synthetic users for release checks. Never select persistent personal/evaluation databases. Keep historical benchmark evidence unchanged; a release smoke test is not a fresh LME-500 or BEAM-10M evaluation. [Acceptance](acceptance.md) and the version's release record define the measured scope and outstanding limits.

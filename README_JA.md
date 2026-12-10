@@ -216,6 +216,12 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 [メモリと検索の設計](docs/indexing-retrieval.md) · [アーキテクチャ](docs/architecture.md) · [設定](configs/README.md)
 
+## v0.3.2
+
+v0.3.2 では Inspector の出典ナビゲーションと検索結果の再表示が改善され、ページごとの Markdown を表示する PDF リーダーと、タイムスタンプ付きの音声エビデンスが追加されます。スタンドアロン Docker イメージには PostgreSQL とローカルのテキスト・画像埋め込みが同梱されています。
+
+アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。[DSH と OpenClaw の 0.3.2 プラグイン](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)は別途リリースされています。
+
 ## ドキュメントと開発
 
 [英語のドキュメント](docs/README.md)と[簡体字中国語のドキュメント](docs/zh/README.md)を参照できます。
@@ -226,7 +232,7 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 | HTTP での保存と検索 | [クイックスタート](docs/quickstart.md) · [API リファレンス](docs/api.md) |
 | エージェントにメモリを追加 | [連携例（英語）](examples/README.md) |
 | プロバイダー設定とサービス運用 | [運用](docs/operations.md) |
-| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.3.1.md) |
+| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.3.2.md) |
 | ビルド・テスト・開発への参加 | [貢献ガイド](CONTRIBUTING.md) · [リリース手順](docs/releasing.md) |
 
 今後は、導入体験の改善、インデックス作成と回答コンテキストのトークン削減、Resources の共有所有権に取り組む予定です。Python SDK、ホスティングサービス、データベースの高可用性、OIDC/LDAP 対応は今後の対象です。設定や検索に関するフィードバックは [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) で共有してください。

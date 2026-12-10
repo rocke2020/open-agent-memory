@@ -216,6 +216,12 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
+## v0.3.2
+
+v0.3.2 改善了 Inspector 中的引用导航和召回结果回看，新增逐页 Markdown PDF 阅读器和带时间戳的音频证据，并提供自带 PostgreSQL 和本地文本、图像嵌入的独立 Docker 镜像。
+
+升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。[DSH 和 OpenClaw 0.3.2 插件](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)独立发布。
+
 ## 文档与开发
 
 浏览[英文文档](docs/README.md)或[简体中文文档](docs/zh/README.md)。
@@ -226,7 +232,7 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 | 通过 HTTP 保存与召回 | [快速入门](docs/zh/quickstart.md) · [API 参考](docs/zh/api.md) |
 | 为 Agent 接入记忆 | [接入示例](examples/README_CN.md) |
 | 配置服务商并运维服务 | [运维](docs/zh/operations.md) |
-| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.1.md) |
+| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.2.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
 后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量，以及共享资源所有权。Python SDK、托管服务、数据库高可用和 OIDC/LDAP 支持仍属于未来工作。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。

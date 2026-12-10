@@ -19,14 +19,14 @@
 
 ## 1. 准备配置
 
-在仓库根目录拉取 v0.3.1 多架构镜像，复制环境变量模板。发布与验证状态见[版本记录（英文）](../docs/releases/0.3.1.md)。
+使用镜像仓库安装时，在仓库根目录拉取 v0.3.2 多架构镜像。发布状态见[版本记录（英文）](../docs/releases/0.3.2.md)。若在发布前测试当前检出版本，请使用下文的源码构建命令。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.1
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.2
 cp deploy/.env.example deploy/.env
 ```
 
-示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.1-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.1-candidate`。
+示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.2-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.2-candidate`。
 
 编辑 `deploy/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
@@ -51,9 +51,9 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 ### 升级现有部署
 
-保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.1`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
+保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.2`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
-为截至 0057 的待执行迁移安排写维护窗口。0052–0057 添加资源标签、集合、导入跟踪、来源关系、发现和标题。从 v0.2.0 升级还会执行迁移 0040，从已有词法字段回填 BM25 投影，无需调用模型。数据库迁移不会自动为已有文档重新建索引；启用新检索选项前，请核对其索引要求。在仓库根目录运行以下命令。迁移失败时先检查报错，再启动升级后的 API 和工作进程。[迁移详情](../docs/zh/operations.md#3-初始化与凭据)
+为截至 0060 的待执行迁移安排写维护窗口。从 v0.3.1 升级时，0058–0060 添加 PDF 页面呈现、Markdown 转换及独立镜像的集合目录。从 v0.2.0 升级还会执行迁移 0040，从已有词法字段回填 BM25 投影，无需调用模型。数据库迁移不会自动为已有文档重新建索引；启用新检索选项前，请核对其索引要求。在仓库根目录运行以下命令。迁移失败时先检查报错，再启动升级后的 API 和工作进程。[迁移详情](../docs/zh/operations.md#3-初始化与凭据)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
@@ -81,8 +81,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 Dockerfile 通过摘要固定多架构 Python 基础镜像。更新摘要后要重新检查两个架构。Mac 启用 Docker 模拟时可运行以下命令。
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.1-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.1-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.2-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.2-amd64 .
 ```
 
 记录每项检查运行于原生架构还是模拟环境。手动候选版本工作流导出 OCI 归档，发布是之后的独立操作。记录实际测试的产物标识，区分本地镜像 ID、OCI 清单摘要和已发布的仓库摘要。[候选版本验证记录（英文）](../docs/release-evidence.md)介绍证据和可选的公开 HTTP 探测。源码可见性变更、发布文件上传、镜像发布和触发发布的推送都在审查后手动执行。

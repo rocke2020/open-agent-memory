@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务支持 `dev`、`api_key` 和 `trusted`。独立镜像在启动时将 `standalone` 配置解析为 `none` 或 `shared_key`。OIDC 和 LDAP 是后续计划。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.1.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务支持 `dev`、`api_key` 和 `trusted`。独立镜像在启动时将 `standalone` 配置解析为 `none` 或 `shared_key`。OIDC 和 LDAP 是后续计划。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.2.md)。
 
 ## 1. 全局路由
 

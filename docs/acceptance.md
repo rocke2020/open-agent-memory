@@ -135,3 +135,9 @@ Verify source-lease exhaustion settles operations, completed extraction/vector c
 - Upgrade a populated v0.3.0 database through 0057. Confirm prior Resources keep their IDs, display their initial titles and remain searchable with their existing indexes.
 - Create a Resource with a title and labels, then revise it using the returned identifier. Verify filtered recall and that a citation can open its original or cited asset. Confirm that supported imported documents are visible in their authorized collection.
 - Capture a completed DSH human turn with a final assistant reply, and submit a successful scheduled document using a key with `resource:write`. Verify ordinary cited recall in a new session, the Inspector's role filters and source reader, and the scheduled document in Resources. Exercise routine history and distinct conclusions to inspect both the underlying memories and generated Insights.
+
+## 15. v0.3.2 changed-surface checks
+
+- Upgrade a populated v0.3.1 database through 0060. Read existing Resource metadata, original bytes and cited indexes after migration.
+- In the standard deployment, verify that a user key reads its own collection and that the administrator key cannot read personal content. In standalone, verify a fresh keyless deployment, a fresh shared-key deployment, restart persistence and continuity for an existing user-key database.
+- Upload a mixed-content PDF. Verify that a citation opens its physical page, that Markdown and the rendered original can be read, and that whole-document replacement keeps the current pages until all new pages succeed. Upload an audio Resource with a configured speech-recognition endpoint and verify a time-bounded citation returns the matching playable clip.

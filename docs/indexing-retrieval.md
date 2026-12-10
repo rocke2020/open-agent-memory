@@ -6,7 +6,7 @@
 
 OAM preserves eligible interaction originals, learns individually supported records, consolidates supported Insights, and returns cited context to a caller that owns the final answer. Documents remain a separate Evidence pool. PostgreSQL stores originals, projections, policy, operations and worker ownership; stateless APIs and durable workers share that authority.
 
-This document describes indexing and recall in v0.3.1. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
+This document describes indexing and recall in v0.3.2. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
 
 OAM v0.3.0 includes an optional [decision-model client](../src/oam/models/decision.py) for typed Jev/System One judgments through the shared [runtime](../src/oam/models/runtime.py), [binding resolver](../src/oam/models/bindings.py) and [preflight](../src/oam/models/preflight.py). Its activation, routing and failure behavior are documented in [operations](operations.md#optional-decision-model). Generation still owns semantic decisions and prose in the source → L1 → L2 and explicit Profile-refresh flows. L2 support-only shortcuts and Profile impact gates remain proposed consumers subject to existing publication and budget rules.
 
@@ -83,7 +83,7 @@ Implementation references: [window admission](../src/oam/indexing/scheduling.py)
 
 ## 5. Evidence and Profile paths
 
-The source-built standalone image uses a local EmbeddingGemma 2 ONNX model to encode text queries and PNG Resources in the same space. The worker uses the existing image-capable embedding binding and stores the vectors in its 768-dimensional index. [Standalone configuration](../deploy/standalone/embedding.yaml) · [Image embedding requests](../src/oam/models/runtime.py)
+The standalone image uses a local EmbeddingGemma 2 ONNX model to encode text queries and PNG Resources in the same space. The worker uses the existing image-capable embedding binding and stores the vectors in its 768-dimensional index. [Standalone configuration](../deploy/standalone/embedding.yaml) · [Image embedding requests](../src/oam/models/runtime.py)
 
 Evidence preserves file and web originals in PostgreSQL. Parsers attach source lines, blocks, cell ranges, slides, pages and figure locations before chunking. An image-capable embedding binding with page embeddings enabled can publish each figure as its own cited search unit, so a text query can retrieve pixels without OCR. [Supported inputs and versioned citation reads](api.md#3-retain-and-recall)
 
@@ -95,7 +95,7 @@ OAM v0.3.0 includes `resource.pdf_parser: mineru`. The API records the parser fo
 
 For each new PDF version, workers automatically build one Markdown rendition per physical page. The upload’s `pdf_markdown_method` overrides the operator’s `resource.pdf_markdown_method` (default `local`). Local uses embedded text and geometry. Direct VLM sends the selected page image to the configured extraction model for transcription. `resource.max_output_tokens` can set a ceiling for Chat or Messages, and the request must leave room for dense pages. MinerU uses the installed local Basic engine. Different pages can run concurrently within the worker, user and provider limits. Explicit replacements keep the current body until the target page, or every page in a whole-document replacement, has succeeded. Conversion does not create retrieval passages or change their indexing method. [Resource API](api.md)
 
-In the development checkout after v0.3.1, audio Evidence Resources retain the original recording. The worker decodes it to mono 16 kHz PCM and sends consecutive clips of up to 120 seconds to DeepSeek ASR. It checkpoints each recognized clip before embedding the transcript through the ordinary Resource text path. Every passage carries its source version and the clip’s start and end in milliseconds. Fast and Normal recall use the same transcript index. [Audio intake and citations](api.md#3-retain-and-recall)
+Audio Evidence Resources retain the original recording. The worker decodes it to mono 16 kHz PCM and sends consecutive clips of up to 120 seconds to DeepSeek ASR. It checkpoints each recognized clip before embedding the transcript through the ordinary Resource text path. Every passage carries its source version and the clip’s start and end in milliseconds. Fast and Normal recall use the same transcript index. [Audio intake and citations](api.md#3-retain-and-recall)
 
 Evidence joins ordinary retrieval without entering L1/L2/L3. Resource revisions use expected-version checks; deletion immediately excludes all versions and schedules storage cleanup. Profile Data have their own registered exact-field mapping and lifecycle.
 
