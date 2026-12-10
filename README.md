@@ -42,9 +42,9 @@ OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text s
 
 ### BEAM-10M
 
-Plain Normal recall earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+OAM earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-Past.dev published **85.03%** using GPT-5.6 Luna. But models do affect the scores! In a separate replay of all 200 questions, Past.dev’s saved retrieval earned **80.54% mean rubric credit** and **172/200 passes** with a 12,000-token context cap and adaptive MiniMax M3.1 Flash for answering and judging. OAM’s experimental Normal retrieval led the matched replay by **4.95 percentage points**, averaging **11,973** context tokens versus **10,142**. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
+Past.dev published **85.03%** using GPT-5.6 Luna. But models do affect the scores! For a fair comparison, we replayed all 200 questions using Past.dev’s saved retrieval. It earned **80.54% mean rubric credit** and **172/200 passes** with a 12,000-token context cap and adaptive MiniMax M3.1 Flash for answering and judging. OAM’s score was **3.95 percentage points** higher than this Past.dev replay score. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 

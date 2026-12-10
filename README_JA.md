@@ -42,9 +42,9 @@ OAM は **8,000 トークンの上限**で **476/500 問（95.2%）** に正答�
 
 ### BEAM-10M
 
-検索コンテキストの上限を **12,000 トークン**とした評価で、OAM の通常の Normal 検索の平均評価点は **84.49%**、合格数は **178/200 問**でした。1,000 万トークン規模の会話 10 件にわたる全 200 問が対象です。[BEAM-10M の評価方法と結果](docs/benchmarks/beam10m-20261127.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+検索コンテキストの上限を **12,000 トークン**とした評価で、OAM の平均評価点は **84.49%**、合格数は **178/200 問**でした。1,000 万トークン規模の会話 10 件にわたる全 200 問が対象です。[BEAM-10M の評価方法と結果](docs/benchmarks/beam10m-20261127.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-Past.dev が GPT-5.6 Luna を使って公表した平均評価点は **85.03%** でした。モデルの選択は確かに得点に影響します！ 全 200 問を対象とした別の再評価では、Past.dev の保存済み検索結果を使い、コンテキストの上限を 12,000 トークンに設定しました。MiniMax M3.1 Flash の適応モードで回答と採点を行った結果、採点基準に基づく平均得点率は **80.54%** で、**200 問中 172 問が合格**しました。条件をそろえた再評価では、OAM の実験版 Normal 検索が **4.95 ポイント**上回りました。平均コンテキスト長は OAM が **11,973** トークン、Past.dev が **10,142** トークンでした。 [Past.dev のランキング](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [条件をそろえた再評価の詳細](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
+Past.dev が GPT-5.6 Luna を使って公表した平均評価点は **85.03%** でした。モデルの選択は確かに得点に影響します！ 公平に比較するため、全 200 問を対象とした別の再評価では、Past.dev の保存済み検索結果を使い、コンテキストの上限を 12,000 トークンに設定しました。MiniMax M3.1 Flash の適応モードで回答と採点を行った結果、採点基準に基づく平均得点率は **80.54%** で、**200 問中 172 問が合格**しました。OAM の得点率は、今回の Past.dev の再評価を **3.95 ポイント**上回りました。 [Past.dev のランキング](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [条件をそろえた再評価の詳細](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 

@@ -2,7 +2,7 @@
   <title id="title">Open Agent Memory benchmark scores, context sizes and retrieval times</title>
   <desc id="desc">
     On LongMemEval S, OAM passed 95.2% with 7,990 mean context tokens and Hindsight passed 94.6% with 43,125.
-    On BEAM-10M, OAM Normal recall earned 84.49% mean rubric credit and passed 178 of 200 questions. Past.dev’s published run scored 85.03% with 179 passes. A replay of its saved retrieval scored 80.54% with 172 passes. Hindsight’s published run scored 64.08% with 147 passes. OAM and the Past.dev replay used MiniMax M3.1 Flash for answering and judging.
+    On BEAM-10M, OAM earned 84.49% mean rubric credit and passed 178 of 200 questions. Past.dev’s published run scored 85.03% with 179 passes. A replay of its saved retrieval scored 80.54% with 172 passes. Hindsight’s published run scored 64.08% with 147 passes. OAM and the Past.dev replay used MiniMax M3.1 Flash for answering and judging.
     On ViDoRe V3 Finance English PDFs, OAM scored 74.77% nDCG@10 and 79.10% Recall@10. Hindsight scored 74.78% and 78.56%, respectively. The 95th-percentile retrieval time was 4.63 s for OAM and 6.21 s for Hindsight.
     Score bars span 0 to 100 percent. Pass counts are out of 200. Context bars span 0 to 50,000 tokens.
   </desc>
@@ -60,7 +60,7 @@
   <text class="note" x="28" y="282">OAM and the Past.dev replay used MiniMax M3.1 Flash for answering and judging.</text>
 
   <g>
-    <text class="system oam" x="28" y="313">OAM (Normal recall)</text>
+    <text class="system oam" x="28" y="313">OAM</text>
     <text class="value oam" x="500" y="315">84.49%</text>
     <text class="value oam" x="792" y="315">178/200</text>
     <rect class="track" x="280" y="325" width="220" height="10" rx="5"/>
