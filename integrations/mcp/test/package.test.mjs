@@ -22,7 +22,10 @@ async function listInstalledTools(command, cwd, env) {
     await client.connect(transport, requestOptions);
     pid = transport.pid;
     const { tools } = await client.listTools(undefined, requestOptions);
-    return tools.map((tool) => tool.name).sort();
+    return {
+      version: client.getServerVersion()?.version,
+      tools: tools.map((tool) => tool.name).sort(),
+    };
   } catch (error) {
     throw new Error(`Installed oam-mcp failed: ${error.message}\n${stderr}`, { cause: error });
   } finally {
@@ -66,6 +69,7 @@ test('the packed npm package exposes its tools through the installed bin', async
     const [packed] = JSON.parse(npm(
       ['pack', '--json', '--pack-destination', temporaryDirectory], packageDirectory,
     ));
+    const manifest = JSON.parse(await readFile(join(packageDirectory, 'server.json'), 'utf8'));
     npm([
       'install', '--prefix', prefix, '--offline', '--ignore-scripts',
       '--no-audit', '--no-fund', '--no-save', '--no-package-lock',
@@ -77,15 +81,18 @@ test('the packed npm package exposes its tools through the installed bin', async
       ...env,
       OAM_BASE_URL: `http://127.0.0.1:${api.address().port}`,
       OAM_USER_ID: 'package-test-user',
-      OAM_USER_API_KEY: 'synthetic-package-test-key',
     };
     const command = join(prefix, 'node_modules', '.bin', 'oam-mcp');
     const entrypoint = join(prefix, 'node_modules', packed.name, 'dist', 'index.js');
     const originalEntrypoint = await readFile(entrypoint);
     const probe = () => listInstalledTools(command, prefix, serverEnv);
 
-    await t.test('initializes and lists exactly the six documented tools', async () => {
-      assert.deepEqual(await probe(), [
+    await t.test('starts keyless and advertises the version users install from the registry', async () => {
+      const { version, tools } = await probe();
+      assert.equal(version, packed.version);
+      assert.equal(version, manifest.version);
+      assert.equal(version, manifest.packages[0].version);
+      assert.deepEqual(tools, [
         'memory_add',
         'memory_add_document',
         'memory_operation',

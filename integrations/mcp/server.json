@@ -8,12 +8,12 @@
     "source": "github",
     "subfolder": "integrations/mcp"
   },
-  "version": "0.0.1",
+  "version": "0.3.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "@rocke-dong/oam-mcp",
-      "version": "0.0.1",
+      "version": "0.3.3",
       "transport": { "type": "stdio" },
       "environmentVariables": [
         {
@@ -30,8 +30,8 @@
         },
         {
           "name": "OAM_USER_API_KEY",
-          "description": "User-scoped API key for your OAM deployment",
-          "isRequired": true,
+          "description": "Shared bearer or user-scoped API key. Omit for a keyless standalone deployment.",
+          "isRequired": false,
           "isSecret": true,
           "format": "string"
         }

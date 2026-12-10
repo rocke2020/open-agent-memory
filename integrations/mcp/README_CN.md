@@ -18,27 +18,16 @@
 2. OAM 用户至少已完成一次保存和索引操作，使召回有证据可返回。
 3. 运行 MCP 客户端的环境装有 Node.js 22 或更高版本。
 
-每个进程只服务一个 OAM 用户。连接默认独立部署时使用源码构建。已发布的归档和 npm 包需要用户级密钥。
+每个进程只服务一个 OAM 用户。MCP 0.3.3 支持默认免密钥的独立部署，也支持要求 API 密钥的部署。
 
 ## 安装
 
-根据你的 OAM 服务选择安装方式。0.0.3 归档搭配 OAM 0.3.2 支持三档召回。npm 包可用于 Fast 和 Normal。
-
-### 通过发布归档安装
-
-从 [OAM v0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.2)下载 `rocke-dong-oam-mcp-0.0.3.tgz` 和 `SHA256SUMS`。在下载目录核对归档的校验和，按下文配置环境后运行。
-
-```bash
-grep '  rocke-dong-oam-mcp-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
-```
-
 ### 通过 npm 安装
 
-已发布的 npm 版本为 0.0.1。MCP 注册表清单 `server.json` 指向这个版本。
+设置下文列出的环境变量后启动 MCP 服务。MCP 0.3.3 可连接 OAM 0.3.2。
 
 ```bash
-npx -y @rocke-dong/oam-mcp@0.0.1
+npx -y @rocke-dong/oam-mcp@0.3.3
 ```
 
 ### 从源码安装
@@ -70,14 +59,13 @@ MCP 客户端可以在自己的配置中存储这些环境变量值。请保护�
 
 ## 客户端配置
 
-在 MCP 客户端配置中填写归档的绝对路径，并将归档保留在该位置，以便客户端再次启动进程。使用 Claude Code 时，先在 shell 中设置上述三个环境变量。
+运行以下命令，让 Claude Code 连接免密钥的独立部署。
 
 ```bash
 claude mcp add oam \
-  -e "OAM_BASE_URL=$OAM_BASE_URL" \
-  -e "OAM_USER_ID=$OAM_USER_ID" \
-  -e "OAM_USER_API_KEY=$OAM_USER_API_KEY" \
-  -- npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
+  -e OAM_BASE_URL=http://127.0.0.1:17333 \
+  -e OAM_USER_ID=dsh-personal \
+  -- npx -y @rocke-dong/oam-mcp@0.3.3
 ```
 
 使用 Cursor 时，将配置写入 `~/.cursor/mcp.json`。
@@ -87,33 +75,32 @@ claude mcp add oam \
   "mcpServers": {
     "oam": {
       "command": "npx",
-      "args": ["-y", "--package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz", "oam-mcp"],
+      "args": ["-y", "@rocke-dong/oam-mcp@0.3.3"],
       "env": {
         "OAM_BASE_URL": "http://127.0.0.1:17333",
-        "OAM_USER_ID": "your-user-id",
-        "OAM_USER_API_KEY": "your-user-key"
+        "OAM_USER_ID": "dsh-personal"
       }
     }
   }
 }
 ```
 
-其他 MCP 客户端沿用相同的 stdio 命令、参数和环境变量。使用 npm 发布包时，将归档参数和 `oam-mcp` 替换为 `@rocke-dong/oam-mcp@0.0.1`。
+对于启用认证的部署，还需在客户端环境中设置 `OAM_USER_API_KEY`。其他 MCP 客户端沿用相同的 stdio 命令、参数和环境变量。
 
 ## 工具
 
-`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。MCP 0.0.3 接受 `fast`、`normal` 和 `deep`。Deep 需要支持 Deep 的 OAM 服务。已发布的 npm 包 0.0.1 接受 `fast` 和 `normal`。OAM 0.3.2 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
+`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。OAM 0.3.2 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
 
 | 工具 | OAM 请求 | 输入 | 返回 |
 |---|---|---|---|
-| `memory_recall` | `POST /v1/recall` | `query`，以及可选的 `recall_level`（默认 `fast`，可选 `normal`，MCP 0.0.3 搭配兼容服务时支持 `deep`）、`include_chunks`（默认 true）和 `detail`（默认 `context`，可选 `full`） | 带引用的已渲染 `context` 和 `trace_id`，`full` 还返回带类型的 `items` 和诊断信息 |
+| `memory_recall` | `POST /v1/recall` | `query`，以及可选的 `recall_level`（默认 `fast`，也可选 `normal` 或 `deep`）、`include_chunks`（默认 true）和 `detail`（默认 `context`，可选 `full`） | 带引用的已渲染 `context` 和 `trace_id`，`full` 还返回带类型的 `items` 和诊断信息 |
 | `memory_add` | `POST /v1/retain` | `content`，以及可选的带时区 `event_time`、`learning_eligible`（默认 true）和 `idempotency_key` | 持久化操作 ID 和来源 ID |
 | `memory_add_document` | `POST /v1/users/{user_id}/resources` | 可选 `title`、用于更新已有资源的可选 `document_id`（`append` 时必填）、默认 `replace` 的 `update_mode`，仅提供 `text` 或同时提供 `url` 和 `media_type`，以及可选的 `idempotency_key` | 来源回执和操作状态 |
 | `memory_operation` | `GET /v1/users/{user_id}/operations/{operation_id}` | `operation_id` | 就绪状态、阶段状态及可安全公开的失败详情 |
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | 无 | 已保存的用户画像内容、引用和新鲜度，读取不触发生成 |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` 或 `/insights/{id}` | `memory_id`、`memory_type`（`basic` 或 `insight`） | 移除操作回执 |
 
-在 OAM 0.3.2 上创建资源时省略 `document_id`，后续更新使用服务端返回的 ID。显式提供的 ID 必须对应已有资源，因此总是发送客户端自定 ID 的旧版 MCP 客户端无法在 OAM 0.3.2 上新建资源。请使用 MCP 0.0.3 归档在 OAM 0.3.2 上创建资源。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
+在 OAM 0.3.2 上创建资源时省略 `document_id`，后续更新将服务端返回的来源 ID 用作 `document_id`。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
 
 `memory_add` 发送一条用户明确提供的原话。只在用户要求记住某项内容时调用。`memory_add_document` 支持文本和通过 HTTPS URL 获取的原件，当前不支持 multipart 文件上传。
 

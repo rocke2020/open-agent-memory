@@ -18,27 +18,16 @@ See the [71-second cited-recall demo](https://github.com/rocke2020/open-agent-me
 2. The OAM user has completed at least one retain and indexing operation, so recall has evidence to return.
 3. Node.js 22 or newer is available where the MCP client runs.
 
-One wrapper process serves one OAM user. Use a source build to connect to a default standalone deployment. The published archive and npm releases need a user-scoped API key.
+One wrapper process serves one OAM user. MCP 0.3.3 supports both default keyless standalone deployments and deployments that require an API key.
 
 ## Installation
 
-Choose the installation for your OAM service. The 0.0.3 archive supports all three recall modes with OAM 0.3.2. The npm package remains available for Fast and Normal.
-
-### Release archive installation
-
-Download `rocke-dong-oam-mcp-0.0.3.tgz` and `SHA256SUMS` from the [OAM v0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/v0.3.2). In the download directory, verify the checksum for the archive. Then run it with your environment configured as described below.
-
-```bash
-grep '  rocke-dong-oam-mcp-0\.0\.3\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
-```
-
 ### npm installation
 
-The published npm version is 0.0.1. The MCP registry manifest `server.json` points to that version.
+Configure the environment variables below, then start the MCP server. MCP 0.3.3 works with OAM 0.3.2.
 
 ```bash
-npx -y @rocke-dong/oam-mcp@0.0.1
+npx -y @rocke-dong/oam-mcp@0.3.3
 ```
 
 ### Source installation
@@ -70,14 +59,13 @@ The MCP client may store these environment values in its own configuration. Prot
 
 ## Client Configuration
 
-Use the archive's absolute path in your MCP client configuration. Keep the archive at that location so the client can start the process again. For Claude Code, first set the three environment variables above in your shell.
+Run this command to configure Claude Code with a keyless standalone deployment.
 
 ```bash
 claude mcp add oam \
-  -e "OAM_BASE_URL=$OAM_BASE_URL" \
-  -e "OAM_USER_ID=$OAM_USER_ID" \
-  -e "OAM_USER_API_KEY=$OAM_USER_API_KEY" \
-  -- npx -y --package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz oam-mcp
+  -e OAM_BASE_URL=http://127.0.0.1:17333 \
+  -e OAM_USER_ID=dsh-personal \
+  -- npx -y @rocke-dong/oam-mcp@0.3.3
 ```
 
 For Cursor, edit `~/.cursor/mcp.json`.
@@ -87,33 +75,32 @@ For Cursor, edit `~/.cursor/mcp.json`.
   "mcpServers": {
     "oam": {
       "command": "npx",
-      "args": ["-y", "--package=/absolute/path/rocke-dong-oam-mcp-0.0.3.tgz", "oam-mcp"],
+      "args": ["-y", "@rocke-dong/oam-mcp@0.3.3"],
       "env": {
         "OAM_BASE_URL": "http://127.0.0.1:17333",
-        "OAM_USER_ID": "your-user-id",
-        "OAM_USER_API_KEY": "your-user-key"
+        "OAM_USER_ID": "dsh-personal"
       }
     }
   }
 }
 ```
 
-Other MCP clients use the same stdio command, arguments, and environment variables. To use the npm release, replace the archive argument and `oam-mcp` with `@rocke-dong/oam-mcp@0.0.1`.
+For authenticated deployments, also set `OAM_USER_API_KEY` in the client's environment. Other MCP clients use the same stdio command, arguments, and environment variables.
 
 ## Tools
 
-`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. MCP 0.0.3 accepts `fast`, `normal`, and `deep`. Deep requires an OAM server with Deep support. The published npm package 0.0.1 accepts `fast` and `normal`. OAM 0.3.2 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. OAM 0.3.2 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
 
 | Tool | OAM call | Input | Returns |
 |---|---|---|---|
-| `memory_recall` | `POST /v1/recall` | `query`; optional `recall_level` (`fast` by default, `normal`, or `deep` on MCP 0.0.3 with a compatible service), `include_chunks` (default true), `detail` (`context` by default or `full`) | Rendered `context` with citations and `trace_id`; `full` adds typed `items` and diagnostics |
+| `memory_recall` | `POST /v1/recall` | `query`; optional `recall_level` (`fast` by default, `normal`, or `deep`), `include_chunks` (default true), `detail` (`context` by default or `full`) | Rendered `context` with citations and `trace_id`; `full` adds typed `items` and diagnostics |
 | `memory_add` | `POST /v1/retain` | `content`; optional timezone-aware `event_time`, `learning_eligible` (default true), `idempotency_key` | Durable operation ID and source ID |
 | `memory_add_document` | `POST /v1/users/{user_id}/resources` | Optional `title`, optional existing-resource `document_id` (required for `append`), `update_mode` (defaults to `replace`), either `text` alone or `url` with `media_type`, and optional `idempotency_key` | Source receipt and operation state |
 | `memory_operation` | `GET /v1/users/{user_id}/operations/{operation_id}` | `operation_id` | Readiness, stage state, and safe failure details |
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | None | Stored Profile content, references, and freshness; never generates |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` or `/insights/{id}` | `memory_id`, `memory_type` (`basic` or `insight`) | Removal operation receipt |
 
-With OAM 0.3.2, omit `document_id` to create a Resource and use the returned ID for later updates. An explicit ID must identify an existing Resource, so older MCP clients that always send a caller-assigned ID cannot create a new Resource on OAM 0.3.2. Use the MCP 0.0.3 archive to create Resources on OAM 0.3.2. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
+With OAM 0.3.2, omit `document_id` to create a Resource and use the returned source ID as `document_id` for later updates. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
 
 `memory_add` sends one explicit user message. Use it only when the user asks to remember something. `memory_add_document` supports text and HTTPS URL originals in this version; multipart file upload is not supported.
 
