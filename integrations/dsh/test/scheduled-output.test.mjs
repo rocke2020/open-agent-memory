@@ -8,12 +8,14 @@ import { apply } from '../index.mjs';
 
 async function fixture(t, config = {}) {
   const requests = [];
+  const keys = [];
   const hooks = {};
   let dispose;
   const server = createServer(async (req, res) => {
     let raw = '';
     for await (const chunk of req) raw += chunk;
     requests.push({ path: req.url, body: JSON.parse(raw) });
+    keys.push(req.headers['idempotency-key']);
     res.writeHead(202, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
       operation_id: 'op', source_id: 'src', revision: 1,
@@ -40,6 +42,14 @@ async function fixture(t, config = {}) {
   const session = { header: { id: 'scheduled-session' } };
   return {
     requests,
+    keys,
+    preStep(messages) {
+      const decision = { kind: 'enter', messages };
+      return hooks['agent/pre-step']({
+        agent: { session }, messages, turn: 6, step: 1, signal: new AbortController().signal,
+        modelSelection: { provider: 'test', model: 'test' },
+      }, async () => decision);
+    },
     emit(type, data, time = 1000) {
       hooks['session/event'](session, { type, data, time });
     },
@@ -125,7 +135,7 @@ async function scheduledFile(t, options = {}) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'report-2026-12-10.md');
   const rule = { path: join(dir, 'report-{date}.md'), timeZone: 'Asia/Shanghai' };
-  const host = await fixture(t, { scheduledOutputFiles: { 'job-1': rule } });
+  const host = await fixture(t, options.native ? {} : { scheduledOutputFiles: { 'job-1': rule } });
   const occurrence = '2026-12-09T23:00:00.000Z';
   const reminder = { schedule_id: options.job ?? 'job-1', occurrence_at: occurrence, reminder_prompt: 'private instructions' };
   const framing = options.single ? [
@@ -137,7 +147,7 @@ async function scheduledFile(t, options = {}) {
   ];
   const message = { ...scheduled, content: [{ type: 'text', text: framing.join('\n') }] };
   host.emit('turn/start', { turn: 6 });
-  host.emit('user/message', message);
+  if (options.emitReminder !== false) host.emit('user/message', message);
   const content = '  A finished café report.\n';
   if (options.symlink) {
     await writeFile(join(dir, 'other'), content);
@@ -145,8 +155,8 @@ async function scheduledFile(t, options = {}) {
   } else {
     await writeFile(path, options.disk ?? content);
   }
-  function write(callId = 'write-1', text = content) {
-    host.emit('tool/call', { turn: 6, step: 2, callId, name: 'write', arguments: JSON.stringify({ file_path: path, content: text }) });
+  function write(callId = 'write-1', text = content, target = path) {
+    host.emit('tool/call', { turn: 6, step: 2, callId, name: 'write', arguments: JSON.stringify({ file_path: target, content: text }) });
   }
   function confirm(callId = 'write-1', overrides = {}) {
     const msg = { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, isError: false, ...overrides.message };
@@ -156,8 +166,144 @@ async function scheduledFile(t, options = {}) {
     host.emit('turn/end', { turn: 6, reason: { kind: reason } }, 3000);
     await host.dispose();
   }
-  return { ...host, message, content, path, write, confirm, end };
+  function present(paths = [path], turn = 6) {
+    host.emit('deliverables/presented', { turn, callId: 'present-1', files: paths.map(path => ({ path })) }, 2500);
+  }
+  return { ...host, message, content, path, write, confirm, present, end };
 }
+
+test('scheduled pre-step supplies presentation guidance without recalling the schedule prompt', async t => {
+  const run = await scheduledFile(t, { native: true, emitReminder: false });
+  const notice = { ...scheduled, content: [{ type: 'text', text: '[SCHEDULE CHANGE]\nThe task was renamed.' }] };
+  for (const messages of [[run.message], [notice, run.message]]) {
+    const decision = await run.preStep(messages);
+    assert.ok(decision.messages.some(message => !messages.includes(message) &&
+      message.content.some(block => /\bpresent\b/i.test(block.text) && /\bfiles?\b/i.test(block.text))));
+  }
+  assert.deepEqual(run.requests, []);
+
+  const human = { ...scheduled, source: { kind: 'user' } };
+  assert.deepEqual((await run.preStep([human])).messages, [human]);
+  assert.deepEqual(run.requests.map(request => request.path), ['/v1/recall']);
+});
+
+for (const single of [false, true]) {
+  test('default capture recovers a native presented file for a single-job ' + (single ? 'reminder' : 'batch'), async t => {
+    const run = await scheduledFile(t, { native: true, single });
+    run.write();
+    run.confirm();
+    run.present();
+    await run.end();
+    assert.deepEqual(run.requests, [{ path: '/v1/users/u/resources', body: {
+      input_type: 'document', update_mode: 'replace', text: run.content, source_created_at: '1970-01-01T00:00:02.000Z',
+    } }]);
+  });
+}
+
+test('default capture uses distinct Resource identities for two files written at the same time', async t => {
+  const run = await scheduledFile(t, { native: true });
+  const other = run.path + '.txt';
+  const text = 'Second deliverable.\n';
+  await writeFile(other, text);
+  run.write();
+  run.confirm();
+  run.write('write-2', text, other);
+  run.confirm('write-2', { meta: { path: other } });
+  run.present([run.path, other, other]);
+  await run.end();
+  assert.deepEqual(run.requests.map(request => request.body.text).sort(), [run.content, text].sort());
+  assert.ok(run.keys.every(key => typeof key === 'string' && key.length > 0));
+  assert.equal(new Set(run.keys).size, 2);
+});
+
+function confirmWrite(run) {
+  run.write();
+  run.confirm();
+}
+
+test('a remote write to the same absolute path preserves the already presented local deliverable', async t => {
+  const run = await scheduledFile(t, { native: true });
+  confirmWrite(run);
+  run.present();
+  run.write('remote-write', 'Remote filesystem bytes only.\n');
+  run.toolResult({ name: 'write', callId: 'remote-write', environment: { id: 'remote' } });
+  run.confirm('remote-write', { meta: { operation: 'update' } });
+  await run.end();
+  assert.deepEqual(run.requests.map(request => request.body.text), [run.content]);
+});
+
+test('configured recovery and repeated native presentation share one Resource identity', async t => {
+  const run = await scheduledFile(t);
+  for (let replay = 0; replay < 2; replay++) {
+    if (replay === 1) {
+      run.emit('turn/start', { turn: 6 });
+      run.emit('user/message', run.message);
+    }
+    confirmWrite(run);
+    run.present();
+    run.present();
+    run.emit('turn/end', { turn: 6, reason: { kind: 'error' } }, 3000);
+  }
+  await run.dispose();
+  assert.deepEqual(run.requests.map(request => request.body.text), [run.content, run.content]);
+  assert.equal(typeof run.keys[0], 'string');
+  assert.equal(run.keys[0], run.keys[1]);
+});
+
+for (const [name, arrange, options] of [
+  ['a write with no presentation', confirmWrite],
+  ['presentation without a write', run => run.present()],
+  ['presentation before the write', run => { run.present(); confirmWrite(run); }],
+  ['presentation in a different turn', run => { confirmWrite(run); run.present([run.path], 5); }],
+  ['a write in a different turn', run => {
+    run.write();
+    run.confirm('write-1', { turn: 5 });
+    run.present();
+  }],
+  ['an aborted turn', run => { confirmWrite(run); run.present(); }, { reason: 'aborted' }],
+  ['mixed human input', run => {
+    confirmWrite(run);
+    run.present();
+    run.emit('user/message', { ...scheduled, source: { kind: 'user' } });
+  }],
+  ['a remote write', run => {
+    run.write();
+    run.toolResult({ name: 'write', callId: 'write-1', environment: { id: 'remote' } });
+    run.confirm();
+    run.present();
+  }],
+  ['changed bytes', async run => {
+    confirmWrite(run);
+    run.present();
+    await writeFile(run.path, 'Different contents.\n');
+  }],
+  ['a rewrite after presentation without re-presenting', async run => {
+    confirmWrite(run);
+    run.present();
+    const replacement = 'A later unpublished revision.\n';
+    await writeFile(run.path, replacement);
+    run.write('write-2', replacement);
+    run.confirm('write-2');
+  }],
+  ['a multi-job batch', run => { confirmWrite(run); run.present(); }, { batch: true }],
+]) {
+  test('default capture skips ' + name, async t => {
+    const run = await scheduledFile(t, { ...options, native: true });
+    await arrange(run);
+    await run.end(options?.reason);
+    assert.deepEqual(run.requests, []);
+  });
+}
+
+test('native presentation preserves the successful final reply as the sole Resource', async t => {
+  const run = await scheduledFile(t, { native: true });
+  run.write();
+  run.confirm();
+  run.present();
+  run.emit('assistant/message', { ...reply('Final reply'), turn: 6 }, 2750);
+  await run.end('completed');
+  assert.deepEqual(run.requests.map(request => request.body.text), ['Final reply']);
+});
 
 // The event types, order and retry count reproduce the morning news failure.
 // The schedule ID, document, filesystem root and HTTP receiver are test-owned.

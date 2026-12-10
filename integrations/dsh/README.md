@@ -10,9 +10,13 @@ For a completed human turn with an eligible final reply, OAM retains one tool-ro
 
 On successful scheduled turns, the plugin saves the final assistant reply verbatim and its output time as an Evidence Resource. The task should return the finished document in its reply. A user-scoped OAM key needs `resource:write`. The plugin logs capture failures.
 
-### Recover a scheduled file after an error
+### Recover finished files after a scheduled run errors
 
-In the source build, a job running in the local DSH filesystem can designate one file as its finished output. Add its schedule ID under `scheduledOutputFiles` in your profile’s `cordis.patch.yml`. Keep the other settings in the existing `oam-memory` entry when applying the example. Use the file’s canonical absolute path. For dated filenames, `{date}` expands to the scheduled occurrence’s calendar date in `timeZone`.
+In the source build, any single scheduled job can recover finished local text files without a profile rule. When a task already needs to save a file, the plugin asks the agent to call DSH’s `present` tool once the file is final. It can call `write` and `present` in order in the same tool batch. A successful run still saves the final assistant reply.
+
+If the agent encounters an error before its final reply, the plugin saves each presented file whose bytes still match a successful local `write` in that turn. Each Resource gets the time of its own write. Writing a new version requires presenting it again. A draft, a pre-existing file presented without a same-turn write, or a file created solely by a shell command cannot qualify through presentation. Aborted turns, mixed human input and deliveries containing multiple jobs skip file recovery.
+
+For a job that writes its finished file without calling `present`, you can designate one output path in the profile. Add its schedule ID under `scheduledOutputFiles` in your profile’s `cordis.patch.yml`. Keep the other settings in the existing `oam-memory` entry when applying the example. Use the file’s canonical absolute path. For dated filenames, `{date}` expands to the scheduled occurrence’s calendar date in `timeZone`.
 
 ```yaml
 - id: oam-memory
@@ -23,7 +27,7 @@ In the source build, a job running in the local DSH filesystem can designate one
         timeZone: "Asia/Shanghai"
 ```
 
-If the run errors before the final reply, the plugin checks DSH’s successful full-file `write` receipt for that job and turn. It saves the text and write time only if the designated local regular file still matches the written bytes. Aborted turns, mixed human input, and deliveries containing multiple jobs skip recovery. Scheduling prompts, tool logs, and files linked in a reply stay in DSH.
+The configured path follows the same write and byte checks. A file that is both configured and presented produces one Resource. Scheduling prompts and tool logs stay in DSH.
 
 ## Connect to an existing OAM server
 
