@@ -27,7 +27,7 @@ git diff v0.2.1 -- src configs migrations deploy integrations pyproject.toml
 - **no update needed** `deploy/README.md`: Deployment commands and configuration are unchanged.
 ```
 
-构建或发布前运行检查器。以下示例的上一个产品标签为 `v0.2.1`。
+构建或发布前运行检查器。
 
 ```bash
 python tools/check_release_docs.py --base v0.2.1
@@ -84,7 +84,7 @@ npm pack ./integrations/dsh --pack-destination dist/plugins
 
 记录源码提交、归档校验和、原生与模拟环境分别执行的检查，以及不可变镜像标识。发布后的注册表摘要须独立于本地镜像 ID 验证。检查已安装的 Python 和 CLI 元数据，以及打包后的配置、迁移和 Inspector 静态资源。通过隔离的候选镜像验证经过授权的 API 输入、就绪状态、带引用的召回、画像和洞察及召回的变更，以及相关集成在原生环境中的运行路径。约束提供商调用规模，将实际用量和失败记录与确定性测试结果分别保存。
 
-显式运行的 `tests/release/verify_candidate.py` 命令使用[部署指南](../../deploy/README_CN.md#6-可信网关边界)中有界的合成覆盖配置。明确配置隔离的端点、根密钥及私有输出目录。公开产物中不得包含凭据、模型原始响应或私有用户内容。
+显式运行的 `tests/release/verify_candidate.py` 命令使用[部署指南](../../deploy/README_CN.md#可信网关边界)中有界的合成覆盖配置。明确配置隔离的端点、根密钥及私有输出目录。公开产物中不得包含凭据、模型原始响应或私有用户内容。
 
 ## 4. 发布已验证的产品
 
@@ -103,7 +103,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 确认确切版本标签和滚动别名均解析到已发布、已审阅的镜像清单。未变更的客户端继续下载并验证既有归档。已发布的 npm 版本保持不变。分别报告 GitHub 源码与镜像发布结果，以及任何单独的集成包发布结果。
 
-以已验证的 `open-agent-memory` 多架构镜像摘要为基础构建 `open-agent-memory-standalone`。构建 `deploy/standalone/Dockerfile` 时，通过 `--build-arg OAM_IMAGE=...` 传入该镜像引用。对每个架构的候选镜像运行 `uv run python tests/release/verify_standalone.py IMAGE`。将已验证的独立镜像发布到 `open-agent-memory-standalone` 软件包，使用相同的版本标签，并单独验证其公开摘要。
+以已验证的 `open-agent-memory` 多架构镜像摘要为基础构建 `open-agent-memory-standalone`。构建 `deploy/standalone/Dockerfile` 时，通过 `--build-arg OAM_IMAGE=...` 传入该镜像引用。对每个架构的候选镜像测试两种模式。运行 `uv run python tests/release/verify_standalone.py IMAGE --no-auth` 验证新独立部署的默认行为，再运行 `uv run python tests/release/verify_standalone.py IMAGE` 验证密钥模式。将已验证的独立镜像发布到 `open-agent-memory-standalone` 软件包，使用相同的版本标签，并单独验证其公开摘要。
 
 ## 5. 检查公开下载
 

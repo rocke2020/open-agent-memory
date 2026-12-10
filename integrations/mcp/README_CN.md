@@ -14,11 +14,11 @@
 
 ## 前置条件
 
-1. OAM 已在 `api_key` 模式下运行，并且你已有用户级密钥。参见 [OAM 快速开始](https://github.com/rocke2020/open-agent-memory/blob/main/docs/zh/quickstart.md)。
+1. OAM 已运行，且你知道服务地址和集合的用户 ID。参见 [OAM 快速开始](https://github.com/rocke2020/open-agent-memory/blob/main/docs/zh/quickstart.md)。
 2. OAM 用户至少已完成一次保存和索引操作，使召回有证据可返回。
 3. 运行 MCP 客户端的环境装有 Node.js 22 或更高版本。
 
-MCP 服务端仅支持 `api_key` 模式。`dev` 模式和伪造的 `trusted` 请求头均不受支持。每个服务端进程只服务一个 OAM 用户。
+每个进程只服务一个 OAM 用户。连接默认独立部署时使用源码构建。已发布的归档和 npm 包需要用户级密钥。
 
 ## 安装
 
@@ -43,13 +43,16 @@ npx -y @rocke-dong/oam-mcp@0.0.1
 
 ### 从源码安装
 
-要从源码构建并运行，请在本目录执行以下命令。
+在当前目录执行 `npm ci` 和 `npm run build` 构建服务。用 `node dist/index.js` 启动服务，或让 MCP 客户端指向该脚本的绝对路径。例如，在同一目录运行以下命令为 Claude Code 配置服务。
 
 ```bash
-npm install
-npm run build
-node dist/index.js
+claude mcp add oam \
+  -e OAM_BASE_URL=http://127.0.0.1:17333 \
+  -e OAM_USER_ID=dsh-personal \
+  -- node "$PWD/dist/index.js"
 ```
+
+使用 Cursor 时，将 `command` 设为 `node`，在 `args` 中填写脚本的绝对路径，并在 `env` 中设置相同的两个变量。服务要求认证时，再设置 `OAM_USER_API_KEY`。
 
 ## 配置
 
@@ -59,7 +62,7 @@ node dist/index.js
 |---|---|---|
 | `OAM_BASE_URL` | 是 | OAM 部署的源地址，例如 `http://127.0.0.1:17333` |
 | `OAM_USER_ID` | 是 | 已获授权的个人用户 |
-| `OAM_USER_API_KEY` | 是 | 用户级密钥，通过 `Authorization: Bearer <key>` 发送 |
+| `OAM_USER_API_KEY` | 服务启用认证时 | 共享密钥或用户级密钥，通过 `Authorization: Bearer <key>` 发送 |
 
 `OAM_BASE_URL` 必须使用 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。用户 ID 或密钥为空时，服务端会在连接前报错。访问非环回地址时应使用 HTTPS，以免持有者密钥通过明文 HTTP 暴露给网络中的其他方。
 

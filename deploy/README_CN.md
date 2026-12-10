@@ -4,7 +4,7 @@
 
 ## 概述
 
-标准镜像 `open-agent-memory` 以非 root 用户运行 API、Memory Inspector、工作进程和运维命令。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。默认 Compose 部署只在环回地址提供 API。多副本部署使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，用于模拟本地应用恢复。
+标准镜像 `open-agent-memory` 以非 root 用户运行 API、Memory Inspector、工作进程和运维命令。镜像内置锁定的 Python 依赖、默认配置与数据库迁移。标准镜像使用用户级 API 密钥。默认 Compose 端口映射只在宿主机的环回地址发布 API。当前源码构建的独立镜像默认对新数据库关闭 API 认证，示例同样只发布环回端口。此独立镜像行为计划随 v0.3.2 发布。多副本部署使用一个本地反向代理、两个 API 和两个工作进程，共用同一个数据库，用于模拟本地应用恢复。
 
 首次安装可跟随[第一条有用的记忆](../docs/zh/start-here.md)完成部署、创建用户密钥、带引用召回及新 Agent 会话验证。本页说明部署与运维细节。
 
@@ -94,14 +94,14 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.1-amd64 .
 本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.1 .
-docker build -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.1 .
+docker build --target runtime -t open-agent-memory:local .
+docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
 已验证的构建使用 PostgreSQL 18.7。源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
 
-将 `OAM_ROOT_API_KEY` 设为随机管理员密钥，可用 `openssl rand -hex 24` 生成。填写生成模型服务的配置。
+填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需共享密钥，用 `openssl rand -hex 24` 生成密钥，在新数据库首次启动前将其设为 `OAM_ROOT_API_KEY`，并将同一密钥提供给各授权客户端。已有密钥的数据库继续进行 API 认证。
 
 内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。`resource.enable_img_embedding` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
@@ -109,18 +109,18 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.1
+  open-agent-memory-standalone:local
 ```
 
-容器通过健康检查后，[创建用户密钥](../docs/zh/start-here.md#2-创建个人记忆集合)，然后打开 `http://127.0.0.1:17333/ui/` 连接。指南提示输入管理员密钥时，使用 `deploy/standalone/.env` 中保存的密钥。替换容器时继续使用同一个卷和管理员密钥。
+容器通过健康检查后，给 Agent 配置 `http://127.0.0.1:17333` 和用户 ID。首次保存会话或资源后，在 `http://127.0.0.1:17333/ui/` 查看对应集合。替换容器时继续使用同一个卷，并妥善保管已配置的密钥。
 
 如果原安装使用外部向量模型服务，替换容器时保留 `OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL`、`OAM_EMBEDDING_KEY` 和配置原有向量维度的运维 YAML。设置端点后会使用外部向量模型服务。数据库继续使用初始化时选择的向量空间。
 
-若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
+若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。使用内置或外部向量端点时，独立镜像都采用相同的默认认证方式。若要在新的独立数据库上使用用户级密钥，请在自定义运维配置文件中设置 `auth.mode: api_key`，并按[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)一节操作。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
 
-## 6. 可信网关边界
+## 可信网关边界
 
-运行 `tests/release/verify_candidate.py` 时，使用单独的演示部署并应用下列显式运维覆盖。常规洞察延迟为 24 小时，与四分钟探测的时间范围不同。覆盖将演示任务的输出预留限制在 300,000 生成 tokens 预算内。保存演示数据前，把合并后的同一运维文件挂载到 API 和工作进程。将 `OAM_RELEASE_BASE_URL`、`OAM_RELEASE_ROOT_KEY` 和 `OAM_RELEASE_OUTPUT` 指向该隔离部署及私有产物目录，然后运行 `uv run python tests/release/verify_candidate.py`。只有演示输入字节和索引代次相同时才复用产物目录。
+运行 `tests/release/verify_candidate.py` 时，使用单独的演示部署并应用下列显式运维覆盖。常规洞察延迟为 24 小时，与四分钟探测的时间范围不同。覆盖将演示任务的输出预留限制在 300,000 生成 tokens 预算内。这些限制仅针对演示任务；生产环境的调优需要单独考虑。保存演示数据前，把合并后的同一运维文件挂载到 API 和工作进程。将 `OAM_RELEASE_BASE_URL`、`OAM_RELEASE_ROOT_KEY` 和 `OAM_RELEASE_OUTPUT` 指向该隔离部署及私有产物目录，然后运行 `uv run python tests/release/verify_candidate.py`。只有演示输入字节和索引代次相同时才复用产物目录。
 
 ```yaml
 extraction:

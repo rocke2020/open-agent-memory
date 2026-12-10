@@ -14,11 +14,11 @@ See the [71-second cited-recall demo](https://github.com/rocke2020/open-agent-me
 
 ## Prerequisites
 
-1. OAM is running in `api_key` mode with a user-scoped key. See the [OAM quickstart](https://github.com/rocke2020/open-agent-memory/blob/main/docs/quickstart.md).
+1. OAM is running and you know its address and your collection's user ID. See the [OAM quickstart](https://github.com/rocke2020/open-agent-memory/blob/main/docs/quickstart.md).
 2. The OAM user has completed at least one retain and indexing operation, so recall has evidence to return.
 3. Node.js 22 or newer is available where the MCP client runs.
 
-The wrapper supports only `api_key` mode. `dev` mode and forged `trusted` headers are unsupported. One wrapper process serves one OAM user.
+One wrapper process serves one OAM user. Use a source build to connect to a default standalone deployment. The published archive and npm releases need a user-scoped API key.
 
 ## Installation
 
@@ -43,13 +43,16 @@ npx -y @rocke-dong/oam-mcp@0.0.1
 
 ### Source installation
 
-To build and run from source, use these commands in this directory.
+Build from this directory with `npm ci` and `npm run build`. Start it with `node dist/index.js` or point your MCP client to that script's absolute path. For example, run this from the same directory to configure Claude Code.
 
 ```bash
-npm install
-npm run build
-node dist/index.js
+claude mcp add oam \
+  -e OAM_BASE_URL=http://127.0.0.1:17333 \
+  -e OAM_USER_ID=dsh-personal \
+  -- node "$PWD/dist/index.js"
 ```
+
+For Cursor, set `command` to `node`, put the script's absolute path in `args`, and set the same two variables in `env`. Include `OAM_USER_API_KEY` when the server requires a credential.
 
 ## Configuration
 
@@ -59,9 +62,9 @@ The wrapper reads only environment variables and stores no credential:
 |---|---|---|
 | `OAM_BASE_URL` | Yes | Origin of the OAM deployment, for example `http://127.0.0.1:17333` |
 | `OAM_USER_ID` | Yes | Authorized personal user |
-| `OAM_USER_API_KEY` | Yes | User-scoped key, sent as `Authorization: Bearer <key>` |
+| `OAM_USER_API_KEY` | When the server requires authentication | Shared bearer or user-scoped key, sent as `Authorization: Bearer <key>` |
 
-`OAM_BASE_URL` must use HTTP or HTTPS, must not contain credentials, and must not include a query or fragment. The wrapper rejects an empty user or key before connecting. Use HTTPS for any non-loopback deployment; a bearer key sent over plaintext HTTP is visible to the network.
+`OAM_BASE_URL` must use HTTP or HTTPS, must not contain credentials, and must not include a query or fragment. The wrapper rejects an empty user ID or an explicitly empty key before connecting. Use HTTPS for any non-loopback deployment; a bearer key sent over plaintext HTTP is visible to the network.
 
 The MCP client may store these environment values in its own configuration. Protect that file and never commit a real key. The wrapper itself does not write configuration or cache memory content.
 

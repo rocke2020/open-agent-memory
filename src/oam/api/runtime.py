@@ -30,7 +30,7 @@ from oam.auth.credentials import (
     digest_secret,
     issue_credential,
 )
-from oam.auth.modes import AssertedIdentity, RequestActor
+from oam.auth.modes import AssertedIdentity, RequestActor, StandaloneAccess
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
 from oam.config import ConfigurationError, MemorySettingsAdministrator, OAMConfig
@@ -121,7 +121,7 @@ class APIRuntime(Protocol):
 
     def list_users(
         self,
-        actor: str,
+        actor: str | None,
         *,
         limit: int,
         offset: int,
@@ -1260,7 +1260,7 @@ class DatabaseRuntime:
 
     def list_users(
         self,
-        actor: str,
+        actor: str | None,
         *,
         limit: int,
         offset: int,
@@ -1268,10 +1268,15 @@ class DatabaseRuntime:
     ) -> UserListResponse:
         try:
             with self.pool.connection() as connection:
-                row = connection.execute(
-                    "SELECT oam_list_users(%s,%s,%s,%s)",
-                    (digest_secret(actor), limit, offset, last_write_at_gte),
-                ).fetchone()
+                if actor is None:
+                    row = connection.execute(
+                        "SELECT oam_list_local_users(%s,%s,%s)", (limit, offset, last_write_at_gte)
+                    ).fetchone()
+                else:
+                    row = connection.execute(
+                        "SELECT oam_list_users(%s,%s,%s,%s)",
+                        (digest_secret(actor), limit, offset, last_write_at_gte),
+                    ).fetchone()
         except InvalidAuthorizationSpecification as exc:
             raise AuthenticationFailed from exc
         except InsufficientPrivilege as exc:
@@ -1284,7 +1289,7 @@ class DatabaseRuntime:
         self, actor: RequestActor, user_id: str, body: ConversationTurnAppend, idempotency_key: str
     ) -> ConversationTurnReceipt:
         with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:append")
+            authority = self._authorize_intake(connection, actor, user_id, "memory:append")
             return append_turn(connection, authority, self.config, body, idempotency_key)
 
     def conversation_turn_status(
@@ -1316,13 +1321,14 @@ class DatabaseRuntime:
         )
 
         with self.pool.connection() as connection:
-            authority = self._authorize(
-                connection, actor, user_id, "memory:read" if operation_id else "resource:write"
+            if operation_id:
+                authority = self._authorize(connection, actor, user_id, "memory:read")
+                return collection_status(connection, authority, operation_id)
+            authority = self._authorize_intake(
+                connection, actor, user_id, "resource:write", preflight=preflight
             )
             if preflight:
                 return {}
-            if operation_id:
-                return collection_status(connection, authority, operation_id)
             if remote_request is not None:
                 return accept_remote(
                     connection,
@@ -1361,7 +1367,13 @@ class DatabaseRuntime:
                 expected_active_version=expected_active_version,
             )
             with self.pool.connection() as connection:
-                authority = self._authorize(connection, actor, body.user_id, "memory:append")
+                authority = self._authorize_intake(
+                    connection,
+                    actor,
+                    body.user_id,
+                    "memory:append",
+                    new_source=expected_active_version is None,
+                )
                 receipt = SourceRepository().accept(
                     connection,
                     authority,
@@ -1400,7 +1412,14 @@ class DatabaseRuntime:
             ).encode()
             request_hash = hashlib.sha256(url_request_bytes).digest()
             with self.pool.connection() as connection:
-                authority = self._authorize(connection, actor, body.user_id, "resource:write")
+                authority = self._authorize_intake(
+                    connection,
+                    actor,
+                    body.user_id,
+                    "resource:write",
+                    new_source=body.document_id is None,
+                    preflight=True,
+                )
                 prior = SourceRepository().find_idempotent(
                     connection,
                     authority,
@@ -1441,7 +1460,14 @@ class DatabaseRuntime:
             original = content
             # Probing can start an external decoder. Check the target scope before that work.
             with self.pool.connection() as connection:
-                self._authorize(connection, actor, body.user_id, "resource:write")
+                self._authorize_intake(
+                    connection,
+                    actor,
+                    body.user_id,
+                    "resource:write",
+                    new_source=body.document_id is None,
+                    preflight=True,
+                )
             stored_media_type = upload_media_type(content, stored_filename, media_type).value
         if stored_media_type == ResourceMediaType.PDF:
             pdf_markdown_method = pdf_markdown_method or self.config.resource.pdf_markdown_method
@@ -1494,7 +1520,13 @@ class DatabaseRuntime:
         )
         max_bytes = self.config.resource.max_bytes
         with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, body.user_id, "resource:write")
+            authority = self._authorize_intake(
+                connection,
+                actor,
+                body.user_id,
+                "resource:write",
+                new_source=body.document_id is None,
+            )
             receipt = SourceRepository().accept(
                 connection,
                 authority,
@@ -1615,7 +1647,9 @@ class DatabaseRuntime:
         expected_version: int | None,
     ) -> dict:
         with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "resource:write")
+            authority = self._authorize_intake(
+                connection, actor, user_id, "resource:write", new_source=expected_version is None
+            )
             resource = body.model_dump(mode="json", exclude_none=True)
             # Exact fields are a deterministic read view of the active original.
             # Validate all mappings before atomic source-version activation.
@@ -1824,6 +1858,15 @@ class DatabaseRuntime:
         return record
 
     def _authenticate(self, connection, actor: RequestActor):
+        if isinstance(actor, StandaloneAccess):
+            if actor.bearer is None:
+                if connection.execute("SELECT oam_is_unkeyed()").fetchone()[0] is not True:
+                    raise AuthenticationFailed
+                return actor
+            principal = self._auth.lookup_credential(connection, digest_secret(actor.bearer))
+            if principal is None:
+                raise AuthenticationFailed
+            return principal
         if isinstance(actor, AssertedIdentity):
             if actor.root_secret is not None:
                 principal = self._auth.lookup_credential(
@@ -1844,26 +1887,48 @@ class DatabaseRuntime:
             self._credential_cache.store(lookup, principal)
         return principal
 
-    def _authorize(self, connection, actor: RequestActor, user_id: str, capability: str):
+    def _authorize_intake(
+        self, connection, actor, user_id, capability, *, new_source=True, preflight=False
+    ):
+        if not isinstance(actor, StandaloneAccess) or not new_source:
+            return self._authorize(connection, actor, user_id, capability)
+        if preflight:
+            # The user becomes visible only when a write is accepted.
+            with connection.transaction(force_rollback=True):
+                return self._authorize(connection, actor, user_id, capability, create_user=True)
+        return self._authorize(connection, actor, user_id, capability, create_user=True)
+
+    def _authorize(
+        self,
+        connection,
+        actor: RequestActor,
+        user_id: str,
+        capability: str,
+        *,
+        create_user: bool = False,
+    ):
         principal = self._authenticate(connection, actor)
         if isinstance(principal, AssertedIdentity):
             if principal.user_id != user_id:
                 raise AuthorizationFailed
-            try:
-                registered = connection.execute(
-                    "SELECT oam_register_asserted_user(%s,%s)",
-                    (principal.tenant_id, principal.user_id),
-                ).fetchone()[0]
-            except UniqueViolation as exc:
-                raise AuthorizationFailed from exc
-            if not registered:
-                raise AuthorizationFailed
-            principal = AuthenticatedPrincipal(
-                credential_id=f"{principal.mode}-asserted",
-                tenant_id=principal.tenant_id,
-                principal_id=f"user:{principal.user_id}",
-                role="user",
-                expires_at=None,
+            principal = self._collection_principal(
+                connection,
+                principal.tenant_id,
+                user_id,
+                f"{principal.mode}-asserted",
+                create_user=True,
+            )
+        elif isinstance(principal, StandaloneAccess):
+            principal = self._collection_principal(
+                connection, "default", user_id, "standalone-local", create_user=create_user
+            )
+        elif isinstance(actor, StandaloneAccess) and principal.role == "administrator":
+            principal = self._collection_principal(
+                connection,
+                principal.tenant_id,
+                user_id,
+                principal.credential_id,
+                create_user=create_user,
             )
         try:
             from oam.api.request_logging import capture_authority
@@ -1878,3 +1943,22 @@ class DatabaseRuntime:
             )
         except UserDenied as exc:
             raise AuthorizationFailed from exc
+
+    @staticmethod
+    def _collection_principal(connection, tenant_id, user_id, credential_id, *, create_user):
+        if create_user:
+            try:
+                registered = connection.execute(
+                    "SELECT oam_register_asserted_user(%s,%s)", (tenant_id, user_id)
+                ).fetchone()[0]
+            except UniqueViolation as exc:
+                raise AuthorizationFailed from exc
+            if not registered:
+                raise AuthorizationFailed
+        return AuthenticatedPrincipal(
+            credential_id=credential_id,
+            tenant_id=tenant_id,
+            principal_id=f"user:{user_id}",
+            role="user",
+            expires_at=None,
+        )

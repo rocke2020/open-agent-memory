@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
@@ -414,7 +415,8 @@ async def test_capabilities_publish_limits_without_secrets(client) -> None:
     assert payload["features"]["python_sdk"] is False
     assert payload["features"]["batch_recall"] is True
     assert payload["features"]["planner"] is False
-    assert "api_key" not in response.text.lower()
+    assert payload.pop("auth_mode") == "api_key"
+    assert "api_key" not in json.dumps(payload).lower()
 
 
 @pytest.mark.parametrize(

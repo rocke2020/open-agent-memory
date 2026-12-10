@@ -103,7 +103,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 Verify that the version tags and moving aliases resolve to the published reviewed manifest. For unchanged clients, fetch and verify their existing archives. Keep existing npm versions immutable. GitHub source/image publication and any separate package publication have distinct results and must be reported separately.
 
-Build `open-agent-memory-standalone` from the verified `open-agent-memory` multi-architecture image digest. Pass its image reference as `--build-arg OAM_IMAGE=...` to `deploy/standalone/Dockerfile`. Run `uv run python tests/release/verify_standalone.py IMAGE` on the candidate for each architecture. Publish the verified image in the `open-agent-memory-standalone` package with the same version tag and verify its public digest separately.
+Build `open-agent-memory-standalone` from the verified `open-agent-memory` multi-architecture image digest. Pass its image reference as `--build-arg OAM_IMAGE=...` to `deploy/standalone/Dockerfile`. For each architecture, test the candidate in both modes. Run `uv run python tests/release/verify_standalone.py IMAGE --no-auth` to verify the fresh standalone default and `uv run python tests/release/verify_standalone.py IMAGE` to verify a keyed deployment. Publish the verified image in the `open-agent-memory-standalone` package with the same version tag and verify its public digest separately.
 
 ## 5. Check public downloads
 

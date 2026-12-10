@@ -8,7 +8,7 @@ This example uses Python's standard library to recall cited evidence for the cur
 
 ## 1. Run
 
-1. Use Python 3.11+ and a running OAM v0.3.1 service. [Create a personal collection and user key](../../docs/start-here.md#2-create-your-personal-collection); an administrator key cannot read/write personal content.
+1. Use Python 3.11+ and a running OAM v0.3.1 service. [Create a personal collection and user key](../../docs/api.md#2-administration); an administrator key cannot read/write personal content.
 2. Configure the user's connection and run from the repository root. Use HTTPS for a remote OAM service.
 
 ```bash

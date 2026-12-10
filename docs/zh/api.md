@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务实现了 `dev`、`api_key`、`trusted` 三种认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.1.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务支持 `dev`、`api_key` 和 `trusted`。独立镜像在启动时将 `standalone` 配置解析为 `none` 或 `shared_key`。OIDC 和 LDAP 是后续计划。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.1.md)。
 
 ## 1. 全局路由
 
@@ -17,13 +17,15 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 ## 2. 管理
 
+独立镜像的源码构建默认使用 `auth.mode: standalone`。在全新数据库上，`GET /v1/capabilities` 返回 `auth_mode: none`。无需凭据即可列出默认租户的用户，并通过请求中的用户 ID 读写对应集合。OAM 接收首个会话或资源时会创建该用户的集合。若用户 ID 尚无集合，召回请求会返回 HTTP 404（`UserUnavailable`）。任何能访问该端口的人都能读取和修改这些记忆。初始化时提供根密钥后，生效模式为 `shared_key`。同一根密钥可访问所属租户的集合，已有用户密钥仍只允许访问其所属用户。标准镜像默认使用下文的 `api_key` 模式。
+
 认证模式由运维配置 `auth.mode` 选择。省略且存在活跃管理员密钥时采用 `api_key`。新建的无管理员密钥数据库采用仅环回监听的 `dev`，并保存该选择供重启使用。管理员初始化未完成，或已有密钥模式数据库缺少活跃管理员时，启动失败。`trusted` 必须显式选择。`dev` 没有认证及个人隐私隔离，且禁用密钥管理路由。`trusted` 本地数据请求提供 `X-OAM-Tenant` 和 `X-OAM-User`。非本地请求还须提供 `Authorization: Bearer <root-key>`。断言用户必须匹配路径或请求体的 `user_id`，租户必须已存在且活跃。非本地网关须认证调用方、替换客户端提交的身份请求头，并阻止直接访问后端。仅携带有效管理员密钥的请求可用 `X-OAM-Role` 声明 `user` 或 `admin`。管理路由仍验证真实管理员凭据，断言不能声明 `root`。
 
-`POST /v1/users` 接收租户管理员的 `{"user_id":"lin"}`，原子创建个人集合、绑定用户主体、权限和首个用户密钥。提交后返回 `user_id`、`credential_id` 及仅返回一次的密钥。管理员本身不获该用户授权，旧管理员授权记录也不会通过当前 SQL 权限函数取得个人内容。用户密钥只可保存、召回和查看对应用户的操作。
+`POST /v1/users` 接收租户管理员的 `{"user_id":"lin"}`，原子创建个人集合、绑定用户主体、权限和首个用户密钥。提交后返回 `user_id`、`credential_id` 及仅返回一次的密钥。在 `api_key` 模式下，创建用户不会赋予管理员个人内容访问权。在 `none` 模式下，该接口返回 `503 CapabilityUnavailable`，首次接收会话或资源时才注册该用户。用户密钥只可保存、召回和查看对应用户的操作。
 
-`GET /v1/users` 列出当前管理员租户中的活跃用户 ID 及最近接收输入时间。可用 `limit`（默认 100，最大 10,000）、从 0 开始的 `offset`（默认 0）、包含边界的 `last_write_at_gte`（带明确 UTC 偏移的 RFC 3339 时间）。先筛选和精确计数，再分页。响应含 `items`、`total`、`limit`、`offset`。每项含 `user_id` 和可为 null 的 `last_write_at`。接收新会话、证据资源或画像资料版本（包括修订）会推进时间，幂等重放、读取、生成画像和后台索引不推进。历史值从已接收来源版本的回执时间回填。同步画像资料的应用应把自己的写入也算入扫描水位。
+`GET /v1/users` 列出活跃用户 ID 及最近接收输入时间。在 `none` 模式下使用默认租户，密钥认证时使用管理员所属的租户。可用 `limit`（默认 100，最大 10,000）、从 0 开始的 `offset`（默认 0）、包含边界的 `last_write_at_gte`（带明确 UTC 偏移的 RFC 3339 时间）。先筛选和精确计数，再分页。响应含 `items`、`total`、`limit`、`offset`。每项含 `user_id` 和可为 null 的 `last_write_at`。接收新会话、证据资源或画像资料版本（包括修订）会推进时间，幂等重放、读取、生成画像和后台索引不推进。历史值从已接收来源版本的回执时间回填。同步画像资料的应用应把自己的写入也算入扫描水位。
 
-结果按 `user_id` 字节升序。无已接收输入的用户时间为 null，仅在无时间过滤时匹配。页面与总数共用数据库快照，即使偏移返回空页。不同请求各自读取当前状态，写入可能造成跨页重复或遗漏。`offset` 为非负 PostgreSQL 有符号 64 位整数，最大 9,223,372,036,854,775,807。有效用户凭据返回 `403`，缺失或无效管理员凭据返回 `401`。`trusted` 也需管理员密钥，`dev` 返回 `503`。无效时间或分页返回 `422`。
+结果按 `user_id` 字节升序。无已接收输入的用户时间为 null，仅在无时间过滤时匹配。页面与总数共用数据库快照，即使偏移返回空页。不同请求各自读取当前状态，写入可能造成跨页重复或遗漏。`offset` 为非负 PostgreSQL 有符号 64 位整数，最大 9,223,372,036,854,775,807。在 `api_key`、`shared_key` 和 `trusted` 模式中，有效用户凭据返回 `403`，缺少管理员凭据或凭据无效时返回 `401`。用户目录在 `none` 模式下接受匿名请求，在 `dev` 模式下返回 `503`。无效时间或分页返回 `422`。
 
 所有无效用户列表查询参数使用 OpenAPI 的 `HTTPValidationError` 响应：`detail` 数组的各项用 `loc` 标识查询参数，并提供 `msg` 和 `type`。时间参数声明为 `format: date-time`，且必须携带显式 UTC 偏移。
 
@@ -59,7 +61,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/resources` | 接收文本文档、HTTPS URL 或 multipart 原件，要求 `Idempotency-Key`，返回持久 `202` 来源回执 |
 | `POST /v1/users/{user_id}/profile-data` | 接收已注册的 `profile_data_id`、`subtype`、`content`，要求 `Idempotency-Key`，返回 `202` |
 | `POST /v1/recall` | 接收 `user_id` 和 `query`，使用显式或配置的`fast`、`normal` 或 `deep` 预设召回，不生成最终回答 |
-| `GET /v1/users/{user_id}/profile` | 读取存储的用户画像正文、引用、发布时间和处理元数据 |
+| `GET /v1/users/{user_id}/profile` | 读取已保存的默认 `user` 画像正文、引用、发布时间和处理元数据，无需生成 |
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
 | `POST /v1/users/{user_id}/search-many` | 接收 `queries`，按一个模式共享绝对期限并分配上下文总量，按输入顺序返回每个查询结果 |
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |
@@ -104,7 +106,7 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 ### 文本或文件文档
 
-向 `/v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。未提供的标题与摘要在同一次调用中生成。在等待摘要生成、已关闭生成或生成失败时，标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
+使用 `POST /v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。未提供的标题与摘要在同一次调用中生成。在等待摘要生成、已关闭生成或生成失败时，标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
 
 ```json
 {
@@ -136,7 +138,7 @@ PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 
 
 按引文中的 `source_version` 请求 `GET /v1/users/{user_id}/resources/{resource_id}/original?version=N`。若引文是图像单元，再传入定位信息中经 URL 编码的 `asset` 即可获得对应 PNG。目标版本不可用时返回 404。播放音频时，将引文的 `start_ms` 作为 `audio_start_ms` 与 `version` 一起传入，即可获得单声道 PCM WAV。播放器从片段零点开始，引文保留该片段在原录音中的位置。省略衍生文件参数即可下载原始字节。
 
-音频上传支持 `.mp3`、`.wav`、`.ogg`、`.flac`、`.aac`、`.m4a`、`.opus` 和 `.ac3`。HTTPS 请求对应的媒体类型为 `audio/mpeg`、`audio/wav`、`audio/ogg`、`audio/flac`、`audio/aac`、`audio/mp4`、`audio/opus` 和 `audio/ac3`。API 使用 FFprobe 校验。工作进程与 API 均使用 FFprobe 和 FFmpeg 解码，分别用于建立索引与播放引用片段。容器镜像已内置两者，本机安装需要支持 `fd` 协议的 FFmpeg。工作进程将首条音轨混合为单声道后提交给配置的 DeepSeek ASR 服务。成功返回空转写的片段不生成可检索段落。集合导入会跳过录音。[音频配置](../../configs/README_CN.md) · [服务接口](https://api-docs.deepseek.com/zh-cn/guides/asr/)
+音频上传支持 `.mp3`、`.wav`、`.ogg`、`.flac`、`.aac`、`.m4a`、`.opus` 和 `.ac3`。HTTPS 请求对应的媒体类型为 `audio/mpeg`、`audio/wav`、`audio/ogg`、`audio/flac`、`audio/aac`、`audio/mp4`、`audio/opus` 和 `audio/ac3`。API 使用 FFprobe 校验。工作进程与 API 均使用 FFprobe 和 FFmpeg 解码，分别用于建立索引与播放引用片段。容器镜像已内置两者，本机安装需要支持 `fd` 协议的 FFmpeg。工作进程将首条音轨混合为单声道后提交给配置的 DeepSeek ASR 服务。成功返回空转写的片段不生成可检索段落。集合导入会跳过录音。[音频配置](../../configs/README_CN.md#resource-字段) · [服务接口](https://api-docs.deepseek.com/zh-cn/guides/asr/)
 
 单个公开 HTTPS 文件可通过 JSON 提交，例如 `{"input_type":"document_url","title":"Report","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/report.pdf"}`。声明的媒体类型必须与受支持的格式匹配。抓取会校验目标、字节上限与返回内容。单文件请求拒绝重定向，已提交的相同请求复用回执。
 
@@ -148,13 +150,13 @@ PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 
 
 ### 召回
 
-三档共用 `search.fact_source_bodies`，可单次覆盖。默认 `required` 在启用 chunks 时纳入已接收事实的支持原文。实验性的 `ranked` 保留完整事实、真实引文、来源及时间，而将完整原文作为合格独立候选参与竞争。引用来源扩展、仅用于来源详情和附属可选邻居不强制带入全文，因此可能省略有用的未引用文字。洞察引用与证据资源分别遵循各自的资格校验。所有策略均执行来源校验、基于完整支持去重和预算检查。`diagnostics.context_budget.fact_source_bodies` 报告生效的排名策略。
+Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，在包含正文时纳入每条已入选事实的支持原文。实验性的 `ranked` 保留完整事实、真实引文、来源及时间，而在恢复和本地筛选后，让符合条件的完整原文作为独立候选参与竞争。引用来源扩展、仅用于来源详情和附属可选邻居不强制带入全文，因此可能省略有用的未引用文字。洞察引用与证据资源独立执行资格校验。设置 `include.chunks: false` 可省略原文全文。两种策略均验证来源、按支持证据去重，并遵守完整上下文预算。`diagnostics.context_budget.fact_source_bodies` 报告生效的排名策略。
 
 实验性的 `ranked_deduplicated` 在 ranked 基础上，只有来源和唯一引文校验通过、完整时间证据相同、且事实无检索路径时，用已选择的精确完整原文替换普通事实。原文保留其来源组排序位置及完整文字。不匹配、节选或截断的原文不替换，具有不同时间证据或检索路径的事实及必需洞察支持均保留。槽位在替换前计数，token 计数和最终重建使用投影结果。`diagnostics.context_budget.source_deduplicated_fact_ids` 列出被替换事实。任一模式在包含正文时均可使用此策略。
 
 最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用服务端默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、16,000 和 24,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
 
-省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格的学习条目及其引用。Fast 和 Normal 可返回洞察、完整的结构化支持列表及预算内的支持事实。Deep 要求纳入全部支持事实。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。
+省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格的学习条目及其引用。Fast 和 Normal 可返回洞察、完整的结构化支持列表及预算内的支持事实。Deep 要求纳入全部支持事实。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。直接、批量和规划召回均遵循此契约。召回不会读取或注入已保存的画像。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。
 
 Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列的证据资源引用。文本资源在 `ranked_pages` 中按不同的 `source_id` 和 `source_version` 对列出；PDF 还包含从 1 开始的物理 `page`。数组受现有 `max_results` 限制。证据正文放不下时仍可返回引用。启用此选项后，渲染证据默认上限为 8,000 tokens。设置 `overrides.context_max_tokens: 16000` 可保留 8,000-token 基础证据，并追加能够放入预算的合格资源段落。预算在排序后应用。用 `include.chunks: false` 可只接收引用而不接收完整段落正文。
 
@@ -194,9 +196,9 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 `POST /v1/users/lin/profile-data` 接受 `{"profile_data_id":"basic","subtype":"basic-profile/v1","content":{"date_of_birth":"1990-05-10","interests":["hiking"]}}`，或已注册的 `preferences/v1` 资料及 `example_language`、`domain`。要求 `resource:write` 和 `Idempotency-Key`。修订使用带 `If-Match` 的 `PUT /profile-data/basic`。已知字段确定性地映射至画像，保持在普通召回之外。非法映射在激活前拒绝。保存完整接收的 JSON，活跃新版替代旧精确值。资料和文档通过各自路由管理，无 `resource_type` 选择器。各自集合保留可读的原件。
 
-`GET /v1/users/{user_id}/profile` 返回存储的 `content` 字符串、独立 `references`、可选 `instruction`、最近发布的 `updated_at`、机器可读 `freshness` 与处理计数。合格学习条目未经检查或放不进输入时计入 `uncovered_inputs`。`selection_coverage` 分别报告发布版本已选、未检查和因预算省略的数量，旧版本可为 null。旧字段式版本仅在所有证据仍合格且有当前引用时，在读取时渲染为同样文档格式，不调用生成模型或写库，并保留原输入身份及发布时间。无可读版本时 `content: null`。可选非负 `max_tokens` 受 `profile.max_response_tokens` 限制，默认 18,000。超过预览预算时省略整个文档。默认 Markdown 包括 `## Main content` 与 `## References`，使用选中的 L1、L2 和精确资料值，L0 验证引文，衍生洞察与其事实共用证据。合格 L1 变化影响生成输入身份，可读的已有版本继续使用直到刷新替代。画像概括当前长期状态，使用已解决纠正后的最终证据，略去临时测试标识；未知性别省略，陈述的既往年龄保留来源日期，生成用 “the user”。 Inspector 将覆盖计数保留在默认收起的生成详情中；预览预算从不将主张与 References 分割。 `POST /v1/users/{user_id}/profile/refresh` 可提供有限长度的自定义指令，指定主题和格式（例如 JSON），或以 `reset_instruction:true` 恢复默认。省略则用已保存指令。提示词、输入预算和指令参与输入身份，之后不同指令或重置会取消冲突中的画像任务。除非要求完整重建，合格输入及指令不变返回 `200` 并零生成调用；变化返回 `202`。启用洞察时会推进待处理洞察，仅 L1 时无需等待洞察。刷新等待活跃的初始索引和洞察任务，对符合条件的失败来源索引最多重试一次。工作进程推进初始索引后新排队的洞察时不会占用画像生成尝试。洞察终止失败时，画像可使用合格证据发布并报告部分覆盖。画像失败后，洞察仍可独立处理。兼容检查点可复用。必需的来源索引耗尽重试、需要重新规划或外部结果需核对时返回 `409 ProfileInputsNotReady`。 默认 Markdown 引用为生成支持列表的位置，重复 ID 去重并重新对应编号，未支持 ID 和越界编号被拒绝。事实或洞察只有省去原段落才能放入预算时，可保留来源标识和日期，而不把段落正文送给模型。没有可容纳的支持或精确字段时提前失败。发布前校验引用支持及来源。还持有尝试所有权时记录已完成向量调用与失败生成用量。引用来源撤回或被替代后旧自由文档整体停止返回，直到重建。生成失败仍保留有资格的旧版本。外部结果不明时报 `409 ProfileRefreshUnresolved`，直至核对。仅写入证据资源不改画像输入身份。
+`GET /v1/users/{user_id}/profile` 返回存储的 `content` 字符串、独立 `references`、可选 `instruction`、最近发布的 `updated_at`、机器可读 `freshness` 与处理计数。合格学习条目未经检查或放不进输入时计入 `uncovered_inputs`。`selection_coverage` 分别报告发布版本已选、未检查和因预算省略的数量，旧版本可为 null。旧字段式版本仅在所有证据仍合格且有当前引用时，在读取时渲染为同样文档格式，不调用生成模型或写库，并保留原输入身份及发布时间。无可读版本时 `content: null`。可选非负 `max_tokens` 受 `profile.max_response_tokens` 限制，默认 18,000。超过预览预算时省略整个文档。默认 Markdown 包括 `## Main content` 与 `## References`，使用选中的 L1、L2 和精确资料值，L0 验证引文，衍生洞察与其事实共用证据。合格 L1 变化影响生成输入身份，可读的已有版本继续使用直到刷新替代。画像概括当前长期状态，使用已解决纠正后的最终证据，略去临时测试标识，简要概括有用的更广泛活动；未知性别省略，陈述的既往年龄保留来源日期，生成用 “the user”。 Inspector 将覆盖计数保留在默认收起的生成详情中；预览预算从不将主张与 References 分割。 `POST /v1/users/{user_id}/profile/refresh` 可提供有限长度的自定义指令，指定主题和格式（例如 JSON），或以 `reset_instruction:true` 恢复默认。省略则用已保存指令。提示词、输入预算和指令参与输入身份，之后不同指令或重置会先取消冲突中的画像任务，再返回当前画像或接收新操作。除非要求完整重建，合格输入及指令不变返回 `200` 并零生成调用；变化返回 `202`。启用洞察时会推进待处理洞察，仅 L1 时无需等待洞察。刷新等待活跃的初始索引和洞察任务，对符合条件的失败来源索引最多重试一次。工作进程推进初始索引后新排队的洞察时不会占用画像生成尝试。洞察终止失败时，画像可使用合格证据发布并报告部分覆盖。画像失败后，洞察仍可独立处理。兼容检查点可复用。必需的来源索引耗尽重试、需要重新规划或外部结果需核对时返回 `409 ProfileInputsNotReady`。 默认 Markdown 引用为生成支持列表的位置，重复 ID 去重并重新对应编号，未支持 ID 和越界编号被拒绝。事实或洞察只有省去原段落才能放入预算时，可保留来源标识和日期，而不把段落正文送给模型。没有可容纳的支持或精确字段时，在生成前失败。发布前校验引用支持及来源。还持有尝试所有权时记录已完成向量调用与失败生成用量。引用来源撤回或被替代后旧自由文档整体停止返回，直到重建。生成失败仍保留有资格的旧版本。外部结果不明时报 `409 ProfileRefreshUnresolved`，直至核对。仅写入证据资源不改画像输入身份。
 
-配对的可选 `time_basis` 与 `time_window` 显式覆盖查询日期解析。`time_basis` 支持 `event`、`referenced`、`mentioned`、`created`、`updated`，窗口 `start` 与 `end` 必须有时区且开始早于结束。半开窗口只改变时间排序，其他通道和最终接收可使用窗口外证据。若没有显式窗口，使用本次捕获的 UTC 参考时刻，或提供带时区的 `reference_time` 和 IANA `reference_timezone`。受支持的英语、中文和部分日语日期可在任一模式启用时间传播。两个绝对日历端点经 `to`、`from … till/until …`、`between … and`、范围标点、到、至或 から … まで 连接时，半开区间包含最后的日、月或年，本地边界遵循夏令时。独立日期、反转端点、紧邻的 `compare`、`compared` 或 `comparing A to B` 及钟点或相对时间范围视为有歧义。裸 `A to B` 可作为范围，解析器不分类更广的自然语言比较意图。歧义、无效和不支持的隐式日期保留普通召回并报告诊断，非法显式窗口拒绝。权限来自用户绑定，无独立租户或集合选择器。
+配对的可选 `time_basis` 与 `time_window` 显式覆盖查询日期解析。`time_basis` 支持 `event`、`referenced`、`mentioned`、`created`、`updated`，窗口 `start` 与 `end` 必须有时区且开始早于结束。半开窗口只改变时间排序，其他通道和最终接收可使用窗口外证据。若没有显式窗口，使用本次捕获的 UTC 参考时刻，或提供带时区的 `reference_time` 和 IANA `reference_timezone`。受支持的英语、中文和部分日语日期可在任一模式启用时间传播。两个绝对日历端点经 `to`、`from … till/until …`、`between … and`、范围标点、到、至或 から … まで 连接时，半开区间包含最后的日、月或年，本地边界遵循夏令时。独立日期、反转端点、紧邻的 `compare`、`compared` 或 `comparing A to B` 及钟点或相对时间范围视为有歧义。裸 `A to B` 可作为范围，解析器不分类更广的自然语言比较意图。歧义、无效和不支持的隐式日期保留普通召回并报告诊断，非法显式窗口拒绝。权限来自用户绑定，无独立租户或集合选择器。召回的生成模型调用次数为零。
 
 批量将同一模式和时间选项用于每条调用方查询，无显式窗口时按共享冻结时刻分别解析。开始前校验 `search.max_queries` 和每条查询 token 上限。一个模式总额平均分配，余数分给前几条，未用预算不再分配。两条查询时 Fast、Normal、Deep 每条分别获得 4,000、8,000、12,000 tokens。每条继承 `include.chunks`，独立保留 `items`、完整 `context`、诊断和完整计数，只入选可放入份额的组。结果报告 `ok` 或 `partial`、按序索引、合计 `context_tokens` 以及各失败码。全部失败则请求不可用。期限到后运行中的子查询标为超时，排队查询取消，已运行的只读查询可在自身超时内完成。能力接口提供并发和共享期限。批量编排用 `request.batch_deadline_seconds`。
 
@@ -208,7 +210,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 用 `GET /v1/users/{user_id}/memories` 直接读取 L1/L2，用 `GET /v1/users/{user_id}/profile` 读取 L3。三者要求认证租户和用户范围内的 `memory:read`，均不调用模型，只返回当前合格内容。资源和画像资料属各自集合。L3 是一份存储文档。画像缺失、支持失效或因预算省略时，`content: null`。检查 `freshness` 与 `omitted`，读取不会刷新画像。
 
-洞察列表项和详情包含非空 `title`，最多 120 字符，完整正文仍在 `text`。标题表示长期主题，通常不会随事件、状态或支持变化而变动，证据改变主题时可修订。可移植导出包含同一标题。旧记录直接使用主题标签或有界预览。
+洞察列表项和详情包含非空 `title`，最多 120 字符，完整正文仍在 `text`。标题表示长期主题，通常会在增加事件或状态时保持不变。当证据改变或澄清主题时，合成可修订标题。仅更新支持证据时保留标题。可移植导出包含同一标题。旧记录直接使用存储的主题标签或长度受限的正文预览，无需调用模型。
 
 `POST /v1/users/{user_id}/profile/refresh` 的 `instruction` 最多 4,000 字符，例如 `{"instruction":"Return a JSON profile emphasizing ongoing projects and communication preferences."}`。完整指令用于检索证据，并在[按主题生成提示词](../../src/oam/profiles/reflect-prompt.txt)下指定回答的主题和格式。刷新同时要求 `memory:append` 和 `memory:read`，可异步生成画像。`GET /profile` 同时返回已有的 `instruction`、内置 `default_prompt` 和正文。`{}` 复用现有指令，`{"reset_instruction":true}` 恢复默认。显式指令和 true 重置不能同时提交。
 
@@ -234,7 +236,7 @@ L1 列表及详情返回已存储的 `category`（`fact`、`preference` 或 `exp
 
 响应包括 `items`、`total`、`limit`、`offset`、`next_offset`、`next_after`、`updated_at`、`policy_epoch`。`updated_at` 是所有符合所选筛选条件的当前合格记录中最新的 `created_at`，与分页无关，集合为空时为 null，描述发布时间。`total` 统计所有符合所选筛选条件的合格记录，即使当前页为空或超出末尾。末页或游标模式的 `next_offset` 为 null，游标模式也返回 `offset: null`。按 `created_at DESC, unit_id DESC` 排序，时间相同时有稳定顺序。同一数据库语句给出计数和本页。后续请求读取即时状态，索引、移除与修订可能使偏移变化。浏览变化中的集合可用游标，需要固定快照时使用导出。已撤回内容不会因游标保留，清理后游标可能失效。
 
-每项包含 `memory_type`（L1 为 `basic`、L2 为 `insight`）、`unit_id`、`kind`（`fact` 或 `insight`）、规范 `memory_id` 或 `insight_id`、完整 `text`、`created_at`、`locator`、`citations`、`supports`、`affected_insight_ids`。L2 另有当前 `insight_revision` 和描述性 `subtype`。详情通过 `GET /memories/{memory_id}?memory_type=basic` 或 `GET /memories/{insight_id}?memory_type=insight` 读取，返回列表项字段和 `policy_epoch`。路径使用规范 ID，区别于检索 `unit_id`。`memory_type` 缺失或未知、分页值非法时返回 `422`。缺失、类型错误或不合格的记录返回 `404 MemoryUnavailable`，无用户权限时返回不可枚举的 `404 UserUnavailable`。读操作完成日志关联响应的 `X-Request-ID`，记录类型、分页、数量、结果和耗时，省略凭据及记忆正文。
+每项包含 `memory_type`（L1 为 `basic`、L2 为 `insight`）、`unit_id`、`kind`（`fact` 或 `insight`）、规范 `memory_id` 或 `insight_id`、完整 `text`、`created_at`、`locator`、`citations`、`supports`、`affected_insight_ids`。L2 另有当前 `insight_revision` 和描述性 `subtype`，只返回当前版本。详情通过 `GET /memories/{memory_id}?memory_type=basic` 或 `GET /memories/{insight_id}?memory_type=insight` 读取，返回列表项字段和 `policy_epoch`。路径使用规范 ID，区别于检索 `unit_id`。`memory_type` 缺失或未知、分页值非法时返回 `422`。缺失、类型错误或不合格的记录返回 `404 MemoryUnavailable`，无用户权限时返回不可枚举的 `404 UserUnavailable`。读操作完成日志关联响应的 `X-Request-ID`，记录类型、分页、数量、结果和耗时，省略凭据及记忆正文。
 
 列表和单项读取各输出一条完成日志，以响应的 `X-Request-ID` 关联，包含记忆类型、分页元数据、返回数量、结果及耗时。日志不含凭据和记忆正文。
 
@@ -244,11 +246,11 @@ L1 列表及详情返回已存储的 `category`（`fact`、`preference` 或 `exp
 
 新实体以用户范围内唯一的规范化导航名称标识。来源识别为同一对象的提及复用 ID，有原文区分的同名对象使用 `Alex-1`、`Alex-2` 等显示标签，仍保留原写法 `Alex`。未解决身份时可保留事实，省略无法证实的成员关系。生成标签仅为导航。新增迁移保留旧抽取，历史实体不会自动合并。
 
-实体详情还返回有界 `original_names`、`aliases`、`original_names_total`、`aliases_total`、`names_next_after`。用 `names_after` 继续名称分页，只提供该游标时返回名称页与空 `items`，无需重新加载记忆页。记忆游标独立使用 `after` 与 `next_after`。可用时 `source_chunks.mention_spans` 含原段落 Unicode 码点坐标 `[start,end]`，右端排除。范围和名称需有当前原文支持，歧义旧记录不会高亮。`memory_count` 统计不同的 L1 记忆项。
+实体详情还返回有界 `original_names`、`aliases`、`original_names_total`、`aliases_total`、`names_next_after`。用 `names_after` 继续名称分页，只提供该游标时返回名称页与空 `items`，无需重新加载记忆页。记忆游标独立使用 `after` 与 `next_after`。可用时 `source_chunks.mention_spans` 含原段落 Unicode 码点坐标 `[start,end]`，右端排除。范围和名称需有当前原文支持，歧义旧记录不会高亮。Inspector 将 `memory_count` 标为「关联记忆」，按不同的 L1 记忆项计数。同一条记忆中多次出现同一名称也只计一次。
 
 `GET /v1/users/{user_id}/entities/graph?query=Atlas` 返回最多 500 个合格 `nodes` 及匹配元数据，以及最多 5,000 条 `edges`，按共享事实计数及实体 ID 排序。每条无向边含 `source`、`target` 和 `weight`，权重是同时提及两实体的不同当前合格事实数。共现图只表达共同提及。`total`、`truncated`、`edges_truncated`、`policy_epoch` 描述覆盖和当前策略。
 
-`GET /v1/users/{user_id}/request-logs` 按时间倒序返回已授权个人请求的 `items`、过滤后的 `total`、`next_after`、`limit`、`offset` 和 `next_offset`。默认 `limit` 为 50，范围 1–500，`offset` 从 0 开始。可选 `operation` 按方法及路由模板不区分大小写匹配子串，`errors_only=true` 选 HTTP 状态至少 400 的记录，`status_code`（100–599）与 `request_id` 精确匹配。可以用 `after` 原值游标分页，或用 `limit`、`offset` 翻页，非零偏移不能同用游标。`summary` 含未筛选的授权 `total_calls` 和 `success_rate`，后者指 HTTP 状态小于 400 的比例，无请求时为 null。`scope` 标识授权租户和用户。摘要、过滤计数及本页共用 SQL 快照。 日志项有 `time`、`request_id`、`operation`、`status`、`duration_ms`、`error_code` 和 `operation_id`。耗时覆盖响应准备，日志持久化与后台工作另计。HTTP `202` 表示接收，完成状态查看关联操作。日志仅记录授权成功后进入个人路径的请求，排除健康检查、静态资源和日志读取，并省去凭据、请求响应正文、查询参数、原始 URL 标识及异常文本。PostgreSQL 在副本间共享记录，重启保留，目前无自动过期。日志在响应后写入并在正常停机时等待完成；日志失败发出关联警告，业务响应继续按原结果返回。
+`GET /v1/users/{user_id}/request-logs` 按时间倒序返回已授权个人请求的 `items`、过滤后的 `total`、`next_after`、`limit`、`offset` 和 `next_offset`。默认 `limit` 为 50，范围 1–500，`offset` 从 0 开始。可选 `operation` 按方法及路由模板不区分大小写匹配子串，`errors_only=true` 选 HTTP 状态至少 400 的记录，`status_code`（100–599）与 `request_id` 精确匹配。可以用 `after` 原值游标分页，或用 `limit`、`offset` 翻页，非零偏移不能同用游标。`summary` 含未筛选的授权 `total_calls` 和 `success_rate`，后者指 HTTP 状态小于 400 的比例，无请求时为 null。`scope` 标识授权租户和用户。摘要、过滤计数及本页共用 SQL 快照。 日志项有 `time`、`request_id`、`operation`、`status`、`duration_ms`、`error_code` 和 `operation_id`。耗时覆盖响应准备，日志持久化与后台工作另计。HTTP `202` 表示接收，完成状态查看关联操作。日志仅记录授权成功后进入个人路径的请求，排除健康检查、静态资源和日志读取，并省去凭据、请求响应正文、查询参数、原始 URL 标识及异常文本。PostgreSQL 在副本间共享记录，重启保留，目前无自动过期。日志在响应后写入并在正常停机时等待完成；日志失败发出关联警告，业务响应继续按原结果返回。此诊断历史只能用于排查部分问题，完整的安全审计还需其他记录。
 
 在 `api_key` 模式中，将 `OAM_BASE_URL` 设为服务地址、`OAM_USER_ID` 设为已授权用户，通过安全方式注入 `OAM_USER_KEY`。以下是只读调用。
 
@@ -274,7 +276,7 @@ L1 移除立即排除选中条目及受影响洞察。已存画像在手动或�
 
 恢复维护使用 `POST /v1/users/{user_id}/operations/{original_removal_operation_id}/recover`，返回原操作的 `200` 响应，只在原地重新激活 `failed_terminal` 清理或已登记的关联修复。保留操作及工作 ID、已提交策略代号、排除状态、支持输入、清理依赖、完成结果、兼容检查点和历史尝试。成功清理不再运行，排队或运行工作及余量不变。目标失败项取得配置的尝试额度、新栅栏值并清除旧所有者和租约。按现有整组待处理根任务容量接收，超限返回 `429` 且不更改状态。未知或外用户操作返回 `404 OperationNotFound`。非移除、已取消、来源已失效或外部结果不明时返回 `409 RemovalRecoveryConflict`。不明结果先用受所有权约束的 `reconcile-attempt`。仍标为运行的过期项、已取消工作、已移除内容、重新抽取、画像及备份有各自处理流程。
 
-生命周期、调试和导出采用凭据所绑定的用户范围。默认用户密钥分别获 `resource:write`、`source:delete`、`debug:read` 和 `export:read`，管理员密钥只能管理。资源、画像资料、记忆列表和资源详情或原件读取应用当前来源资格，响应组装期间策略变化时拒绝旧视图。列表含当前条目、用于下一实时页的稳定 ID `next_after` 和 `policy_epoch`。洞察 `subtype` 为 `preferences`、`patterns`、`projects`、`relationships`、`experiences` 或 `general_insights`，事实为 null。资源和画像资料列表的 `updated_at` 是当前活跃来源版本中的最新接收时间，空集合为 null。它跨越所有页，只度量接收。被撤回的内容不能通过游标访问。
+生命周期、调试和导出采用凭据所绑定的用户范围。默认用户密钥分别获 `resource:write`、`source:delete`、`debug:read` 和 `export:read`。在按用户分发密钥的 `api_key` 模式下，根密钥无法直接使用这些个人路由。`GET /resources`、`GET /profile-data`、`GET /memories`和资源详情或原件读取应用当前来源资格，响应组装期间策略变化时拒绝旧视图。列表含当前条目、用于下一实时页的稳定 ID `next_after` 和 `policy_epoch`。洞察 `subtype` 为 `preferences`、`patterns`、`projects`、`relationships`、`experiences` 或 `general_insights`，事实为 null。资源和画像资料列表的 `updated_at` 是当前活跃来源版本中的最新接收时间，空集合为 null。它跨越所有页，只度量接收。被撤回的内容不能通过游标访问。
 
 删除来源返回 `202` 及 `source_id`、`excluded_versions`、已提交 `policy_epoch`、`cleanup_operation_id`、`cleanup_status`。服务端召回和检查读取会立即排除该来源，之后工作进程删除派生物及原始字节。重复删除复用清理回执。修订或删除若在发布结果前改变来源策略，相关的进行中召回可能不可用。新请求仍可召回其他活跃来源。
 
@@ -284,17 +286,17 @@ L1 移除立即排除选中条目及受影响洞察。已存画像在手动或�
 
 内置 `/ui/` Inspector 使用公开路由查看 L1 和 L2 的来源、读取和刷新默认画像及额外的具名画像、管理资源，以及查看任务就绪状态和直接召回的跟踪记录。用户凭据仅保存在当前页面内存中。来源和生成内容按纯文本显示，页面使用同源资源和内容安全策略（CSP）。[持久化画像路由](profiles.md)
 
-记忆视图使用类型化记忆列表，包含“来自消息”和“洞察”标签页。不带参数的 UI URL 和 `?view=memories` 打开“来自消息”，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。快速筛选在已加载记录中查找文字和来源 ID。来源 ID 由服务端在分页前精确筛选。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择“使用服务器默认设置”时省略模式。视图显示覆盖、耗时、上下文 token 数及前 10 条结果。选择加载更多可查看同一响应中的其余结果。打开结果可查看引用证据及其标识。回答由调用方生成。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
+记忆视图使用类型化记忆列表，包含 **来自消息** 和 **洞察** 两个标签页。不带参数的 UI URL 打开记忆视图，`?view=memories` 打开 **来自消息**，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。快速筛选在已加载记录中查找文字和来源 ID。来源 ID 由服务端在分页前精确筛选。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择 **使用服务器默认设置** 时省略模式。视图显示覆盖、耗时、上下文 token 数及前 10 条结果。选择加载更多可查看同一响应中的其余结果。打开结果可查看引用证据及其标识。回答由调用方生成。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
 
 画像资料通过 `/profile-data` API 管理，无独立的 Inspector 视图。API 接受按子类型定义的 JSON 值、可选的来源修订及截至时间元数据，保留原始信封，并要求修订时提供预期的活跃版本。手动或配置的自动用户画像刷新可纳入资料变更。生成的正文为只读。
 
-实体视图先显示列表，显示关联记忆数及首次和最近提及日期。关系图可缩放、平移、按时效用色、按共现显示大小，支持悬停、暂停、全屏和本地 SVG 导出。点击节点或列表项打开侧栏，显示实体元数据及按提及时刻排序的原始段落，缺失时用记忆创建时间。原文中已记录的提及和别名在支持引用内以文本节点高亮，重复段落合并，并可跳转到学习记忆。导航和退出关闭图动画。请求日志有调用数、成功比例、全部或错误、状态、API、请求 ID 筛选、重置、可复制 ID 和分页。HTTP 成功比例包含 `202`；完成情况查看操作状态。两个视图均使用登录用户权限，退出即清除页面数据。[Inspector 使用指南](memory-web-ui.md)
+实体视图先显示列表，显示关联记忆数及首次和最近提及日期。关系图可缩放、平移、按时效用色、按共现显示大小，支持悬停、暂停、全屏和本地 SVG 导出。点击节点或列表项打开侧栏，显示实体元数据及按提及时刻排序的原始段落，缺失时用记忆创建时间。原文中已记录的提及和别名在支持引用内以文本节点高亮，重复段落合并，并可跳转到学习记忆。导航和退出关闭图动画。请求日志有调用数、成功比例、全部或错误、状态、API、请求 ID 筛选、重置、可复制 ID 和分页。HTTP 成功比例包含 `202`；完成情况查看操作状态。两个视图均使用登录用户权限，退出即清除页面数据。
 
 ## 5. 响应语义
 
 每个响应带请求 ID 和契约版本。异步工作区分 `accepted`、`source_searchable`、`memory_ready`、`insights_ready` 与画像新鲜度，后续阶段各自报告就绪。
 
-召回返回带类型 `items`、完整 `context`、本地 `o200k_base` 的整数 `context_tokens`、`tokenizer`、`trace_id`，以及查询时间、执行或省略阶段、融合通道、部分覆盖、用量和耗时诊断。每条洞察保留子类型以及完整的 `supports` 和 `citations`。Fast 和 Normal 可在条目上返回 `citation_mode: references`，紧凑上下文中的引用给出洞察 ID、版本及从 1 计数的引用位置。事实保留引用、时间证据和图路径。原文保留正文及边界，`include.chunks: false` 时省略全文。带确证共同段落的事实在最早成员排名处与该段落合并显示，原文在事实前。其他会话引用显示来源版本、角色、消息 ID 和准确引文，未知引用形状保留完整 JSON。完整非空时间一致时事实继承来源时间。重复时间列表可以共享 `Time: Tn` 及同一上下文内的完整 `Time Tn: ...` 定义，保留结构化证据以及角色、范围、精度和时区，只有能降低完整计数时使用。重放组装采用同样规则。计数纳入所有块、引用、限定词、定义及分隔符，须符合总预算或子项份额。调用方用自身模型的分词器统计最终输入。
+召回返回带类型 `items`、完整 `context`、本地 `o200k_base` 的整数 `context_tokens`、`tokenizer`、`trace_id`，以及查询时间、执行或省略阶段、融合通道、部分覆盖、用量和耗时诊断。每条洞察保留子类型以及完整的 `supports` 和 `citations`。Fast 和 Normal 可在条目上返回 `citation_mode: references`，紧凑上下文中的引用给出洞察 ID、版本及从 1 计数的引用位置。空结果不会编造证据。事实保留引用、时间证据和图路径。原文保留正文及边界，`include.chunks: false` 时省略全文。带确证共同段落的事实在最早成员排名处与该段落合并显示，原文在事实前。其他会话引用显示来源版本、角色、消息 ID 和准确引文，未知引用形状保留完整 JSON。完整非空时间一致时事实继承来源时间。重复时间列表可以共享 `Time: Tn` 及同一上下文内的完整 `Time Tn: ...` 定义，保留结构化证据以及角色、范围、精度和时区，只有能降低完整计数时使用。重放组装采用同样规则。计数纳入所有块、引用、限定词、定义及分隔符，须符合总预算或子项份额。此计数衡量 OAM 渲染后的文本。调用方用自身模型的分词器统计最终输入。
 
 错误详情经过脱敏，外部获取和模型调用发生在授权后。无效凭据返回 `401`，请求体过大为 `413`，过期 `If-Match`、幂等输入变化、未解决画像刷新或导出策略变化为 `409`，显式输入或 URL 内容无效为 `422`，URL 来源不可用为 `502`，能力、必需召回阶段或检查进行时策略不可用为 `503`，召回期限耗尽为 `504`。需要隐藏的权限、来源、跟踪或导出 ID 使用不可枚举的 `404`。
 

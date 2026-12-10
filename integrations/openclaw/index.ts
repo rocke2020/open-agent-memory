@@ -46,11 +46,11 @@ function configured(raw, registrationMode) {
     throw new Error('targetAgentId must be a valid OpenClaw agent ID');
   }
   if (typeof raw.userId !== 'string' || !raw.userId.trim() ||
-      (!(typeof key === 'string' && key.trim()) && !inspectionSecretRef) ||
+      (key !== undefined && !(typeof key === 'string' && key.trim()) && !inspectionSecretRef) ||
       !Array.isArray(raw.allowedDirectConversations) ||
       (raw.allowedDirectConversations.length === 0 && raw.allowLocalMainAgent !== true) ||
       (raw.allowLocalMainAgent !== undefined && typeof raw.allowLocalMainAgent !== 'boolean')) {
-    throw new Error('OAM userId, resolved apiKey, and an approved route are required');
+    throw new Error('OAM userId and an approved route are required. A supplied apiKey must be a nonempty resolved apiKey');
   }
   if (raw.captureCronJobs !== undefined && typeof raw.captureCronJobs !== 'boolean') {
     throw new Error('captureCronJobs must be a boolean');
@@ -124,7 +124,7 @@ function safeError(error) {
 }
 
 async function request(config, path, body, timeoutMs, idempotencyKey, requestSignal, method = 'POST') {
-  if (typeof config.apiKey !== 'string') throw new Error('unresolved credential');
+  if (config.apiKey !== undefined && typeof config.apiKey !== 'string') throw new Error('unresolved credential');
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
   const response = await fetch(`${config.baseUrl}${path}`, {
     method,
@@ -132,7 +132,7 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
     signal: requestSignal ? AbortSignal.any([timeoutSignal, requestSignal]) : timeoutSignal,
     headers: {
       'content-type': 'application/json',
-      authorization: `Bearer ${config.apiKey}`,
+      ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: JSON.stringify(body),
@@ -347,7 +347,7 @@ const plugin = {
         async start() {
           const stateDir = resolve(api.runtime.state.resolveStateDir());
           batcherIdentity = sha256(JSON.stringify(['oam-openclaw', stateDir, config.baseUrl,
-            config.userId, sha256(config.apiKey), config.targetAgentId]));
+            config.userId, config.apiKey === undefined ? null : sha256(config.apiKey), config.targetAgentId]));
           batcher = await createConversationBatcher({
             options: config.conversationBatching,
             directory: join(stateDir, 'oam-openclaw', 'conversation-batching', batcherIdentity),

@@ -1,5 +1,6 @@
 """Smoke-test a standalone image with isolated, disposable PostgreSQL storage."""
 
+import argparse
 import base64
 import json
 import math
@@ -169,17 +170,18 @@ def _embedding_request(container: str, payload: dict) -> list[list[float]]:
     return [row["embedding"] for row in json.loads(output)["data"]]
 
 
-def verify_original(url: str, user: str, secret: str, source_id: str, original: bytes) -> None:
+def verify_original(
+    url: str, user: str, auth: dict[str, str], source_id: str, original: bytes
+) -> None:
     request = Request(
         f"{url}/v1/users/{user}/resources/{source_id}/original",
-        headers={"Authorization": f"Bearer {secret}"},
+        headers=auth,
     )
     with HTTP.open(request, timeout=5) as response:
         assert response.read() == original
 
 
-def verify_image_recall(url: str, user: str, secret: str) -> dict[str, tuple[str, bytes]]:
-    auth = {"Authorization": f"Bearer {secret}"}
+def verify_image_recall(url: str, user: str, auth: dict[str, str]) -> dict[str, tuple[str, bytes]]:
     originals = {}
     for name, color in (("red", b"\xff\x00\x00"), ("blue", b"\x00\x00\xff")):
         original = solid_png(color)
@@ -229,21 +231,26 @@ def verify_image_recall(url: str, user: str, secret: str) -> dict[str, tuple[str
             result = json.load(response)
         citations = [c for item in result["items"] for c in item.get("citations", [])]
         assert citations and citations[0]["source_id"] == source_id, citations
-        verify_original(url, user, secret, source_id, original)
+        verify_original(url, user, auth, source_id, original)
     return originals
 
 
-def verify(image: str) -> None:
-    root = secrets.token_hex(24)
+def verify(image: str, *, no_auth: bool = False) -> None:
+    root = None if no_auth else secrets.token_hex(24)
+    expected_mode = "none" if no_auth else "shared_key"
+    directory_auth = {"Authorization": f"Bearer {root}"} if root is not None else {}
+    user_id = "standalone-smoke"
     with tempfile.TemporaryDirectory(prefix="oam-standalone-") as scratch:
         env_file = Path(scratch) / "test.env"
         env_file.write_text(
-            f"OAM_ROOT_API_KEY={root}\n"
-            "VLM_BASE_URL=http://127.0.0.1:9/v1\nVLM_API_KEY=fixture\nVLM_MODEL=fixture\n"
+            (f"OAM_ROOT_API_KEY={root}\n" if root else "")
+            + "VLM_BASE_URL=http://127.0.0.1:9/v1\nVLM_API_KEY=fixture\nVLM_MODEL=fixture\n"
         )
         volume = docker("volume", "create", "--label", "org.openagentmemory.test=standalone")
         try:
             with running(image, env_file, volume) as (url, container):
+                with HTTP.open(f"{url}/v1/capabilities", timeout=5) as response:
+                    assert json.load(response)["auth_mode"] == expected_mode
                 version, vector_version = docker(
                     "exec",
                     "--user",
@@ -261,36 +268,45 @@ def verify(image: str) -> None:
                 assert major == 18 and vector_version
                 print(f"PostgreSQL {major}.{minor} / pgvector {vector_version}")
                 verify_bundled_embeddings(container)
-                request = Request(
-                    f"{url}/v1/users",
-                    data=b'{"user_id":"standalone-smoke"}',
-                    headers={"Authorization": f"Bearer {root}", "Content-Type": "application/json"},
-                )
-                with HTTP.open(request, timeout=10) as response:
-                    user = json.load(response)
-                    assert response.status == 201 and user["user_id"] == "standalone-smoke"
-                    assert user["secret"]
-                originals = verify_image_recall(url, user["user_id"], user["secret"])
+                auth: dict[str, str] = {}
+                if root is not None:
+                    request = Request(
+                        f"{url}/v1/users",
+                        data=json.dumps({"user_id": user_id}).encode(),
+                        headers={**directory_auth, "Content-Type": "application/json"},
+                    )
+                    with HTTP.open(request, timeout=10) as response:
+                        user = json.load(response)
+                        assert response.status == 201 and user["user_id"] == user_id
+                        assert user["secret"]
+                    auth = {"Authorization": f"Bearer {user['secret']}"}
+                originals = verify_image_recall(url, user_id, auth)
             with running(image, env_file, volume) as (url, _):
+                directory = Request(f"{url}/v1/users", headers=directory_auth)
+                with HTTP.open(directory, timeout=5) as response:
+                    users = json.load(response)["items"]
+                    assert any(user["user_id"] == user_id for user in users), users
                 for source_id, original in originals.values():
-                    verify_original(url, user["user_id"], user["secret"], source_id, original)
-                path = f"{url}/v1/users/standalone-smoke/memories"
-                try:
-                    HTTP.open(path, timeout=5).close()
-                except HTTPError as error:
-                    assert error.code == 401
-                else:
-                    raise AssertionError("unauthenticated memory request succeeded")
-                request = Request(path, headers={"Authorization": f"Bearer {user['secret']}"})
+                    verify_original(url, user_id, auth, source_id, original)
+                    if root is not None:
+                        verify_original(url, user_id, directory_auth, source_id, original)
+                path = f"{url}/v1/users/{user_id}/memories"
+                if root is not None:
+                    try:
+                        HTTP.open(path, timeout=5).close()
+                    except HTTPError as error:
+                        assert error.code == 401
+                    else:
+                        raise AssertionError("unauthenticated memory request succeeded")
+                request = Request(path, headers=auth)
                 with HTTP.open(request, timeout=10) as response:
                     assert response.status == 200 and json.load(response)["items"] == []
                 recall = Request(
                     f"{url}/v1/recall",
-                    data=b'{"user_id":"standalone-smoke","query":"Where did I leave my bike?"}',
-                    headers={
-                        "Authorization": f"Bearer {user['secret']}",
-                        "Content-Type": "application/json",
-                    },
+                    data=json.dumps(
+                        {"user_id": user_id, "query": "Where did I leave my bike?"}
+                    ).encode(),
+                    headers={**auth, "Content-Type": "application/json"},
                 )
                 with HTTP.open(recall, timeout=15) as response:
                     diagnostics = json.load(response)["diagnostics"]
@@ -303,8 +319,13 @@ def verify(image: str) -> None:
                     raise RuntimeError("Standalone test volume is still attached")
                 time.sleep(0.1)
             docker("volume", "rm", volume)
-    print("Standalone bootstrap, text-to-image embeddings, dense recall, and persistence passed")
+    mode = "no API authentication" if no_auth else "keyed authentication"
+    print(f"Standalone {mode}, text-to-image embeddings, dense recall, and persistence passed")
 
 
 if __name__ == "__main__":
-    verify(sys.argv[1])
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("image")
+    parser.add_argument("--no-auth", action="store_true", help="start without an API key")
+    args = parser.parse_args()
+    verify(args.image, no_auth=args.no_auth)

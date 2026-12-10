@@ -62,6 +62,7 @@ if (args[1] === 'get') {
     const invoked = readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse);
     const batch = JSON.parse(invoked[2][3]);
     assert.deepEqual(batch.find(({ path }) => path.endsWith('.allowedDirectConversations'))?.value, []);
+    assert.equal(batch.find(({ path }) => path.endsWith('.apiKey')), undefined);
     assert.equal(batch.find(({ path }) => path.endsWith('.hooks.allowConversationAccess'))?.value, true);
   } finally {
     rmSync(dir, { recursive: true, force: true });

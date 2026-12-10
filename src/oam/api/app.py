@@ -47,7 +47,7 @@ from oam.auth.administration import (
     CredentialAuthenticationFailed,
     CredentialPrincipalUnavailable,
 )
-from oam.auth.modes import AssertedIdentity
+from oam.auth.modes import AssertedIdentity, RequestActor, StandaloneAccess
 from oam.capacity import CapacityUnavailable
 from oam.config import ConfigurationError, OAMConfig, load_config
 from oam.contracts.conversation_batching import (
@@ -254,14 +254,17 @@ def create_app(
                     configured_root
                 ):
                     raise ConfigurationError("configured root key is not active in this database")
-                if resolved.config.auth.mode is None and configured_root is not None:
+                if resolved.config.auth.mode == "standalone":
+                    stored_mode = owned_runtime.choose_auto_auth_mode()
+                    app.state.auth_mode = "none" if stored_mode == "dev" else "shared_key"
+                elif resolved.config.auth.mode is None and configured_root is not None:
                     app.state.auth_mode = "api_key"
                 elif resolved.config.auth.mode is None:
                     app.state.auth_mode = owned_runtime.choose_auto_auth_mode()
                 if app.state.auth_mode == "dev" and not loopback:
                     raise ConfigurationError("dev authentication requires a loopback bind")
                 if (
-                    app.state.auth_mode == "api_key"
+                    app.state.auth_mode in ("api_key", "shared_key")
                     or (app.state.auth_mode == "trusted" and not loopback)
                 ) and not owned_runtime.has_active_root():
                     raise ConfigurationError("authentication mode requires an active root key")
@@ -282,7 +285,12 @@ def create_app(
     )
     app.state.resolved_config = resolved
     app.state.runtime = runtime
-    app.state.auth_mode = resolved.config.auth.mode or "api_key"
+    # Until database-backed startup has resolved standalone, require a credential.
+    app.state.auth_mode = (
+        "shared_key"
+        if resolved.config.auth.mode == "standalone"
+        else resolved.config.auth.mode or "api_key"
+    )
     app.state.worker = None
     app.add_middleware(RequestAdmissionMiddleware, runtime=runtime)
 
@@ -294,8 +302,9 @@ def create_app(
         path = get_route_path(request.scope)
         requires_bearer = _requires_bearer(path)
         admin_route = _is_admin_route(path)
+        local_directory = mode == "none" and request.method == "GET" and path == "/v1/users"
         needs_key = requires_bearer and (
-            mode == "api_key" or admin_route or (mode == "trusted" and not loopback)
+            mode in ("api_key", "shared_key") or admin_route or (mode == "trusted" and not loopback)
         )
         operator_authenticated = matches_operator_key(bearer_secret)
         if path.rstrip("/") in OPERATOR_ROUTES:
@@ -319,12 +328,12 @@ def create_app(
                 {"detail": {"code": "AuthenticationFailed", "retryable": False}},
                 status_code=401,
             )
-        elif mode == "dev" and admin_route:
+        elif mode in ("none", "dev") and admin_route and not local_directory:
             response = JSONResponse(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 content={"detail": {"code": "CapabilityUnavailable", "retryable": False}},
             )
-        elif needs_key and bearer_secret is None:
+        elif needs_key and bearer_secret is None and not local_directory:
             response = JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 content={
@@ -335,7 +344,7 @@ def create_app(
                 },
             )
         else:
-            actor: str | AssertedIdentity | None = bearer_secret
+            actor: RequestActor | None = None if local_directory else bearer_secret
             if requires_bearer and not admin_route:
                 if mode == "trusted":
                     tenant = request.headers.get("x-oam-tenant", "").strip()
@@ -367,6 +376,11 @@ def create_app(
                         )
                         request.state.actor = actor
                         response = await call_next(request)
+                elif mode in ("none", "shared_key"):
+                    request.state.actor = StandaloneAccess(
+                        bearer_secret if mode == "shared_key" else None
+                    )
+                    response = await call_next(request)
                 elif mode == "dev":
                     actor = AssertedIdentity(
                         "dev",
@@ -616,6 +630,7 @@ def create_app(
         return {
             "contract_version": config.contract_version,
             "config_sha256": resolved.sha256,
+            "auth_mode": app.state.auth_mode,
             "index_generation_id": index_generation(resolved.config, os.environ),
             "limits": limits,
             "export_format_versions": [1],

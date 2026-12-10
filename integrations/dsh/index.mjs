@@ -27,7 +27,8 @@ export function apply(ctx, input = {}) {
 
 function startMemory(ctx, input, observe = undefined) {
   const {baseUrl, userId, apiKey} = input;
-  if (!baseUrl || !userId || !apiKey) throw new Error('oam-memory requires OAM_DSH_URL, OAM_DSH_USER_ID and OAM_DSH_API_KEY');
+  if (!baseUrl || !userId) throw new Error('oam-memory requires OAM_DSH_URL and OAM_DSH_USER_ID');
+  if (apiKey !== undefined && (typeof apiKey !== 'string' || !apiKey.trim())) throw new Error('OAM_DSH_API_KEY must be nonempty when supplied');
   const url = new URL(baseUrl);
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)))) throw new Error('oam-memory requires a secure origin or loopback HTTP');
   const contextLimit = input.maxContextTokens ?? MAX_CONTEXT_TOKENS;
@@ -43,7 +44,7 @@ function startMemory(ctx, input, observe = undefined) {
     if (path === '/v1/capabilities') method = 'GET';
     const start = Date.now();
     const signals = [AbortSignal.timeout(TIMEOUT_MS)]; if (signal) signals.push(signal);
-    const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{'content-type':'application/json', authorization:`Bearer ${apiKey}`, ...(key ? {'Idempotency-Key':key} : {})}, body:JSON.stringify(body)});
+    const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{'content-type':'application/json', ...(apiKey ? {authorization:`Bearer ${apiKey}`} : {}), ...(key ? {'Idempotency-Key':key} : {})}, body:JSON.stringify(body)});
     if (!response.ok || ((key || method === 'DELETE') && response.status !== 202)) {
       throw Object.assign(new Error(`HTTP ${response.status}`), {status: response.status});
     }
@@ -54,7 +55,7 @@ function startMemory(ctx, input, observe = undefined) {
   }
   const batching = parseConversationBatching(input.conversationBatching);
   const batchDirectory = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'oam-conversations');
-  const scope = JSON.stringify([url.origin, userId, createHash('sha256').update(apiKey).digest('hex')]);
+  const scope = JSON.stringify([url.origin, userId, apiKey === undefined ? null : createHash('sha256').update(apiKey).digest('hex')]);
   const batcher = createConversationBatcher({ options: batching, directory: batchDirectory, identity: scope, userId,
     request, warn: message => log('warn', message), info: message => log('info', message) });
   async function recall(query, level, signal, includeRemovalIds = false) {

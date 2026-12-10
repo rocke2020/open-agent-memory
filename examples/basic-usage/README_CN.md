@@ -8,13 +8,13 @@
 
 ## 1. 运行
 
-1. 使用 Python 3.11 或更新版本和运行中的 OAM v0.3.1 服务。[创建个人集合和用户密钥](../../docs/zh/start-here.md#2-创建个人记忆集合)；管理员密钥不能读写个人内容。
+1. 使用 Python 3.11 或更新版本和运行中的 OAM v0.3.1 服务。[创建个人集合和用户密钥](../../docs/zh/api.md#2-管理)；管理员密钥不能读写个人内容。
 2. 配置用户连接并在仓库根目录运行。连接远程 OAM 服务时使用 HTTPS。
 
 ```bash
 export OAM_BASE_URL=http://127.0.0.1:17333
 export OAM_USER_ID=lin
-export OAM_USER_KEY='<你的用户密钥>'
+export OAM_USER_KEY='<your user-scoped key>'
 python3 examples/basic-usage/example.py
 ```
 

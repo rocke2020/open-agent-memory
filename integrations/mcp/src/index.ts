@@ -6,7 +6,7 @@ async function main(): Promise<void> {
   const client = createOamClient({
     baseUrl: process.env.OAM_BASE_URL ?? '',
     userId: process.env.OAM_USER_ID ?? '',
-    apiKey: process.env.OAM_USER_API_KEY ?? '',
+    apiKey: process.env.OAM_USER_API_KEY,
   });
   const server = createOamMcpServer(client);
   await server.connect(new StdioServerTransport());

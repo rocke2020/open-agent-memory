@@ -358,7 +358,7 @@ database:
   vector_index_poll_seconds: 900
 
 auth:
-  # Authentication mode: dev, api_key or trusted. null auto-selects dev or api_key.
+  # Standalone resolves keyless or shared-key access from bootstrap state. Null selects dev or api_key.
   mode: null
   # Environment variable holding the root API credential for bootstrap and administration.
   root_key_env: OAM_ROOT_API_KEY

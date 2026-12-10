@@ -48,3 +48,4 @@ COPY deploy/runtime-roles.sql /app/runtime-roles.sql
 USER oam
 
 FROM runtime-base AS runtime
+COPY deploy/runtime.yaml /app/configs/oam.yaml

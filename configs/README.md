@@ -366,7 +366,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `auth` | object | mapping | Nested settings. Child fields follow. |
-| `auth.mode` | "dev", "api_key", "trusted" or null | `null` | Explicit mode is `dev`, `api_key`, or `trusted`. Null auto-selects `dev` or `api_key` from root-key and database bootstrap state. |
+| `auth.mode` | "standalone", "dev", "api_key", "trusted" or null | `null` | The standalone image selects keyless or shared-key access from the database state. The standard image selects per-user `api_key`. Null resolves `dev` or `api_key` from bootstrap state. |
 | `auth.root_key_env` | string length ≥ 1 | `"OAM_ROOT_API_KEY"` | Environment variable holding the root API credential for bootstrap and administration. |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` or null | `null` | Grants one active administrator credential access to the deployment-wide recall settings editor. Set both IDs on each API replica. |
 | `auth.cache_ttl_seconds` | integer > 0 | `30` | Process-local credential-cache lifetime. Bounds cached revocation delay. |
@@ -436,7 +436,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models.vlm.reasoning_mode` | "legacy_chat", "effort", "provider_default" | `"legacy_chat"` | legacy_chat preserves existing requests. Effort sends protocol-native effort. Provider_default omits controls. |
 | `models.vlm.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
 | `models.vlm.model_env` | string length ≥ 1 or null | `"VLM_MODEL"` | Environment variable holding the shared generative model identifier. |
-| `models.vlm.endpoint_env` | string length ≥ 1 | `"VLM_BASE_URL"` | Environment variable holding the protocol base URL. See docs/operations.md for path rules. |
+| `models.vlm.endpoint_env` | string length ≥ 1 | `"VLM_BASE_URL"` | Environment variable holding the protocol base URL. See the [operations guide](../docs/operations.md) for path rules. |
 | `models.vlm.api_key_env` | string length ≥ 1 or null | `"VLM_API_KEY"` | Environment variable holding the API credential. |
 | `models.reasoning_effort` | object | mapping | Role effort. Null disables the role. Its wire meaning depends on reasoning_mode. |
 | `models.reasoning_effort.extraction` | "none", "low", "high", "max" or null | `"low"` | Enable fact extraction and Resource vision with a non-null effort. Wire behavior follows `models.vlm.reasoning_mode`. |

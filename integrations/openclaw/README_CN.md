@@ -4,46 +4,30 @@
 
 ## 概述
 
-此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。请先在 `api_key` 模式下运行 OAM，并准备用户级密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
+此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。请先启动 OAM。独立 OAM 与插件均从源码安装时，可直接用服务地址和用户 ID 连接。已发布的插件需要密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
 
-## 通过发布归档安装
+## 从 OpenClaw 控制台安装
 
-从 [OAM 插件 0.3.2 发布页](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2)下载 OpenClaw 插件 0.3.2 的归档 `rocke-dong-oam-openclaw-0.3.2.tgz` 和 `SHA256SUMS`。先在下载目录校验归档，再执行安装。
+1. 在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)）。
+2. 搜索 `open-agent-memory`，在 **@rocke2020** 发布的 **Open Agent Memory** 卡片上点击**安装**。卡片上的绿点表示插件已启用。
+3. 首次配置时，将 OAM 用户密钥放入 Gateway 的环境变量 `OAM_USER_API_KEY`，用你的 OAM 用户 ID 运行以下命令，然后确认左侧**已安装**列表中出现 **Open Agent Memory**。示例使用默认插件目录和本机 OAM 地址（`http://127.0.0.1:17333`）。
 
-```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
-```
+   ```bash
+   node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
+   openclaw gateway restart --safe
+   ```
 
-安装命令会显示插件目录。用该路径配置已有的 OAM 用户。
-
-```bash
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
-```
-
-启动 Gateway 前，请阅读下文的配置和会话准入规则。卸载时运行 `openclaw plugins uninstall oam-openclaw`，然后恢复原先的记忆插件槽位配置。
-
-## 通过 npm 安装
-
-当 npm 提供 0.3.2 时，使用以下版本固定的安装命令。配置时使用 OpenClaw 显示的安装目录。
+如果之前已配置过插件，点击**安装**时提示 `plugin already exists`，可运行以下命令原位重装 0.3.2，然后刷新 **插件** 页。此操作保留现有启用状态和 OAM 配置。
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.2 --force --accept-capabilities --no-enable
 ```
 
-## 通过 ClawHub 安装
-
-OpenClaw 社区注册表上的包名是 `@rocke2020/oam-openclaw`，宿主插件 ID 是 `oam-openclaw`，npm 包名是 `@rocke-dong/oam-openclaw`。安装前请在社区包页面查看版本和安全扫描状态。本文所述的 0.3.2 包请通过发布归档安装。
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
-```
+如需通过 npm 安装，可运行 `openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities`，再按上面的步骤完成首次配置。
 
 ## 从源码安装
 
-先启动 OAM 并创建用户级密钥，参见[运维指南](../../docs/zh/operations.md)。在当前目录安装插件，然后通过同一配置命令接入既有的 OAM API。
+先启动 OAM。在当前目录安装插件，配置 OAM 地址和用户 ID。
 
 ```bash
 npm ci
@@ -52,7 +36,7 @@ openclaw plugins install . --force --accept-capabilities
 npm run setup -- --user-id '<oam-user-id>'
 ```
 
-配置脚本会在终端提示输入缺少的值。默认服务地址是 `http://127.0.0.1:17333`，密钥环境变量是 `OAM_USER_API_KEY`。可以用 `--url` 和 `--key-env` 覆盖这两项，或提供以上三个参数以非交互方式配置。使用 `--agent-id <id>` 可选择 `main` 以外的 Agent。省略时保留已有选择，无已有选择时使用插件默认值 `main`。脚本将经校验的配置一次性写入 OpenClaw，选择 OAM 作为记忆插件，禁用内置的 `memory-core` 条目以避免两个 `memory_search` 工具冲突，并为所选 Agent 启用经所有者授权的本地 WebChat 会话。脚本只保存密钥引用（SecretRef），不会保存凭据值。将密钥环境变量提供给 Gateway，例如放入它的私有环境文件，然后运行 `openclaw gateway restart --safe`。配置脚本不会启动 OAM 或 Gateway，也不会发送模型请求。
+默认服务地址是 `http://127.0.0.1:17333`。使用其他地址时传入 `--url`。启用认证时，传入 `--key-env OAM_USER_API_KEY`，把共享密钥或用户级密钥通过该变量提供给 Gateway。重新运行配置时，省略 `--key-env` 会保留已有密钥或 SecretRef。将已有 OpenClaw 配置切换到无密钥部署后，移除 `plugins.entries.oam-openclaw.config.apiKey` 即可停止发送该凭据。使用 `--agent-id <id>` 可选择 `main` 以外的 Agent。省略时保留已有选择，无已有选择时使用插件默认值 `main`。脚本将经校验的配置一次性写入 OpenClaw，选择 OAM 作为记忆插件，禁用内置的 `memory-core` 条目以避免两个 `memory_search` 工具冲突，并为所选 Agent 启用经所有者授权的本地 WebChat 会话。配置密钥时，脚本保存密钥引用（SecretRef）。运行 `openclaw gateway restart --safe` 应用配置。配置脚本不会启动 OAM 或 Gateway，也不会发送模型请求。
 
 如果已有非空的私聊允许列表，脚本会拒绝配置，以免将已有会话悄悄绑定到其他用户。要使用已批准的私聊，请核对用户范围，再手动设置 `plugins.entries.oam-openclaw.config.allowedDirectConversations`，明确指定渠道、聊天 ID 和发送者 ID。脚本也不会覆盖显式禁用的会话钩子。请保存原有记忆插件槽位配置和 `memory-core` 的启用状态，以便回滚。Gateway 启动后，检查插件在运行中的实际状态。离线检查可以在不解析 SecretRef 的情况下注册模式定义，运行中的 Gateway 才使用解析出的密钥。
 
@@ -98,7 +82,7 @@ openclaw gateway restart
 
 ## 移除记忆
 
-用户明确要求移除时，调用 `memory_remove`，仅指定一个非空白的 `memory_id` 或 `insight_id`。通过对话或普通搜索确认确切 ID，目标不明确时先与用户核对。用户身份始终由插件配置决定。移除操作使用用户级密钥调用 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`，需要 OAM 的 `source:delete` 权限。召回和采集继续使用 POST。通过校验的 `202` 回执确认该条目已从服务结果中排除。回执中的清理状态与操作 ID 用于追踪独立的存储清理操作。
+用户明确要求移除时，调用 `memory_remove`，仅指定一个非空白的 `memory_id` 或 `insight_id`。通过对话或普通搜索确认确切 ID，目标不明确时先与用户核对。用户身份始终由插件配置决定。移除操作针对所配置的用户调用 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`。使用用户级密钥时，需要 OAM 的 `source:delete` 权限。召回和采集继续使用 POST。通过校验的 `202` 回执确认该条目已从服务结果中排除。回执中的清理状态与操作 ID 用于追踪独立的存储清理操作。
 
 当最终回复可用于学习时，插件按调用 ID 和工具名称匹配调用与宿主结果，在回复前插入一条工具角色消息，按顺序记录前 20 次匹配的尝试，包括重复调用。例如，`Tool called: shipment_lookup {"tracking_id":"P42"}` 说明查询了哪个包裹。通过分派器调用工具时，从宿主结果中确认目标，从嵌套的调用参数中读取输入。每行最多保留 8 个普通字段，每个值最多 120 个字符，每行最多 2 KiB。插件按字段名省略已识别的凭据字段，包括嵌套的 `api_key` 和 `password`。写在自由文本或 URL 中的秘密仍可能被保存。工具输出和执行状态保留在 OpenClaw 中。如果增加工具记录会超出接入限制，优先保留原始对话消息。
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Literal
 
 
@@ -15,4 +15,11 @@ class AssertedIdentity:
     role: Literal["user", "admin"] = "user"
 
 
-RequestActor = str | AssertedIdentity
+@dataclass(frozen=True, slots=True)
+class StandaloneAccess:
+    """A standalone request selects its collection through the endpoint."""
+
+    bearer: str | None = field(repr=False)
+
+
+RequestActor = str | AssertedIdentity | StandaloneAccess

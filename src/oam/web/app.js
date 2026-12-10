@@ -144,6 +144,8 @@
   const current = (generation) => generation === state.generation;
   const currentDetail = (generation, view, requestId) => current(generation) && view === state.view && requestId === state.detailRequest;
   const state = {
+    authMode: null,
+    directory: null,
     credential: "",
     operatorCredential: "",
     operatorSettings: null,
@@ -267,6 +269,8 @@
     byId("load-more").hidden = true;
     byId("workspace").hidden = true;
     byId("account").hidden = true;
+    byId("switch-collection").hidden = true;
+    byId("sign-out").hidden = false;
     setText(byId("scope-label"), "");
     byId("scope-label").removeAttribute("title");
   }
@@ -290,12 +294,13 @@
   function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (state.credential) headers.set("Authorization", `Bearer ${state.credential}`);
-    headers.set("X-OAM-Tenant", state.tenant);
+    if (!state.directory) headers.set("X-OAM-Tenant", state.tenant);
     headers.set("X-OAM-User", state.user);
     return apiRequest(path, { ...options, headers });
   }
 
   async function apiRequest(path, options = {}) {
+    const directory = state.directory;
     const response = await fetch(path, { ...options, cache: "no-store" });
     if (!response.ok) {
       let code = `HTTP ${response.status}`;
@@ -305,7 +310,13 @@
       } catch (_) {
         // The status code remains the safe error when a proxy returns non-JSON.
       }
-      throw new Error(code);
+      const error = new Error(code);
+      if (response.status === 401 && directory?.credential && directory === state.directory &&
+          new Headers(options.headers).get("Authorization") === `Bearer ${directory.credential}`) {
+        showConnection();
+        showError(error);
+      }
+      throw error;
     }
     return response;
   }
@@ -365,11 +376,26 @@
     byId(toggle.getAttribute("aria-controls")).type = visible ? "text" : "password";
   }
 
+  function renderConnection(usePersonalKey = false) {
+    const browsing = state.directory !== null;
+    const unlock = state.authMode === "shared_key" && !browsing && !usePersonalKey;
+    const personal = !browsing && !unlock;
+    setText(byId("connection-title"), msg(browsing ? "Memory collections" : unlock ? "Unlock memory collections" : "Connect to a personal memory"));
+    byId("connect-description").hidden = !personal;
+    byId("connect-form").hidden = !personal;
+    byId("shared-connect-form").hidden = !unlock;
+    byId("collection-picker").hidden = !browsing;
+    byId("use-user-key").hidden = !unlock;
+    byId("use-shared-key").hidden = !usePersonalKey;
+    byId("lock-collections").hidden = state.authMode !== "shared_key";
+  }
+
   function showConnection(operator = false) {
     resetContent();
     state.credential = "";
     state.tenant = "";
     state.user = "";
+    state.directory = null;
     state.operatorCredential = "";
     state.operatorSettings = null;
     state.operatorResets.clear();
@@ -381,6 +407,14 @@
     setOperatorView("configuration");
     byId("operator-workspace").hidden = true;
     byId("connect-form").reset();
+    byId("shared-connect-form").reset();
+    byId("shared-connect-form").querySelector("button").disabled = false;
+    byId("collection-picker-items").replaceChildren();
+    byId("collection-picker-empty").hidden = true;
+    byId("collection-picker-help").hidden = true;
+    byId("load-more-collections").hidden = true;
+    byId("load-more-collections").disabled = false;
+    byId("reload-collections").disabled = false;
     setCredentialVisibility(byId("show-credential"), false);
     byId("operator-connect-form").reset();
     setCredentialVisibility(byId("show-operator-credential"), false);
@@ -388,7 +422,73 @@
     byId("operator-credential").disabled = false;
     byId("connection").hidden = operator;
     byId("operator-connection").hidden = !operator;
-    byId(operator ? "operator-credential" : "user").focus();
+    if (operator) {
+      byId("operator-credential").focus();
+    } else if (state.authMode === "none") {
+      state.directory = { credential: "", nextOffset: null };
+      renderConnection();
+      loadDirectory(state.directory);
+    } else {
+      renderConnection();
+      byId(state.authMode === "shared_key" ? "shared-credential" : "user").focus();
+    }
+  }
+
+  async function loadDirectory(directory, offset = 0) {
+    const generation = state.generation;
+    const list = byId("collection-picker-items");
+    const more = byId("load-more-collections");
+    const reload = byId("reload-collections");
+    const unlock = byId("shared-connect-form").querySelector("button");
+    more.disabled = reload.disabled = unlock.disabled = true;
+    status(msg("Loading collections…"));
+    try {
+      const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
+      const response = await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers });
+      const page = await response.json();
+      if (!current(generation)) return;
+      state.directory = directory;
+      const nextOffset = page.offset + page.items.length;
+      directory.nextOffset = page.items.length && nextOffset < page.total ? nextOffset : null;
+      if (!offset) list.replaceChildren();
+      const rows = page.items.map(item => {
+        const row = element("li");
+        row.append(button(item.user_id, () => openCollection("", item.user_id, directory.credential)));
+        if (item.last_write_at) {
+          const time = element("time", () => displayTime(item.last_write_at));
+          time.dateTime = item.last_write_at;
+          row.append(time);
+        }
+        return row;
+      });
+      list.append(...rows);
+      const empty = !list.children.length;
+      byId("collection-picker-empty").hidden = !empty;
+      byId("collection-picker-help").hidden = !empty;
+      more.hidden = directory.nextOffset === null;
+      renderConnection();
+      if (offset) rows[0]?.querySelector("button").focus();
+      status("");
+    } catch (error) {
+      if (current(generation)) showError(error);
+    } finally {
+      if (current(generation)) more.disabled = reload.disabled = unlock.disabled = false;
+    }
+  }
+
+  function switchCollection() {
+    resetContent();
+    state.credential = "";
+    state.tenant = "";
+    state.user = "";
+    const url = new URL(window.location.href);
+    for (const key of ["view", "type", "category", "source_role"]) url.searchParams.delete(key);
+    window.history.replaceState(window.history.state, "", url);
+    byId("connection").hidden = false;
+    byId("load-more-collections").disabled = false;
+    byId("reload-collections").disabled = false;
+    byId("collection-picker-items").querySelector("button")?.focus();
+    status("");
   }
 
   function renderOperatorSettings(settings) {
@@ -634,7 +734,7 @@
   async function loadSavedRetrieval() {
     // Only loopback Inspector connections persist evidence. The entered scope
     // may be rewritten by a gateway on other origins.
-    if (!["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
+    if (state.directory || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
     let key;
     try {
       const scope = new TextEncoder().encode(JSON.stringify([state.tenant, state.user, state.credential]));
@@ -650,12 +750,17 @@
 
   async function connect(event) {
     event.preventDefault();
-    resetContent();
-    state.tenant = byId("tenant").value.trim();
-    state.user = byId("user").value.trim();
-    state.credential = byId("credential").value;
+    const credential = byId("credential").value;
     byId("credential").value = "";
     setCredentialVisibility(byId("show-credential"), false);
+    await openCollection(byId("tenant").value.trim(), byId("user").value.trim(), credential);
+  }
+
+  async function openCollection(tenant, user, credential) {
+    resetContent();
+    state.tenant = tenant;
+    state.user = user;
+    state.credential = credential;
     const generation = state.generation;
     status(msg("Checking access…"));
     try {
@@ -668,11 +773,14 @@
       if (generation !== state.generation) return;
       state.retrievalStorageKey = key;
       state.latestRetrieval = saved;
-      setText(byId("scope-label"), `${state.tenant} / ${state.user}`);
-      setAttribute(byId("scope-label"), "title", `${state.tenant} / ${state.user}`);
+      const scope = state.directory ? state.user : `${state.tenant} / ${state.user}`;
+      setText(byId("scope-label"), scope);
+      setAttribute(byId("scope-label"), "title", scope);
       byId("connection").hidden = true;
       byId("workspace").hidden = false;
       byId("account").hidden = false;
+      byId("switch-collection").hidden = state.directory === null;
+      byId("sign-out").hidden = state.authMode === "none";
       state.collectionUpdatedAt.memories = memories.updated_at || null;
       state.collectionUpdatedAt.resources = resources.updated_at || null;
       state.view = "memories";
@@ -3529,7 +3637,7 @@
   });
 
   initializeLanguage();
-  capabilities().then(({ features, limits }) => {
+  capabilities().then(({ features, limits, auth_mode }) => {
     const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
     causal.disabled = limits?.index?.enable_causal_graph !== true;
     causal.setAttribute("aria-pressed", String(!causal.disabled));
@@ -3542,9 +3650,30 @@
       setText(byId("operator-credential-label"), msg("API credential"));
     }
     signIn.hidden = features?.operator_memory_settings !== true;
-  }).catch(() => { /* Management discovery is optional. */ });
+    state.authMode = auth_mode;
+    showConnection();
+  }).catch(() => { showConnection(); });
 
   byId("connect-form").addEventListener("submit", connect);
+  byId("shared-connect-form").addEventListener("submit", event => {
+    event.preventDefault();
+    const input = byId("shared-credential");
+    const credential = input.value;
+    input.value = "";
+    loadDirectory({ credential, nextOffset: null });
+  });
+  byId("use-user-key").addEventListener("click", () => {
+    resetContent();
+    byId("shared-connect-form").reset();
+    renderConnection(true);
+    byId("user").focus();
+    status("");
+  });
+  byId("use-shared-key").addEventListener("click", () => { showConnection(); status(""); });
+  byId("reload-collections").addEventListener("click", () => loadDirectory(state.directory));
+  byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset));
+  byId("switch-collection").addEventListener("click", switchCollection);
+  byId("lock-collections").addEventListener("click", signOut);
   for (const id of ["show-credential", "show-operator-credential"]) {
     byId(id).addEventListener("change", event => setCredentialVisibility(event.target, event.target.checked));
   }

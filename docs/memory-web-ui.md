@@ -20,6 +20,8 @@ Keep the API command running and open `http://127.0.0.1:17333/ui/`. For a new lo
 
 ## 2. Connect to your memory
 
+With a fresh standalone installation, open `/ui/` to see the user directory. Select a user to open their workspace or use **Switch collection** to choose another. A collection appears when OAM accepts the user’s first conversation or Resource. If the standalone installation uses a root key, enter it once to browse collections in its tenant.
+
 The form asks for the tenant, user ID and optional API credential. Use the values for the same personal memory collection:
 
 | Authentication mode | Tenant and user ID | API credential |

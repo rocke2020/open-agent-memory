@@ -16,37 +16,41 @@ test('schedule catalog never becomes retained memory', async () => {
   assert.equal(scheduleInjected, false);
 });
 
-test('recalls human input and retains it only after successful completion', async () => {
-  const requests = [];
-  const server = createServer(async (req, res) => {
-    let data = ''; for await (const chunk of req) data += chunk;
-    requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'] });
-    res.setHeader('content-type', 'application/json');
-    if (req.url === '/v1/recall') res.end(JSON.stringify({ context: '[source 1] Likes tea.', context_tokens: 8, items: [{}] }));
-    else { res.statusCode = 202; res.end(JSON.stringify({operation_id:'op1', source_id:'src1', revision:1, readiness:{accepted:true}})); }
+for (const apiKey of [undefined, 'test-key']) {
+  test(`recalls human input and retains it after successful completion (${apiKey ? 'keyed' : 'local'})`, async () => {
+    const requests = [];
+    const server = createServer(async (req, res) => {
+      let data = ''; for await (const chunk of req) data += chunk;
+      requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'], authorization: req.headers.authorization });
+      res.setHeader('content-type', 'application/json');
+      if (req.url === '/v1/recall') res.end(JSON.stringify({ context: '[source 1] Likes tea.', context_tokens: 8, items: [{}] }));
+      else { res.statusCode = 202; res.end(JSON.stringify({operation_id:'op1', source_id:'src1', revision:1, readiness:{accepted:true}})); }
+    });
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const hooks = {}; const tools = []; const effects = [];
+      const ctx = { on(name, fn) { hooks[name] = fn; }, inject(_, fn) { fn({ tools: { register(tool) { tools.push(tool); } } }); }, effect(fn) { effects.push(fn()); }, logger: { info() {}, warn() {} } };
+      apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey });
+      const session = { header: { id:'s1' } };
+      const human = { id:'m1', role:'user', source:{kind:'user'}, content:[{type:'text',text:'I like tea.'}] };
+      const decision = await hooks['agent/pre-step']({ agent:{session}, signal:new AbortController().signal }, async () => ({kind:'enter', messages:[human], marker: true}));
+      assert.equal(decision.marker, true);
+      assert.match(decision.messages[1].content[0].text, /Likes tea/);
+      assert.equal(decision.messages[1].source.kind, 'plugin:oam-memory');
+      assert.deepEqual(requests[0].body, {user_id:'u1',query:'I like tea.',recall_level:'fast',allow_partial:false});
+      hooks['session/event'](session, {type:'turn/start',data:{turn:1}});
+      hooks['session/event'](session, {type:'user/message',time:1000,seq:2,data:human});
+      hooks['session/event'](session, {type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
+      await effects[0]();
+      assert.equal(requests[1].body.user_id, 'u1');
+      assert.equal(requests[1].body.messages[0].content, 'I like tea.');
+      assert.equal(requests[1].body.messages[0].event_time, '1970-01-01T00:00:01.000Z');
+      assert.ok(requests[1].key);
+      assert.deepEqual(requests.map(request => request.authorization), Array(2).fill(apiKey ? 'Bearer test-key' : undefined));
+      assert.equal(tools[0].name, 'memory_search');
+    } finally { await new Promise(resolve => server.close(resolve)); }
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  try {
-    const hooks = {}; const tools = []; const effects = [];
-    const ctx = { on(name, fn) { hooks[name] = fn; }, inject(_, fn) { fn({ tools: { register(tool) { tools.push(tool); } } }); }, effect(fn) { effects.push(fn()); }, logger: { info() {}, warn() {} } };
-    apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey:'test-key' });
-    const session = { header: { id:'s1' } };
-    const human = { id:'m1', role:'user', source:{kind:'user'}, content:[{type:'text',text:'I like tea.'}] };
-    const decision = await hooks['agent/pre-step']({ agent:{session}, signal:new AbortController().signal }, async () => ({kind:'enter', messages:[human], marker: true}));
-    assert.equal(decision.marker, true);
-    assert.match(decision.messages[1].content[0].text, /Likes tea/);
-    assert.equal(decision.messages[1].source.kind, 'plugin:oam-memory');
-    assert.deepEqual(requests[0].body, {user_id:'u1',query:'I like tea.',recall_level:'fast',allow_partial:false});
-    hooks['session/event'](session, {type:'turn/start',data:{turn:1}});
-    hooks['session/event'](session, {type:'user/message',time:1000,seq:2,data:human});
-    hooks['session/event'](session, {type:'turn/end',data:{turn:1,reason:{kind:'completed'}}});
-    await effects[0]();
-    assert.equal(requests[1].body.messages[0].content, 'I like tea.');
-    assert.equal(requests[1].body.messages[0].event_time, '1970-01-01T00:00:01.000Z');
-    assert.ok(requests[1].key);
-    assert.equal(tools[0].name, 'memory_search');
-  } finally { await new Promise(resolve => server.close(resolve)); }
-});
+}
 
 test('excludes synthetic input, subagents and failed turns without contacting OAM', async () => {
   const hooks = {}; const registered = []; const effects = [];

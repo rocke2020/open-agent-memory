@@ -311,7 +311,7 @@ class MemorySettingsAdministrator(FrozenModel):
 
 
 class AuthConfig(FrozenModel):
-    mode: Literal["dev", "api_key", "trusted"] | None
+    mode: Literal["dev", "api_key", "trusted", "standalone"] | None
     root_key_env: str = Field(min_length=1)
     memory_settings_administrator: MemorySettingsAdministrator | None = None
     cache_ttl_seconds: PositiveInt

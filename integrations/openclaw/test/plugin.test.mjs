@@ -105,6 +105,16 @@ function directSearch(tool) {
   });
 }
 
+test('recalls for the configured user without a bearer when apiKey is omitted', async () => {
+  const { tool } = await installedPlugin({ apiKey: undefined });
+  const result = await directSearch(tool).execute('local', { query: 'What do I prefer?' });
+  assert.match(result.content[0].text, /Lin prefers concise answers/);
+  const request = requests.at(-1);
+  assert.equal(request.path, '/v1/recall');
+  assert.equal(request.body.user_id, 'u1');
+  assert.equal(request.headers.authorization, undefined);
+});
+
 test('both recall consumers keep closing tags and role-like text inside the evidence boundary', async () => {
   const { hooks, tool } = await installedPlugin();
   recallResponse = {

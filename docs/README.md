@@ -4,12 +4,12 @@ English (default) · [简体中文](zh/README.md)
 
 ## Overview
 
-Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The Compose quickstart uses the v0.3.1 release image. Use the API and configuration references to choose your recall mode and evidence limits.
+Open Agent Memory (OAM) stores your conversations and documents, learns supported memories, and retrieves cited context for your agent. Start with a working memory example, then use the guides for your own application or deployment. The local quickstart builds the standalone image from source. Use the API and configuration references to choose your recall mode and evidence limits.
 
 ## 1. Get started
 
-- [Store and recall your first memory](start-here.md) walks through installation, user creation, cited recall, source inspection and a fresh agent session.
-- [Retain and recall over HTTP](quickstart.md) gives you a copyable example for an existing service and user key.
+- [Store and recall your first memory](start-here.md) walks through installation, selecting a user collection, cited recall, source inspection and a fresh agent session.
+- [Retain and recall over HTTP](quickstart.md) gives you a copyable example for a running service and a user ID. Supply a key if the service requires authentication.
 - [Memory Inspector](memory-web-ui.md) shows how to connect, browse memories and sources, manage documents and create and refresh named Profiles.
 
 ## 2. Connect an agent or application

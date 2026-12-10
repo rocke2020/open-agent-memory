@@ -4,7 +4,7 @@
 
 ## Overview
 
-The standard `open-agent-memory` image runs the API, Memory Inspector, worker and operator commands as a non-root user. It installs the locked Python dependencies and packaged configuration and migrations. The default Compose setup publishes the API only on loopback. The replica setup adds a local reverse proxy, two APIs and two workers over the same database to simulate local application recovery.
+The standard `open-agent-memory` image runs the API, Memory Inspector, worker and operator commands as a non-root user. It installs the locked Python dependencies and packaged configuration and migrations. The standard image uses per-user API keys. The default Compose port mapping publishes the API on host loopback. The standalone image built from this checkout defaults to no API authentication on a fresh database and remains loopback-bound in the examples. This standalone behavior is planned for v0.3.2. The replica setup adds a local reverse proxy, two APIs and two workers over the same database to simulate local application recovery.
 
 For a first installation, [Your first useful memory](../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
 
@@ -94,14 +94,14 @@ The `open-agent-memory-standalone` build bundles PostgreSQL 18.7 with pgvector, 
 To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.1 .
-docker build -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.1 .
+docker build --target runtime -t open-agent-memory:local .
+docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
 The tested build uses PostgreSQL 18.7. Source builds select the PostgreSQL 18 minor version available from the configured package repository. The build accepts `DEBIAN_MIRROR` and `POSTGRESQL_APT_MIRROR` for mirrors of the same signed repositories and `GEMMA_ONNX` for a mirror of the checksum-pinned model files.
 
-Set `OAM_ROOT_API_KEY` to a random administrator key (generate it with `openssl rand -hex 24`). Fill in your generation provider settings.
+Fill in your generation provider settings. For the default local setup, leave `OAM_ROOT_API_KEY` unset. On a fresh database, setting `OAM_ROOT_API_KEY` before the first startup enables a shared bearer. Generate it with `openssl rand -hex 24` and give the same key to each authorized client. Existing keyed databases retain API authentication.
 
 The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision graphs offline with ONNX Runtime on CPU. It returns normalized 768-dimensional vectors for text and PNG inputs and loads the vision graph when it first receives an image. `resource.enable_img_embedding` defaults to `true`. Image Resource and PDF page indexing require the `image_embeddings` capability. The generation endpoint still handles generation and any configured vision extraction. [Pinned ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
@@ -109,14 +109,14 @@ The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision g
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.1
+  open-agent-memory-standalone:local
 ```
 
-Once the container is healthy, [create a user key](../docs/start-here.md#2-create-your-personal-collection) and connect at `http://127.0.0.1:17333/ui/`. For that guide's key prompt, use the administrator key from `deploy/standalone/.env`. Keep the same volume and administrator key when replacing the container.
+Once the container is healthy, configure your agent with `http://127.0.0.1:17333` and a user ID. Open the Inspector at `http://127.0.0.1:17333/ui/` to inspect that collection after saving its first conversation or Resource. Keep the same volume and retain any configured key privately when replacing the container.
 
 When replacing an installation that uses external embeddings, keep its `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY` and any operator YAML that sets the existing vector dimensions. Setting the endpoint selects external embeddings. The database keeps the vector space selected at initialization.
 
-For a volume initialized with the earlier standalone 384-dimensional E5 build, keep that image or run its E5 encoder as an external endpoint with the original index settings. Keep DSH personal volumes with their Compose deployment. To switch to the built-in Gemma model, initialize a fresh volume and re-index the originals. For custom `OAM_CONFIG` with bundled embeddings, start with the [standalone configuration](standalone/embedding.yaml) and keep the bundled embedding binding and dimensions. The binding uses `OAM_EMBEDDING_URL` and `OAM_EMBEDDING_MODEL`, which the entrypoint sets for the bundled service.
+For a volume initialized with the earlier standalone 384-dimensional E5 build, keep that image or run its E5 encoder as an external endpoint with the original index settings. Keep DSH personal volumes with their Compose deployment. To switch to the built-in Gemma model, initialize a fresh volume and re-index the originals. For custom `OAM_CONFIG` with bundled embeddings, start with the [standalone embedding configuration](standalone/embedding.yaml) and keep the bundled embedding binding and dimensions. The standalone image supplies its authentication default to both bundled and external embedding paths. To use user-scoped keys on a fresh standalone database, select `auth.mode: api_key` in the custom operator file and follow [bootstrap and credentials](../docs/operations.md#3-bootstrap-and-credentials). The binding uses `OAM_EMBEDDING_URL` and `OAM_EMBEDDING_MODEL`, which the entrypoint sets for the bundled service.
 
 ## Trusted gateway boundary
 

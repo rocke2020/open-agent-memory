@@ -55,7 +55,7 @@ profile:
 
 若要为用户或单个画像关闭默认的整合后刷新，向对应策略 PATCH `{"refresh_after_consolidation":false}`。`min_refresh_interval_seconds: 0` 仅移除自动刷新最短间隔，不会关闭已启用的触发。显式刷新跳过自动刷新最短间隔。
 
-通过 `POST /profiles` 提交 `{"name":"科技新闻小结","instruction":"根据记忆，总结最新的科技新闻"}` 注册科技新闻画像。要启用每日 UTC 计划，可使用返回的 ID，向 `/profiles/{profile_id}/policy` PATCH `{"refresh_cron":"0 3 * * *"}`。将该字段 PATCH 为 `null` 即可恢复继承。
+通过 `POST /profiles` 提交 `{"name":"科技新闻小结","instruction":"Summarize recent technology news from memory."}` 注册科技新闻画像。要启用每日 UTC 计划，可使用返回的 ID，向 `/profiles/{profile_id}/policy` PATCH `{"refresh_cron":"0 3 * * *"}`。将该字段 PATCH 为 `null` 即可恢复继承。
 
 完整计划以最近一次成功完整发布为准。如果最近一次完整重建后没有发生刷新，则跳过。两个计划同时到期时，一次完整重建同时满足二者。对于既有画像，若没有以往完整重建的时间记录，首个完整计划可以重建。
 

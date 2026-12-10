@@ -8,11 +8,19 @@ This personal memory plugin uses the OAM HTTP API to recall cited context for hu
 
 For a completed human turn with an eligible final reply, OAM retains one tool-role message with the first 20 calls in order, including repeat calls. Each tool name comes from DSH and uses up to 128 ASCII letters, digits, underscores or hyphens. Each line records an attempt and can include shortened arguments, for example `Tool called: shipment_lookup {"tracking_id":"ZX-001"}`. OAM omits recognized credential fields such as `api_key`, `password`, and `authorization` by field name. Values are capped at 120 characters and each line carries up to eight fields and 2 KiB. Secrets embedded in ordinary fields such as `query` may still be captured. Tool results and execution status stay in DSH. The message uses the first captured call’s timestamp and appears before the final reply. If the user sends another message before the turn ends, only calls after that input are included. Scheduled turns and turns without an eligible final reply omit the tool message.
 
-Scheduled turns are identified by DSH’s typed schedule message source. After successful completion, the plugin sends the generated final document and its output time to OAM as an Evidence Resource. Scheduler prompts, job definitions, delivery receipts and intermediate model/tool steps are excluded. The host final reply is preserved verbatim; the plugin does not classify its meaning, so the scheduled task must return the actual finished content. Files and linked artifacts are never read. Failed, interrupted, empty and mixed human/schedule turns are skipped. The OAM user key needs `resource:write` to save scheduled output. Capture failures are logged without a durable retry queue.
+Scheduled turns are identified by DSH’s typed schedule message source. After successful completion, the plugin sends the generated final document and its output time to OAM as an Evidence Resource. Scheduler prompts, job definitions, delivery receipts and intermediate model/tool steps are excluded. The host final reply is preserved verbatim; the plugin does not classify its meaning, so the scheduled task must return the actual finished content. Files and linked artifacts are never read. Failed, interrupted, empty and mixed human/schedule turns are skipped. When using a user-scoped OAM key, it needs `resource:write` to save scheduled output. Capture failures are logged without a durable retry queue.
+
+## Install in DSH Desktop or DSH Web
+
+1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
+2. Enter `@rocke-dong/oam-dsh@0.3.2` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
+3. Click **Install** (安装), then **Enable now** (立即启用).
+
+To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
 
 ## Personal setup in DSH Web
 
-These instructions apply to the source build. Use a private DSH profile on a computer you control. Run Docker with Compose on that computer. In the DSH plugin manager, choose the option to install a local directory and select this plugin folder. Until the personal image is published, the installer must build it once from the OAM repository root with `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.1-personal .`.
+These instructions apply to the source build. Use a private DSH profile on a computer you control. Run Docker with Compose on that computer. In the DSH plugin manager, choose the option to install a local directory and select this plugin folder. For this source-only DSH setup, build its local runtime once from the OAM repository root with `docker build --target personal -t ghcr.io/rocke2020/open-agent-memory:0.3.1-personal .`.
 
 1. In DSH, open **Settings → Personal memory**, enter your DeepSeek API key, and select **Connect**. The plugin checks the key and starts OAM. Your data lives in a Docker volume dedicated to this profile.
 2. Say “My bicycle is named Juniper.” After the chat turn completes, open **Personal memory** again. OAM normally collects turns for three minutes before indexing. Wait for **Ready to recall**.
@@ -22,7 +30,14 @@ The default DeepSeek URL is `https://api.deepseek.com`. You can enter a custom U
 
 ## Connect to an existing OAM server
 
-Set `OAM_DSH_URL`, `OAM_DSH_USER_ID` and `OAM_DSH_API_KEY` in the DSH process environment. Use an HTTPS origin or a loopback HTTP origin and a user-scoped key. Install this package in the desired DSH profile using the host's plugin manager and restart or reload that profile. The model can use `memory_remove` for explicit user removal requests.
+On a fresh standalone OAM source build, install the local `integrations/dsh` folder in the plugin manager and enable it in your private DSH profile. In the DSH host's environment file (by default `~/.dsh/.env` on macOS), set the address and collection ID. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
+
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+For an authenticated server, set `OAM_DSH_API_KEY` to its shared bearer or your user-scoped key. The released DSH plugin 0.3.2 requires a key. Use an HTTPS origin or a loopback HTTP origin. The model can call `memory_remove` for explicit user removal requests.
 
 ## Conversation batching
 
@@ -58,26 +73,15 @@ Run `npm test` for local HTTP-boundary tests. A live integration requires a sepa
 
 ## Memory removal
 
-For an explicit user removal request, call `memory_remove` with exactly one `memory_id` or `insight_id`, for example `{"memory_id":"mem_42"}` or `{"insight_id":"ins_7"}`. Resolve the exact ID from dialogue or `memory_search`, which appends each removable item's exact ID alongside its numbered context reference; citation numbers alone are not removal IDs. Clarify ambiguous targets before calling. The tool always uses the configured user and user-scoped key, requires OAM's `source:delete` grant, and is unavailable to subagents. It sends `DELETE /v1/users/{user_id}/memories/{memory_id}` or `DELETE /v1/users/{user_id}/insights/{insight_id}`. A validated `202` receipt confirms exclusion from serving; the reported cleanup status and operation ID describe separate storage cleanup. Invalid requests, failed requests and invalid receipts surface as tool errors.
+For an explicit user removal request, call `memory_remove` with exactly one `memory_id` or `insight_id`, for example `{"memory_id":"mem_42"}` or `{"insight_id":"ins_7"}`. Resolve the exact ID from dialogue or `memory_search`, which appends each removable item's exact ID alongside its numbered context reference; citation numbers alone are not removal IDs. Clarify ambiguous targets before calling. The tool uses the configured OAM user and is unavailable to subagents. A user-scoped key requires OAM's `source:delete` grant. It sends `DELETE /v1/users/{user_id}/memories/{memory_id}` or `DELETE /v1/users/{user_id}/insights/{insight_id}`. A validated `202` receipt confirms exclusion from serving; the reported cleanup status and operation ID describe separate storage cleanup. Invalid requests, failed requests and invalid receipts surface as tool errors.
 
 Completed turns containing a native `memory_remove` tool call or an invocation of this plugin's removal tool retain the original human text and final visible assistant reply with their roles and timestamps and `learning_eligible: false`, including failed removal attempts. Explicit host `command: true` turns are also ineligible; an explicit user `learning_eligible: false` flag also excludes the whole turn, while an assistant-only flag excludes that reply. Later ordinary turns remain eligible. Tool output is excluded; if no final visible assistant text exists, only the human messages are retained. Candidate and confirmation turns without a removal invocation are not classified by this plugin. It does not infer removal intent from arbitrary natural-language text.
 
 When automatic recall or `memory_search` supplies nonempty context with a structured `origin: evidence` item, the saved assistant reply is marked `learning_eligible: false`; the ordinary human message stays eligible. This preserves document provenance without classifying arbitrary conversation text. Replies explicitly marked ineligible by the host stay ineligible. Documents obtained through other tools require the host to supply that flag.
 
-## Release archive installation
-
-Download the DSH plugin 0.3.2 archive `rocke-dong-oam-dsh-0.3.2.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). Verify the archive in the download directory before installing. DSH may need network access for its profile dependencies.
-
-```bash
-grep '  rocke-dong-oam-dsh-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-dsh plugin --profile headless add /absolute/path/rocke-dong-oam-dsh-0.3.2.tgz
-```
-
-Select the owner-only profile you intend to use, supply the three environment variables above to that DSH process, and restart the profile. Keep the archive available because the profile's package manager may reference its local path. Use `dsh plugin --profile headless remove @rocke-dong/oam-dsh` to remove it. The package contains the plugin entrypoint and profile patch. Provide a separate running OAM service.
-
 ## npm installation
 
-When 0.3.2 is available on npm, use the version-pinned install command below. Select your owner-only DSH profile.
+To install 0.3.2 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
 
 ```bash
 dsh plugin --profile headless add @rocke-dong/oam-dsh@0.3.2

@@ -36,29 +36,26 @@ function parseArgs(argv) {
 async function values(options) {
   let url = options['--url'];
   let userId = options['--user-id'];
-  let keyEnv = options['--key-env'];
+  const keyEnv = options['--key-env']?.trim();
   let agentId = options['--agent-id'];
-  if (process.stdin.isTTY && (!url || !userId || !keyEnv)) {
+  if (process.stdin.isTTY && !userId) {
     const prompt = createInterface({ input: process.stdin, output: process.stdout });
     try {
       url ??= (await prompt.question('OAM URL [http://127.0.0.1:17333]: ')).trim() || 'http://127.0.0.1:17333';
       userId ??= (await prompt.question('OAM user ID: ')).trim();
-      keyEnv ??= (await prompt.question('Gateway key environment variable [OAM_USER_API_KEY]: ')).trim() || 'OAM_USER_API_KEY';
     } finally {
       prompt.close();
     }
   }
   url ??= 'http://127.0.0.1:17333';
-  keyEnv ??= 'OAM_USER_API_KEY';
   userId = userId?.trim();
-  keyEnv = keyEnv.trim();
   const origin = new URL(url);
   if ((origin.protocol !== 'https:' && !(origin.protocol === 'http:' && ['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname))) ||
       origin.username || origin.password || origin.pathname !== '/' || origin.search || origin.hash) {
     throw new Error('OAM URL must be an HTTPS origin or loopback HTTP origin');
   }
   if (!userId) throw new Error('OAM user ID is required (--user-id)');
-  if (!/^[A-Z][A-Z0-9_]*$/.test(keyEnv)) throw new Error('Key environment variable must be UPPER_SNAKE_CASE');
+  if (keyEnv !== undefined && !/^[A-Z][A-Z0-9_]*$/.test(keyEnv)) throw new Error('Key environment variable must be UPPER_SNAKE_CASE');
   if (agentId !== undefined) {
     agentId = agentId.trim();
     if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(agentId)) throw new Error('Invalid OpenClaw agent ID');
@@ -84,9 +81,11 @@ async function main() {
   const batch = [
     { path: `${entry}.config.baseUrl`, value: url },
     { path: `${entry}.config.userId`, value: userId },
-    { path: `${entry}.config.apiKey`, ref: { source: 'env', provider: 'default', id: keyEnv } },
     { path: `${entry}.config.allowLocalMainAgent`, value: true },
   ];
+  if (keyEnv !== undefined) {
+    batch.push({ path: `${entry}.config.apiKey`, ref: { source: 'env', provider: 'default', id: keyEnv } });
+  }
   if (agentId !== undefined) batch.push({ path: `${entry}.config.targetAgentId`, value: agentId });
   if (existing.config?.allowedDirectConversations === undefined) {
     batch.push({ path: `${entry}.config.allowedDirectConversations`, value: [] });
@@ -103,7 +102,8 @@ async function main() {
   openclaw([...update, '--dry-run']);
   openclaw(update);
   console.log(`Configured OAM user ${userId} at ${url}. No credential value was stored.`);
-  console.log(`Ensure the Gateway has ${keyEnv}, then run: openclaw gateway restart --safe`);
+  if (keyEnv !== undefined) console.log(`Ensure the Gateway has ${keyEnv}.`);
+  console.log('Run: openclaw gateway restart --safe');
 }
 
 main().catch((error) => {

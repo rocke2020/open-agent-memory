@@ -1,14 +1,14 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
 
-[はじめに](#はじめに) · [性能](#パフォーマンスと精度) · [エージェント連携](#エージェントを接続する) · [ドキュメント（英語）](docs/README.md) · [リリース](https://github.com/rocke2020/open-agent-memory/releases)
+[OAM をインストール](#oam-をインストールする) · [クイックスタート](#クイックスタート) · [性能](#パフォーマンスと精度) · [エージェント連携](#エージェントを接続する) · [ドキュメント](docs/README.md) · [リリース](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory（OAM）は、セルフホストできる AI エージェント向けのオープンソースのメモリエンジンです。エージェントを使う中で役立つ事実や好みを学習し、外部の知識リソースとして登録した文書から関連情報を取り出し、見返したり再利用したりしやすい洞察やプロファイルを作成します。
 
 ## OAM とは
 
-- **OAM はクラウドサービスを販売していません。** 個人用エージェントなら、内蔵のテキスト・画像用の埋め込みモデルとデータベースを使って、手元のマシンで OAM を運用できます。商用のマルチノード構成では、外部の埋め込みサービスとデータベースを使えます。データとモデルは自分で管理できます。
-- **高速でコストを抑えたエージェント向けメモリ。** OAM は実用性を重視し、見栄えのために不要な複雑さを残しません。たとえば、私自身の日々の利用とベンチマーク評価を踏まえ、コンテキストの量と検索にかかる時間を抑えるために、因果グラフを既定でオフにしています。
+- **OAM はクラウドサービスを販売していません。** 個人用エージェントなら、内蔵の VLM 埋め込みモデルとデータベースを使って、手元のマシンで OAM を運用できます。商用のマルチノード構成では、外部の埋め込みサービスとデータベースを使えます。データとモデルは自分で管理できます。
+- **高精度で速く、コストも抑えられます。** LongMemEval S では、1 問あたりの検索コンテキストを 8,000 トークンに制限し、メモリの抽出に DeepSeek 4.1 Flash、回答と判定に MiniMax M3.1 Flash を使い、95.2%（476/500 問）に正答しました。OAM は実用性を重視しています。たとえば、日々の利用とベンチマーク評価を踏まえ、コンテキストを小さく保ち、検索を速くするために、因果リンクは既定でオフにしています。
 - **さまざまな文書に対応。** 幅広い形式の文書を知識リソースとして利用できます。
 - **オープン。** ソースコードは Apache-2.0 ライセンスで公開しています。
 
@@ -22,13 +22,13 @@ Open Agent Memory（OAM）は、セルフホストできる AI エージェン�
 
 この評価をきっかけに OAM を作り始めました。2026 年 9 月に OpenClaw で OAM を毎日使うようになり、その後、使うエージェントを DeepSeek Harness に切り替えました。OAM の記憶やエンティティ、洞察を読み返していると、自分でも気づいていなかった一面が見えてくることがあります。抽出された事実を見ていると、一つの記録に出来事とその理由がすでに含まれていることが多いので、因果リンクは既定でオフにしています。
 
-記憶システムを複雑にしすぎないよう、私は記憶システムとエージェントの役割を意図的に分けています。OAM は根拠やエンティティを検索し、洞察やプロファイルを生成します。もう一度検索するかどうかはエージェントが決めます。最初の検索で肝心の理由が分からなければ、エージェントは ReAct ループの中で必要な情報を見極め、問いを絞ってもう一度記憶を検索できます。
+エージェントとそのメモリの役割の境界を意識しています。OAM は根拠やエンティティを検索し、洞察やプロファイルを生成します。もう一度検索するかどうかはエージェントが決めます。最初の検索で肝心の「なぜ」が分からなければ、エージェントは ReAct ループの中で何を知る必要があるかを判断し、問いを絞ってもう一度メモリを検索できます。
 
 ## ちょっと待って、何を売ってるの？
 
-何も売っていません。エージェント向けに、できる限り優れたメモリプラグインを作りたいと思い、OAM を作りました。OpenClaw 標準のメモリ機能、Hindsight、OpenViking、Mem0、TencentDB Agent Memory を使い、ほかのメモリプロジェクトのドキュメントも読みました。そうした経験や gbrain から多くを学びました。試したシステムに、私の求めるものはありませんでした。
+何も売っていません。自分のエージェントでできる限り優れたメモリプラグインを使いたくて、OAM を作りました。OpenClaw 標準のメモリ機能、Hindsight、OpenViking、Mem0、TencentDB Agent Memory を使い、ほかのエージェント向けメモリプロジェクトのドキュメントも読みました。これらのプロジェクトや gbrain から多くを学びました。試したシステムの中に、私のニーズを満たすものはありませんでした。
 
-私が欲しかったのは、記憶をすばやく検索でき、自分で運用できる、完全にオープンソースのメモリエンジンです。だから Open Agent Memory と名付けました。今後の方向性に納得できなければ、フォークして、自分が使いたいバージョンを自分の名前とブランドで公開できます。
+私が欲しかったのは、記憶をすばやく検索でき、自分で運用できる、完全にオープンソースのメモリエンジンです。だから Open Agent Memory と名付けました。私が OAM をあなたの望まない方向に進めたら、フォークして、自分が欲しいバージョンを自分の名前とブランドで公開できます。
 
 ## パフォーマンスと精度
 
@@ -42,68 +42,165 @@ OAM は **8,000 トークンの上限**で **476/500 問（95.2%）** に正答�
 
 ### BEAM-10M
 
-検索コンテキストの上限を **12,000 トークン**とした評価で、OAM の平均評価点は **84.49%**、合格数は **178/200 問**でした。1,000 万トークン規模の会話 10 件にわたる全 200 問が対象です。[BEAM-10M の評価方法と結果](docs/benchmarks/beam10m-20261127.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+検索コンテキストの上限を **12,000 トークン**とした評価で、OAM の通常の Normal 検索の平均評価点は **84.49%**、合格数は **178/200 問**でした。1,000 万トークン規模の会話 10 件にわたる全 200 問が対象です。[BEAM-10M の評価方法と結果](docs/benchmarks/beam10m-20261127.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-OAM の評価には Past.dev のプロンプトと採点ルールを採用し、コストを抑えるため、回答と採点には MiniMax M3.1 Flash を使いました。Past.dev が公表した平均評価点 **85.03%** は、BEAM-10M の公開比較で最も高いスコアです。モデルが違えば、スコアも変わります！ 同じプロンプトを使い、Past.dev が保存した検索結果をもとに MiniMax M3.1 Flash の適応モードで回答と採点をやり直すと、結果は **80.54%（172/200 問合格）** でした。モデルの条件をそろえたこの比較では、OAM が **3.95 ポイント**上回りました。1 問あたりの平均コンテキストは OAM が **11,973** トークン、Past.dev が **10,142** トークンでした。[Past.dev の比較表](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [再評価の詳細](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
+Past.dev が GPT-5.6 Luna を使って公表した平均評価点は **85.03%** です。検索結果を同じ条件で比較するため、全 200 問を再評価しました。双方に同じプロンプト、採点ルール、12,000 トークンの上限を適用し、回答と採点には MiniMax M3.1 Flash の適応モードを使いました。OAM の実験版 Normal 検索は **85.49%（180/200 問合格）**、同じ上限を適用した Past.dev の保存済み検索結果は **80.54%（172/200 問合格）** でした。OAM が **4.95 ポイント**上回り、平均コンテキスト長はそれぞれ **11,973** トークンと **10,142** トークンでした。 [Past.dev のランキング](https://past.dev/benchmarks/beam) · [OAMB の比較方法](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [条件をそろえた再評価の詳細](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 
 PDF の **2,942 ページ**を対象に **309 クエリ**を評価したところ、OAM は **nDCG@10 で 74.77%**、**Recall@10 で 79.10%** を記録しました。Hindsight の公開 PDF スコアはそれぞれ **74.78%**、**78.56%** でした。検索時間の 95 パーセンタイルは OAM が **4.63 秒**、Hindsight が **6.21 秒**でした。[ViDoRe の PDF 評価結果と方法](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
-## はじめに
+## OAM をインストールする
 
-DSH の Web 版をお使いですか？ ソースからプラグインをインストールし、個人用の OAM Docker イメージを一度ビルドしてください。次に **Settings → Personal memory** を開き、DeepSeek の API キーを入力して **Connect** を選択します。埋め込みはローカルで実行されます。[DSH セットアップガイド（英語）](integrations/dsh/README.md#personal-setup-in-dsh-web)
+ローカル環境に新規インストールする場合は、このチェックアウトから OAM をビルドします。この構成は v0.3.2 で提供予定です。Docker はお使いのコンピューターのループバックインターフェースに OAM のポートを公開します。エージェントを接続する際は、`dsh-personal` などのユーザー ID を指定してください。そのユーザーの会話または Resource を初めて保存すると、OAM がコレクションを作成します。API 認証を使わない場合は、信頼できるマシンで運用し、公開ポートをループバックに限定してください。
 
 ### Docker イメージの種類
 
-| イメージ | PostgreSQL | セマンティック埋め込み | 用途 | セットアップ |
+| イメージ | PostgreSQL | セマンティック埋め込み | 既定の API 認証 | セットアップ |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | 別途稼働する PostgreSQL（pgvector 付き） | 別途設定する埋め込みサービス | 関連サービスを自分で管理するデプロイ | [Docker Compose](#1-設定を準備する) |
-| `open-agent-memory-standalone` | 内蔵の PostgreSQL 18.7（pgvector 付き） | 内蔵の EmbeddingGemma 2 テキスト・画像モデル（4.40 億パラメータ、768 次元、4 ビット ONNX を CPU で実行） | 単一コンテナでのローカル利用 | [ソースからビルド（英語）](deploy/README.md#5-run-the-standalone-image) |
-
-どちらのイメージも、テキストと画像の入力に対応した生成モデルのエンドポイントを設定して使います。以下の Compose 構成には **Docker と Compose**、**Git**、OpenAI 互換の埋め込みエンドポイントも必要です。インデックス作成では設定したモデルを使うため、プロバイダーの料金が発生する場合があります。
+| `open-agent-memory-standalone` | pgvector を含む PostgreSQL を同梱 | 同梱の EmbeddingGemma 2 または外部エンドポイント | 新規インストール時は認証なし | [以下の手順でビルドして起動](#1-設定を準備する) |
+| `open-agent-memory` | pgvector を含む PostgreSQL を別途用意 | 別途設定した埋め込みサービス | ユーザーごとの API キー | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
 ### 1. 設定を準備する
 
+このガイドを含むソースのルートから設定テンプレートをコピーし、テキストと画像の入力に対応する生成エンドポイントの URL、モデル、キーを設定します。同梱のモデルで埋め込みをローカル処理できます。独自の埋め込みエンドポイントを使う場合は、[スタンドアロン版のデプロイガイド](deploy/README.md#5-run-the-standalone-image)を参照してください。
+
 ```bash
-git clone https://github.com/rocke2020/open-agent-memory.git
-cd open-agent-memory
-cp deploy/.env.example deploy/.env
+cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
-`deploy/.env` を編集します。
-
-- `VLM_BASE_URL`、`VLM_API_KEY`、`VLM_MODEL` と `OAM_EMBEDDING_URL`、`OAM_EMBEDDING_KEY`、`OAM_EMBEDDING_MODEL` にプロバイダーの設定を指定します。
-- 各データベースのパスワードと `OAM_ROOT_API_KEY` に、それぞれ異なるランダムな値を設定します。各値は `openssl rand -hex 24` で生成できます。
-- embedding の既定の次元数は **1024** です。エンドポイントが別のサポート対象の次元数を返す場合は、**初期化前に** `deploy/oam.yaml` の `index.embedding_dimensions` を設定してください。[モデル設定](docs/operations.md#1-configuration)を参照してください。
+ローカル利用では `OAM_ROOT_API_KEY` を未設定のままにします。共有 Bearer トークンを使う場合は、新しいデータベースを初期化する前に、安全に生成したランダムな値を設定し、各クライアントでも同じトークンを使ってください。モデルプロバイダーが要求する API キーは引き続き必要です。インデックス作成にはプロバイダーの利用料金がかかる場合があります。
 
 ### 2. OAM を起動する
 
+チェックアウトのルートディレクトリで、以下のコマンドを実行します。
+
 ```bash
-docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
-docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
-docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
+docker build --target runtime -t open-agent-memory:local .
+docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
+docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+  --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
+  -v oam-data:/var/lib/postgresql open-agent-memory-standalone:local
 ```
 
-コマンドが失敗した場合は、そこで止めてエラーを解決してから続けてください。Compose ファイルは Linux AMD64 または ARM64 向けの **v0.3.1** イメージを選択します。ポート、ホスト上のモデルサーバー、ソースからのビルド、レプリカ構成は[デプロイガイド](deploy/README.md)を参照してください。
+`docker ps` で `oam` の状態が healthy になったら、次に進みます。メモリは `oam-data` ボリュームに保存されます。
 
-### 3. 最初のメモリを保存して検索する
+## クイックスタート
 
-1. `curl` と `jq` が使える Bash で、[ユーザーを作成](docs/start-here.md#2-create-your-personal-collection)します。入力を求められたら、`deploy/.env` のルートキーを入力してください。ユーザーキーは `OAM_USER_API_KEY` に保存されます。
-2. 同じシェルで、[好みを保存して検索するサンプル](docs/quickstart.md#2-run-the-complete-example)を実行します。この例では、メッセージを保存し、インデックス作成を待ってから検索します。結果にベジタリアン向けの食事と鉄道旅行の好みが含まれていることを確認してください。
-3. [Memory Inspector](http://127.0.0.1:17333/ui/) を開き、テナント `default`、ユーザー ID、ユーザーキーで接続します。**検索**で「What are my travel and food preferences?」（旅行や食事について、私にはどんな好みがありますか？）と尋ねます。結果を一つ選び、**ソースメッセージ**で元のメッセージを確認してください。
+### 1. ユーザー ID を選ぶ
+
+最初のコレクションには `dsh-personal` を使います。同じメモリを参照するセッションやクライアントには、同じアドレスと ID を設定します。
+
+### 2. DSH プラグインをインストールする
+
+DeepSeek Harness（DSH）のプラグインマネージャーで、このチェックアウトにあるローカルの `integrations/dsh` フォルダーをインストールし、プライベートプロファイルで有効にします。DSH を実行するホストに以下の環境変数を設定します。共有キー認証を有効にした場合は、`OAM_DSH_API_KEY` にもそのキーを設定してください。設定後にプロファイルを再起動します。 [DSH の接続設定](integrations/dsh/README.md#connect-to-an-existing-oam-server)
+
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+DSH のチャットモデルは DSH 側で選びます。中国本土で使う場合は、**Settings → Models** の **DeepSeek API** カードに DeepSeek API キーを入力できます。
+
+### 3. メモリの保存と検索を試す
+
+DSH に「食事はベジタリアン料理が好きで、旅行では鉄道を使うのが好きだと覚えておいて」と伝えます。そのターンが終わったら、バッチ処理に約 3 分、さらにインデックス作成に必要な時間を待ちます。**新しいチャット**を開き、「私の食事と旅行の好みは何ですか？」と尋ねます。両方の好みと先ほどの会話への引用があることを確認します。元の会話を読むには、[Memory Inspector](http://127.0.0.1:17333/ui/) で `dsh-personal` コレクションを選びます。[HTTP の例](docs/quickstart.md)を実行することもできます。
+
+## 公開済みの 0.3.1 イメージとプラグイン
+
+公開済みの `oam-standalone:0.3.1` イメージと DSH プラグイン 0.3.2 を使う場合は、以下の手順でユーザーキーを設定します。
+
+### 公開済みイメージの設定を準備する
+
+Docker とエージェントを実行するコンピューターで、以下の設定を非公開ディレクトリ内の `oam.env` に保存します。`OAM_ROOT_API_KEY` は `openssl rand -hex 24` で生成します。中国本土で使う場合は、両方のプロバイダーキー欄に Tencent TokenHub の API キーを入力します。[Tencent のモデルカタログ](https://cloud.tencent.com/document/product/1823/130051)
+
+```dotenv
+OAM_ROOT_API_KEY=your-generated-administrator-key
+VLM_BASE_URL=https://tokenhub.tencentmaas.com/v1
+VLM_MODEL=deepseek/deepseek-flash
+VLM_API_KEY=your-tokenhub-key
+OAM_EMBEDDING_URL=https://tokenhub.tencentmaas.com/v1
+OAM_EMBEDDING_MODEL=kinfra-text-embedding-0.6b
+OAM_EMBEDDING_KEY=your-tokenhub-key
+```
+
+Tencent Cloud International（シンガポール）を使う場合は、両方の URL を `https://tokenhub-intl.tencentcloudmaas.com/v1` に変更し、シンガポールの API キーを使います。テキストと画像の入力に対応する生成モデルと、1,024 次元の埋め込み用に、独自の OpenAI 互換エンドポイントを指定することもできます。[国際版のエンドポイント](https://www.tencentcloud.com/document/product/1300/78941) · [モデル設定](docs/operations.md#1-configuration)
+
+### 公開済みイメージを起動する
+
+Bash で以下のダウンロード経路から一つを選びます。DSH プラグインの手順でも同じシェルを使います。
+
+**中国本土** · [Docker Proxy](https://dockerproxy.net/docs) · [npmmirror](https://npmmirror.com/)
+
+```bash
+OAM_IMAGE=ghcr.dockerproxy.net/rocke2020/oam-standalone:0.3.1
+OAM_NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+イメージのダウンロードがタイムアウトする場合は、`OAM_IMAGE=ghcr.1ms.run/rocke2020/oam-standalone:0.3.1` に変更してもう一度試してください。[1ms ミラー](https://1ms.run/guide/temp)
+
+**グローバル**
+
+```bash
+OAM_IMAGE=ghcr.io/rocke2020/oam-standalone:0.3.1
+OAM_NPM_REGISTRY=https://registry.npmjs.org
+```
+
+`oam.env` のあるディレクトリから、以下のコマンドでイメージの取得とサービスの起動をまとめて行います。
+
+```bash
+docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+  --env-file oam.env -p 127.0.0.1:17333:17333 \
+  -v oam-data:/var/lib/postgresql "${OAM_IMAGE}@sha256:319969d5f90fd1b37155f7e6d6ba0a19ef6c25db08205a947216db820e1ea261"
+```
+
+`docker ps` で `oam` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。
+
+### ユーザーキーを作成する
+
+OAM の状態が healthy になったら、同じディレクトリで Bash、`curl`、Node.js を使い、以下を一度実行します。`dsh-personal` ユーザーを作成し、そのキーを後から起動する際に使えるよう非公開ファイルに保存します。
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  test ! -e dsh.env || exit 0
+  url=http://127.0.0.1:17333
+  admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
+  key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
+    -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
+    node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
+  test -n "$key"
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh.env
+)
+```
+
+### 公開済みの DSH プラグインをインストールする
+
+プライベートな DeepSeek Harness（DSH）Web プロファイルにプラグインを追加します。`pnpm` が必要な場合は、先に `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` を実行します。このプロファイルがすでに実行中なら停止し、同じシェルから起動し直します。
+
+```bash
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.2 --registry="$OAM_NPM_REGISTRY"
+. ./dsh.env
+dsh web
+```
+
+次回以降も、DSH を起動する前に `dsh.env` を読み込みます。DSH をサービスとして実行する場合は、このファイルにある 3 つの変数をサービスに設定し、再起動します。
+
+DSH のチャットモデルは DSH 側で選びます。中国本土で使う場合は、**Settings → Models** の **DeepSeek API** カードに DeepSeek API キーを入力できます。
 
 ## エージェントを接続する
 
-同じユーザー ID とユーザーキーで、クライアントを起動済みの OAM サービスに接続します。新しいチャットで、旅行と食事の好みを思い出すようエージェントに頼んでください。
+起動済みの OAM のアドレスに、同じユーザー ID でクライアントを接続します。ソースから新たにローカルインストールした場合は、以下のソース版プラグインを使います。共有 Bearer トークンを有効にした場合は、その値をクライアントの API キーとして設定します。すでにユーザーキー方式で運用している場合は、該当ユーザーのキーを使います。新しいチャットで、エージェントに旅行と食事の好みを思い出すよう尋ねてください。
 
-| エージェント・アプリケーション | 接続方法 |
+| エージェントまたはアプリケーション | 連携方法 |
 | --- | --- |
-| Claude Code または Cursor | [MCP サーバーとクライアント設定](integrations/mcp/README.md#release-archive-installation)、Node.js 22+ |
-| OpenClaw | [プラグインのインストール](integrations/openclaw/README.md#release-archive-installation)、自動検索と対象コンテンツの自動保存に対応 |
-| DeepSeek Harness（DSH） | [DSH プラグイン](integrations/dsh/README.md#release-archive-installation) |
+| Claude Code または Cursor | [MCP サーバーとクライアントの設定](integrations/mcp/README.md#source-installation)、Node.js 22+ |
+| OpenClaw | [プラグインのインストール](integrations/openclaw/README.md#source-installation)、自動検索と対象データの自動保存に対応 |
+| DeepSeek Harness（DSH） | [プラグインをインストール](#2-dsh-プラグインをインストールする) |
 | 独自アプリケーション | [コピーして使える HTTP の例](docs/quickstart.md)と [API リファレンス](docs/api.md) |
+
+ソースからビルドし、DSH Web からローカル埋め込みを使う OAM を起動する場合は、[DSH の個人用セットアップガイド](integrations/dsh/README.md#personal-setup-in-dsh-web)を参照してください。
 
 ## エージェントの記憶を確認する
 
@@ -137,8 +234,6 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 ## 謝辞
 
 OAM は、[Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory)、[gbrain](https://github.com/garrytan/gbrain) のオープンソースの取り組みを参考にしています。[LongMemEval](https://github.com/xiaowu0162/LongMemEval) と [BEAM](https://github.com/mohammadtavakoli78/BEAM) の著者および貢献者の皆様にも感謝します。[謝辞の全文](ACKNOWLEDGMENTS.md)と[サードパーティに関する表示](THIRD_PARTY.md)を参照してください。
-
-[![Open Agent Memory MCP サーバー](https://glama.ai/mcp/servers/rocke2020/open-agent-memory/badges/score.svg)](https://glama.ai/mcp/servers/rocke2020/open-agent-memory)
 
 ## ライセンス
 

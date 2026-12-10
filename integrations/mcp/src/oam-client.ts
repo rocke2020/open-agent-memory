@@ -8,7 +8,7 @@ const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,200}$/;
 export interface OamClientOptions {
   baseUrl: string;
   userId: string;
-  apiKey: string;
+  apiKey?: string;
   fetchImpl?: typeof fetch;
   timeoutMs?: number;
 }
@@ -88,7 +88,7 @@ export function createOamClient(options: OamClientOptions): OamClient {
   const fetchImpl = options.fetchImpl ?? fetch;
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const userId = requireValue(options.userId, 'OAM_USER_ID');
-  const apiKey = requireValue(options.apiKey, 'OAM_USER_API_KEY');
+  const apiKey = options.apiKey === undefined ? undefined : requireValue(options.apiKey, 'OAM_USER_API_KEY');
   const userPath = encodeURIComponent(userId);
 
   async function request(
@@ -101,7 +101,7 @@ export function createOamClient(options: OamClientOptions): OamClient {
   ): Promise<JsonObject> {
     const headers: Record<string, string> = {
       accept: 'application/json',
-      authorization: `Bearer ${apiKey}`,
+      ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}),
     };
     if (requestOptions.body) headers['content-type'] = 'application/json';
     if (requestOptions.idempotencyKey) headers['idempotency-key'] = requestOptions.idempotencyKey;

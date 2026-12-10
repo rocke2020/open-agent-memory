@@ -1,4 +1,4 @@
-ARG OAM_IMAGE=open-agent-memory:0.3.1
+ARG OAM_IMAGE=open-agent-memory:local
 FROM ${OAM_IMAGE}
 
 ARG DEBIAN_MIRROR=https://deb.debian.org
@@ -44,6 +44,7 @@ COPY LICENSE /opt/oam-embedding/LICENSE
 COPY src/oam/gemma_embeddings_api.py src/oam/standalone_embeddings.py /opt/venv/lib/python3.12/site-packages/oam/
 
 COPY deploy/runtime-roles.sql /app/runtime-roles.sql
+COPY deploy/standalone/oam.yaml /app/configs/oam.yaml
 COPY deploy/standalone/pg_hba.conf deploy/standalone/pg_ident.conf deploy/standalone/embedding.yaml /etc/oam-standalone/
 COPY --chmod=755 deploy/standalone/start.sh /usr/local/bin/oam-standalone
 

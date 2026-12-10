@@ -168,7 +168,7 @@ def migrate_from_environment(config_path: str | Path) -> int:
     if configured_root is None and (
         resolved.config.auth.mode == "dev"
         or (
-            resolved.config.auth.mode in (None, "trusted")
+            resolved.config.auth.mode in (None, "standalone", "trusted")
             and not os.environ.get("OAM_BOOTSTRAP_OUTPUT")
         )
     ):

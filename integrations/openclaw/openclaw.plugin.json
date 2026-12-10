@@ -13,7 +13,7 @@
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
-    "required": ["baseUrl", "userId", "apiKey", "allowedDirectConversations"],
+    "required": ["baseUrl", "userId", "allowedDirectConversations"],
     "properties": {
       "baseUrl": { "type": "string", "minLength": 1 },
       "userId": { "type": "string", "minLength": 1 },

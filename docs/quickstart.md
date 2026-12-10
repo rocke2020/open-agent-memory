@@ -10,14 +10,18 @@ New to OAM? Follow [Your first useful memory](start-here.md) for service setup, 
 
 ## 1. Prepare your connection
 
-Start OAM with generation and embedding models and a running worker using the [Docker Compose guide](../deploy/README.md). You need Bash, `curl`, `jq`, and an existing OAM user with its user-scoped API key. Have an administrator create the user with `POST /v1/users` and securely hand over the returned user key, as described in the [administration API](api.md#2-administration). Memory Inspector connects to an existing user. The administrator/root key cannot replace the user's key on personal content routes in `api_key` mode.
-
-Set the connection variables in Bash. Read the user key without echoing it or placing it in shell history:
+A fresh standalone installation needs only its address and a user ID. The first accepted conversation or Resource creates the collection. For the standard image, have an administrator create the user with `POST /v1/users` and give you its user key. This example uses Bash, `curl`, `jq` and a running worker.
 
 ```bash
 export OAM_BASE_URL='http://127.0.0.1:17333'
-export OAM_USER_ID='your-user-id'
-read -r -s -p 'OAM user API key: ' OAM_USER_API_KEY
+export OAM_USER_ID='dsh-personal'
+unset OAM_USER_API_KEY
+```
+
+If your service requires authentication, enter your user key in the same shell. When `GET /v1/capabilities` reports `auth_mode: shared_key`, the standalone instance also accepts its tenant’s root key. For a fresh keyless install, continue to step 2.
+
+```bash
+read -r -s -p 'OAM API key: ' OAM_USER_API_KEY
 printf '\n'
 export OAM_USER_API_KEY
 ```
@@ -31,7 +35,13 @@ Copy this block into the same Bash session. It writes a synthetic preference to 
   set -euo pipefail
   : "${OAM_BASE_URL:?Set OAM_BASE_URL}"
   : "${OAM_USER_ID:?Set OAM_USER_ID}"
-  : "${OAM_USER_API_KEY:?Set OAM_USER_API_KEY}"
+  oam_curl() {
+    if [[ -n "${OAM_USER_API_KEY:-}" ]]; then
+      curl -H "Authorization: Bearer $OAM_USER_API_KEY" "$@"
+    else
+      curl "$@"
+    fi
+  }
   base_url=${OAM_BASE_URL%/}
   user_path=$(jq -rn --arg user "$OAM_USER_ID" '$user | @uri')
   event_time=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
@@ -44,9 +54,8 @@ Copy this block into the same Bash session. It writes a synthetic preference to 
       content: "I prefer vegetarian meals and travelling by train. Please keep my travel plans concise."
     }]
   }')
-  receipt=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
+  receipt=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
     "$base_url/v1/retain" \
-    -H "Authorization: Bearer $OAM_USER_API_KEY" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: $request_key" \
     --data "$body") || exit 1
   operation_id=$(printf '%s' "$receipt" | jq -er '.operation_id') || exit 1
@@ -57,8 +66,8 @@ Copy this block into the same Bash session. It writes a synthetic preference to 
   deadline=$((SECONDS + 180))
   ready=false
   while (( SECONDS < deadline )); do
-    operation=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-      "$operation_url" -H "Authorization: Bearer $OAM_USER_API_KEY") || exit 1
+    operation=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+      "$operation_url") || exit 1
     status=$(printf '%s' "$operation" | jq -er '.status') || exit 1
     case "$status" in
       failed|partial|cancelled)
@@ -82,9 +91,9 @@ Copy this block into the same Bash session. It writes a synthetic preference to 
   query=$(jq -n --arg user "$OAM_USER_ID" '{
     user_id: $user, query: "What are my travel and food preferences?", recall_level: "fast"
   }')
-  recalled=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
+  recalled=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
     "$base_url/v1/recall" \
-    -H "Authorization: Bearer $OAM_USER_API_KEY" -H 'Content-Type: application/json' \
+    -H 'Content-Type: application/json' \
     --data "$query") || exit 1
   printf '%s' "$recalled" | jq -e \
     '(.context | length) > 0 and (.items | length) > 0 and any(.items[]; (.citations | length) > 0)' >/dev/null

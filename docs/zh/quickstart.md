@@ -10,14 +10,18 @@
 
 ## 1. 准备连接
 
-按照 [Docker Compose 指南](../../deploy/README_CN.md)启动 OAM，并确保生成模型、向量模型和工作进程可用。你需要 Bash、`curl`、`jq` 和一个已有 OAM 用户的专用密钥。管理员可通过 `POST /v1/users` 创建用户，并安全地交付首次返回的用户密钥。Memory Inspector 也连接到已有用户。在 `api_key` 模式下，个人内容路由需要用户密钥。见[管理 API](api.md#2-管理)。
-
-在 Bash 中设置连接参数。输入密钥时终端不会回显，密钥也不会写入命令历史。
+在全新独立镜像上只需服务地址和用户 ID。OAM 接收首个会话或资源时会创建该用户的集合。标准镜像的管理员先通过 `POST /v1/users` 创建用户，并交付该用户的密钥。以下示例需要 Bash、`curl`、`jq` 和正在运行的工作进程。
 
 ```bash
 export OAM_BASE_URL='http://127.0.0.1:17333'
-export OAM_USER_ID='your-user-id'
-read -r -s -p 'OAM user API key: ' OAM_USER_API_KEY
+export OAM_USER_ID='dsh-personal'
+unset OAM_USER_API_KEY
+```
+
+若服务要求认证，请在同一终端输入用户密钥。当 `GET /v1/capabilities` 返回 `auth_mode: shared_key` 时，独立镜像也接受所属租户的根密钥。无密钥安装可直接继续第 2 步。
+
+```bash
+read -r -s -p 'OAM API key: ' OAM_USER_API_KEY
 printf '\n'
 export OAM_USER_API_KEY
 ```
@@ -31,7 +35,13 @@ export OAM_USER_API_KEY
   set -euo pipefail
   : "${OAM_BASE_URL:?Set OAM_BASE_URL}"
   : "${OAM_USER_ID:?Set OAM_USER_ID}"
-  : "${OAM_USER_API_KEY:?Set OAM_USER_API_KEY}"
+  oam_curl() {
+    if [[ -n "${OAM_USER_API_KEY:-}" ]]; then
+      curl -H "Authorization: Bearer $OAM_USER_API_KEY" "$@"
+    else
+      curl "$@"
+    fi
+  }
   base_url=${OAM_BASE_URL%/}
   user_path=$(jq -rn --arg user "$OAM_USER_ID" '$user | @uri')
   event_time=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
@@ -44,9 +54,8 @@ export OAM_USER_API_KEY
       content: "I prefer vegetarian meals and travelling by train. Please keep my travel plans concise."
     }]
   }')
-  receipt=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
+  receipt=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
     "$base_url/v1/retain" \
-    -H "Authorization: Bearer $OAM_USER_API_KEY" \
     -H 'Content-Type: application/json' -H "Idempotency-Key: $request_key" \
     --data "$body") || exit 1
   operation_id=$(printf '%s' "$receipt" | jq -er '.operation_id') || exit 1
@@ -57,8 +66,8 @@ export OAM_USER_API_KEY
   deadline=$((SECONDS + 180))
   ready=false
   while (( SECONDS < deadline )); do
-    operation=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
-      "$operation_url" -H "Authorization: Bearer $OAM_USER_API_KEY") || exit 1
+    operation=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 15 \
+      "$operation_url") || exit 1
     status=$(printf '%s' "$operation" | jq -er '.status') || exit 1
     case "$status" in
       failed|partial|cancelled)
@@ -82,9 +91,9 @@ export OAM_USER_API_KEY
   query=$(jq -n --arg user "$OAM_USER_ID" '{
     user_id: $user, query: "What are my travel and food preferences?", recall_level: "fast"
   }')
-  recalled=$(curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
+  recalled=$(oam_curl --fail --silent --show-error --connect-timeout 5 --max-time 30 \
     "$base_url/v1/recall" \
-    -H "Authorization: Bearer $OAM_USER_API_KEY" -H 'Content-Type: application/json' \
+    -H 'Content-Type: application/json' \
     --data "$query") || exit 1
   printf '%s' "$recalled" | jq -e \
     '(.context | length) > 0 and (.items | length) > 0 and any(.items[]; (.citations | length) > 0)' >/dev/null

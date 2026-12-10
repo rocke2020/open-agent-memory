@@ -1,0 +1,3 @@
+# This image serves a local collection by default and honors explicit OAM_CONFIG.
+auth:
+  mode: standalone

@@ -69,6 +69,14 @@ test('recall sends the fast cited-context contract by default', async () => {
   });
 });
 
+test('recall uses the configured local user without sending a bearer', async () => {
+  queue(200, { context: '[1] Lin prefers concise answers.', context_tokens: 7, items: [] });
+  const result = await createOamClient({ baseUrl, userId: 'u1' }).recall({ query: 'What does Lin prefer?' });
+  assert.equal(result.context, '[1] Lin prefers concise answers.');
+  assert.equal(requests[0].body.user_id, 'u1');
+  assert.equal(requests[0].headers.authorization, undefined);
+});
+
 for (const recallLevel of ['normal', 'deep']) {
   test(`recall passes ${recallLevel} mode and consumes cited context with chunks omitted`, async () => {
     queue(200, { context: '[1] Project evidence.', context_tokens: 6, items: [] });

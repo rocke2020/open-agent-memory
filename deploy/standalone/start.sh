@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${OAM_ROOT_API_KEY:?Set OAM_ROOT_API_KEY to your administrator key}"
 export PATH="/usr/lib/postgresql/18/bin:$PATH"
 data=/var/lib/postgresql/18
 socket=/run/postgresql

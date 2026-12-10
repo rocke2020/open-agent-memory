@@ -156,13 +156,18 @@ def initialize_bootstrap(
         descriptor = _reserve_destination(output_path) if output_path is not None else None
         try:
             secret = provided_secret if provided_secret is not None else issue_credential().secret
-            tenant_id = f"tenant_{secrets.token_hex(12)}"
             principal_id = f"principal_{secrets.token_hex(12)}"
             credential_id = f"key_{secrets.token_hex(12)}"
             with connection.transaction(), connection.cursor() as cursor:
-                cursor.execute(
-                    "INSERT INTO tenants (tenant_id, state) VALUES (%s, 'active')", (tenant_id,)
-                )
+                # Serialize against automatic selection of the rootless tenant.
+                cursor.execute("SELECT 1 FROM bootstrap_state WHERE singleton = true FOR UPDATE")
+                if cursor.execute("SELECT oam_is_unkeyed()").fetchone() == (True,):
+                    tenant_id = "default"
+                else:
+                    tenant_id = f"tenant_{secrets.token_hex(12)}"
+                    cursor.execute(
+                        "INSERT INTO tenants (tenant_id, state) VALUES (%s, 'active')", (tenant_id,)
+                    )
                 cursor.execute(
                     "INSERT INTO principals (tenant_id, principal_id, role, state) "
                     "VALUES (%s, %s, 'administrator', 'active')",

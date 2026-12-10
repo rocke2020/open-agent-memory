@@ -522,3 +522,82 @@ def test_dev_migration_rejects_configured_root_secret(
     assert migrate_from_environment(config) == 2
     with psycopg.connect(fresh_rootless_database) as connection:
         assert connection.execute("SELECT count(*) FROM credentials").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("keyed", [False, True], ids=["no-key", "one-key"])
+async def test_standalone_lists_and_opens_separate_user_collections(
+    fresh_rootless_database, tmp_path, monkeypatch, keyed
+):
+    config = tmp_path / "standalone.yaml"
+    config.write_text("auth:\n  mode: standalone\n")
+    headers = {}
+    if keyed:
+        secret = "synthetic-shared-owner"
+        monkeypatch.setenv("OAM_ROOT_API_KEY", secret)
+        headers["Authorization"] = f"Bearer {secret}"
+    assert migrate_from_environment(config) == 0
+    # The container passes the root to migration only.
+    monkeypatch.delenv("OAM_ROOT_API_KEY", raising=False)
+    app = create_app(config, bind_host="0.0.0.0")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        caps = await client.get("/v1/capabilities")
+        assert caps.json().get("auth_mode") == ("shared_key" if keyed else "none")
+        if keyed:
+            assert (await client.get("/v1/users")).status_code == 401
+            invalid = {"Authorization": "Bearer invalid"}
+            assert (
+                await client.get("/v1/users/alice/resources", headers=invalid)
+            ).status_code == 401
+        else:
+            for unavailable in (
+                await client.get("/v1/credentials"),
+                await client.post("/v1/users", json={"user_id": "unregistered"}),
+            ):
+                assert unavailable.status_code == 503
+                assert unavailable.json()["detail"]["code"] == "CapabilityUnavailable"
+        listed = await client.get("/v1/users", headers=headers)
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["items"] == []
+        first_recall = await client.post(
+            "/v1/recall", headers=headers, json={"user_id": "unknown", "query": "travel"}
+        )
+        assert first_recall.status_code == 404
+        assert first_recall.json()["detail"]["code"] == "UserUnavailable"
+        assert (await client.get("/v1/users", headers=headers)).json()["total"] == 0
+        for user in ("alice", "bob"):
+            request_headers = {**headers, "Idempotency-Key": f"doc-{user}", "X-OAM-Tenant": "other"}
+            accepted = await client.post(
+                f"/v1/users/{user}/resources",
+                headers=request_headers,
+                json={
+                    "input_type": "document",
+                    "title": f"Document for {user}",
+                    "update_mode": "replace",
+                    "text": f"Evidence for {user}",
+                },
+            )
+            assert accepted.status_code == 202, accepted.text
+            op = await client.get(
+                f"/v1/users/{user}/operations/{accepted.json()['operation_id']}", headers=headers
+            )
+            assert op.status_code == 200, op.text
+        listed = await client.get("/v1/users?limit=1&offset=1", headers=headers)
+        assert listed.json()["total"] == 2
+        assert [x["user_id"] for x in listed.json()["items"]] == ["bob"]
+        for user in ("alice", "bob"):
+            resources = await client.get(f"/v1/users/{user}/resources", headers=headers)
+            assert resources.status_code == 200, resources.text
+            assert [item["title"] for item in resources.json()["items"]] == [f"Document for {user}"]
+        if keyed:
+            created = await client.post("/v1/users", headers=headers, json={"user_id": "carol"})
+            scoped = {"Authorization": f"Bearer {created.json()['secret']}"}
+            assert (
+                await client.get("/v1/users/carol/resources", headers=scoped)
+            ).status_code == 200
+            assert (
+                await client.get("/v1/users/alice/resources", headers=scoped)
+            ).status_code == 404
+            assert (await client.get("/v1/users", headers=scoped)).status_code == 403

@@ -1,14 +1,14 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
 
-[Get started](#quick-start) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
+[Install OAM](#install-oam) · [Quick Start](#quick-start) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agents. It learns useful facts, preferences as you work with your agents, retrieve relevant information from your documents as external knowledge resources, and build insights and profiles which are easier to review and reuse.
 
 ## What's OAM
 
 - **OAM doest not sell cloud services.** You can use at your hosts for personal agent with built-in VLM embedder and DB locally, or with external embedder and DB for the multi-node deployment for commercial usage. You own your data and models.
-- **Fast and economical agent memory.** OAM is practical and doesn't keep unnecessary complexity for show. For example, from the watch of my daily usage and benchmark evaluations, I make the causal graph disabled by default to optimize the context size and latency.
+- **Accurate, fast, and economical** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token context cap of retrieved context per question, with DeepSeek 4.1 Flash to extract memories and MiniMax M3.1 Flash to answer and judge the questions. OAM is practical. For example, daily use and benchmarking led me to leave causal links off by default to keep context small and retrieval fast.
 - **Rich support on documents.** OAM support various documents types as knowledge resources.
 - **Open.** Source code is Apache-2.0 licensed.
 
@@ -26,7 +26,7 @@ I keep in mind the boundary of agent and agent memories. OAM retrieves the evide
 
 ## Wait, what are you selling me?
 
-Nothing. I built OAM for the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them and from gbrain. None of the systems I tried met my needs.
+Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them and from gbrain. None of the systems I tried met my needs.
 
 I wanted a fully open-source memory engine with fast recall and self-hosting. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
 
@@ -42,68 +42,165 @@ OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text s
 
 ### BEAM-10M
 
-OAM earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+Plain Normal recall earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
 
-OAM used Past.dev's prompts and scoring rules, but with MiniMax M3.1 Flash model to save costs. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md). Yes, Past.dev's published **85.03%** mean rubric credit, the highest score in the public BEAM-10M comparison. Different models do affect the scores! With the same prompts and MiniMax M3.1 Flash adaptive model for answering and judging on Past.dev's saved retrieval answers, the performance of Past.dev is **80.54% (172/200)**. In this real fair comparsion, OAM led by **3.95 points** and used **11,973** mean context tokens versus **10,142**. [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay).
+Past.dev published **85.03%** using GPT-5.6 Luna. To compare retrieval under the same conditions, we replayed all 200 questions with the same prompts, scoring rules, 12,000-token cap and adaptive MiniMax M3.1 Flash for answering and judging. OAM’s experimental Normal retrieval scored **85.49% (180/200)** and Past.dev’s capped saved retrieval scored **80.54% (172/200)**. OAM led by **4.95 percentage points**, averaging **11,973** context tokens versus **10,142**. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
 
 ### ViDoRe V3 Finance English
 
 On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10**. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
 
-## Quick Start
+## Install OAM
 
-Using DSH Web? Install the plugin from source and build the personal OAM Docker image once. Then open **Settings → Personal memory**, enter your DeepSeek API key, and select **Connect**. Embeddings run locally. [DSH setup guide](integrations/dsh/README.md#personal-setup-in-dsh-web)
+For a new local installation, build OAM from this checkout. This setup is planned for v0.3.2. Docker publishes OAM on your computer's loopback interface. Choose a user ID such as `dsh-personal` when connecting an agent. OAM creates the collection when you first save a conversation or Resource for that user. Keep an installation without API authentication on a trusted machine and leave the published port on loopback.
 
 ### Docker Image Variants
 
-| Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
+| Image | PostgreSQL | Semantic embeddings | Default API authentication | Setup |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Deployments where you manage the supporting services | [Docker Compose](#1-prepare-your-settings) |
-| `open-agent-memory-standalone` | Bundled PostgreSQL 18.7 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](deploy/README.md#5-run-the-standalone-image) |
-
-For either image, configure a generation endpoint that accepts text and image inputs. The Compose setup below also requires **Docker with Compose**, **Git**, and an OpenAI-compatible embedding endpoint. Indexing uses the configured models and may incur provider charges.
+| `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Build and run below](#1-prepare-your-settings) |
+| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
 ### 1. Prepare your settings
 
+From the checkout containing this guide, copy the settings template, and set the URL, model and key for a generation endpoint that accepts text and images. The bundled image handles embeddings locally. To use your own embedding endpoint, see the [standalone deployment guide](deploy/README.md#5-run-the-standalone-image).
+
 ```bash
-git clone https://github.com/rocke2020/open-agent-memory.git
-cd open-agent-memory
-cp deploy/.env.example deploy/.env
+cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
-Edit `deploy/.env`:
-
-- Set `VLM_BASE_URL`, `VLM_API_KEY`, `VLM_MODEL` and `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_KEY`, `OAM_EMBEDDING_MODEL` to your provider settings.
-- Set each database password and `OAM_ROOT_API_KEY` to a separate random value; generate each with `openssl rand -hex 24`.
-- The default embedding dimension is **1024**. If your endpoint returns a different supported size, set `index.embedding_dimensions` in `deploy/oam.yaml` **before initialization**. See [model configuration](docs/operations.md#1-configuration).
+Leave `OAM_ROOT_API_KEY` unset for local use. Set it to a private random value before initializing a fresh database if you want a shared bearer. Use the same bearer in each client. Model provider keys are still required by your provider and indexing may incur provider charges.
 
 ### 2. Start OAM
 
+Run these commands from the checkout root.
+
 ```bash
-docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait postgres
-docker compose --env-file deploy/.env -f deploy/compose.yaml run migrate
-docker compose --env-file deploy/.env -f deploy/compose.yaml exec -T postgres psql -U postgres -d oam -f /bootstrap/runtime-roles.sql
-docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api worker
+docker build --target runtime -t open-agent-memory:local .
+docker build --build-arg OAM_IMAGE=open-agent-memory:local -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:local .
+docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+  --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
+  -v oam-data:/var/lib/postgresql open-agent-memory-standalone:local
 ```
 
-Stop if a command fails and resolve the reported error before continuing. The Compose file selects the **v0.3.1** image for Linux AMD64 or ARM64. See the [deployment guide](deploy/README.md) for ports, model servers on your host, source builds and replica setup.
+When `docker ps` shows `oam` as healthy, continue below. The `oam-data` volume stores your memories.
 
-### 3. Store and recall your first memory
+## Quick Start
 
-1. In Bash with `curl` and `jq` installed, [create a user](docs/start-here.md#2-create-your-personal-collection). Enter the root key from `deploy/.env` when prompted. The command saves your user key in `OAM_USER_API_KEY`.
-2. In the same shell, [run the preference example](docs/quickstart.md#2-run-the-complete-example). It saves a message, waits for indexing, and recalls it. Look for vegetarian meals and train travel in the result.
-3. Open the [Memory Inspector](http://127.0.0.1:17333/ui/) and connect with tenant `default`, your user ID, and your user key. Under **Retrieve**, ask “What are my travel and food preferences?” Select a result and read the original under **Source messages**.
+### 1. Choose a user ID
+
+Use `dsh-personal` for your first collection. Reuse the same address and ID across sessions or clients that should draw from the same memory.
+
+### 2. Install the DSH plugin
+
+In the DeepSeek Harness (DSH) plugin manager, install the local `integrations/dsh` folder from this checkout and enable it in your private profile. Set the variables below on the DSH host. If you enabled shared-key access, also set `OAM_DSH_API_KEY` to that key. Restart the profile after setting its environment. [DSH connection settings](integrations/dsh/README.md#connect-to-an-existing-oam-server)
+
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+DSH selects its own chat model. For a mainland setup, you can use the **DeepSeek API** card in **Settings → Models** with your DeepSeek API key.
+
+### 3. Save and recall a memory
+
+Tell DSH “Remember that I prefer vegetarian meals and train travel.” Let the turn finish and allow about three minutes for batching, plus indexing time. Open a **new chat** and ask “What are my food and travel preferences?” Look for both preferences and a citation to the earlier conversation. Open the [Memory Inspector](http://127.0.0.1:17333/ui/) and choose the `dsh-personal` collection to read the original source, or run the [HTTP example](docs/quickstart.md).
+
+## Released 0.3.1 image and plugins
+
+Use the following steps with the published `oam-standalone:0.3.1` image and DSH plugin 0.3.2. These artifacts require the user-key setup below.
+
+### Prepare the released image settings
+
+On the computer running Docker and your agent, save these settings as `oam.env` in a private directory. Generate `OAM_ROOT_API_KEY` with `openssl rand -hex 24`. For mainland China, paste your Tencent TokenHub API key into both provider key fields. [Tencent model catalog](https://cloud.tencent.com/document/product/1823/130051)
+
+```dotenv
+OAM_ROOT_API_KEY=your-generated-administrator-key
+VLM_BASE_URL=https://tokenhub.tencentmaas.com/v1
+VLM_MODEL=deepseek/deepseek-flash
+VLM_API_KEY=your-tokenhub-key
+OAM_EMBEDDING_URL=https://tokenhub.tencentmaas.com/v1
+OAM_EMBEDDING_MODEL=kinfra-text-embedding-0.6b
+OAM_EMBEDDING_KEY=your-tokenhub-key
+```
+
+For Tencent Cloud International (Singapore), set both URLs to `https://tokenhub-intl.tencentcloudmaas.com/v1` and use your Singapore API key. You can also supply your own OpenAI-compatible endpoints for text-and-image generation and 1,024-dimensional embeddings. [International endpoints](https://www.tencentcloud.com/document/product/1300/78941) · [Model configuration](docs/operations.md#1-configuration)
+
+### Start the released image
+
+Choose one download route in Bash and keep the same shell for the DSH plugin step.
+
+**Mainland China** · [Docker Proxy](https://dockerproxy.net/docs) · [npmmirror](https://npmmirror.com/)
+
+```bash
+OAM_IMAGE=ghcr.dockerproxy.net/rocke2020/oam-standalone:0.3.1
+OAM_NPM_REGISTRY=https://registry.npmmirror.com
+```
+
+If the image download times out, set `OAM_IMAGE=ghcr.1ms.run/rocke2020/oam-standalone:0.3.1` and retry. [1ms mirror](https://1ms.run/guide/temp)
+
+**Global**
+
+```bash
+OAM_IMAGE=ghcr.io/rocke2020/oam-standalone:0.3.1
+OAM_NPM_REGISTRY=https://registry.npmjs.org
+```
+
+From the directory containing `oam.env`, pull the image and start the service with one command.
+
+```bash
+docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
+  --env-file oam.env -p 127.0.0.1:17333:17333 \
+  -v oam-data:/var/lib/postgresql "${OAM_IMAGE}@sha256:319969d5f90fd1b37155f7e6d6ba0a19ef6c25db08205a947216db820e1ea261"
+```
+
+When `docker ps` shows `oam` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
+
+### Create a user key
+
+With OAM healthy, run this once in the same directory using Bash, `curl` and Node.js. It creates the `dsh-personal` user and saves its key in a private file for future launches.
+
+```bash
+(
+  set -euo pipefail
+  umask 077
+  test ! -e dsh.env || exit 0
+  url=http://127.0.0.1:17333
+  admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
+  key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
+    -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
+    node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
+  test -n "$key"
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh.env
+)
+```
+
+### Install the released DSH plugin
+
+Add the plugin to your private DeepSeek Harness (DSH) Web profile. If you need `pnpm`, run `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` first. Stop any running instance of this profile before relaunching it from this shell.
+
+```bash
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.2 --registry="$OAM_NPM_REGISTRY"
+. ./dsh.env
+dsh web
+```
+
+On later launches, load `dsh.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
+
+DSH selects its own chat model. For a mainland setup, you can use the **DeepSeek API** card in **Settings → Models** with your DeepSeek API key.
 
 ## Connect Your Agent
 
-Connect your client to the running OAM service with the same user ID and key. In a fresh chat, ask your agent to recall your travel and food preferences.
+Connect your client to the running OAM address with the same user ID. For a fresh local source installation, use the source plugins below. If you enabled a shared bearer, give it to the client as its API key. For an existing keyed deployment, use its user-scoped key. In a fresh chat, ask your agent to recall your travel and food preferences.
 
 | Agent or application | Integration |
 | --- | --- |
-| Claude Code or Cursor | [MCP server and client configuration](integrations/mcp/README.md#release-archive-installation), Node.js 22+ |
-| OpenClaw | [Plugin installation](integrations/openclaw/README.md#release-archive-installation), with automatic recall and eligible capture |
-| DeepSeek Harness (DSH) | [DSH plugin](integrations/dsh/README.md#release-archive-installation) |
+| Claude Code or Cursor | [MCP server and client configuration](integrations/mcp/README.md#source-installation), Node.js 22+ |
+| OpenClaw | [Plugin installation](integrations/openclaw/README.md#source-installation), with automatic recall and eligible capture |
+| DeepSeek Harness (DSH) | [Install the plugin](#2-install-the-dsh-plugin) |
 | Your own application | [Copyable HTTP example](docs/quickstart.md) and [API reference](docs/api.md) |
+
+For a source build where DSH Web starts OAM with local embeddings, see the [DSH personal setup guide](integrations/dsh/README.md#personal-setup-in-dsh-web).
 
 ## See What Your Agent Remembers
 
@@ -137,8 +234,6 @@ Future work includes smoother onboarding, lower indexing and answer-context toke
 ## Acknowledgments
 
 OAM is informed by open-source work from [Hindsight](https://github.com/vectorize-io/hindsight), [OpenViking](https://github.com/volcengine/OpenViking), [Mem0](https://github.com/mem0ai/mem0), [MemOS](https://github.com/MemTensor/MemOS), [TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) and [gbrain](https://github.com/garrytan/gbrain). We thank the [LongMemEval](https://github.com/xiaowu0162/LongMemEval) and [BEAM](https://github.com/mohammadtavakoli78/BEAM) authors and contributors. See [full acknowledgments](ACKNOWLEDGMENTS.md) and [third-party notices](THIRD_PARTY.md).
-
-[![Open Agent Memory MCP server](https://glama.ai/mcp/servers/rocke2020/open-agent-memory/badges/score.svg)](https://glama.ai/mcp/servers/rocke2020/open-agent-memory)
 
 ## License
 

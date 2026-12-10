@@ -181,7 +181,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.rrf_k` | 整数 > 0 | `60` | RRF 融合分母偏移。通道贡献为 weight / (rrf_k + rank)。 |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | `whole_query` 在各预设中为完整查询生成并排序一个全文候选列表。`per_term` 融合各词项的列表。 |
 | `search.resource_document_guidance` | 布尔值 | `false` | 在普通 Normal 重排中优先选取符合条件的纯文本 Resource 段落及其上下文。要求配置重排器、请求 chunks 或 ranked_pages，且没有时间窗口。 |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文要求前 `source_seed_results` 条向量结果同时包含用户事实及其引用的确切用户原文。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文要求前 `source_seed_results` 条向量结果同时包含一条由用户原文支持的事实及该事实引用的确切用户原文。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
 | `search.adjacent_user_context` | 布尔值 | `true` | 请求 chunks 且来源正文策略按 required 方式准入时，附加符合条件的相邻用户原文节选。 |
 | `search.adjacent_user_context_max_chars` | 整数 > 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
 | `search.causal_graph` | 布尔值 | `false` | 独立于 `entity_semantic_graph` 沿结果到原因的方向展开。图谱检索分支最多两跳。时间遍历采用独立限制。 |
@@ -247,9 +247,9 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `index.insight_generation_concurrency` | 整数 > 0 | `1` | 每个已领取的整合任务内，独立 Insight 组的生成并发上限。 |
 | `index.insight_seed_policy` | "related", "source" | `"related"` | `related` 分组沿用余弦相似度聚类。`source` 批次保留各个种子按相关性排序的目标。 |
 | `index.insight_source_batch` | 对象 或 null | `null` | 只适用于 `source` 批次的可选设置，可限制种子数、完整输入 token 数和合并后的目标数。三个字段必须同时配置，例如 `{seed_max: 32, input_max_tokens: 32768, target_max: 64}`。设为 `null` 时沿用下方的共享限制。每个种子查找目标时仍受自身上限限制。 |
-| `index.insight_source_batch.seed_max` | 整数 > 0 ≤ 64 | 配置父项时必填 | source 批次种子上限，1–64。 |
+| `index.insight_source_batch.seed_max` | 整数 > 0 ≤ 64 | 配置父项时必填 | source 批次的 L2 种子数上限，1–64。 |
 | `index.insight_source_batch.input_max_tokens` | 整数 > 0 | 配置父项时必填 | source 批次完整 L2 输入 token 上限，不改变 L1 输入限制。 |
-| `index.insight_source_batch.target_max` | 整数 > 0 ≤ 128 | 配置父项时必填 | source 批次合并目标数上限，1–128。单种子目标查找另有上限。 |
+| `index.insight_source_batch.target_max` | 整数 > 0 ≤ 128 | 配置父项时必填 | source 批次的 L2 合并目标数上限，1–128。单种子目标查找另有上限。 |
 | `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | 每次 L2 请求的种子事实数量默认上限。source 策略可通过 `index.insight_source_batch` 覆盖此值。 |
 | `index.insight_candidate_max` | 整数 > 0 ≤ 64 | `8` | 每个 L2 请求可作为候选提交的既有 Insight 完整正文的数量上限。 |
 | `index.insight_max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L2 巩固的可选上限，计入适用的推理 token。设为 null 时，普通 Chat 调用省略上限。Messages 和受预算约束的 Chat 索引使用 64,000 token。Responses 省略上限。L2 修复使用 `extraction.max_output_tokens`。 |
@@ -366,7 +366,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `auth.mode` | "dev", "api_key", "trusted" 或 null | `null` | 可显式设为 `dev`、`api_key` 或 `trusted`。设为 null 时，根据根密钥及数据库引导状态自动选择 `dev` 或 `api_key`。 |
+| `auth.mode` | "standalone", "dev", "api_key", "trusted" 或 null | `null` | 独立镜像使用 `standalone`，由数据库状态选择无密钥或共享密钥。标准镜像使用每用户 `api_key`。null 根据引导状态选择 `dev` 或 `api_key`。 |
 | `auth.root_key_env` | 字符串长度 ≥ 1 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` 或 null | `null` | 授权一把有效的管理员密钥编辑整个部署的召回设置。每个 API 副本均需设置这两个 ID。 |
 | `auth.cache_ttl_seconds` | 整数 > 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |
@@ -492,7 +492,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 
 ## 1. 图扩展模式
 
-检索**通道（arm）**负责生成一个排好序的候选列表。直接向量检索通过语义相似度查找证据；图检索通道则从已匹配的事实出发，通过已存储的实体、语义链接或因果链接扩展到相关事实。
+检索 **通道（arm）** 负责生成一个排好序的候选列表。直接向量检索通过语义相似度查找证据；图检索通道则从已匹配的事实出发，通过已存储的实体、语义链接或因果链接扩展到相关事实。
 
 **语义图扩展与直接向量检索是两个不同的步骤。** 直接向量检索比较完整查询的向量与已索引证据的向量。语义链接扩展则从直接向量检索已经找到的事实出发，沿着已存储的链接查找相似事实：
 
@@ -564,7 +564,7 @@ search:
 
 ## 4. 为什么已测试的配置关闭语义图扩展和因果扩展
 
-LME-500 的 8k Fast FTS+BM25 和 18k Normal FTS 评测均关闭图扩展。11 月 19 日的 BEAM-10M 评测保留实体及别名扩展。三组评测均关闭语义链接扩展和因果扩展。[11 月 19 日 BEAM-10M 评测配置](../docs/zh/benchmarks.md#november-19-beam-10m)
+LME-500 的 8k Fast FTS+BM25 和 18k Normal FTS 评测均关闭图扩展。11 月 19 日的 BEAM-10M 评测保留实体及别名扩展。三组评测均关闭语义链接扩展和因果扩展。[11 月 19 日 BEAM-10M 评测配置](../docs/zh/benchmarks.md#november-19-oam-and-hindsight-comparison)
 
 | 评测负载 | 召回模式 | `entity_semantic_graph` | `causal_graph` | 使用的图扩展 |
 |---|---|---|---|---|
@@ -724,7 +724,7 @@ search:
 
 单次召回可传入 `"recall_level": "fast", "overrides": {"temporal_nodes": 200}`。同一对象也可覆盖所选预设的其他字段及 `causal_graph`、`fact_source_bodies` 等共用设置。未指定字段继承配置。合并后的值复用现有校验，包括候选上限关系；支持 null 的字段可显式清空。未知字段或无效组合会在检索 I/O 前被拒绝。在 Fast 中，旧的非 null `fast_graph` 选项优先于 `overrides.entity_semantic_graph`。直接、批量和规划召回均保留覆盖值。响应的 `diagnostics.search_config` 记录生效预设和共享召回设置。
 
-每种预设独立拥有时间遍历预算和结果限制。修改这些召回限制后，既有索引内容继续可用。
+每种预设的时间遍历预算与其结果数量限制相互独立。修改这些召回限制后，既有索引内容继续可用。
 
 ## 8. 个人证据候选
 

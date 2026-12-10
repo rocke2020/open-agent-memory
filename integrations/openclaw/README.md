@@ -4,46 +4,30 @@
 
 ## Overview
 
-This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. OAM must already be running in `api_key` mode with a user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
+This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM before installing the plugin. A standalone OAM source build and source plugin can connect using the OAM URL and a user ID. The published plugin needs a key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
 
-## Release archive installation
+## Install from the OpenClaw dashboard
 
-Download the OpenClaw plugin 0.3.2 archive `rocke-dong-oam-openclaw-0.3.2.tgz` and `SHA256SUMS` from the [OAM plugins 0.3.2 release](https://github.com/rocke2020/open-agent-memory/releases/tag/plugins-v0.3.2). Verify the archive in the download directory before installing.
+1. Open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)).
+2. Search for `open-agent-memory` and click **Install** on **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
+3. On first setup, make your OAM user key available to the Gateway as `OAM_USER_API_KEY`. Run the following with your OAM user ID, then check that **Open Agent Memory** appears under **Installed**. The example uses the default plugin directory and local OAM URL (`http://127.0.0.1:17333`).
 
-```bash
-grep '  rocke-dong-oam-openclaw-0\.3\.2\.tgz$' SHA256SUMS | shasum -a 256 -c &&
-openclaw plugins install ./rocke-dong-oam-openclaw-0.3.2.tgz --force --accept-capabilities
-```
+   ```bash
+   node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
+   openclaw gateway restart --safe
+   ```
 
-The install command reports the plugin directory. Use that path to configure your existing OAM user.
-
-```bash
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
-```
-
-Read the setup and admission rules below before starting the Gateway. To remove the package, use `openclaw plugins uninstall oam-openclaw` and restore the previous memory slot.
-
-## npm installation
-
-When 0.3.2 is available on npm, use the version-pinned install command below. Use the installation directory reported by OpenClaw for setup.
+If **Install** reports `plugin already exists` for a previously configured installation, reinstall 0.3.2 in place and refresh **Plugins**. This preserves your existing enablement and OAM settings.
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.2 --force --accept-capabilities --no-enable
 ```
 
-## ClawHub installation
-
-The OpenClaw community registry publishes this plugin as `@rocke2020/oam-openclaw`. The host plugin ID is `oam-openclaw`, and the npm package name is `@rocke-dong/oam-openclaw`. Check the community package page for its version and security-scan status before installing. For the 0.3.2 package covered here, use the release archive.
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw --force --accept-capabilities
-node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
-```
+For npm installation, use `openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.2 --force --accept-capabilities` and follow the same first-time setup.
 
 ## Source installation
 
-Start OAM and create a user-scoped key first; see [operations](../../docs/operations.md). From this directory, install the plugin, then run the one-path setup for an existing OAM API:
+Start OAM first. From this directory, install the plugin and configure your OAM address and user ID.
 
 ```bash
 npm ci
@@ -52,7 +36,7 @@ openclaw plugins install . --force --accept-capabilities
 npm run setup -- --user-id '<oam-user-id>'
 ```
 
-The setup prompts for missing values in a terminal. Its defaults are `http://127.0.0.1:17333` and the key environment variable `OAM_USER_API_KEY`; pass `--url` and `--key-env` to override them or all three flags for non-interactive use. Pass `--agent-id <id>` to select an agent other than `main`; omitting it preserves an existing selection or uses the plugin's `main` default. It writes one validated OpenClaw config batch, selecting OAM as the memory plugin, disabling the built-in `memory-core` entry to prevent a competing `memory_search` tool, and enabling owner-authorized local WebChat sessions for the selected agent. It stores a SecretRef, never the credential value. Supply the variable to the Gateway (for example through its private environment file), then run `openclaw gateway restart --safe`. The setup does not start OAM or the Gateway and does not send model requests.
+Setup defaults to `http://127.0.0.1:17333`. Pass `--url` for another address. For an authenticated deployment, pass `--key-env OAM_USER_API_KEY` and make that variable available to the Gateway with the shared bearer or user-scoped key. Rerunning setup without `--key-env` preserves the configured key or SecretRef. If you switch an existing OpenClaw profile to a keyless deployment, remove its `plugins.entries.oam-openclaw.config.apiKey` setting to stop sending that credential. Pass `--agent-id <id>` to select an agent other than `main`; omitting it preserves an existing selection or uses the plugin's `main` default. It writes one validated OpenClaw config batch, selecting OAM as the memory plugin, disabling the built-in `memory-core` entry to prevent a competing `memory_search` tool, and enabling owner-authorized local WebChat sessions for the selected agent. When a key is configured, setup stores its SecretRef. Apply the updated configuration with `openclaw gateway restart --safe`. The setup does not start OAM or the Gateway and does not send model requests.
 
 Setup refuses an existing nonempty direct-conversation allowlist rather than silently rebind those chats to another user. To use approved direct conversations, review the user scope and set `plugins.entries.oam-openclaw.config.allowedDirectConversations` manually with an explicit channel, chat ID and sender ID. The script also refuses to override an explicitly disabled conversation hook. Keep a copy of the previous memory slot and `memory-core` enablement for rollback. Check the live Gateway plugin state after startup; offline inspection can register schemas without resolving a SecretRef, but only the running Gateway uses the resolved key.
 
@@ -75,7 +59,7 @@ For either batching mode, each request has up to three retries, with delays of 5
 
 ## Scheduled output Evidence Resources
 
-Set `plugins.entries.oam-openclaw.config.captureCronJobs` to `true` to save the selected agent's completed recurring generated stories, news and other final text as Evidence Resources. Capture is disabled by default and separate from conversational admission. Your OAM user key needs `resource:write`.
+Set `plugins.entries.oam-openclaw.config.captureCronJobs` to `true` to save the selected agent's completed recurring generated stories, news and other final text as Evidence Resources. Capture is disabled by default and separate from conversational admission. When using a user-scoped OAM key, it needs `resource:write`.
 
 ```bash
 openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true
@@ -98,7 +82,7 @@ The plugin limits decoded JSON responses to 1,048,576 JavaScript characters whil
 
 ## Memory removal
 
-For an explicit user removal request, call `memory_remove` with exactly one nonblank `memory_id` or `insight_id`. Resolve the exact ID from dialogue or ordinary search; clarify ambiguous targets before calling. Identity always comes from the plugin configuration. Removal uses `DELETE /v1/users/{user_id}/memories/{memory_id}` or `DELETE /v1/users/{user_id}/insights/{insight_id}` with the user-scoped key and requires OAM's `source:delete` grant. Recall and capture continue to use POST. A validated `202` receipt confirms serving exclusion; the reported cleanup status and operation ID describe separate storage cleanup.
+For an explicit user removal request, call `memory_remove` with exactly one nonblank `memory_id` or `insight_id`. Resolve the exact ID from dialogue or ordinary search; clarify ambiguous targets before calling. Identity always comes from the plugin configuration. Removal uses `DELETE /v1/users/{user_id}/memories/{memory_id}` or `DELETE /v1/users/{user_id}/insights/{insight_id}` for the configured user. A user-scoped key requires OAM's `source:delete` grant. Recall and capture continue to use POST. A validated `202` receipt confirms serving exclusion; the reported cleanup status and operation ID describe separate storage cleanup.
 
 When the final reply is eligible for learning, the plugin matches calls to host results by ID and tool name. It inserts one tool-role message before the reply, with a line per attempt for the first 20 matched calls in order, including repeats. For example, `Tool called: shipment_lookup {"tracking_id":"P42"}` identifies what was checked. For dispatched calls, the matching host result identifies the target and the nested call arguments supply its inputs. Each line can include up to eight ordinary fields, with up to 120 characters per value and 2 KiB per line. The plugin omits recognized credential fields such as `api_key` and `password`, including nested fields. Secrets embedded in free text or URLs can still be retained. Tool output and execution status stay in OpenClaw. If the optional record exceeds an ingest limit, capture prioritizes the original messages.
 
