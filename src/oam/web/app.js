@@ -2522,31 +2522,45 @@
   function showResource(item) {
     const detail = byId("detail");
     const pdf = isPdfResource(item);
+    const metadata = [
+      labelValue(msg("Media type"), item.media_type),
+      labelValue(msg("Active version"), item.active_version),
+      ...(item.profile_data_id ? [labelValue(msg("Original bytes"), item.byte_length)] : []),
+      labelValue("SHA-256", item.sha256),
+      labelValue(msg("Index operation"), item.operation_status ? enumLabel(item.operation_status) : msg("Pending")),
+    ];
     detail.replaceChildren(
       element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"),
       element("h3", resourceTitle(item), "resource-title"),
     );
-    if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
-    detail.append(
-      labelValue(msg("Media type"), item.media_type),
-      labelValue(msg("Active version"), item.active_version),
-      labelValue(msg("Original bytes"), item.byte_length),
-      labelValue("SHA-256", item.sha256),
-      labelValue(msg("Index operation"), item.operation_status ? enumLabel(item.operation_status) : msg("Pending")),
-    );
     if (item.profile_data_id) {
-      detail.append(labelValue(msg("Subtype"), item.subtype), element("h4", msg("Exact Profile fields")));
+      detail.append(...metadata, labelValue(msg("Subtype"), item.subtype), element("h4", msg("Exact Profile fields")));
       for (const value of item.mapped_fields || []) {
         detail.append(labelValue(value.key, JSON.stringify(value.value)));
         if (value.qualifier) detail.append(labelValue(msg("Qualifier"), value.qualifier));
       }
       if (!item.mapped_fields?.length) detail.append(element("p", msg("No current mapped fields. Check the operation status.")));
       detail.append(element("p", msg("Profile Data changes require an explicit User Profile refresh."), "form-note"));
-    } else detail.append(labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+    }
+    if (item.abstract) {
+      if (!item.profile_data_id) detail.append(element("h4", msg("Abstract")));
+      detail.append(element("p", item.abstract, "source-text"));
+    }
+    if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
+    if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
+    const actions = element("div", undefined, "actions");
+    if (!pdf) {
+      actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
+      actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    }
+    actions.append(button(msg("Revise"), () => showResourceForm(item)));
+    actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
+    if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
+    detail.append(actions);
     if (!item.profile_data_id) {
-      const form = element("form", undefined, "search-form");
+      const form = element("form", undefined, "inline-fields resource-label-editor");
       const labels = element("input"); labels.value = (item.labels || []).join(", ");
-      const save = element("button", msg("Save labels")); save.type = "submit";
+      const save = element("button", msg("Save labels"), "secondary"); save.type = "submit";
       form.append(field(msg("Labels (comma-separated)"), labels), save);
       form.addEventListener("submit", async event => {
         event.preventDefault();
@@ -2566,19 +2580,8 @@
         } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
         finally { save.disabled = false; }
       });
-      detail.append(form);
+      detail.append(form, ...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
     }
-    if (item.abstract) detail.append(element("p", item.abstract, "source-text"));
-    const actions = element("div", undefined, "actions");
-    if (!pdf) {
-      actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
-      actions.append(button(msg("Download original"), () => downloadOriginal(item)));
-    }
-    actions.append(button(msg("Revise"), () => showResourceForm(item)));
-    actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
-    if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
-    detail.append(actions);
-    if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
   }
 
   function appendResourcePassages(detail, item) {
@@ -2597,8 +2600,7 @@
           previousPage = page;
         }
         const row = element("div", undefined, "citation");
-        row.append(labelValue(msg("Locator"), JSON.stringify(passage.locator)));
-        row.append(element("p", passage.text, "source-text"));
+        row.append(element("p", passage.text, "source-text"), labelValue(msg("Locator"), JSON.stringify(passage.locator)));
         appendAudioClip(row, item, passage.locator);
         if (passage.locator?.asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, passage.locator.asset)));
         results.append(row);
