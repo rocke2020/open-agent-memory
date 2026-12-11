@@ -5,6 +5,7 @@ import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
+import { cronFileGuidance, cronFileToolName } from './cron-files.ts';
 import { registerCronCapture } from './cron.ts';
 
 const AUTO_RECALL_TIMEOUT_MS = 4_000;
@@ -398,7 +399,10 @@ const plugin = {
     api.registerMemoryCapability({});
     const cronCapture = registerCronCapture(api, config,
       (path, body, key, signal) => request(config, path, body, CAPTURE_TIMEOUT_MS, key, signal), safeError, finalAssistantMessage);
-    if (cronCapture) api.registerService({ id: 'oam-openclaw-scheduled-output', async start() { cronCapture.start(); }, async stop() { cronCapture.clear(); } });
+    if (cronCapture) {
+      api.registerService({ id: 'oam-openclaw-scheduled-output', async start() { cronCapture.start(); }, async stop() { cronCapture.clear(); } });
+      api.registerTool({ contextVersion: 2, create: cronCapture.createFileTool }, { name: cronFileToolName, promptGuidance: cronFileGuidance });
+    }
 
     api.on('before_prompt_build', async (event, ctx) => {
       if (!hookRoute(config, ctx) || !event?.prompt?.trim() || !ctx.toolAuthority?.allows('memory_search') ||

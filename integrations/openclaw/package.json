@@ -23,6 +23,7 @@
     "setup.mjs",
     "index.ts",
     "cron.ts",
+    "cron-files.ts",
     "scheduled-resource.mjs",
     "conversation-batching.mjs",
     "dist/index.js",

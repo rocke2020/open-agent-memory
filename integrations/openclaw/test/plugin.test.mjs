@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -75,6 +75,8 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full', sta
   const httpRoutes = [];
   let tool;
   let removeTool;
+  let presentTool;
+  let presentOptions;
   const logs = [];
   const api = {
     registrationMode,
@@ -95,12 +97,16 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full', sta
     registerService(service) { services.push(service); },
     registerTool(factory, options) {
       if (options.name === 'memory_remove') removeTool = factory;
+      else if (options.name === 'memory_present_file') {
+        presentTool = factory;
+        presentOptions = options;
+      }
       else tool = factory;
     },
     on(name, callback) { hooks[name] = callback; },
   };
   plugin.register(api);
-  return { hooks, tool, removeTool, logs, services, httpRoutes };
+  return { hooks, tool, removeTool, presentTool, presentOptions, logs, services, httpRoutes };
 }
 
 test('dashboard Chinese README link serves the bundled Chinese text', async () => {
@@ -291,7 +297,7 @@ test('plugin manifest declares every registered memory tool', async () => {
   const manifest = JSON.parse(await readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
   const { tool, removeTool } = await installedPlugin();
   assert.ok(tool && removeTool);
-  assert.deepEqual(manifest.contracts.tools, ['memory_search', 'memory_remove']);
+  assert.deepEqual(new Set(manifest.contracts.tools), new Set(['memory_search', 'memory_remove', 'memory_present_file']));
 });
 
 test('built plugin loads all cron code from its shipped JavaScript entrypoint', async () => {
@@ -343,6 +349,226 @@ const cronJob = {
   createdAtMs: 1780000000000, updatedAtMs: 1780000001000,
   state: { lastRunAtMs: 1780000002000, lastRunStatus: 'ok', lastDurationMs: 123 },
 };
+
+function isolatedCronContext(sessionId = 's', jobId = cronJob.id) {
+  const sessionKey = `agent:main:cron:${jobId}:run:${sessionId}`;
+  return {
+    agentId: 'main', sessionId, sessionKey, trigger: 'cron', runId: 'agent-run',
+    inputProvenance: {
+      kind: 'internal_system', sourceTool: 'cron', jobId, runId: sessionId, sourceSessionKey: sessionKey,
+    },
+    assertInvocationCurrent() {},
+  };
+}
+
+function cronFinished(ctx, outcome) {
+  const id = ctx.inputProvenance.jobId;
+  return { ...ctx, action: 'finished', jobId: id, job: { ...cronJob, id }, ...outcome };
+}
+
+const providerFailure = {
+  status: 'error', completionStatus: 'failed', error: 'Provider failed',
+  agentTerminal: {
+    version: 1, agentSuccess: 'false', lastMessageRole: 'assistant',
+    lastAssistantStopReason: 'error', finalTextState: 'empty', errorSource: 'final_assistant',
+  },
+};
+
+async function cronFile(t, { jobId, fileName = 'briefing.md' } = {}) {
+  requests.length = 0;
+  const dir = await mkdtemp(join(tmpdir(), 'oam-cron-present-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const workspaceDir = await realpath(dir);
+  const path = join(workspaceDir, fileName);
+  const content = '  Finished café briefing.\n';
+  await writeFile(path, content);
+  const ctx = { ...isolatedCronContext('s', jobId), workspaceDir };
+  const { hooks, presentTool, presentOptions } = await installedPlugin({ captureCronJobs: true });
+  return {
+    ctx, content, path, hooks, presentTool, presentOptions,
+    async write({ body = content, changed = true, failure = false, callId = 'w' } = {}) {
+      const invocation = { toolName: 'write', toolCallId: callId, runId: 'agent-run' };
+      await hooks.after_tool_call({
+        ...invocation, params: { path, content: body },
+        result: {
+          content: [{ type: 'text', text: `Successfully wrote ${Buffer.byteLength(body)} bytes to ${path}` }],
+          details: { changed },
+        },
+        ...(failure ? { error: 'Permission denied' } : {}),
+      }, { ...ctx, ...invocation });
+    },
+    mark(context = ctx) {
+      return presentTool.create(context).execute('p', { path });
+    },
+    finish(outcome = providerFailure, context = ctx) {
+      return hooks.cron_changed(cronFinished(context, outcome), {});
+    },
+  };
+}
+
+test('cron file marker exposes guidance only to the opted-in isolated target run', async t => {
+  const { presentTool, presentOptions, ctx } = await cronFile(t);
+  assert.ok(presentTool, 'expected the opted-in plugin to register memory_present_file');
+  assert.equal(presentTool.contextVersion, 2);
+  const marker = presentTool.create(ctx);
+  assert.equal(marker.name, 'memory_present_file');
+  assert.ok(presentOptions.promptGuidance?.trim());
+  for (const overrides of [
+    { agentId: 'other' }, { sessionId: 'other' }, { sessionKey: 'agent:main:main' },
+    { inputProvenance: undefined }, { inputProvenance: { ...ctx.inputProvenance, runId: 'other' } },
+    { inputProvenance: { ...ctx.inputProvenance, sourceSessionKey: 'agent:main:main' } },
+    { workspaceDir: undefined }, { assertInvocationCurrent: undefined },
+    { backgroundRun: { sourceSessionKey: 'agent:main:main' } }, { sandboxed: true },
+  ]) assert.equal(presentTool.create({ ...ctx, ...overrides }), null, JSON.stringify(overrides));
+  const disabled = await installedPlugin({ captureCronJobs: false });
+  assert.equal(disabled.presentTool?.create(ctx) ?? null, null);
+});
+
+for (const target of [{}, { jobId: 'job-story', fileName: 'story.txt' }]) {
+  test(`cron provider failure publishes ${target.fileName ?? 'briefing.md'} once without agent_end`, async t => {
+    const run = await cronFile(t, target);
+    assert.ok(run.presentTool, 'expected the opted-in plugin to register memory_present_file');
+    const beforeWrite = Date.now();
+    await run.write();
+    const afterWrite = Date.now();
+    await delay(10);
+    assert.notEqual((await run.mark()).isError, true);
+    assert.deepEqual(requests, []);
+    await run.finish();
+    await run.finish();
+    assert.equal(requests.length, 1);
+    assert.equal(requests[0].path, '/v1/users/u1/resources');
+    assert.equal(requests[0].body.input_type, 'document');
+    assert.deepEqual(Buffer.from(requests[0].body.text), await readFile(run.path));
+    const timestamp = Date.parse(requests[0].body.source_created_at);
+    assert.ok(timestamp >= beforeWrite && timestamp <= afterWrite);
+  });
+}
+
+test('cron can mark an in-flight write in the same model batch; only its matching successful receipt publishes', async t => {
+  for (const outcome of ['success', 'failed', 'different call', 'no receipt']) {
+    const run = await cronFile(t);
+    const invocation = { toolName: 'write', runId: run.ctx.runId, toolCallId: 'w' };
+    const start = { ...invocation, params: { path: run.path, content: run.content } };
+    await run.hooks.before_tool_call?.(start, { ...run.ctx, ...invocation });
+    assert.notEqual((await run.mark()).isError, true);
+    if (outcome !== 'no receipt') await run.write({
+      failure: outcome === 'failed', callId: outcome === 'different call' ? 'other' : 'w',
+    });
+    await run.finish();
+    assert.deepEqual(requests.map(r => r.body.text), outcome === 'success' ? [run.content] : [], outcome);
+  }
+});
+
+test('cron keeps marked writes when the agent_end hook sees an empty terminal provider error', async t => {
+  const run = await cronFile(t);
+  await run.write();
+  assert.notEqual((await run.mark()).isError, true);
+  await run.hooks.agent_end({ success: true, messages: [
+    { role: 'assistant', stopReason: 'error', content: [], timestamp: Date.now() },
+  ] }, run.ctx);
+  await run.finish({ ...providerFailure, agentTerminal: { ...providerFailure.agentTerminal, agentSuccess: 'true' } });
+  assert.deepEqual(requests.map(request => request.body.text), [run.content]);
+});
+
+test('cron file marker rejects stale, unconfirmed and superseded files', async t => {
+  for (const scenario of ['unmarked', 'unwritten', 'no-op write', 'changed', 'failed-write', 'rewritten', 'revoked']) {
+    const run = await cronFile(t);
+    assert.ok(run.presentTool, 'expected the opted-in plugin to register memory_present_file');
+    if (scenario !== 'unwritten') await run.write({ changed: scenario !== 'no-op write', failure: scenario === 'failed-write' });
+    if (scenario !== 'unmarked') {
+      await run.mark(scenario === 'revoked' ? { ...run.ctx, assertInvocationCurrent() { throw new Error('revoked'); } } : run.ctx);
+    }
+    if (scenario === 'changed' || scenario === 'rewritten') {
+      const revision = 'Unmarked revision.\n';
+      await writeFile(run.path, revision);
+      if (scenario === 'rewritten') await run.write({ body: revision, callId: 'rewrite' });
+    }
+    await run.finish();
+    assert.deepEqual(requests, [], scenario);
+  }
+});
+
+test('a one-shot job terminal releases its pending file without publishing', async t => {
+  const run = await cronFile(t);
+  await run.write();
+  assert.notEqual((await run.mark()).isError, true);
+  await run.finish({ ...providerFailure, job: { ...cronJob, schedule: { kind: 'at' } } });
+  assert.equal((await run.mark()).isError, true);
+  assert.deepEqual(requests, []);
+});
+
+test('a marked output survives a 30-minute active cron run until its terminal event', async t => {
+  const run = await cronFile(t);
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() });
+  await run.write();
+  await run.mark();
+  t.mock.timers.tick(30 * 60 * 1000);
+  const other = isolatedCronContext('other-session');
+  await run.hooks.cron_changed(cronFinished(other, { status: 'ok', completionStatus: 'succeeded' }), {});
+  await run.finish();
+  assert.deepEqual(requests.map(r => r.body.text), [run.content]);
+});
+
+test('cron recovers marked text after the execution watchdog expires during model retries', async t => {
+  const run = await cronFile(t);
+  await run.write();
+  await run.mark();
+  await run.finish({ status: 'error', completionStatus: 'failed', deliveryStatus: 'not-requested',
+    error: 'cron: job execution timed out (last phase: model-call-started)', durationMs: 90012 });
+  assert.deepEqual(requests.map(request => request.body.text), [run.content]);
+});
+
+test('cron file recovery skips cancelled, suppressed and foreign terminal events', async t => {
+  const cases = [
+    [ctx => ctx, { ...providerFailure, completionStatus: 'cancelled' }],
+    [ctx => ctx, { ...providerFailure, deliverySuppressionReason: 'silent' }],
+    [ctx => ({ ...ctx, ...isolatedCronContext('other') }), providerFailure],
+    [ctx => ctx, { ...providerFailure, agentTerminal: undefined }],
+    [ctx => ctx, { status: 'error', completionStatus: 'failed', error: 'cancelled by operator' }],
+    [ctx => ctx, { status: 'error', completionStatus: 'failed', error: 'cron: job interrupted by gateway restart' }],
+    [ctx => ctx, { status: 'error', completionStatus: 'failed', error: 'cron: job execution timed out' }],
+  ];
+  for (const [context, outcome] of cases) {
+    const run = await cronFile(t);
+    assert.ok(run.presentTool, 'expected the opted-in plugin to register memory_present_file');
+    await run.write();
+    assert.notEqual((await run.mark()).isError, true);
+    await run.finish(outcome, context(run.ctx));
+    assert.deepEqual(requests, []);
+  }
+});
+
+const successfulCronReply = {
+  success: true,
+  messages: [{ role: 'assistant', content: 'The complete assistant reply.', timestamp: 1780000003000, stopReason: 'stop' }],
+};
+
+test('cron success keeps the final assistant reply when a local file was marked', async t => {
+  const run = await cronFile(t);
+  assert.ok(run.presentTool, 'expected the opted-in plugin to register memory_present_file');
+  await run.write();
+  assert.notEqual((await run.mark()).isError, true);
+  await run.hooks.agent_end(successfulCronReply, run.ctx);
+  await run.finish({ status: 'ok', completionStatus: 'succeeded' });
+  assert.deepEqual(requests.map(request => request.body.text), ['The complete assistant reply.']);
+});
+
+for (const terminalFirst of [false, true]) {
+  test(`cron delivery-only failure retains completed reply with ${terminalFirst ? 'cron_changed' : 'agent_end'} first`, async () => {
+    requests.length = 0;
+    const { hooks } = await installedPlugin({ captureCronJobs: true });
+    const ctx = isolatedCronContext();
+    const finish = () => hooks.cron_changed(cronFinished(ctx, {
+      status: 'ok', completionStatus: 'failed', deliveryStatus: 'not-delivered', deliveryError: 'Recipient unavailable',
+    }), {});
+    const observe = () => hooks.agent_end(successfulCronReply, ctx);
+    await (terminalFirst ? finish() : observe());
+    assert.deepEqual(requests, []);
+    await (terminalFirst ? observe() : finish());
+    assert.deepEqual(requests.map(request => request.body.text), ['The complete assistant reply.']);
+  });
+}
 
 test('cron retains only completed full generated content as an Evidence Resource', async () => {
   requests.length = 0;
