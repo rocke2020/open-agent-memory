@@ -4,38 +4,21 @@ English · [简体中文](zh/releasing.md)
 
 ## Overview
 
-Product releases version the Python distribution, CLI, server image and GitHub source tag together. The product version is owned by `pyproject.toml`; `uv.lock` records the resolved distribution. The procedure below uses 0.3.0 as the release example. Its [release record](releases/0.3.0.md) describes verification and links to the release artifacts. Release preparation verifies the current code and its artifacts; publication requires the maintainer's instruction to release that version.
+Product releases version the Python distribution, CLI, server image and GitHub source tag together. `pyproject.toml` defines the product version and `uv.lock` records the resolved distribution. The procedure uses 0.3.0 as the example. Its release notes summarize changes, list upgrade steps and link to published artifacts and verification. Prepare and verify the current code and artifacts before publishing the version the maintainer authorizes. [v0.3.0 release notes](releases/0.3.0.md)
 
 Integration packages have independent versions. Build new versioned archives for changed clients and reuse the existing archives for unchanged clients. GitHub Release archives can be installed directly. npm publication is a separate channel. Preserve earlier product tags, images and release records.
 
 ## 1. Review release notes and documentation
 
-Every new product version in `pyproject.toml` requires a release record at `docs/releases/<version>.md`, one file per version. See the [initial release notes](releases/0.0.1.md). Its **Changes** and **Upgrade** sections tell users what was added, changed or fixed, any compatibility or migration actions, and known limitations. Reuse both sections as the GitHub Release notes. Keep historical release records unchanged; a version bump alone does not justify changing historical version references or independently versioned plugin packages.
+Write one release record at `docs/releases/<version>.md` for each new product version in `pyproject.toml`. Describe user-visible changes and known limitations under `## Changes`. Add `## Upgrade` when users need migration, configuration or compatibility steps. Use **Changes** and any **Upgrade** section as the GitHub Release description. [Initial release notes](releases/0.0.1.md)
 
-After setting the intended version, stage the intended new files so the scanner includes them, then generate a draft against the previous product tag. For example, to draft a 0.3.0 review from v0.2.1, write the scanner output to a temporary file.
-
-```bash
-mkdir -p tmp
-python tools/check_release_docs.py --base v0.2.1 --prepare > tmp/release-0.3.0-draft.md
-git diff v0.2.1 -- src configs migrations deploy integrations pyproject.toml
-```
-
-The scanner inventories every tracked Markdown, reStructuredText and AsciiDoc file, including translations, nested integration guides and repository instructions. It lists changed files since the previous product tag. Compare every document's claims, examples, commands and configuration with the changed code and its consumers. Update affected documents, then regenerate the draft after the final code and documentation edits. Fill in the release notes and replace every pending entry with one of these results and a concrete explanation, citing relevant source paths where useful:
-
-```markdown
-- **updated** `docs/api.md`: Documented the new request field implemented in src/oam/contracts/.
-- **no update needed** `deploy/README.md`: Deployment commands and configuration are unchanged.
-```
-
-Run the checker before building or publishing the release:
+Compare the release with the previous product tag and update affected documentation and translations. Before building or publishing, check the notes against the previous product version. For example, to check the 0.3.0 notes against v0.2.1, run the following command.
 
 ```bash
-python tools/check_release_docs.py --base v0.2.1
+python tools/check_release_docs.py --base v0.2.1 --require-version-change
 ```
 
-The checker rejects missing release notes, pending or omitted document reviews, an `updated` claim without a document change, and reviews made stale by changes to tracked file contents. The current release record is excluded from its own fingerprint so completing the notes does not invalidate the review. New files must be staged before drafting; removed documents leave the current inventory. The **Base** field records the previous product tag's commit; **Scope** fingerprints the reviewed tracked inputs. Missing Git history or tags fails the check; fetch full history and tags first. No models or external services are called, and the checker never edits files.
-
-CI checks product version changes on pull requests, `main`, product tags and manual runs. Candidate builds run the same gate before building images. At an exact product tag after the historical `v0.0.1` release, automatic checks use the previous release as the baseline and require a completed review and matching tag. Between tags, unchanged product versions skip the release requirement. The coding agent or releaser owns semantic review: passing this structural check does not certify documentation accuracy. Existing releases do not require retrospective records; plugin-only releases retain their independent versioning and release notes. Local checks cannot prevent a maintainer from manually publishing outside this procedure; keep the **Release documentation / review** status required in repository branch and tag protections where supported.
+The checker requires a populated `## Changes` section when the product version changes. Pull requests use their base commit. Checks on `main` and candidate builds use the latest reachable product tag. A product tag must match the version in `pyproject.toml` and use a new version relative to the previous release. The maintainer reviews the notes and the affected documentation. Plugin releases use their own versions and release notes.
 
 ## 2. Verify the current source and upgrade
 
@@ -92,7 +75,7 @@ The opt-in `tests/release/verify_candidate.py` command uses the bounded syntheti
 
 ## 4. Publish the verified product
 
-After committing the verified source, create the new annotated product tag at that exact commit and run the documentation gate against the previous product release. Do not move an existing tag. Create a source archive from the new tag and checksums for the reviewed distribution, source and plugin archives. Attach those artifacts and sanitized verification evidence to the GitHub Release, using the release record's Changes and Upgrade sections as its notes.
+After committing the verified source, create a new annotated product tag at that exact commit and run the release notes check against the previous product release. Keep existing tags in place. Create a source archive from the new tag and checksums for the reviewed distribution, source and plugin archives. Attach those artifacts and sanitized verification evidence to the GitHub Release and use the notes prepared in step 1 as its description.
 
 Publish the multi-architecture image from that same source. The example shows the 0.3.0 tags. For a new release, use its corresponding exact version tags and moving aliases.
 

@@ -26,13 +26,16 @@ uv run --with playwright pytest -q tests/browser
 
 Run `python tools/check_docs.py` from the repository root. The checker scans regular Git-tracked Markdown, MDX, reStructuredText and AsciiDoc files. It matches `_CN` and `_JA` files and files under `docs/zh/` and `docs/ja/` to their English counterparts. Existing translations must have equal physical line counts and matching Markdown structure. English-only documents can be checked before translations exist.
 
-The optional local [pre-push hook](tools/hooks/pre-push) runs these rules against the outgoing commit when docs change on remote `main`. It needs Python and Git and works without `.env` or model credentials. If a hook already exists, add the documentation check to it.
+The local [pre-commit hook](tools/hooks/pre-commit) checks the staged snapshot when a commit changes documentation. It needs Python and Git. Install both files once per clone to share the check across its linked worktrees. If you already have a pre-commit hook, add the documentation command to it.
 
 ```bash
-install -m 0755 tools/hooks/pre-push "$(git rev-parse --git-path hooks)/pre-push"
+hooks=$(git rev-parse --path-format=absolute --git-path hooks)
+install -d "$hooks"
+install -m 0644 tools/check_docs.py "$hooks/oam-check-docs.py"
+install -m 0755 tools/hooks/pre-commit "$hooks/pre-commit"
 ```
 
-When the hook reports a mismatch, compare the affected translations with the English source, commit the correction, and retry the push.
+After installing the pre-commit hook, remove the documentation check from any previous pre-push hook. When the new hook reports a mismatch, compare the affected translations with the English source, stage the correction, and retry the commit.
 
 ## Change Boundaries
 

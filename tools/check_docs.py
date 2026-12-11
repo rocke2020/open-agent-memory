@@ -7,9 +7,7 @@ import sys
 from io import StringIO
 from pathlib import Path
 
-from check_release_docs import DOCUMENT_SUFFIXES
-
-DOC_SUFFIXES = DOCUMENT_SUFFIXES | {".mdx"}
+DOC_SUFFIXES = {".md", ".mdx", ".rst", ".adoc"}
 TRANSLATION_SUFFIX = re.compile(r"_(?:CN|JA)$", re.IGNORECASE)
 MARKDOWN_MARKER = re.compile(r"^\s*(#{1,6}(?=\s)|[-+*](?=\s)|\d+[.)](?=\s)|\||>{1,})")
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
@@ -75,37 +73,45 @@ def commit_id(ref: str) -> str:
     return git("rev-parse", "--verify", "--end-of-options", f"{ref}^{{commit}}").decode().strip()
 
 
-def committed_documents(revision: str) -> dict[Path, str]:
+def tree_documents(tree: str) -> dict[Path, str]:
     documents = {}
-    for entry in git("ls-tree", "-r", "-z", revision).decode().split("\0"):
+    for entry in git("ls-tree", "-r", "-z", tree).decode().split("\0"):
         meta, _, name = entry.partition("\t")
         path = Path(name)
         if (
             meta.startswith(("100644 blob ", "100755 blob "))
             and path.suffix.lower() in DOC_SUFFIXES
         ):
-            documents[path] = git("show", f"{revision}:{name}").decode()
+            documents[path] = git("show", f"{tree}:{name}").decode()
     return documents
+
+
+def docs_changed(*args: str) -> bool:
+    changed = git_paths("diff", "--no-renames", "--name-only", "-z", *args, "--")
+    return any(path.suffix.lower() in DOC_SUFFIXES for path in changed)
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--revision", help="Check committed docs instead of working files")
+    snapshot = parser.add_mutually_exclusive_group()
+    snapshot.add_argument("--revision", help="Check committed docs instead of working files")
+    snapshot.add_argument("--staged", action="store_true", help="Check the docs staged for commit")
     parser.add_argument("--base", help="Skip the check if no docs changed from this commit")
     args = parser.parse_args()
     if args.base and not args.revision:
         parser.error("--base requires --revision")
     try:
-        if args.revision:
+        if args.staged:
+            if not docs_changed("--cached"):
+                return 0
+            documents = tree_documents(git("write-tree").decode().strip())
+        elif args.revision:
             revision = commit_id(args.revision)
             if args.base and set(args.base) != {"0"}:
                 base = commit_id(args.base)
-                changed = git_paths(
-                    "diff", "--no-renames", "--name-only", "-z", base, revision, "--"
-                )
-                if not any(path.suffix.lower() in DOC_SUFFIXES for path in changed):
+                if not docs_changed(base, revision):
                     return 0
-            documents = committed_documents(revision)
+            documents = tree_documents(revision)
         else:
             documents = {
                 path: path.read_text(encoding="utf-8")

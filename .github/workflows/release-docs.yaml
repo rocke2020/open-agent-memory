@@ -22,11 +22,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - name: Test release documentation gate
+      - name: Test the release notes check
         run: |
           python -m pip install 'pytest>=8.4'
           python -m pytest -q tests/unit/test_release_docs.py
-      - name: Check release notes and documentation review
+      - name: Check release notes and version
         env:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
         shell: bash
@@ -35,7 +35,7 @@ jobs:
             version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
             [[ "$GITHUB_REF_NAME" == "v$version" ]] || { echo "Tag and project version disagree"; exit 1; }
             base=$(git describe --tags --match 'v[0-9]*' --abbrev=0 HEAD^)
-            python tools/check_release_docs.py --base "$base" --require-review
+            python tools/check_release_docs.py --base "$base" --require-version-change
           elif [[ -n "$PR_BASE" ]]; then
             python tools/check_release_docs.py --base "$PR_BASE"
           else

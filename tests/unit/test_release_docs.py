@@ -32,7 +32,7 @@ def release_repo(tmp_path):
 
 def run_gate(root, *args):
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--base", "v0.0.1", *args],
+        [sys.executable, str(SCRIPT), *args],
         cwd=root,
         capture_output=True,
         text=True,
@@ -43,19 +43,10 @@ def bump(root):
     (root / "pyproject.toml").write_text('[project]\nversion = "0.0.2"\n')
 
 
-def finish_review(root):
-    draft = run_gate(root, "--prepare")
-    assert draft.returncode == 0, draft.stderr
-    report = draft.stdout.replace("TODO: describe user-visible changes.", "- Fix startup errors.")
-    report = report.replace("**pending**", "**no update needed**")
-    report = report.replace(
-        "TODO: compare with changed code.", "Startup fix preserves this contract."
-    )
-    path = root / "docs/releases/0.0.2.md"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(report)
-    git(root, "add", ".")
-    return path
+def write_notes(root, sections):
+    notes = root / "docs/releases/0.0.2.md"
+    notes.parent.mkdir(parents=True, exist_ok=True)
+    notes.write_text(f"# Open Agent Memory 0.0.2\n\n{sections}\n")
 
 
 def test_ordinary_code_changes_do_not_require_release_notes(release_repo):
@@ -72,105 +63,80 @@ def test_version_bump_without_release_notes_is_blocked(release_repo):
     assert "docs/releases/0.0.2.md" in result.stderr
 
 
-def test_draft_scans_all_docs_and_lists_changes_since_release(release_repo):
+def test_release_notes_with_changes_only_pass(release_repo):
     bump(release_repo)
+    write_notes(release_repo, "## Changes\n\n- Fix startup errors.")
     (release_repo / "app.py").write_text("LIMIT = 2\n")
-    result = run_gate(release_repo, "--prepare")
-    assert result.returncode == 0, result.stderr
-    assert "`README.md`" in result.stdout
-    assert "`README_CN.md`" in result.stdout
-    assert "`app.py`" in result.stdout
-    report = release_repo / "docs/releases/0.0.2.md"
-    report.parent.mkdir(parents=True)
-    report.write_text(result.stdout)
-    rejected = run_gate(release_repo)
-    assert rejected.returncode == 1
-    assert "unresolved" in rejected.stderr
-
-
-def test_completed_review_passes_and_new_code_invalidates_it(release_repo):
-    bump(release_repo)
-    finish_review(release_repo)
     result = run_gate(release_repo)
     assert result.returncode == 0, result.stderr
-    (release_repo / "app.py").write_text("LIMIT = 3\n")
-    result = run_gate(release_repo)
-    assert result.returncode == 1
-    assert "stale" in result.stderr
 
 
-@pytest.mark.parametrize("bad", ["missing document", "pending", "empty changes", "false update"])
-def test_incomplete_reviews_are_blocked(release_repo, bad):
+@pytest.mark.parametrize(
+    "sections",
+    [
+        "## Upgrade\n\nRestart the service.",
+        "## Changes\n\n## Upgrade\n\nRestart the service.",
+        "## Changes\n\n# Upgrade\n\nRestart the service.",
+        "## Changes\n\nTODO: Describe user-visible changes.",
+        "## Changes\n\n<!-- Fill in before publishing. -->",
+        "```markdown\n## Changes\n\n- Example only.\n```",
+        "## Changes\n\n##\tUpgrade\n\nRestart the service.",
+    ],
+    ids=[
+        "missing",
+        "empty",
+        "top-level-heading",
+        "placeholder",
+        "comment",
+        "fenced-example",
+        "tab-heading",
+    ],
+)
+def test_incomplete_release_notes_are_blocked(release_repo, sections):
     bump(release_repo)
-    path = finish_review(release_repo)
-    report = path.read_text()
-    if bad == "missing document":
-        report = "\n".join(line for line in report.splitlines() if "`README_CN.md`" not in line)
-    elif bad == "pending":
-        report = report.replace("**no update needed**", "**pending**", 1)
-    elif bad == "empty changes":
-        report = report.replace("- Fix startup errors.", "")
-    else:
-        report = report.replace("**no update needed**", "**updated**", 1)
-    path.write_text(report)
+    write_notes(release_repo, sections)
     result = run_gate(release_repo)
     assert result.returncode == 1, result.stdout
+    assert "## Changes" in result.stderr
 
 
-def test_new_document_is_included_and_missing_base_fails_closed(release_repo):
+def test_missing_base_fails_closed(release_repo):
     bump(release_repo)
-    (release_repo / "new guide.md").write_text("# New guide\n")
-    git(release_repo, "add", ".")
-    result = run_gate(release_repo, "--prepare")
-    assert "`new guide.md`" in result.stdout
-    git(release_repo, "tag", "-d", "v0.0.1")
-    result = run_gate(release_repo)
+    result = run_gate(release_repo, "--base", "v0.0.0")
     assert result.returncode == 1
-    assert "base" in result.stderr.lower()
+    assert "Release notes check failed" in result.stderr
 
 
-def test_updated_non_english_document_passes(release_repo):
+def test_unchanged_version_on_pr_does_not_require_notes(release_repo):
     bump(release_repo)
-    (release_repo / "使用指南.md").write_text("# Usage\nNew instructions.\n")
     git(release_repo, "add", ".")
-    path = finish_review(release_repo)
-    path.write_text(
-        path.read_text().replace("**no update needed** `使用指南.md`", "**updated** `使用指南.md`")
-    )
-    result = run_gate(release_repo)
-    assert result.returncode == 0, result.stderr
-
-
-def test_pr_base_still_reviews_all_changes_since_the_previous_release(release_repo):
-    (release_repo / "app.py").write_text("LIMIT = 2\n")
-    git(release_repo, "add", ".")
-    git(release_repo, "commit", "-qm", "Earlier code change")
+    git(release_repo, "commit", "-qm", "Prepare candidate")
     base = git(release_repo, "rev-parse", "HEAD")
-    bump(release_repo)
-    result = run_gate(release_repo, "--base", base, "--prepare")
+    result = run_gate(release_repo, "--base", base)
     assert result.returncode == 0, result.stderr
-    assert "`app.py`" in result.stdout
+    assert "unchanged" in result.stdout
 
 
 def test_tag_checks_require_a_new_version(release_repo):
-    result = run_gate(release_repo, "--require-review")
+    result = run_gate(release_repo, "--base", "v0.0.1", "--require-version-change")
     assert result.returncode == 1
     assert "before the version bump" in result.stderr
 
 
-@pytest.mark.parametrize("state", ["complete", "missing", "pending", "stale"])
+@pytest.mark.parametrize("state", ["complete", "missing", "wrong tag"])
 def test_default_candidate_check_validates_a_new_product_tag(release_repo, state):
     bump(release_repo)
-    report = finish_review(release_repo)
+    if state != "missing":
+        write_notes(
+            release_repo,
+            "## Changes\n\n- Fix startup errors.\n\n## Upgrade\n\nRestart the service.",
+        )
+    git(release_repo, "add", ".")
     git(release_repo, "commit", "-qm", "Prepare release")
-    git(release_repo, "tag", "v0.0.2")
+    git(release_repo, "tag", "v0.0.3" if state == "wrong tag" else "v0.0.2")
+    result = run_gate(release_repo)
+    assert result.returncode == (0 if state == "complete" else 1), result.stderr
+    if state == "wrong tag":
+        assert "Product tag and project version disagree" in result.stderr
     if state == "missing":
-        report.unlink()
-    elif state == "pending":
-        report.write_text(report.read_text().replace("**no update needed**", "**pending**", 1))
-    elif state == "stale":
-        (release_repo / "app.py").write_text("LIMIT = 3\n")
-    result = subprocess.run(
-        [sys.executable, str(SCRIPT)], cwd=release_repo, capture_output=True, text=True
-    )
-    assert result.returncode == (0 if state == "complete" else 1), result.stdout
+        assert "Missing release notes" in result.stderr
