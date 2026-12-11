@@ -436,6 +436,49 @@ def document_command(version=1, **changes):
     )
 
 
+def test_inspector_lists_resources_by_first_added_time_across_pages(source_database, monkeypatch):
+    connection, authority = source_database
+    repository = SourceRepository()
+    for resource_id, added_at in (
+        ("z-old", "2026-01-01T00:00:00Z"),
+        ("a-tied", "2026-01-02T00:00:00Z"),
+        ("b-new", "2026-01-03T00:00:00Z"),
+        ("m-tied", "2026-01-02T00:00:00Z"),
+    ):
+        repository.accept(
+            connection,
+            authority,
+            document_command(
+                source_id=resource_id,
+                evidence_id=f"evidence-{resource_id}",
+                operation_id=f"operation-{resource_id}",
+                idempotency_key=f"request-{resource_id}",
+                work_unit_id=f"work-{resource_id}",
+            ),
+        )
+        connection.execute(
+            "UPDATE sources SET created_at=%s WHERE tenant_id=%s AND user_id=%s AND source_id=%s",
+            (added_at, authority.tenant_id, authority.user_id, resource_id),
+        )
+    repository.accept(
+        connection,
+        authority,
+        document_command(2, source_id="z-old", expected_active_version=1),
+    )
+    monkeypatch.setattr("oam.db.inspection.INSPECTION_PAGE_SIZE", 2)
+    inspector = SourceInspector()
+
+    first = inspector.list_resources(connection, authority, after=None)
+    assert [item["resource_id"] for item in first["items"]] == ["b-new", "m-tied"]
+    assert first["next_after"] == "m-tied"
+    second = inspector.list_resources(connection, authority, after=first["next_after"])
+    assert [(item["resource_id"], item["active_version"]) for item in second["items"]] == [
+        ("a-tied", 1),
+        ("z-old", 2),
+    ]
+    assert second["next_after"] is None
+
+
 def test_labels_survive_revision_and_can_be_cleared(source_database):
     connection, authority = source_database
     repository = SourceRepository()

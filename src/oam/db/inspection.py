@@ -114,13 +114,31 @@ class SourceInspector:
         query: str | None = None,
     ) -> dict:
         query = query.strip() or None if query is not None else None
+        newest_first = input_role == "evidence_resource"
+        order = "added_at DESC,resource_id DESC" if newest_first else "resource_id"
+        boundary = (
+            "(%s::timestamptz IS NULL OR (added_at,resource_id)<(%s::timestamptz,%s))"
+            if newest_first
+            else "resource_id>%s"
+        )
         with connection.transaction():
             epoch = self._admit(connection, authority)
+            cursor_time = None
+            if newest_first and after:
+                cursor_row = connection.execute(
+                    "SELECT created_at FROM sources WHERE tenant_id=%s AND user_id=%s "
+                    "AND input_role=%s AND source_id=%s",
+                    (authority.tenant_id, authority.user_id, input_role, after),
+                ).fetchone()
+                if cursor_row is None:
+                    raise ValueError("invalid resource cursor")
+                cursor_time = cursor_row[0]
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     "WITH available AS MATERIALIZED ("
                     "SELECT s.tenant_id,s.user_id,s.source_id AS resource_id,"
-                    "s.resource_type,s.active_version,s.labels,s.title,v.received_at,"
+                    "s.resource_type,s.active_version,s.labels,s.title,"
+                    "s.created_at AS added_at,v.received_at,"
                     "v.media_type,v.byte_length,encode(v.content_sha256,'hex') AS sha256,"
                     "s.input_role "
                     "FROM sources s JOIN source_versions v ON "
@@ -135,8 +153,7 @@ class SourceInspector:
                     "AND e.source_id=a.resource_id AND e.source_version=a.active_version "
                     "AND e.status='active' AND p.visible_to IS NULL "
                     "AND (p.passage_id=%s OR strpos(lower(p.normalized_text),lower(%s))>0)))),"
-                    "page AS (SELECT * FROM filtered WHERE resource_id>%s "
-                    "ORDER BY resource_id LIMIT %s) "
+                    f"page AS (SELECT * FROM filtered WHERE {boundary} ORDER BY {order} LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
                     "p.media_type,p.byte_length,p.sha256,p.labels,p.title,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
@@ -147,7 +164,7 @@ class SourceInspector:
                     "AND source_version=p.active_version "
                     "AND kind IN ('index_resource','index_profile_resource') "
                     "ORDER BY created_at DESC,operation_id DESC LIMIT 1) o ON true "
-                    "ORDER BY p.resource_id",
+                    f"ORDER BY {order}",
                     (
                         authority.tenant_id,
                         authority.user_id,
@@ -156,7 +173,7 @@ class SourceInspector:
                         query,
                         query,
                         query,
-                        after or "",
+                        *((cursor_time, cursor_time, after) if newest_first else (after or "",)),
                         INSPECTION_PAGE_SIZE + 1,
                     ),
                 )
