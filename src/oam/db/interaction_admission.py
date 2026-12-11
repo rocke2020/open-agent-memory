@@ -25,7 +25,9 @@ def interaction_command(
     body.validate_limits(config)
     identifier = token_hex(16)
     source_id = f"src_{identifier}"
-    caller = body.model_dump(mode="json")
+    caller = body.model_dump(
+        mode="json", exclude={"passage_prefix"} if body.passage_prefix is None else None
+    )
     if expected_active_version is not None:
         caller["expected_active_version"] = expected_active_version
     request_bytes = json.dumps(
@@ -63,4 +65,5 @@ def interaction_command(
         generation_id=index_generation(config, environment),
         attempts_remaining=config.retry.max_attempts,
         expected_active_version=expected_active_version,
+        passage_prefix=body.passage_prefix,
     )

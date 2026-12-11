@@ -1385,7 +1385,9 @@ class DatabaseRuntime:
 
         # Keep existing request hashes replayable, and generated IDs out of the caller hash.
         omitted = {
-            name for name in ("labels", "title", "document_id") if getattr(body, name) is None
+            name
+            for name in ("labels", "title", "document_id", "passage_prefix")
+            if getattr(body, name) is None
         }
         pdf_markdown_method = (
             body.pdf_markdown_method if isinstance(body, RetainOriginalDocument) else None
@@ -1556,6 +1558,7 @@ class DatabaseRuntime:
                     title=body.title,
                     require_existing=body.document_id is not None,
                     pdf_markdown_method=pdf_markdown_method,
+                    passage_prefix=body.passage_prefix,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
                 indexing_config=self.config,

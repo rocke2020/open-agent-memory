@@ -33,7 +33,11 @@ class UserRequest(FrozenContract):
 
 
 class RetainMetadata(SourceMetadata, UserRequest):
-    pass
+    passage_prefix: str | None = Field(
+        default=None,
+        pattern=r"^[^\x00]*$",
+        description="Literal source embedding prefix. Null inherits. An empty string clears it.",
+    )
 
 
 class RetainMessage(FrozenContract):

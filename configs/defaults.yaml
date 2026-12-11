@@ -455,7 +455,7 @@ models:
     # Input auto follows a scalar preset first, otherwise the recognized model ID.
     # Request auto always follows the model ID, independently of the scalar preset.
     # Strict positive integers override each bound.
-    # Ordinary inputs may trim. Resource page search and title_text retrieval keep the full prefixed query.
+    # Ordinary inputs may trim. Recall keeps the full query together with its prefix.
     # Whole-batch bounds reject before HTTP.
     # Unknown request bounds and explicit null do not add a local bound.
     # auto: OpenAI 8192; Qwen3 32768; Tencent KinFRA text 32768; unknown model 8192.
@@ -464,8 +464,10 @@ models:
     max_request_tokens: auto
     # auto: OpenAI 2048; Tencent KinFRA text 128; all others have no additional local item cap.
     max_request_items: auto
-    # Optional query-only encoder instruction, including syntax and trailing separator.
-    query_prefix: ""
+    # Optional literal query and passage prefixes with any required trailing separator.
+    # Omit or use null for the model defaults and "" for raw text.
+    query_prefix: null
+    passage_prefix: null
     # Environment variable holding the embedding model identifier.
     model_env: OAM_EMBEDDING_MODEL
     # Environment variable holding the API base URL; /embeddings is appended.

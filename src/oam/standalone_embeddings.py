@@ -16,8 +16,9 @@ from oam.gemma_embeddings_api import (
     InvalidEmbeddingInput,
     ModelInput,
 )
+from oam.models.embedding_text import BUNDLED_GEMMA_MODEL
 
-MODEL = "embeddinggemma-2-onnx-q4"
+MODEL = BUNDLED_GEMMA_MODEL
 MODEL_PATH = Path("/opt/oam-embedding")
 CONTEXT_TOKENS = 8192
 FEATURE_DIMENSIONS = 512
@@ -85,11 +86,7 @@ class LocalEncoder:
         vectors, total_tokens = [], 0
         for item in inputs:
             if isinstance(item, str):
-                text = (
-                    item
-                    if item.startswith(("task: ", "title: "))
-                    else f"title: none | text: {item}"
-                )
+                text = item
                 image = None
             else:
                 provided_image, caption = item["image"], item.get("text", "")

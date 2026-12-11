@@ -21,7 +21,7 @@ def test_fresh_config_formats_only_recall_embedding_input(tmp_path, mode, prefix
     path = tmp_path / "runtime.yaml"
     path.write_text(json.dumps({"models": {"embedding": {"query_prefix": prefix}}}))
     selected = load_config(path)
-    assert (selected.sha256 != load_config(CONFIG_PATH).sha256) == bool(prefix)
+    assert selected.sha256 != load_config(CONFIG_PATH).sha256
     environment = {
         "OAM_EMBEDDING_MODEL": "synthetic",
         "OAM_EMBEDDING_URL": "http://model.test",
@@ -71,7 +71,7 @@ def test_fresh_config_formats_only_recall_embedding_input(tmp_path, mode, prefix
     assert "Apple harvest was good." in result["context"]
 
 
-@pytest.mark.parametrize("prefix", [None, 1, True, [], {}])
+@pytest.mark.parametrize("prefix", [1, True, [], {}])
 def test_embedding_query_prefix_rejects_non_text(tmp_path, prefix):
     path = tmp_path / "runtime.yaml"
     path.write_text(json.dumps({"models": {"embedding": {"query_prefix": prefix}}}))
@@ -80,6 +80,51 @@ def test_embedding_query_prefix_rejects_non_text(tmp_path, prefix):
 
 
 CONFIG_PATH = default_config_path()
+
+
+@pytest.mark.parametrize(
+    ("model", "request_override", "expected"),
+    [
+        ("google/embeddinggemma-2", {}, "task: search result | query: "),
+        ("google/embeddinggemma-2", {"query_prefix": None}, "task: search result | query: "),
+        ("google/embeddinggemma-2", {"query_prefix": ""}, ""),
+        ("google/embeddinggemma-2", {"query_prefix": "lookup: "}, "lookup: "),
+        ("Qwen/Qwen3-Embedding-0.6B", {}, ""),
+    ],
+)
+def test_model_default_and_request_override_reach_only_query_embedding(
+    model, request_override, expected
+):
+    query = "What changed about the apple harvest in 2025?"
+    sent = []
+
+    class Service(RecallService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            assert request.query == query
+            yield DatedRepository(request)
+
+    def respond(request):
+        sent.extend(json.loads(request.content)["input"])
+        return httpx.Response(
+            200,
+            json={"data": [{"index": 0, "embedding": [1.0] * CONFIG.index.embedding_dimensions}]},
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        models = RuntimeModels(
+            CONFIG,
+            {
+                "OAM_EMBEDDING_MODEL": model,
+                "OAM_EMBEDDING_URL": "http://embedding.test",
+                "OAM_EMBEDDING_KEY": "fixture",
+            },
+            http,
+        )
+        service = Service(CONFIG, None, models, generation_id="generation")
+        result = service.search(object(), SearchRequest(query=query, **request_override))
+    assert sent == [expected + query]
+    assert "Apple harvest was good." in result["context"]
 
 
 @pytest.mark.parametrize("mode", ["fast", "normal"])
@@ -132,7 +177,7 @@ def test_query_prefix_preparation_counts_the_complete_nonadditive_string(tmp_pat
         service = Service(config, None, models, generation_id="generation")
         service.search(object(), SearchRequest(query="b", recall_level=mode))
         service.search(object(), SearchRequest(query="b c", recall_level=mode))
-    assert sent == [["ab"], ["ab"]]
+    assert sent == [["ab"]]
     assert lexical_queries == ["b", "b c"]
 
 

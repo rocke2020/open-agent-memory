@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
 from oam.models.bindings import resolve_model_binding
 from oam.models.embedding_inputs import configured_embedding_admission
+from oam.models.embedding_text import passage_prefix
 from oam.retrieval.fts import FTS_RECIPE
 from oam.tokens import ESTIMATOR
 
@@ -102,6 +103,8 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
         "roles": roles,
     }
     generation_prefix = "gen_"
+    if (prefix := passage_prefix(config, environment)) is not None:
+        identity["indexed_text_prefix"] = prefix
     if config.resource.plain_text_embedding_opening:
         identity["plain_text_embedding"] = f"source-opening-{PLAIN_TEXT_OPENING_WORDS}-words-v1"
         generation_prefix = PLAIN_TEXT_OPENING_GENERATION_PREFIX

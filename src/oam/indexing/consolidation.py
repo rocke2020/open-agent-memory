@@ -28,6 +28,7 @@ from oam.indexing.extraction import (
 from oam.indexing.identity import INSIGHT_MODEL_RECIPE
 from oam.indexing.language import SOURCE_LANGUAGE_SAMPLE_SQL, detect_source_language
 from oam.indexing.store import MEMORY_REVISION, StaleConsolidationInputs, input_digest, stable_id
+from oam.models.embedding_text import passage_prefix
 from oam.retrieval.repository import RecallRepository
 
 INSIGHT_PROTECTED_TARGET_RANKS = 2
@@ -608,6 +609,7 @@ def _source_groups(store, connection, new_fact_ids, examined, *, deadline, confi
 
 def _prepared_actions(store, models, result, targets):
     by_id = {target["id"]: target for target in targets}
+    prefix = passage_prefix(store.config) or ""
     prepared = []
     for action in result.actions:
         if action.action not in {"UPDATE", "CREATE"}:
@@ -618,11 +620,18 @@ def _prepared_actions(store, models, result, targets):
         if target and embedding_text == (target["retrieval_text"] or target["text"]):
             vector = _vector(target["vector"])
         else:
+            (formatted_text,) = (
+                models.embedding_admission.prepare_passages((embedding_text,), prefix)
+                if prefix
+                else (embedding_text,)
+            )
             embedded = store.checkpoint(
                 "insight_embed",
-                embedding_text,
-                lambda text=embedding_text: models.embed(
-                    (text,), timeout_seconds=store.config.model.attempt_timeout_seconds
+                formatted_text,
+                lambda text=formatted_text: models.embed(
+                    (text,),
+                    timeout_seconds=store.config.model.attempt_timeout_seconds,
+                    preserve_input=bool(prefix),
                 ),
             )
             vector = embedded["vectors"][0]

@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Event, Lock
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
@@ -19,12 +20,13 @@ from pypdf import PdfWriter
 from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, load_config
 from oam.indexing.identity import index_generation
 from oam.indexing.store import input_digest, stable_id
-from oam.models.embedding_inputs import EmbeddingAdmission
+from oam.models.embedding_inputs import EmbeddingAdmission, EmbeddingInputLimitError
 from oam.models.runtime import (
     EmbeddingResult,
     ImageEmbeddingInput,
     ModelOutputError,
     ModelResult,
+    RuntimeModels,
     Usage,
 )
 from oam.resources.originals import AcceptedEvidenceResource
@@ -665,6 +667,167 @@ def test_legacy_text_page_generation_skips_projection_with_text_only_binding():
     assert models.embedded == [text]
     assert store.units[0]["text"] == text
     assert store.stages["source_searchable"] is True
+
+
+@pytest.mark.parametrize("override", ["chunk: ", ""])
+def test_resource_passage_snapshot_overrides_title_format_without_changing_evidence(override):
+    text = "Retain the sealed backup."
+    store = MemoryStore(content=text.encode())
+    store.config = store.config.model_copy(
+        update={
+            "resource": store.config.resource.model_copy(
+                update={"passage_embedding_format": "title_text"}
+            )
+        }
+    )
+    store.source["stage_state"] = {"indexing_settings": {"passage_prefix": override}}
+    models = LocalModels()
+
+    index_source._resource(store, models)
+
+    assert models.embedded == [override + text]
+    assert store.units[0]["text"] == text
+    assert store.source["original_bytes"] == text.encode()
+
+
+def test_long_html_passage_keeps_original_when_literal_embedding_input_is_bounded():
+    body = "repeated paragraph content " * 30 + "last detail"
+    original = f"<html><body><p>{body}</p></body></html>".encode()
+    store = MemoryStore(content=original, media_type="text/html")
+    store.source["stage_state"] = {"indexing_settings": {"passage_prefix": "chunk: "}}
+    models = LocalModels()
+    models.embedding_admission = EmbeddingAdmission(
+        TokenCounter("fixture", len, lambda text, limit: text[:limit]), 128, None, None, False
+    )
+
+    index_source._resource(store, models)
+
+    assert len(models.embedded) == 1 and models.embedded[0].startswith("chunk: repeated")
+    assert len(models.embedded[0]) <= 128
+    assert store.units[0]["text"] == body
+    assert store.source["original_bytes"] == original
+
+
+@pytest.mark.parametrize(
+    ("model", "snapshot", "expected_prefix"),
+    [
+        ("google/embeddinggemma-2", {}, ""),
+        ("embeddinggemma-2-onnx-q4", {}, "title: none | text: "),
+        ("embeddinggemma-2-onnx-q4", {"passage_prefix": ""}, ""),
+    ],
+)
+def test_resource_resume_keeps_existing_embedding_format(model, snapshot, expected_prefix):
+    text = "A legacy unfinished resource."
+    store = MemoryStore(content=text.encode())
+    store.config = store.config.model_copy(
+        update={
+            "models": ModelsConfig(
+                embedding=EmbeddingModelBinding(
+                    model=model,
+                    endpoint_env="FIXTURE_ENDPOINT",
+                    capabilities=frozenset({ModelCapability.EMBEDDINGS}),
+                )
+            )
+        }
+    )
+    store.source["stage_state"] = {"indexing_settings": snapshot}
+    models = LocalModels()
+    sent = []
+
+    def respond(request):
+        sent.extend(json.loads(request.content)["input"])
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 0, "embedding": [1.0] * store.config.index.embedding_dimensions}]
+            },
+        )
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as client:
+        models.embed = RuntimeModels(
+            store.config, {"FIXTURE_ENDPOINT": "http://model.test"}, client
+        ).embed
+        index_source._resource(store, models)
+
+    assert sent == [expected_prefix + text]
+    assert store.embedding_receipts[0][1] == input_digest((text,))
+
+
+def test_legacy_title_aware_opening_keeps_its_input_limit_behavior():
+    store = MemoryStore(content=b"source data")
+    store.generation_id = "gen_opening_v1_fixture"
+    models = LocalModels()
+    models.embedding_admission = EmbeddingAdmission(
+        TokenCounter("fixture", len, lambda text, limit: text[:limit]), 55, None, None, False
+    )
+    passages = [("passage", SimpleNamespace(text="x" * 30))]
+
+    with pytest.raises(EmbeddingInputLimitError):
+        list(
+            index_source._resource_passage_vectors(
+                store,
+                models,
+                passages,
+                plain_text_source="only the opening",
+                prefix="title: document.txt | text: ",
+                require_full_text=True,
+            )
+        )
+
+    assert models.embedded == []
+
+
+def test_interaction_does_not_embed_only_the_prefix_when_fact_text_exceeds_budget():
+    from oam.config import TokenizerConfig
+    from oam.contracts.evidence import EvidenceAppendRequest
+    from oam.models.embedding_inputs import configured_embedding_admission
+
+    class ExtractingModels(LocalModels):
+        def generate(self, role, **kwargs):
+            return ModelResult(
+                content='{"outcome":"facts","facts":[{"text":"中文事实","quote":"x"}]}',
+                usage=Usage(),
+            )
+
+    store = MemoryStore(content=b"x", input_role="interaction")
+    store.config = store.config.model_copy(
+        update={
+            "tokenizer": TokenizerConfig(type="oam-unicode-quarter-v1"),
+            "models": ModelsConfig(
+                embedding=EmbeddingModelBinding(
+                    model="fixture",
+                    endpoint_env="FIXTURE_ENDPOINT",
+                    capabilities=frozenset({ModelCapability.EMBEDDINGS}),
+                    max_input_tokens=4,
+                    tokenizer=TokenizerConfig(type="oam-unicode-quarter-v1"),
+                )
+            ),
+            "extraction": store.config.extraction.model_copy(update={"reference_max_facts": 0}),
+        }
+    )
+    prefix = "123456789012345"
+    store.source["stage_state"] = {"indexing_settings": {"passage_prefix": prefix}}
+    models = ExtractingModels()
+    models.embedding_admission = configured_embedding_admission(store.config)
+    request = EvidenceAppendRequest.model_validate(
+        {
+            "source_id": "document",
+            "messages": [
+                {
+                    "message_id": "first",
+                    "role": "user",
+                    "content": "x",
+                    "learning_eligible": True,
+                    "event_time": "2026-11-07T00:00:00Z",
+                }
+            ],
+        }
+    )
+
+    with pytest.raises(EmbeddingInputLimitError):
+        index_source._index_interaction(store.config, store, models, request)
+
+    assert models.embedded == [prefix + "x"]
 
 
 def test_oversized_text_page_keeps_its_original_searchable_passages():

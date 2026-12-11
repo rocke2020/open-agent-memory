@@ -56,6 +56,7 @@ class AcceptSource:
     title: str | None = None
     require_existing: bool = False
     pdf_markdown_method: str | None = None
+    passage_prefix: str | None = None
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -432,9 +433,24 @@ class SourceRepository:
             stage_state = {"resource_candidate": True} if command.stage_candidate else {}
             if indexing_config is not None:
                 from oam.db.memory_settings import read_memory_settings
+                from oam.models.embedding_text import passage_prefix
 
                 settings = read_memory_settings(connection, for_share=True)
-                stage_state["indexing_settings"] = settings.indexing_snapshot(indexing_config)
+                snapshot = settings.indexing_snapshot(indexing_config)
+                resource_format = indexing_config.resource.passage_embedding_format
+                snapshot["passage_embedding_format"] = resource_format
+                snapshot["passage_prefix"] = (
+                    command.passage_prefix
+                    if command.passage_prefix is not None
+                    else passage_prefix(
+                        indexing_config,
+                        title_aware_resource=(
+                            command.input_role == "evidence_resource"
+                            and resource_format == "title_text"
+                        ),
+                    )
+                )
+                stage_state["indexing_settings"] = snapshot
 
             if max_pending_per_user is not None:
                 require_queue_capacity(cursor, authority, max_pending_per_user)

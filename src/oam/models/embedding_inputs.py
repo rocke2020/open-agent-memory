@@ -73,6 +73,13 @@ class EmbeddingAdmission:
             )
         return result
 
+    def prepare_passages(self, texts: tuple[str, ...], prefix: str) -> tuple[str, ...]:
+        """Prepare a formatted batch that retains some passage text in every input."""
+        prepared = self.prepare(tuple(prefix + text for text in texts))
+        if any(not text[len(prefix) :].strip() for text in prepared):
+            raise EmbeddingInputLimitError("passage prefix leaves no room for text")
+        return prepared
+
     def fits(self, text: str) -> bool:
         count = self.counter.count(text)
         return all(

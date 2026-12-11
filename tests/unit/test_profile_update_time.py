@@ -216,7 +216,7 @@ def test_profile_view_reports_only_a_recorded_publication_time(monkeypatch) -> N
         inputs.identity,
         None,
         config.profile.max_input_tokens,
-        (config.models.embedding.query_prefix if config.models.embedding else ""),
+        ((config.models.embedding.query_prefix or "") if config.models.embedding else ""),
         "o200k_base",
         config.profile.max_memory_tokens,
     )

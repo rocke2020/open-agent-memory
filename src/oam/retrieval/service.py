@@ -25,6 +25,7 @@ from oam.contracts.search import SearchRequest, TimeBasis
 from oam.indexing.identity import RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
 from oam.models.decision import DecisionQuestion
 from oam.models.embedding_inputs import EmbeddingInputLimitError
+from oam.models.embedding_text import query_prefix
 from oam.models.runtime import ModelOutputError
 from oam.quotes import unique_quote
 from oam.resources.pdf_isolated import render_rerank_pages
@@ -429,6 +430,11 @@ class RecallService:
             neighbors = None  # Optional read unavailable. The consumer uses its normal lookup.
         return neighbors, (time.monotonic() - started) * 1000
 
+    def _query_prefix(self, request: SearchRequest) -> str:
+        if request.query_prefix is not None:
+            return request.query_prefix
+        return getattr(self.models, "embedding_query_prefix", query_prefix(self.config))
+
     def search(
         self,
         authority: AuthorizedUser,
@@ -464,7 +470,7 @@ class RecallService:
             ",".join(diagnostics["executed_arms"]),
             "partial" if diagnostics["partial"] else "ok",
             "rerank" if "rerank" in diagnostics["executed_stages"] else "relevance_order",
-            bool(self.config.models.embedding and self.config.models.embedding.query_prefix),
+            bool(self._query_prefix(request)),
             budget["include_chunks"],
             diagnostics["lexical_ranking"],
             local["query_entity_boost"],
@@ -495,6 +501,7 @@ class RecallService:
         request.validate_limits(self.config)
         if estimated_tokens(estimate_units(request.query)) > self.config.search.max_query_tokens:
             raise ValueError("query exceeds configured token limit")
+        prefix = self._query_prefix(request)
         started = time.monotonic()
         trace_id = f"trace_{uuid4().hex}"
         mode = request.recall_level.value
@@ -564,11 +571,7 @@ class RecallService:
                         "partial" if request.allow_partial else "failed",
                         type(exc).__name__,
                     )
-                oversized_query = (
-                    name == "embedding"
-                    and isinstance(exc, EmbeddingInputLimitError)
-                    and self.config.resource.passage_embedding_format == "title_text"
-                )
+                oversized_query = name == "embedding" and isinstance(exc, EmbeddingInputLimitError)
                 if not oversized_query and not request.allow_partial:
                     raise RecallUnavailable(f"{name} stage failed") from exc
                 degraded.append(name)
@@ -655,8 +658,7 @@ class RecallService:
             return result, (time.monotonic() - began) * 1000
 
         # The page read uses its own checkout and is joined before shared SQL reads begin.
-        binding = self.config.models.embedding
-        embedding_query = (binding.query_prefix if binding is not None else "") + request.query
+        embedding_query = prefix + request.query
         with ThreadPoolExecutor(
             max_workers=2 if parallel_page_lexical else 1, thread_name_prefix="oam-recall-text"
         ) as executor:
@@ -667,12 +669,7 @@ class RecallService:
                 lambda: self.models.embed(
                     (embedding_query,),
                     timeout_seconds=_remaining(deadline),
-                    **(
-                        {"preserve_input": True}
-                        if resource_page_search
-                        or self.config.resource.passage_embedding_format == "title_text"
-                        else {}
-                    ),
+                    preserve_input=True,
                 ),
             )
             vector = embedding.vectors[0] if embedding is not None else None

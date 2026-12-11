@@ -459,7 +459,8 @@ class VLMModelBinding(ModelBinding):
 
 class EmbeddingModelBinding(ModelBinding):
     protocol: Literal["openai_compatible"] = "openai_compatible"
-    query_prefix: str = ""
+    query_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
+    passage_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
     tokenizer: TokenizerConfig | Literal["auto", "openai", "qwen"] | None = "auto"
     max_input_tokens: Annotated[int, Field(strict=True, gt=0)] | Literal["auto"] | None = "auto"
     max_request_tokens: Annotated[int, Field(strict=True, gt=0)] | Literal["auto"] | None = "auto"

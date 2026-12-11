@@ -91,7 +91,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
             bytes(32),
             None,
             config.profile.max_input_tokens,
-            (config.models.embedding.query_prefix if config.models.embedding else ""),
+            ((config.models.embedding.query_prefix or "") if config.models.embedding else ""),
             "o200k_base",
             config.profile.max_memory_tokens,
         )
@@ -166,7 +166,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         inputs.identity,
         instruction,
         config.profile.max_input_tokens,
-        (config.models.embedding.query_prefix if config.models.embedding else ""),
+        ((config.models.embedding.query_prefix or "") if config.models.embedding else ""),
         "o200k_base",
         config.profile.max_memory_tokens,
     )
@@ -449,7 +449,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.stage["generation_calls"] == 1
         assert connection.deferred is None
     if instruction:
-        prefix = config.models.embedding.query_prefix if config.models.embedding else ""
+        prefix = (config.models.embedding.query_prefix or "") if config.models.embedding else ""
         assert models.query == prefix + instruction
         assert models.system.startswith("Answer the user's instruction directly.")
         assert models.request["instruction"] == instruction

@@ -101,6 +101,13 @@ def apply_indexing_snapshot(config: OAMConfig, state: dict[str, Any]) -> OAMConf
             "index": config.index.model_copy(
                 update={"generation_token_budget": snapshot["index_generation_token_budget"]}
             ),
+            "resource": config.resource.model_copy(
+                update={
+                    "passage_embedding_format": snapshot.get(
+                        "passage_embedding_format", config.resource.passage_embedding_format
+                    )
+                }
+            ),
         }
     )
 

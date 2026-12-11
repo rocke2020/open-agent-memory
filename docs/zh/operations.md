@@ -19,7 +19,7 @@ OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不�
 
 表中列出 `tokenizer: auto`、分词器对象及兼容 null 设置使用的模型默认值。标量 `openai` 和 `qwen` 仅按上述规则覆盖自动单条输入上限，不改变请求总量或条数上限。只有这些精确名称会被识别；其他命名空间、后缀、生成、重排及多模态模型名称均按未知处理。请求上限未知表示没有额外的本地限制，不代表服务商容量无限。OpenAI 规则依据其[向量 API 限制](https://developers.openai.com/api/reference/resources/embeddings/methods/create)。内置 Qwen 文件离线加载、验证固定哈希，并保留精确的内容计数器身份；来源记录见[第三方声明（英文）](../../THIRD_PARTY.md)。运维配置的别名只声明本地模型身份，不能证明远端服务与之相同。
 
-发起 HTTP 请求前，运行时和预检会将超长向量输入裁为满足 `max_input_tokens` 的原始 Unicode 前缀，计数包含查询前缀和分词器特殊 token 等完整最终输入。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。准备完成后再检查请求总量和条数，超限仍拒绝整个批次；OAM 不会为满足请求总上限继续裁减、重组批次或仅发送部分输入。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
+发起 HTTP 请求前，运行时和预检可在 Unicode 字符边界截短普通超长向量输入，以满足 `max_input_tokens`，计数包含分词器特殊 token。带前缀的段落输入必须保留部分正文。召回验证带前缀的完整查询，超出向量输入上限时跳过向量检索。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。准备完成后再检查请求总量和条数，超限仍拒绝整个批次；OAM 不会为满足请求总上限继续裁减、重组批次或仅发送部分输入。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
 
 托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条；当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 固定返回 2560 维向量，超过 OAM 当前 2000 维上限，因此识别 token 规则不代表支持完整接入流程。
 

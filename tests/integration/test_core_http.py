@@ -3146,7 +3146,7 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
                             None,
                             config.profile.max_input_tokens,
                             (
-                                config.models.embedding.query_prefix
+                                (config.models.embedding.query_prefix or "")
                                 if config.models.embedding
                                 else ""
                             ),

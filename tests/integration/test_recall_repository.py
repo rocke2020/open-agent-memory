@@ -1583,7 +1583,7 @@ def test_embedding_overlaps_real_lexical_read_and_both_drain(recall_database, mo
     monkeypatch.setattr(RecallRepository, "lexical", lexical)
 
     class OverlappingEmbedding(FixedModels):
-        def embed(self, texts, *, timeout_seconds):
+        def embed(self, texts, *, timeout_seconds, preserve_input=False):
             embedding_started.set()
             assert text_started.wait(1), "lexical retrieval never started"
             assert text_finished.wait(1), "lexical SQL did not complete during embedding"
@@ -1958,7 +1958,7 @@ class FixedModels:
     def __init__(self, dimensions):
         self.dimensions = dimensions
 
-    def embed(self, texts, *, timeout_seconds):
+    def embed(self, texts, *, timeout_seconds, preserve_input=False):
         assert timeout_seconds > 0
         return EmbeddingResult(
             vectors=((1.0,) + (0.0,) * (self.dimensions - 1),),

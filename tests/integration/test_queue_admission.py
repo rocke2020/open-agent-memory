@@ -262,7 +262,11 @@ def test_profile_refresh_reuses_work_and_obeys_queue_cap(queue_database):
                     bytes.fromhex(current["input_identity"]),
                     None,
                     config.profile.max_input_tokens,
-                    (config.models.embedding.query_prefix if config.models.embedding else ""),
+                    (
+                        (config.models.embedding.query_prefix or "")
+                        if config.models.embedding
+                        else ""
+                    ),
                     "o200k_base",
                     config.profile.max_memory_tokens,
                 ),

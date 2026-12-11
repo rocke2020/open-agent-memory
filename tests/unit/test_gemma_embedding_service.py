@@ -113,6 +113,23 @@ def test_gemma_service_rejects_vectors_that_cannot_support_retrieval(vectors, cr
     assert response.status_code == 502
 
 
+@pytest.mark.parametrize("text", ["Passage body", "chunk: Passage body"])
+def test_bundled_encoder_tokenizes_literal_oam_input(text):
+    from oam.gemma_embeddings_api import InvalidEmbeddingInput
+    from oam.standalone_embeddings import LocalEncoder
+
+    tokenizer = MagicMock()
+    tokenizer.encode.return_value = SimpleNamespace(ids=[0] * 8192)
+    encoder = LocalEncoder.__new__(LocalEncoder)
+    encoder._tokenizer = tokenizer
+    encoder._no_media = None
+
+    with pytest.raises(InvalidEmbeddingInput, match="context"):
+        encoder([text], None)
+
+    tokenizer.encode.assert_called_once_with(text, add_special_tokens=False)
+
+
 def test_gemma_service_returns_one_vector_per_mixed_batch_item(create_app):
     png = BytesIO()
     Image.new("RGB", (1, 1), (10, 20, 30)).save(png, "PNG")

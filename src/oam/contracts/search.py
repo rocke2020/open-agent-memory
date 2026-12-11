@@ -66,6 +66,11 @@ class SearchIncludeOptions(FrozenContract):
 
 
 class SearchOutputOptions(FrozenContract):
+    query_prefix: str | None = Field(
+        default=None,
+        pattern=r"^[^\x00]*$",
+        description="Literal query embedding prefix. Null inherits. An empty string clears it.",
+    )
     recall_level: RecallLevel = Field(
         default=RecallLevel.FAST,
         description=(

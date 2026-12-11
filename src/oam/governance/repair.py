@@ -19,6 +19,7 @@ from oam.indexing.extraction import (
 from oam.indexing.identity import INSIGHT_MODEL_RECIPE
 from oam.indexing.language import SOURCE_LANGUAGE_SAMPLE_SQL, detect_source_language
 from oam.indexing.store import MEMORY_REVISION, input_digest, log_insight_indexed, stable_id
+from oam.models.embedding_text import passage_prefix
 
 
 def repair_insights(store, models) -> bool:
@@ -42,6 +43,7 @@ def repair_insights(store, models) -> bool:
     outcomes = dict(state.get("repair_outcomes", {}))
     policy_epoch = int(store.source["policy_epoch"])
 
+    prefix = passage_prefix(store.config)
     for repair in repairs:
         if not isinstance(repair, dict):
             raise ValueError("invalid Insight repair metadata")
@@ -161,11 +163,17 @@ def repair_insights(store, models) -> bool:
 
         embedding_text = result.embedding_text
         assert embedding_text is not None
+        if prefix:
+            (embedding_text,) = models.embedding_admission.prepare_passages(
+                (embedding_text,), prefix
+            )
         vector = store.checkpoint(
             f"repair:{insight_id}:{revision}:{policy_epoch}:embed",
             embedding_text,
             lambda text=embedding_text: models.embed(
-                (text,), timeout_seconds=store.config.model.attempt_timeout_seconds
+                (text,),
+                timeout_seconds=store.config.model.attempt_timeout_seconds,
+                preserve_input=bool(prefix),
             ),
         )
         digest = input_digest(input_values)

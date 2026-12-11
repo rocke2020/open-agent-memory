@@ -6,8 +6,12 @@ import httpx
 import psycopg
 import pytest
 from api_test_app import create_api_only_app as create_app
-from test_core_http import ROOT, use_created_user_key
+from psycopg.conninfo import make_conninfo
+from test_core_http import ROOT, SyntheticIndexModels, use_created_user_key
 from test_core_http import core_database as core_database
+
+from oam.config import load_config
+from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
 
@@ -100,6 +104,74 @@ async def test_concurrent_document_appends_and_retry_do_not_lose_or_duplicate_te
         ).fetchall()
         assert len(rows) == 1
         assert bytes(rows[0][0]) in (b"First.\nSecond.\nThird.", b"First.\nThird.\nSecond.")
+
+
+@pytest.mark.parametrize(
+    ("passage_override", "expected"),
+    [(None, "title: none | text: "), ("chunk: ", "chunk: "), ("", "")],
+)
+async def test_gemma_text_embedding_formats_reach_worker_and_recall(
+    core_database, monkeypatch, tmp_path, passage_override, expected
+):
+    dsn, _, headers = core_database
+    monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
+    path = tmp_path / "resource.yaml"
+    path.write_text("resource:\n  generate_abstract: false\n  enable_img_embedding: false\n")
+    config = load_config(path).config
+    binding = config.models.embedding
+    assert binding is not None
+    worker_config = config.model_copy(
+        update={
+            "models": config.models.model_copy(
+                update={"embedding": binding.model_copy(update={"passage_prefix": "new default: "})}
+            )
+        }
+    )
+    app = create_app(path)
+    models = SyntheticIndexModels()
+    text = "The sealed backup must be retained for seven years."
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "prefix-test")
+        route = "/v1/users/prefix-test/resources"
+        body = {"input_type": "document", "text": text, "passage_prefix": passage_override}
+        key = {"Idempotency-Key": "prefix-retain"}
+        accepted = await client.post(route, json=body, headers=key)
+        assert accepted.status_code == 202, accepted.text
+        retry = await client.post(route, json=body, headers=key)
+        assert retry.json()["operation_id"] == accepted.json()["operation_id"]
+        conflict = await client.post(route, json={**body, "passage_prefix": "other: "}, headers=key)
+        assert conflict.status_code == 409, conflict.text
+        assert process_one(
+            worker_config,
+            make_conninfo(dsn, options="-c role=oam_queue"),
+            make_conninfo(dsn, options="-c role=oam_content"),
+            models=models,
+            worker_id="prefix-test-worker",
+        )
+        assert models.embedding_batches == [(expected + text,)]
+        app.state.runtime.models = models
+        for override, query_prefix in [
+            (None, "task: search result | query: "),
+            ("lookup: ", "lookup: "),
+            ("", ""),
+        ]:
+            result = await client.post(
+                "/v1/recall",
+                json={"user_id": "prefix-test", "query": text, "query_prefix": override},
+            )
+            assert result.status_code == 200, result.text
+            assert text in result.json()["context"]
+            assert models.embedding_batches[-1] == (query_prefix + text,)
+        original = await client.get(
+            f"/v1/users/prefix-test/resources/{accepted.json()['source_id']}/original"
+        )
+        assert original.status_code == 200, original.text
+        assert original.content == text.encode()
 
 
 async def test_user_without_a_grant_cannot_retain_or_recall(retain_client):

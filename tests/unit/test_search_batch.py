@@ -436,6 +436,7 @@ def test_delegated_search_uses_one_valid_plan_and_exposes_usage(
 
     def search_one(request, deadline_at):
         searched.append((request.query, deadline_at, request.time_basis))
+        assert request.query_prefix == "lookup: "
         settings = request.search_settings(config)
         assert settings.causal_graph is True
         assert settings.fact_source_bodies == "ranked"
@@ -454,6 +455,7 @@ def test_delegated_search_uses_one_valid_plan_and_exposes_usage(
             config,
             SearchRequest(
                 query="Lin city and response style",
+                query_prefix="lookup: ",
                 recall_level=mode,
                 include={"chunks": False},
                 overrides={"causal_graph": True, "fact_source_bodies": "ranked"},

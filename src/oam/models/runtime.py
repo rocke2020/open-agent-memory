@@ -22,6 +22,7 @@ from oam.capacity import CapacityUnavailable, PostgresCapacity
 from oam.config import MIN_GENERATION_OUTPUT_TOKENS, OAMConfig, ResourceConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.embedding_inputs import EmbeddingInputLimitError, configured_embedding_admission
+from oam.models.embedding_text import BUNDLED_GEMMA_MODEL, GEMMA_DOCUMENT_PREFIX, query_prefix
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
 from oam.tokens import resolve_counter
 
@@ -162,6 +163,7 @@ class RuntimeModels:
     ) -> None:
         self.config = config
         self._environment = dict(environment)
+        self.embedding_query_prefix = query_prefix(config, self._environment)
         self.ingestion_counter = resolve_counter(config.tokenizer, self._environment)
         self.embedding_admission = configured_embedding_admission(config, self._environment)
         self._http = http
@@ -385,6 +387,7 @@ class RuntimeModels:
         *,
         timeout_seconds: float,
         preserve_input: bool = False,
+        legacy_passage_format: bool = False,
         binding: ResolvedModelBinding | None = None,
     ) -> EmbeddingResult:
         """Return one vector per text or image input, in input order."""
@@ -413,6 +416,12 @@ class RuntimeModels:
                 )
             )
         if not images:
+            if legacy_passage_format and binding.model == BUNDLED_GEMMA_MODEL:
+                # The previous bundled encoder formatted these inputs after runtime admission.
+                texts = tuple(
+                    text if text.startswith(("task: ", "title: ")) else GEMMA_DOCUMENT_PREFIX + text
+                    for text in texts
+                )
             payload: dict[str, Any] = {"input": list(texts)}
         elif len(inputs) == 1:
             # Existing image-capable endpoints accept the single-image messages envelope.

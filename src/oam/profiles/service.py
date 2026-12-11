@@ -17,6 +17,7 @@ from oam.db.context import bind_user
 from oam.db.inspection import SourceInspector
 from oam.db.queue_admission import require_queue_capacity
 from oam.indexing.identity import index_generation
+from oam.models.embedding_text import query_prefix as profile_query_prefix
 from oam.operations.repository import PROFILE_REFRESH_ID_SQL, OperationRepository
 from oam.profiles.document import render_stored_profile_fields
 from oam.profiles.inputs import ProfileInputs, load_profile_inputs
@@ -72,10 +73,6 @@ def _latest_profile_instruction(
         (*key, profile_id),
     ).fetchone()
     return row[0] if row else None
-
-
-def profile_query_prefix(config: OAMConfig) -> str:
-    return config.models.embedding.query_prefix if config.models.embedding else ""
 
 
 def profile_system_and_query(instruction: str | None) -> tuple[str, str]:

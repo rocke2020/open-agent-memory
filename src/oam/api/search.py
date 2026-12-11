@@ -144,6 +144,7 @@ def _planned_batch(
 ) -> SearchManyRequest:
     batch = SearchManyRequest(
         queries=[request.query, *queries],
+        query_prefix=request.query_prefix,
         recall_level=request.recall_level,
         overrides=request.overrides,
         fast_graph=request.fast_graph,
@@ -197,6 +198,7 @@ def _run_batch(
             raise TimeoutError("recall deadline is exhausted")
         child = SearchRequest(
             query=query,
+            query_prefix=request.query_prefix,
             recall_level=request.recall_level,
             overrides=request.overrides,
             fast_graph=request.fast_graph,

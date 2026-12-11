@@ -56,6 +56,7 @@ from oam.indexing.store import (
     stable_id,
 )
 from oam.models.embedding_inputs import configured_embedding_admission
+from oam.models.embedding_text import document_prefix
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError, retryable_model_http_error
 from oam.workers.claims import claim_one
@@ -111,11 +112,26 @@ def _embedding_admission(config, models):
     return admission if admission is not None else configured_embedding_admission(config)
 
 
-def _embedding_fits(config, models):
+def _embedding_fits(config, models, prefix: str = ""):
     admission = _embedding_admission(config, models)
     if admission.max_input_tokens is None and admission.max_request_tokens is None:
         return None
+    if prefix:
+        return lambda text: admission.fits(prefix + text)
     return admission.fits
+
+
+def _indexing_snapshot(store):
+    return store.source.get("stage_state", {}).get("indexing_settings", {})
+
+
+def _embed_source_passages(store, models, texts, *, preserve_input=False):
+    return models.embed(
+        texts,
+        timeout_seconds=store.config.model.attempt_timeout_seconds,
+        preserve_input=preserve_input,
+        legacy_passage_format="passage_prefix" not in _indexing_snapshot(store),
+    )
 
 
 def process_one(
@@ -401,6 +417,7 @@ def _log_quote_overlap(operation_id, group_id, singleton_id, facts, vectors):
 
 
 def _index_interaction(config, store, models, request):
+    prefix = _indexing_snapshot(store).get("passage_prefix") or ""
     saved_passages, saved_facts, extraction_diagnostics, unfinished = store.resume_source()
     if extraction_diagnostics:
         with store.transaction() as connection:
@@ -502,10 +519,17 @@ def _index_interaction(config, store, models, request):
             vectors = (None,) * len(texts)
         else:
             batch_id = stable_id("facts_batch", [group_id])
+            embedding_texts = (
+                _embedding_admission(config, models).prepare_passages(texts, prefix)
+                if prefix
+                else texts
+            )
             vectors = checkpoint(
                 "facts_embed:" + batch_id,
-                texts,
-                lambda: models.embed(texts, timeout_seconds=config.model.attempt_timeout_seconds),
+                embedding_texts,
+                lambda: _embed_source_passages(
+                    store, models, embedding_texts, preserve_input=bool(prefix)
+                ),
                 **({"replay": replay} if replay is not None else {}),
             )["vectors"]
         published_ids = _publish_facts(
@@ -606,7 +630,7 @@ def _index_interaction(config, store, models, request):
             config.chunk.ingestion,
             previous_context=previous,
             counter=_ingestion_counter(config, models),
-            embedding_fits=_embedding_fits(config, models),
+            embedding_fits=_embedding_fits(config, models, prefix),
         )
         total_chunks += len(chunks)
         for passage_index, chunk in enumerate(chunk for chunk in chunks if chunk.text.strip()):
@@ -679,13 +703,13 @@ def _index_interaction(config, store, models, request):
             batch = prepared[offset : offset + PASSAGE_EMBED_BATCH_SIZE]
             if all(item[0] in saved_facts for item in batch):
                 continue
-            texts = tuple(chunk.text for _, chunk, _, _, _, _ in batch)
+            texts = tuple(prefix + chunk.text for _, chunk, _, _, _, _ in batch)
             batch_id = stable_id("passage_batch", [item[0] for item in batch])
             embedded = checkpoint(
                 "passage:" + batch_id,
                 texts,
-                lambda texts=texts: models.embed(
-                    texts, timeout_seconds=config.model.attempt_timeout_seconds
+                lambda texts=texts: _embed_source_passages(
+                    store, models, texts, preserve_input=bool(prefix)
                 ),
             )
             for (
@@ -812,7 +836,7 @@ def _resource_embedding_batch(store, models, batch):
     texts = tuple(text for _, _, text in batch)
 
     def embed():
-        result = models.embed(texts, timeout_seconds=store.config.model.attempt_timeout_seconds)
+        result = _embed_source_passages(store, models, texts)
         if len(result.vectors) != len(members):
             raise ModelOutputError("Resource embedding batch length mismatch", usage=result.usage)
         return {**result.model_dump(mode="json"), "resource_passages": members}
@@ -822,7 +846,7 @@ def _resource_embedding_batch(store, models, batch):
 
 
 def _resource_passage_vectors(
-    store, models, passages, *, plain_text_source: str | None, title: str = ""
+    store, models, passages, *, plain_text_source: str | None, prefix: str, require_full_text: bool
 ):
     cached = {}
     for stage, digest, output in store.resource_embedding_checkpoints():
@@ -853,17 +877,19 @@ def _resource_passage_vectors(
             opening = ""
     batch = []
     batch_tokens = 0
+    opening_prefix = opening if require_full_text else prefix + opening
     for passage_id, block in passages:
-        text = block.text
+        text = prefix + block.text
         if opening:
-            text = opening + text
+            opened = opening_prefix + block.text
             if input_limit is not None:
-                text = admission.counter.truncate(text, input_limit)
-                if not text[len(opening) :].strip():
-                    text = block.text
-        if store.config.resource.passage_embedding_format == "title_text":
-            text = f"title: {title or 'none'} | text: {text}"
+                opened = admission.counter.truncate(opened, input_limit)
+            if opened[len(opening_prefix) :].strip():
+                text = prefix + opened if require_full_text else opened
+        if require_full_text:
             admission.validate((text,))
+        elif prefix:
+            (text,) = admission.prepare_passages((text[len(prefix) :],), prefix)
         digest = input_digest(text).hex()
         saved = cached.get((passage_id, digest))
         tokens = admission.counter.count(text) if max_tokens is not None and saved is None else 0
@@ -901,12 +927,11 @@ def _resource(store, models):
     saved_passages = store.resource_passages()
     abstract_current = store.source.get("stage_state", {}).get("abstract_state") == "current"
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
-    fit = _embedding_fits(store.config, models)
-    if fit is not None and store.config.resource.passage_embedding_format == "title_text":
-        admission = _embedding_admission(store.config, models)
-
-        def fit(text):
-            return admission.fits(f"title: {metadata.filename or 'none'} | text: {text}")
+    title_aware = store.config.resource.passage_embedding_format == "title_text"
+    literal_prefix = _indexing_snapshot(store).get("passage_prefix")
+    titles = literal_prefix is None and title_aware
+    prefix = document_prefix(metadata.filename) if titles else literal_prefix or ""
+    fit = _embedding_fits(store.config, models, prefix)
 
     spans = {}
     visual_inputs = {}
@@ -1211,9 +1236,10 @@ def _resource(store, models):
             models,
             text_passages,
             plain_text_source=plain_text_source,
-            title=metadata.filename,
+            prefix=prefix,
+            require_full_text=titles,
         )
-        if batch_text or store.config.resource.passage_embedding_format == "title_text"
+        if batch_text or prefix
         else None
     )
     for ordinal, (passage_id, block) in enumerate(passages):
@@ -1234,9 +1260,7 @@ def _resource(store, models):
             vector = store.checkpoint(
                 "passage:" + passage_id,
                 block.text,
-                lambda text=block.text: models.embed(
-                    (text,), timeout_seconds=store.config.model.attempt_timeout_seconds
-                ),
+                lambda text=block.text: _embed_source_passages(store, models, (text,)),
             )["vectors"][0]
         else:
             vector = next(batched_vectors)
@@ -1365,6 +1389,7 @@ def _resource(store, models):
             spans=spans,
             pixels_remaining=store.config.resource.max_total_pixels - rendered_pixels,
             admission=_embedding_admission(store.config, models),
+            passage_prefix=literal_prefix,
         )
     abstract_requested = store.config.resource.generate_abstract and bool(source_text.strip())
     reuse_abstract = (

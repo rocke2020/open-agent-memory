@@ -69,7 +69,7 @@ models:
 
 向量模型使用 `openai_compatible` 时追加 `/embeddings`，OpenAI 兼容重排追加 `/rerank`。DashScope 追加 `/services/rerank/text-rerank/text-rerank`，URL 已以完整路径结尾时直接使用，并发送其原生的 input 和 parameters。Resource 的 `text_image` 模式还会发送选中的页面图像。决策模型使用独立的固定协议 `system_one`，默认禁用，模型环境变量为空时也不会启用。
 
-向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。普通输入可能截断。Resource 页面检索及 `title_text` 检索对带前缀的完整查询生成向量，超限时在发送 HTTP 请求前拒绝。整批请求超限时也在发出 HTTP 请求前拒绝。本地计数无法验证它与服务端计数一致。
+向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。段落输入可能截断，但必须保留段落正文。召回对带前缀的完整查询生成向量。超出向量输入上限时，跳过向量请求并报告降级。整批请求超限时也在发出 HTTP 请求前拒绝。本地计数无法验证它与服务端计数一致。
 
 ## 完整字段参考
 
@@ -450,12 +450,13 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.embedding.endpoint_env` | 字符串长度 ≥ 1 | `"OAM_EMBEDDING_URL"` | 保存 HTTP(S) 基础 URL 的环境变量名称。协议路径按上文说明追加。 |
 | `models.embedding.api_key_env` | 字符串长度 ≥ 1 或 null | `"OAM_EMBEDDING_KEY"` | 凭据环境变量名称。设为 `null` 时省略凭据，否则该变量必须解析为非空白值。 |
 | `models.embedding.capabilities` | 能力列表 | `["embeddings"]` | 用 `[embeddings, image_embeddings]` 启用同一向量空间中的 PNG 输入。向量维度必须符合 `index.embedding_dimensions`。 |
-| `models.embedding.query_prefix` | 字符串 | `""` | 可选的查询专用编码指令，包括语法和尾部分隔符。 |
+| `models.embedding.query_prefix` | 字符串或 null | `null` | 查询向量编码使用的指令，包含尾部分隔符。null 继承模型默认格式。EmbeddingGemma 2 使用完整搜索前缀，其他模型默认使用空前缀。 |
+| `models.embedding.passage_prefix` | 字符串或 null | `null` | 写入文本向量时使用的字面前缀。null 继承模型或 Resource 格式，`""` 直接发送原始文本。 |
 | `models.embedding.tokenizer` | 对象 或 "auto", "openai", "qwen" 或 null | `"auto"` | `auto` 选择对应的模型配置。标量预设包括 `openai`（8192）和 `qwen`（32768）。配置分词器对象可选择本地计数器。`null` 沿用通用计数器。 |
 | `models.embedding.tokenizer.type` | "oam-unicode-quarter-v1", "o200k_base", "cl100k_base", "tokenizer_json" | 配置父项时必填 | 本地计数器可使用指定词表、按 Unicode 字符数的四分之一估算，或读取本地 `tokenizer_json` 文件。 |
 | `models.embedding.tokenizer.file_env` | 字符串长度 ≥ 1 或 null | `null`（已配置父项时） | 保存本地 tokenizer JSON 文件路径的环境变量。仅在类型为 `tokenizer_json` 时必填，其他类型不得设置。 |
 | `models.embedding.tokenizer.add_special_tokens` | 布尔值 | `false`（已配置父项时） | 只有 `tokenizer_json` 可以加入特殊 token。使用指定词表或估算方式时必须为 `false`。 |
-| `models.embedding.max_input_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 单条输入上限。`auto` 优先采用标量 tokenizer 预设，否则按模型标识选择。OpenAI 或未知模型为 8192，Qwen3 或腾讯 KinFRA 文本模型为 32768。null 移除本地单条输入上限。普通输入可能截短，Resource 页面检索和 `title_text` 检索保留带前缀的完整查询。 |
+| `models.embedding.max_input_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 单条输入上限。`auto` 优先采用标量 tokenizer 预设，否则按模型标识选择。OpenAI 或未知模型为 8192，Qwen3 或腾讯 KinFRA 文本模型为 32768。null 移除本地单条输入上限。段落输入可能截短。召回查询超限时跳过向量检索。 |
 | `models.embedding.max_request_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 整个请求的 token 上限。`auto` 依据模型标识选择，与 tokenizer 预设无关。OpenAI 为 300000，其余模型无额外限制。null 关闭此上限。超限请求在发送 HTTP 前被拒绝。 |
 | `models.embedding.max_request_items` | 整数 > 0 或 "auto" 或 null | `"auto"` | `auto` 为 OpenAI 设定 2048 条、为腾讯 KinFRA 文本模型设定 128 条，其他模型不加本地条数上限。 |
 | `models.reranker` | 对象 或 null | `null` | 可供 Normal 和 Deep 召回使用的可选重排器。 |
@@ -476,7 +477,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 切段目标大小不能超过最大值。每个预设的 `max_results` 和非 `null` 的 `rerank_candidates` 都不能超过 `fused_candidates`。四个 FTS 权重必须为 [0, 1] 区间内的有限数值，按 D/C/B/A 排列。各检索通道的权重必须为正值。通过开关禁用相应的图检索路径。
 
-使用 EmbeddingGemma 2 时，配置兼容的 768 维索引，启用文本和图像两种嵌入能力，并设置 `resource.enable_img_embedding: true` 以索引图像像素。将 `resource.passage_embedding_format` 设为 `title_text`，将 `models.embedding.query_prefix` 设为 `"task: search result | query: "`。使用服务端模型对应的分词器配置 `models.embedding.tokenizer`，并将 `max_input_tokens` 设为实际服务限制。Resource 工作进程每次请求发送一批文本或一张 PNG。
+使用 EmbeddingGemma 2 时，请配置兼容的 768 维索引。模型默认使用 `"task: search result | query: "` 编码查询，使用 `"title: none | text: "` 编码文本。将 `resource.passage_embedding_format` 设为 `title_text` 可将文件名纳入 Resource 段落格式。如需索引图像，请启用文本和图像两种嵌入能力，并设定 `resource.enable_img_embedding: true`。分词器和输入上限应与服务端模型一致。[向量格式建议](../docs/embedding-format-tips.md)
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 
@@ -665,7 +666,7 @@ Normal 和 Deep 可使用 `models.reranker`，在组装上下文前对融合后�
 
 整篇文本及 PDF 页面投影需要开启 `resource.enable_img_embedding`、配置具备 `image_embeddings` 能力的向量绑定，并使用已建立页面投影的索引代次。整篇文本格式化后还须符合向量限制。普通段落检索仍可用。像素索引未启用时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。其他仅含图像的格式需要像素索引才能生成可检索的证据。
 
-页面检索对包含已配置向量前缀的完整查询生成向量。请为这类请求设置足够的向量输入额度。查询超限而无法生成向量时，`allow_partial: true` 可保留词法召回，并在诊断中报告向量检索降级。
+召回对带有效前缀的完整查询生成向量。带前缀的查询超出向量输入上限时，继续词法召回，并在诊断中报告向量检索降级。
 
 `search.resource_document_guidance` 默认为 `false`。开启后，普通 Normal 重排可在选定的纯文本 Resource 内补充相关段落，并在上下文预算内附加符合条件的相邻段落。该路径要求配置重排器、请求 `include.chunks` 或 `include.ranked_pages`、没有时间窗口，且候选列表由符合条件的纯文本 Resource 段落组成。可使用现有索引。
 

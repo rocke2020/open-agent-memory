@@ -8,6 +8,7 @@ from pathlib import PurePath
 from oam.contracts.resources import ResourceMediaType
 from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
 from oam.models.embedding_inputs import EmbeddingAdmission
+from oam.models.embedding_text import document_prefix
 from oam.models.runtime import ImageEmbeddingInput
 from oam.resources.pdf_isolated import render_page
 from oam.resources.types import PdfLayoutBlock
@@ -70,11 +71,10 @@ def _pdf_embedding_batches(texts: tuple[str, ...], admission: EmbeddingAdmission
 
 
 def _layout_embedding_blocks(
-    block: PdfLayoutBlock, title: str, admission: EmbeddingAdmission
+    block: PdfLayoutBlock, prefix: str, admission: EmbeddingAdmission
 ) -> list[PdfLayoutBlock]:
     def prompt(body: str) -> str:
-        text = replace(block, body=body).text
-        return f"title: {title} | text: {text}"
+        return prefix + replace(block, body=body).text
 
     if block.kind == "table_row":
         return [block] if admission.fits(prompt(block.body)) else []
@@ -111,6 +111,7 @@ def index_resource_page_embeddings(
     spans,
     pixels_remaining,
     admission: EmbeddingAdmission,
+    passage_prefix: str | None = None,
 ):
     timeout = store.config.model.attempt_timeout_seconds
 
@@ -122,13 +123,15 @@ def index_resource_page_embeddings(
         )["vectors"]
 
     if original.media_type is ResourceMediaType.TEXT:
-        prompt = "title: none | text: " + original.content.decode("utf-8")
+        prefix = document_prefix() if passage_prefix is None else passage_prefix
+        prompt = prefix + original.content.decode("utf-8")
         if admission.fits(prompt):
             [vector] = text_vectors("text", (prompt,))
             store.publish_resource_page_embeddings(evidence_id, 0, (("text", 0, vector),))
         return
 
     title = PurePath(filename).stem.replace("_", " ")
+    prefix = document_prefix(title) if passage_prefix is None else passage_prefix
     layout_enabled = store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
     fallback_text = defaultdict(list)
     for block in blocks:
@@ -165,19 +168,17 @@ def index_resource_page_embeddings(
         needs_fallback = not layout_enabled or not page.layout_blocks
         if layout_enabled:
             for block in page.layout_blocks:
-                parts = _layout_embedding_blocks(block, title, admission)
+                parts = _layout_embedding_blocks(block, prefix, admission)
                 needs_fallback = needs_fallback or not parts
                 for part in parts:
                     metadata[len(units)] = part
                     units.append(part.text)
         if needs_fallback:
             fallback = _pdf_text_units(page.text or "\n".join(fallback_text[number]))
-            units.extend(
-                unit for unit in fallback if admission.fits(f"title: {title} | text: {unit}")
-            )
+            units.extend(unit for unit in fallback if admission.fits(prefix + unit))
         vectors = [("image", 0, image)]
         if units:
-            prompt = tuple(f"title: {title} | text: {unit}" for unit in units)
+            prompt = tuple(prefix + unit for unit in units)
             for first, batch in _pdf_embedding_batches(prompt, admission):
                 embedded = text_vectors(f"{number}:units:{first}", batch)
                 vectors.extend(
