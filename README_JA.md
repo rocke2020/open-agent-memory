@@ -84,7 +84,7 @@ fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
 ### 3. DSH プラグインをインストールする
 
 1. OAM と同じマシンで DeepSeek Harness（DSH）を開き、**Plugins → Add plugin** を選びます。
-2. パッケージ名でインストールする場合は、入力欄に `@rocke-dong/oam-dsh@0.3.3` と入力し、**Official npm registry** または **Mainland China mirror** を選びます。選んだレジストリに 0.3.3 がない場合は、リポジトリのルートで `realpath integrations/dsh` を実行し、出力されたパスを同じ欄に貼り付けます。
+2. 0.3.3 をインストールするには、`@rocke-dong/oam-dsh@0.3.3` と入力し、**Official npm registry** または **Mainland China mirror** を選びます。新しいプロファイルに 0.3.4 をインストールするには、DSH を実行しているマシンのリポジトリルートで `realpath integrations/dsh` を実行し、出力されたパスを入力します。インストール済みの場合は [DSH のアップグレード手順（英語）](integrations/dsh/README.md#install-the-dsh-plugin)を参照してください。
 3. **Install** をクリックし、プライベートプロファイルで **Enable now** を選びます。
 
 `~/.dsh/.env` に以下の 2 項目を設定し、`OAM_DSH_API_KEY` は未設定のまま DSH を再起動します。
@@ -223,7 +223,7 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 v0.3.2 では Inspector の出典ナビゲーションと検索結果の再表示が改善され、ページごとの Markdown を表示する PDF リーダーと、タイムスタンプ付きの音声エビデンスが追加されます。スタンドアロン Docker イメージには PostgreSQL とローカルのテキスト・画像埋め込みが同梱されています。
 
-アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.3 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
+アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.4 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
 
 ## ドキュメントと開発
 

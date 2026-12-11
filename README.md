@@ -84,7 +84,7 @@ When `docker ps` shows `oam` as healthy, connect DSH.
 ### 3. Install the DSH plugin
 
 1. On the machine running OAM, open **Plugins → Add plugin** in DeepSeek Harness (DSH).
-2. To install by package name, enter `@rocke-dong/oam-dsh@0.3.3` and choose **Official npm registry** or **Mainland China mirror**. Until your registry carries 0.3.3, run `realpath integrations/dsh` from the repository root and paste the resulting path into the same box.
+2. To install 0.3.3, enter `@rocke-dong/oam-dsh@0.3.3` and choose **Official npm registry** or **Mainland China mirror**. To install 0.3.4 in a new profile, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
 3. Click **Install**, then **Enable now** in your private profile.
 
 Set these values in `~/.dsh/.env`, leave `OAM_DSH_API_KEY` unset, and restart DSH.
@@ -223,7 +223,7 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 v0.3.2 makes it easier to follow citations and reopen retrieval results in the Inspector. It adds a PDF reader with page-by-page Markdown, timestamped audio evidence, and a standalone Docker image with PostgreSQL and local text and image embeddings.
 
-See the [release notes](docs/releases/0.3.2.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.3. Both can connect to a keyless standalone instance using its URL and a user ID.
+See the [release notes](docs/releases/0.3.2.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.4. Both can connect to a keyless standalone instance using its URL and a user ID.
 
 ## Documentation & Development
 

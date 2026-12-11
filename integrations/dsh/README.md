@@ -12,7 +12,7 @@ On successful scheduled turns, the plugin saves the final assistant reply verbat
 
 ### Recover finished files after a scheduled run errors
 
-In the source build, any single scheduled job can recover finished local text files without a profile rule. When a task already needs to save a file, the plugin asks the agent to call DSH’s `present` tool once the file is final. It can call `write` and `present` in order in the same tool batch. A successful run still saves the final assistant reply.
+In version 0.3.4, any single scheduled job can recover finished local text files without a profile rule. When a task already needs to save a file, the plugin asks the agent to call DSH’s `present` tool once the file is final. It can call `write` and `present` in order in the same tool batch. A successful run still saves the final assistant reply.
 
 If the agent encounters an error before its final reply, the plugin saves each presented file whose bytes still match a successful local `write` in that turn. Each Resource gets the time of its own write. Writing a new version requires presenting it again. A draft, a pre-existing file presented without a same-turn write, or a file created solely by a shell command cannot qualify through presentation. Aborted turns, mixed human input and deliveries containing multiple jobs skip file recovery.
 
@@ -31,7 +31,7 @@ The configured path follows the same write and byte checks. A file that is both 
 
 ## Connect to an existing OAM server
 
-Install the 0.3.3 plugin as described below, enable it in your private DSH profile, and start OAM 0.3.2. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
+Install the plugin as described below, enable it in your private DSH profile, and start OAM 0.3.2. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
 
 ```dotenv
 OAM_DSH_URL=http://127.0.0.1:17333
@@ -50,9 +50,13 @@ These instructions apply to the source build. Use a private DSH profile on a com
 
 The default DeepSeek URL is `https://api.deepseek.com`. You can enter a custom URL under **Advanced settings**. The default generation model is `deepseek-flash`. The image includes multilingual E5-small and runs embeddings locally on the CPU. Under **Advanced settings** you can supply a different generation model or an external embedding URL on first setup. For an embedding server that needs a model ID or its own key, enter those there. The DeepSeek key is used for generation only. The DSH chat model is configured by DSH.
 
-## Install DSH plugin 0.3.3
+## Install the DSH plugin
 
-The same npm package supports keyless standalone and authenticated OAM deployments.
+Run `realpath integrations/dsh` from the repository root on the machine running DSH. For a first installation of 0.3.4, open **Plugins → Add plugin** in Desktop or Web, enter the resulting directory, install the plugin and enable it for your profile.
+
+To upgrade an existing Web installation to 0.3.4, stop the Web profile, run `dsh plugin --profile web add --save-exact "file:$(realpath integrations/dsh)"` from the repository root on that host, then restart the profile. For Desktop, first install or repair the app’s bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, run the same command using that CLI and `--profile desktop`, then reopen the app. This updates the package while preserving the profile’s OAM settings.
+
+To install 0.3.3 from a registry:
 
 1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
 2. Enter `@rocke-dong/oam-dsh@0.3.3` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).

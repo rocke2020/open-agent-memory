@@ -4,11 +4,11 @@
 
 ## Overview
 
-This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM 0.3.2 before installing the 0.3.3 plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
+This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM 0.3.2 before installing the plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
 
 ## Source installation
 
-Start OAM first. From this directory, install the local 0.3.3 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
+Start OAM first. From this directory, install the local 0.3.4 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
 
 ```bash
 npm ci
@@ -23,7 +23,7 @@ Setup refuses an existing nonempty direct-conversation allowlist rather than sil
 
 The local route accepts the selected agent's default WebChat session, Dashboard and Responses sessions, and other owner WebChat session keys. OpenClaw must identify the caller as an owner before exposing either memory tool; automatic recall requires the turn-bound tool grant, and capture rechecks owner admission and the exact completed plain-text user prompt. Incognito, scheduled, internal, subagent, channel-origin, other-agent, and nonowner turns are excluded from this local route. Other channels require an explicitly approved direct-conversation tuple. Keep the Gateway loopback-bound with token authentication for a personal installation, and include a `user` value in each Responses request to create a separate session.
 
-## Install OpenClaw plugin 0.3.3
+## Install OpenClaw plugin 0.3.3 from a registry
 
 Choose ClawHub or npm:
 
@@ -70,9 +70,9 @@ openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true
 openclaw gateway restart
 ```
 
-The plugin matches the full final reply from `agent_end` with `cron_changed` for the same isolated run. In the source build, OAM can also save a completed reply when required channel delivery fails.
+The plugin matches the full final reply from `agent_end` with `cron_changed` for the same isolated run. In version 0.3.4, OAM can also save a completed reply when required channel delivery fails.
 
-With the source build, any eligible recurring job can mark finished local text files for recovery. Request the built-in `write` followed by `memory_present_file` with the same absolute path in one tool batch. If the file was written in an earlier step of the run, it can be marked then as well. The marker can attach to a write in progress; recovery requires that exact write to succeed. OpenClaw shows the tool’s instructions to eligible jobs. Each confirmed write has a timestamp and a SHA-256 fingerprint. If the host reports an agent error before the final reply, or its scheduler watchdog reports the execution phase where the run timed out, OAM saves each marked file whose contents still match. A rewrite requires marking the new version again. Successful runs continue to save the final reply.
+With version 0.3.4, any eligible recurring job can mark finished local text files for recovery. Request the built-in `write` followed by `memory_present_file` with the same absolute path in one tool batch. If the file was written in an earlier step of the run, it can be marked then as well. The marker can attach to a write in progress; recovery requires that exact write to succeed. OpenClaw shows the tool’s instructions to eligible jobs. Each confirmed write has a timestamp and a SHA-256 fingerprint. If the host reports an agent error before the final reply, or its scheduler watchdog reports the execution phase where the run timed out, OAM saves each marked file whose contents still match. A rewrite requires marking the new version again. Successful runs continue to save the final reply.
 
 Drafts, skipped or cancelled jobs, silent replies and failures without a conclusive host outcome are excluded. The plugin keeps prompts, execution logs, bounded scheduler summaries and error messages in OpenClaw. Evidence Resources do not feed Learned Memory or Profiles.
 

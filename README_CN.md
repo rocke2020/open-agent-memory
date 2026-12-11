@@ -84,7 +84,7 @@ fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
 ### 3. 安装 DSH 插件
 
 1. 在运行 OAM 的机器上打开 DeepSeek Harness（DSH），点击 **插件 → 添加插件**。
-2. 按包名安装时，在输入框中填写 `@rocke-dong/oam-dsh@0.3.3`，在 **安装源** 中选择 **中国大陆镜像源** 或 **npm 官方源**。如果所选源尚未提供 0.3.3，请在仓库根目录运行 `realpath integrations/dsh`，将输出的完整路径粘贴到同一输入框。
+2. 安装 0.3.3 时，输入 `@rocke-dong/oam-dsh@0.3.3`，在 **安装源** 中选择 **中国大陆镜像源** 或 **npm 官方源**。要在新配置档中安装 0.3.4，请在运行 DSH 的机器上进入仓库根目录，运行 `realpath integrations/dsh`，将输出的路径填入输入框。已有安装请参见 [DSH 升级步骤](integrations/dsh/README_CN.md#在-dsh-中安装插件)。
 3. 点击 **安装**，然后在私有配置档中点击 **立即启用**。
 
 在 `~/.dsh/.env` 中设置以下两项，保持 `OAM_DSH_API_KEY` 未设置，然后重启 DSH。
@@ -223,7 +223,7 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 v0.3.2 改善了 Inspector 中的引用导航和召回结果回看，新增逐页 Markdown PDF 阅读器和带时间戳的音频证据，并提供自带 PostgreSQL 和本地文本、图像嵌入的独立 Docker 镜像。
 
-升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.3。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
+升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.4。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
 
 ## 文档与开发
 
