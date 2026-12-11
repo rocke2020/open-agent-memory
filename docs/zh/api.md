@@ -91,6 +91,8 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 使用直接写入时，宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。基于证据文档生成的助手回答可以保存，但须声明为不可学习。
 
+直接写入、创建资源或更新资源版本时，可用 `passage_prefix` 设置该来源生成文本嵌入时使用的前缀。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会清除前缀，也可传入 `"text: "` 等字符串按原样替换前缀。使用 multipart 上传时，把该字段放在 `metadata` 部分的 JSON 中。操作接收时会保存该设置，重试时继续使用。证据和引用保留原文。[嵌入格式指南（英文）](../embedding-format-tips.md)
+
 ```json
 {
   "user_id": "lin",
@@ -155,6 +157,8 @@ Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，�
 实验性的 `ranked_deduplicated` 在 ranked 基础上，只有来源和唯一引文校验通过、完整时间证据相同、且事实无检索路径时，用已选择的精确完整原文替换普通事实。原文保留其来源组排序位置及完整文字。不匹配、节选或截断的原文不替换，具有不同时间证据或检索路径的事实及必需洞察支持均保留。槽位在替换前计数，token 计数和最终重建使用投影结果。`diagnostics.context_budget.source_deduplicated_fact_ids` 列出被替换事实。任一模式在包含正文时均可使用此策略。
 
 最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用服务端默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、16,000 和 24,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
+
+可用顶层字段 `query_prefix` 覆盖本次请求的查询嵌入前缀，批量或规划检索的各个子请求也沿用该设置。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会直接对原始查询生成嵌入。词法检索、时间推断和查询规划使用原始查询文本。如果格式化后的完整查询超出嵌入模型的输入上限，检索会跳过稠密向量检索，并报告嵌入降级。[嵌入格式指南（英文）](../embedding-format-tips.md)
 
 省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格的学习条目及其引用。Fast 和 Normal 可返回洞察、完整的结构化支持列表及预算内的支持事实。Deep 要求纳入全部支持事实。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。直接、批量和规划召回均遵循此契约。召回不会读取或注入已保存的画像。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。
 

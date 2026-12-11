@@ -213,7 +213,7 @@ I mostly use OAM for Resources these days. My cron jobs produce reports such as 
 
 ![Resources in my local OAM showing scheduled technology digests and a generated abstract](docs/assets/inspect-resources.png)
 
-This screenshot is from my local OAM. Collection details are hidden.
+This screenshot from my local OAM shows the generated abstract and extracted passages for a technology digest.
 
 ### Memories from conversations
 
