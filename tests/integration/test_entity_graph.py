@@ -87,6 +87,30 @@ def test_alias_graph_reaches_unchanged_target_and_carries_citable_witness(recall
     assert row["text"] == "I joined NR in June, the organization I mentioned before."
 
 
+def test_memory_listing_shows_current_entities_for_each_fact_on_the_page(recall_database):
+    from oam.db.inspection import SourceInspector
+
+    connection, authority = recall_database
+    _, _, entity_id = alias_history(connection, authority)
+    add_fact(connection, authority, "unrelated", "The report is ready.")
+    inspector = SourceInspector()
+
+    def list_entities(memory_id):
+        result = inspector.list_memories(
+            connection, authority, after=None, source_id=memory_id, limit=1
+        )
+        assert [item["memory_id"] for item in result["items"]] == [memory_id]
+        return result["items"][0]["entities"]
+
+    entities = list_entities("continuation")
+    assert [(entity["entity_id"], entity["name"]) for entity in entities] == [
+        (entity_id, "Nova Research")
+    ]
+    assert list_entities("unrelated") == []
+    connection.execute("UPDATE evidence SET learning_eligible=false WHERE evidence_id='definition'")
+    assert list_entities("continuation") == []
+
+
 def test_revoked_alias_invalidates_path_but_keeps_direct_target_evidence(recall_database):
     connection, authority = recall_database
     repository, vector, _ = alias_history(connection, authority)

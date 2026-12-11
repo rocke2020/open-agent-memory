@@ -208,7 +208,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 ### 读取各层记忆
 
-用 `GET /v1/users/{user_id}/memories` 直接读取 L1/L2，用 `GET /v1/users/{user_id}/profile` 读取 L3。三者要求认证租户和用户范围内的 `memory:read`，均不调用模型，只返回当前合格内容。资源和画像资料属各自集合。L3 是一份存储文档。画像缺失、支持失效或因预算省略时，`content: null`。检查 `freshness` 与 `omitted`，读取不会刷新画像。
+用 `GET /v1/users/{user_id}/memories` 直接读取 L1/L2，用 `GET /v1/users/{user_id}/profile` 读取 L3。L1 列表的每条记录包含当前证据支持的 `entities` 数组，每个实体含 `entity_id`、`name` 和 `mention`。三者要求认证租户和用户范围内的 `memory:read`，均不调用模型，只返回当前合格内容。资源和画像资料属各自集合。L3 是一份存储文档。画像缺失、支持失效或因预算省略时，`content: null`。检查 `freshness` 与 `omitted`，读取不会刷新画像。
 
 洞察列表项和详情包含非空 `title`，最多 120 字符，完整正文仍在 `text`。标题表示长期主题，通常会在增加事件或状态时保持不变。当证据改变或澄清主题时，合成可修订标题。仅更新支持证据时保留标题。可移植导出包含同一标题。旧记录直接使用存储的主题标签或长度受限的正文预览，无需调用模型。
 

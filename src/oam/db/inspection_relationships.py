@@ -3,9 +3,38 @@
 from psycopg.rows import dict_row
 
 from oam.db.eligibility import ELIGIBLE_UNITS
-from oam.db.entity_eligibility import ENTITY_PROJECTIONS_FROM_SEED_ENTITIES
+from oam.db.entity_eligibility import (
+    ENTITY_PROJECTIONS_FOR_SEED_MEMBERSHIPS,
+    ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
+    fact_only_eligible,
+)
 
 RELATIONSHIP_LIMIT = 50
+
+_SEED_ENTITY_MEMBERSHIPS = """
+FROM seeds s JOIN memberships m USING(tenant_id,user_id,unit_id,generation_id)
+JOIN entity_units e USING(tenant_id,user_id,entity_id,generation_id)
+"""
+
+
+def list_memory_entities(connection, unit_ids: list[str]) -> dict[str, list[dict]]:
+    if not unit_ids:
+        return {}
+    query = (
+        fact_only_eligible()
+        + ", seeds AS MATERIALIZED (SELECT * FROM filtered WHERE unit_id=ANY(%s))"
+        + ENTITY_PROJECTIONS_FOR_SEED_MEMBERSHIPS
+        + "SELECT m.unit_id,m.entity_id,e.canonical_name AS name,"
+        "min(m.observed_mention) AS mention "
+        + _SEED_ENTITY_MEMBERSHIPS
+        + "GROUP BY m.unit_id,m.entity_id,e.canonical_name ORDER BY name,m.entity_id"
+    )
+    by_unit: dict[str, list[dict]] = {}
+    with connection.cursor(row_factory=dict_row) as cursor:
+        cursor.execute(query, (unit_ids,))
+        for item in cursor:
+            by_unit.setdefault(item.pop("unit_id"), []).append(item)
+    return by_unit
 
 
 def memory_connections(connection, item: dict) -> dict:
@@ -19,11 +48,10 @@ def memory_connections(connection, item: dict) -> dict:
         "filtered AS MATERIALIZED (SELECT * FROM eligible WHERE kind='fact'),"
         "seeds AS MATERIALIZED (SELECT * FROM filtered WHERE memory_id=ANY(%(supports)s))"
         + ENTITY_PROJECTIONS_FROM_SEED_ENTITIES
-        + """
+        + f"""
         , entities AS (
             SELECT m.entity_id,e.canonical_name AS name,min(m.observed_mention) AS mention
-            FROM seeds s JOIN memberships m USING(tenant_id,user_id,unit_id,generation_id)
-            JOIN entity_units e USING(tenant_id,user_id,entity_id,generation_id)
+            {_SEED_ENTITY_MEMBERSHIPS}
             GROUP BY m.entity_id,e.canonical_name
         ), connections AS (
             SELECT l.kind,

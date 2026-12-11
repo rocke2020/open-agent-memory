@@ -1278,6 +1278,7 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
   color: var(--muted);
 }
 .collection-view .search-form .inline-fields { display: grid; gap: .45rem; justify-content: stretch; }
+.collection-view #memory-id-filter .inline-fields { grid-template-columns: minmax(0, 1fr) auto; }
 .collection-view #query { min-height: 3.5rem; }
 .collection-view .inline-fields button { justify-self: start; font-size: .86rem; }
 .collection-view #memory-layouts {
@@ -1325,8 +1326,19 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
   background: var(--background);
 }
 .collection-table th:last-child { width: 8rem; }
+.collection-table .collection-entities-column { width: 28%; }
 .collection-table td:first-child { padding: 0; }
 .collection-table td:not(:first-child) { color: var(--muted); font-size: .8rem; }
+.collection-entity-chips { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
+.collection-entity-chip {
+  min-width: 0;
+  max-width: 100%;
+  padding: .12rem .45rem;
+  border-radius: 1rem;
+  background: var(--selected);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
 .collection-view .list-item {
   text-align: start;
   padding: .45rem .7rem;

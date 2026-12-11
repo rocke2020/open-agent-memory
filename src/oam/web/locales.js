@@ -55,7 +55,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "段落文本或 ID",
     "Source ID": "来源 ID",
     "Memory ID": "记忆 ID",
-    "Find memory": "查找记忆",
+    "Source or memory ID": "来源或记忆 ID",
+    "Find": "查找",
     "Apply filters": "应用筛选",
 
     "Memory links": "记忆关联",
@@ -689,7 +690,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "Texto o ID del pasaje",
     "Source ID": "ID de la fuente",
     "Memory ID": "ID del recuerdo",
-    "Find memory": "Buscar recuerdo",
+    "Source or memory ID": "ID de fuente o de recuerdo",
+    "Find": "Buscar",
     "Apply filters": "Aplicar filtros",
 
     "Memory links": "Enlaces de recuerdos",
@@ -1248,7 +1250,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "Texte ou ID du passage",
     "Source ID": "ID de la source",
     "Memory ID": "ID de la mémoire",
-    "Find memory": "Rechercher une mémoire",
+    "Source or memory ID": "ID de source ou de mémoire",
+    "Find": "Rechercher",
     "Apply filters": "Appliquer les filtres",
 
     "Memory links": "Liens entre souvenirs",
@@ -1806,7 +1809,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "Abschnittstext oder -ID",
     "Source ID": "Quellen-ID",
     "Memory ID": "Erinnerungs-ID",
-    "Find memory": "Erinnerung suchen",
+    "Source or memory ID": "Quellen- oder Erinnerungs-ID",
+    "Find": "Suchen",
     "Apply filters": "Filter anwenden",
 
     "Memory links": "Erinnerungsverknüpfungen",
@@ -2364,7 +2368,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "Texto ou ID do trecho",
     "Source ID": "ID da fonte",
     "Memory ID": "ID da memória",
-    "Find memory": "Buscar memória",
+    "Source or memory ID": "ID da fonte ou da memória",
+    "Find": "Buscar",
     "Apply filters": "Aplicar filtros",
 
     "Memory links": "Vínculos de memórias",
@@ -2922,7 +2927,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "パッセージのテキストまたは ID",
     "Source ID": "ソース ID",
     "Memory ID": "メモリ ID",
-    "Find memory": "メモリを検索",
+    "Source or memory ID": "ソース ID またはメモリ ID",
+    "Find": "検索",
     "Apply filters": "フィルターを適用",
 
     "Memory links": "メモリのリンク",
@@ -3480,7 +3486,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "구절 텍스트 또는 ID",
     "Source ID": "출처 ID",
     "Memory ID": "메모리 ID",
-    "Find memory": "메모리 찾기",
+    "Source or memory ID": "소스 또는 메모리 ID",
+    "Find": "찾기",
     "Apply filters": "필터 적용",
 
     "Memory links": "기억 연결",
@@ -4038,7 +4045,8 @@ const INSPECTOR_LOCALES = {
     "Passage text or ID": "段落文字或 ID",
     "Source ID": "來源 ID",
     "Memory ID": "記憶 ID",
-    "Find memory": "尋找記憶",
+    "Source or memory ID": "來源或記憶 ID",
+    "Find": "尋找",
     "Apply filters": "套用篩選",
 
     "Memory links": "記憶關聯",

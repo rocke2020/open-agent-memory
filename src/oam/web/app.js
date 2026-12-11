@@ -214,7 +214,6 @@
     state.nextAfter = null;
     state.draftKey = null;
     state.collectionSourceId = "";
-    byId("memory-source-id-filter").reset();
     state.collectionMemoryId = "";
     byId("memory-id-filter").reset();
     state.resourceLabels = []; state.resourceQuery = "";
@@ -858,10 +857,8 @@
     }
     byId("memory-source-filter").hidden = view !== "memories";
     byId("memory-source-role").value = nextRole;
-    byId("memory-source-id-filter").hidden = view !== "memories";
-    byId("memory-source-id").value = sourceId;
     byId("memory-id-filter").hidden = view !== "memories";
-    byId("memory-id").value = memoryId;
+    byId("memory-id").value = memoryId || sourceId;
     byId("memory-link-types").hidden = !collection || Boolean(memoryId) || state.collectionLayout !== "links";
     state.collectionTotal = null;
     for (const tab of document.querySelectorAll("[data-collection]")) {
@@ -1663,13 +1660,15 @@
       updateGraphSelection(graph);
       return;
     }
+    const showEntities = state.view === "memories";
     let rows;
     if (layout === "table") {
       const table = element("table", undefined, "collection-table");
       const header = table.createTHead().insertRow();
-      for (const key of ["Memory", "Indexed"]) {
+      for (const key of showEntities ? ["Memory", "Entities", "Indexed"] : ["Memory", "Indexed"]) {
         const th = element("th", msg(key));
         th.scope = "col";
+        if (key === "Entities") th.className = "collection-entities-column";
         header.append(th);
       }
       rows = table.createTBody();
@@ -1689,6 +1688,17 @@
         row.addEventListener("click", event => {
           if (!event.target.closest("button")) openItem(item);
         });
+        if (showEntities) {
+          const cell = row.insertCell();
+          const entities = item.entities || [];
+          const chips = element("div", undefined, "collection-entity-chips");
+          const previewCount = 2;
+          for (const { name } of entities.slice(0, previewCount)) {
+            chips.append(element("span", name, "collection-entity-chip"));
+          }
+          if (entities.length > previewCount) chips.append(element("span", `+${entities.length - previewCount}`));
+          cell.append(entities.length ? chips : "—");
+        }
         row.insertCell().append(collectionDate(item, { dateStyle: "medium" }));
       } else {
         const day = item.created_at ? new Date(item.created_at).toDateString() : "";
@@ -3616,18 +3626,19 @@
   byId("memory-source-role").addEventListener("change", event => {
     setView("memories", undefined, "push", { category: state.collectionCategory, sourceRole: event.target.value });
   });
-  byId("memory-source-id-filter").addEventListener("submit", event => {
+  byId("memory-id-filter").addEventListener("submit", event => {
     event.preventDefault();
+    const id = byId("memory-id").value.trim();
+    // Indexed memories have a memory_ prefix; interaction sources use src_.
+    if (id.startsWith("memory_")) {
+      setView("memories", undefined, "push", { sourceId: "", memoryId: id });
+      return;
+    }
     setView("memories", undefined, "push", {
       category: state.collectionCategory,
       sourceRole: state.collectionRole,
-      sourceId: byId("memory-source-id").value.trim(),
+      sourceId: id,
     });
-  });
-  byId("memory-id-filter").addEventListener("submit", event => {
-    event.preventDefault();
-    const memoryId = byId("memory-id").value.trim();
-    if (memoryId || state.collectionMemoryId) setView("memories", undefined, "push", { sourceId: "", memoryId });
   });
   byId("memory-link-types").addEventListener("click", event => {
     const control = event.target.closest("button:enabled");

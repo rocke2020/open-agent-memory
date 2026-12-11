@@ -21,7 +21,7 @@ from oam.contracts.memory import (
 )
 from oam.db.context import bind_user
 from oam.db.eligibility import ELIGIBLE_SUPPORT, ELIGIBLE_UNITS
-from oam.db.inspection_relationships import memory_connections
+from oam.db.inspection_relationships import list_memory_entities, memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
 
 INSPECTION_PAGE_SIZE = 50
@@ -457,10 +457,15 @@ class SourceInspector:
                 if row["unit_id"]
             ]
             items = records[:page_size]
+            entities_by_unit = list_memory_entities(
+                connection, [item["unit_id"] for item in items if item["kind"] == "fact"]
+            )
             for item in items:
                 item["memory_type"] = MEMORY_TYPE_BY_KIND[item["kind"]]
                 if item["kind"] == "insight":
                     item["title"] = insight_title(item["locator"], item["text"])
+                else:
+                    item["entities"] = entities_by_unit.get(item["unit_id"], [])
             has_more = len(records) > page_size
             self._check_policy(connection, authority, epoch)
             return {

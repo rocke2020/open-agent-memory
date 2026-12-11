@@ -40,24 +40,30 @@ WHERE f.kind='fact' AND membership.entity_id IS NOT NULL AND EXISTS (
 
 # Consumers already materialize scoped eligible facts as `filtered`. Share
 # that proof across name bindings and memberships instead of re-reading support.
-ENTITY_PROJECTIONS_FROM_FILTERED_FACTS = (
+_NAMES_FROM_FILTERED_FACTS = (
     ", raw_name_support AS MATERIALIZED ("
     + _NAME_SUPPORT.replace(f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) f", "filtered f")
     + "), name_support AS MATERIALIZED ("
     + ELIGIBLE_ENTITY_NAME_SUPPORT.replace(
         f"({_NAME_SUPPORT}) binding", "raw_name_support binding"
     ).replace(f"({_NAME_SUPPORT}) anchor", "raw_name_support anchor")
-    + "), memberships AS MATERIALIZED ("
+    + ")"
+)
+_MEMBERSHIPS_FROM_FILTERED_FACTS = (
+    ", memberships AS MATERIALIZED ("
     + ELIGIBLE_ENTITY_MEMBERSHIPS.replace(
         f"({ELIGIBLE_ENTITY_NAME_SUPPORT}) binding", "name_support binding"
     ).replace(f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) f", "filtered f")
     + ")"
 )
+ENTITY_PROJECTIONS_FROM_FILTERED_FACTS = (
+    _NAMES_FROM_FILTERED_FACTS + _MEMBERSHIPS_FROM_FILTERED_FACTS
+)
 
 # `seeds` already proves fact eligibility. Raw identities are an uncapped
 # superset; validation below can remove them but cannot discover another ID.
 # Retain every name/support within that set, including nonseed alias anchors.
-ENTITY_PROJECTIONS_FROM_SEED_ENTITIES = (
+_NAMES_FROM_SEED_ENTITIES = (
     ", seed_entity_ids AS MATERIALIZED ("
     "SELECT DISTINCT s.tenant_id,s.user_id,ue.entity_id FROM seeds s "
     "JOIN unit_entities ue USING(tenant_id,user_id,unit_id,generation_id) "
@@ -66,7 +72,7 @@ ENTITY_PROJECTIONS_FROM_SEED_ENTITIES = (
     "SELECT ns.*,n.entity_id,n.name_text,n.name_key,n.name_kind "
     "FROM seed_entity_ids scoped JOIN entity_names n USING(tenant_id,user_id,entity_id) "
     "JOIN entity_name_support ns USING(tenant_id,user_id,name_id))"
-    + ENTITY_PROJECTIONS_FROM_FILTERED_FACTS.replace(
+    + _NAMES_FROM_FILTERED_FACTS.replace(
         "SELECT ns.*,n.entity_id,n.name_text,n.name_key,n.name_kind,", "SELECT ns.*,"
     )
     .replace(
@@ -76,6 +82,11 @@ ENTITY_PROJECTIONS_FROM_SEED_ENTITIES = (
     .replace("n.tenant_id", "ns.tenant_id")
     .replace("n.user_id", "ns.user_id")
     .replace("n.entity_id", "ns.entity_id")
+)
+ENTITY_PROJECTIONS_FROM_SEED_ENTITIES = _NAMES_FROM_SEED_ENTITIES + _MEMBERSHIPS_FROM_FILTERED_FACTS
+# List readers only emit memberships of their seeds. Name witnesses may be off-page.
+ENTITY_PROJECTIONS_FOR_SEED_MEMBERSHIPS = _NAMES_FROM_SEED_ENTITIES + (
+    _MEMBERSHIPS_FROM_FILTERED_FACTS.replace("JOIN filtered f", "JOIN seeds f")
 )
 
 

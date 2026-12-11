@@ -199,13 +199,15 @@
                 <option value="assistant" data-i18n="Assistant messages">Assistant messages</option>
               </select>
             </div>
-            <form id="memory-source-id-filter" class="search-form" hidden>
-              <label for="memory-source-id" data-i18n="Source ID">Source ID</label>
-              <div class="inline-fields"><input id="memory-source-id" autocomplete="off" spellcheck="false"><button type="submit" data-i18n="Apply filters">Apply filters</button></div>
-            </form>
+            <div id="memory-layouts" role="group" aria-label="Memories" data-i18n-aria-label="Memories" hidden>
+              <button type="button" data-layout-view="table" aria-pressed="true" data-i18n="Table">Table</button>
+              <button type="button" data-layout-view="timeline" aria-pressed="false" data-i18n="Timeline">Timeline</button>
+              <button type="button" data-layout-view="links" aria-pressed="false" data-i18n="Constellation">Constellation</button>
+              <button type="button" data-layout-view="map" aria-pressed="false" data-i18n="Source map">Source map</button>
+            </div>
             <form id="memory-id-filter" class="search-form" hidden>
-              <label for="memory-id" data-i18n="Memory ID">Memory ID</label>
-              <div class="inline-fields"><input id="memory-id" autocomplete="off" spellcheck="false"><button type="submit" data-i18n="Find memory">Find memory</button></div>
+              <label for="memory-id" data-i18n="Source or memory ID">Source or memory ID</label>
+              <div class="inline-fields"><input id="memory-id" autocomplete="off" spellcheck="false"><button type="submit" class="secondary" data-i18n="Find">Find</button></div>
             </form>
             <p id="entity-description" class="form-note" hidden data-i18n="Explore the people, organizations and places mentioned in your memories.">Explore the people, organizations and places mentioned in your memories.</p>
             <form id="search-form" class="search-form">
@@ -254,12 +256,6 @@
               <button id="refresh-logs" type="button" class="secondary" data-i18n="Refresh">Refresh</button>
             </form>
             <p id="log-note" class="form-note" hidden data-i18n="Recent authorized requests. Duration measures response preparation; background work may finish later.">Recent authorized requests. Duration measures response preparation; background work may finish later.</p>
-            <div id="memory-layouts" role="group" aria-label="Memories" data-i18n-aria-label="Memories" hidden>
-              <button type="button" data-layout-view="table" aria-pressed="true" data-i18n="Table">Table</button>
-              <button type="button" data-layout-view="timeline" aria-pressed="false" data-i18n="Timeline">Timeline</button>
-              <button type="button" data-layout-view="links" aria-pressed="false" data-i18n="Constellation">Constellation</button>
-              <button type="button" data-layout-view="map" aria-pressed="false" data-i18n="Source map">Source map</button>
-            </div>
             <p id="list-summary" class="form-note" aria-live="polite"></p>
             <div id="memory-link-types" class="collection-filters" role="group" aria-label="Link types" data-i18n-aria-label="Link types" hidden>
               <span data-i18n="Link types">Link types</span>

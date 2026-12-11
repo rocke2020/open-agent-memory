@@ -22,6 +22,11 @@ def collection(inspector_browser, request):
         "text": "Assistant: A red notebook",
         "locator": {"role": "assistant"},
         "citations": [{"source_id": "meeting", "passage_id": "p1"}],
+        "entities": [
+            {"entity_id": "notebook", "name": "Notebook"},
+            {"entity_id": "records-room", "name": "Records room"},
+            {"entity_id": "team", "name": "Stationery team"},
+        ],
     }
     other = {
         **fact,
@@ -30,6 +35,7 @@ def collection(inspector_browser, request):
         "text": "A blue folder",
         "locator": {"role": "user"},
         "citations": [],
+        "entities": [],
     }
     experience = {**fact, "unit_id": "u4", "memory_id": "m4", "text": "Visited the archive"}
     by_category = {"fact": fact, "preference": other, "experience": experience}
@@ -170,7 +176,8 @@ def test_desktop_details_open_in_the_largest_right_pane_and_restore_the_list(col
     initial_box = items.bounding_box()
     assert navigation.bounding_box()["x"] < controls.bounding_box()["x"] < initial_box["x"]
     assert abs(initial_box["y"] - controls.bounding_box()["y"]) <= 4
-    assert items.get_by_role("columnheader").all_text_contents() == ["Memory", "Indexed"]
+    columns = items.get_by_role("columnheader").all_text_contents()
+    assert columns == ["Memory", "Entities", "Indexed"]
     scroll = items.evaluate("list => list.scrollTop")
     assert scroll > 0
 
@@ -268,11 +275,40 @@ def test_message_role_filter_composes_with_category_and_restores_on_back(collect
     page.get_by_text("0 of 0 shown", exact=True).wait_for()
 
 
+@pytest.mark.parametrize("width", [390, 1440])
+def test_memory_layout_choices_follow_message_role(collection, width):
+    page = collection
+    page.set_viewport_size({"width": width, "height": 900})
+    role_filter = page.get_by_label("Message role", exact=True)
+    role_filter.wait_for()
+    role = role_filter.bounding_box()
+    layout = page.locator("#memory-layouts").bounding_box()
+    filters = page.get_by_label("Filter loaded items", exact=True).bounding_box()
+    assert role["y"] + role["height"] <= layout["y"]
+    assert layout["y"] + layout["height"] <= filters["y"]
+    assert layout["x"] + layout["width"] <= width
+
+
+def test_memory_table_shows_related_entities_inline(collection):
+    page = collection
+    page.set_viewport_size({"width": 390, "height": 900})
+    table = page.get_by_role("table")
+    table.wait_for()
+    assert table.get_by_role("columnheader", name="Entities", exact=True).is_visible()
+    notebook = table.get_by_role("row").filter(has_text="A red notebook")
+    assert notebook.get_by_text("Notebook", exact=True).is_visible()
+    assert notebook.get_by_text("Records room", exact=True).is_visible()
+    assert notebook.get_by_text("+1", exact=True).is_visible()
+    folder = table.get_by_role("row").filter(has_text="A blue folder")
+    assert folder.get_by_text("Notebook", exact=True).count() == 0
+    assert table.bounding_box()["width"] < 390
+
+
 def test_source_id_filters_memories_across_pages_and_can_be_cleared(collection):
     page = collection
     page.get_by_label("Message role", exact=True).select_option("assistant")
     page.get_by_role("button", name="Preferences", exact=True).click()
-    source = page.get_by_label("Source ID", exact=True)
+    source = page.get_by_label("Source or memory ID", exact=True)
     id_value = "meeting:2026/12+02"
     source.fill(f"  {id_value}  ")
     with page.expect_request("**/memories?*") as first:
@@ -306,7 +342,7 @@ def test_source_id_filters_memories_across_pages_and_can_be_cleared(collection):
 
     source.fill(id_value)
     with page.expect_request("**/memories?*") as reapplied:
-        page.get_by_role("button", name="Apply filters", exact=True).click()
+        page.get_by_role("button", name="Find", exact=True).click()
     assert parse_qs(urlparse(reapplied.value.url).query)["source_id"] == [id_value]
     page.locator("#sign-out").click()
     page.locator("#user").fill("bob")
@@ -340,16 +376,15 @@ def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
     source_map = page.get_by_role("button", name="Source map", exact=True)
     source_map.click()
     page.locator('#item-list svg [role="button"]').first.wait_for()
-    source = page.get_by_label("Source ID", exact=True)
-    source.fill("another-source")
-    source.press("Enter")
+    lookup = page.get_by_label("Source or memory ID", exact=True)
+    lookup.fill("another-source")
+    lookup.press("Enter")
     page.get_by_label("Filter loaded items").fill("no matching text")
 
-    lookup = page.get_by_label("Memory ID", exact=True)
     lookup.fill(f"  {memory_id}  ")
     lookup.press("Enter")
     page.get_by_text("1 of 1 shown", exact=True).wait_for()
-    assert source.input_value() == ""
+    assert lookup.input_value() == memory_id
     assert page.get_by_label("Filter loaded items").input_value() == ""
     assert page.get_by_label("Filter loaded items").is_hidden()
     assert page.locator("#item-list .item-title").all_text_contents() == ["A green binder"]
@@ -362,9 +397,13 @@ def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
     page.get_by_text("No matching items.", exact=True).wait_for()
     assert page.locator(".detail-panel").is_hidden()
 
-    lookup.fill("..")
+    lookup.fill("memory_/..")
     lookup.press("Enter")
     page.get_by_text("No matching items.", exact=True).wait_for()
+    lookup.fill("another-source")
+    with page.expect_request("**/memories?*source_id=another-source*"):
+        lookup.press("Enter")
+    page.locator('#item-list svg [role="button"]').first.wait_for()
     lookup.clear()
     lookup.press("Enter")
     page.locator('#item-list svg [role="button"]').first.wait_for()
@@ -422,7 +461,7 @@ def test_home_memory_categories_open_the_filtered_collection(collection):
     page.locator('[data-view="home"]').click()
     page.get_by_role("button", name="Memory links 10", exact=True).click()
     page.get_by_role("group", name="Memory relationship graph", exact=True).wait_for()
-    source = page.get_by_label("Source ID", exact=True)
+    source = page.get_by_label("Source or memory ID", exact=True)
     source.fill("old-source")
     with page.expect_request("**/memories?*source_id=old-source*", timeout=3500):
         source.press("Enter")
