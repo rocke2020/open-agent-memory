@@ -1424,6 +1424,9 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
 .home-distribution-legend { padding: 0; margin: .75rem 0 0; list-style: none; }
 .home-distribution-row { display: grid; grid-template-columns: .65rem minmax(0, 1fr) auto 4.5rem; gap: .55rem; align-items: center; font-size: .83rem; padding: .2rem 0; }
 .home-distribution-row > span:nth-last-child(-n+2) { text-align: end; font-variant-numeric: tabular-nums; }
+button.home-distribution-row { width: 100%; min-height: 0; border: 0; background: transparent; color: inherit; font-weight: inherit; text-align: start; }
+button.home-distribution-row > span:nth-child(2) { text-decoration: underline; }
+button.home-distribution-row:is(:hover, :focus-visible) { background: var(--selected); filter: none; }
 .home-swatch { height: .6rem; width: .6rem; border-radius: 2px; }
 @media (min-width: 75rem) {
   .home-distribution { display: grid; grid-template-columns: 1fr auto; align-content: start; }

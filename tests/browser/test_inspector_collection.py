@@ -31,6 +31,8 @@ def collection(inspector_browser, request):
         "locator": {"role": "user"},
         "citations": [],
     }
+    experience = {**fact, "unit_id": "u4", "memory_id": "m4", "text": "Visited the archive"}
+    by_category = {"fact": fact, "preference": other, "experience": experience}
     insight = {
         **fact,
         "unit_id": "u3",
@@ -51,8 +53,8 @@ def collection(inspector_browser, request):
                 "total": 12 if is_insight else 80,
                 "next_after": None,
             }
-            if query.get("category") == ["preference"]:
-                body = {"items": [other], "total": 1, "next_after": None}
+            if category := query.get("category"):
+                body = {"items": [by_category[category[0]]], "total": 1, "next_after": None}
             if role := query.get("source_role"):
                 matches = [item for item in body["items"] if [item["locator"].get("role")] == role]
                 body = {"items": matches, "total": len(matches), "next_after": None}
@@ -410,6 +412,91 @@ def test_category_is_shareable_and_uses_server_filtered_collection(collection):
     page.go_back()
     page.get_by_text("1 of 1 shown", exact=True).wait_for()
     assert choices.get_by_role("button", name="Preferences").get_attribute("aria-pressed") == "true"
+
+
+def test_home_memory_categories_open_the_filtered_collection(collection):
+    page = collection
+    page.route(
+        "**/memory-links", lambda route: route.fulfill(json={"edges": [], "truncated": False})
+    )
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="Memory links 10", exact=True).click()
+    page.get_by_role("group", name="Memory relationship graph", exact=True).wait_for()
+    source = page.get_by_label("Source ID", exact=True)
+    source.fill("old-source")
+    with page.expect_request("**/memories?*source_id=old-source*", timeout=3500):
+        source.press("Enter")
+    page.locator('[data-view="home"]').click()
+    composition = page.get_by_role("region", name="Memory composition", exact=True)
+    composition.wait_for()
+    choices = page.get_by_role("group", name="Category", exact=True)
+
+    for label, category, title in [
+        ("Facts", "fact", "A red notebook"),
+        ("Preferences", "preference", "A blue folder"),
+        ("Experiences", "experience", "Visited the archive"),
+    ]:
+        with page.expect_request("**/memories?*", timeout=3500) as request:
+            composition.get_by_role("button", name=label).click()
+        params = parse_qs(urlparse(request.value.url).query)
+        assert params["category"] == [category]
+        assert "source_id" not in params
+        assert parse_qs(urlparse(page.url).query) == {"view": ["memories"], "category": [category]}
+        selected = choices.get_by_role("button", name=label, exact=True)
+        assert selected.get_attribute("aria-pressed") == "true"
+        page.get_by_text("1 of 1 shown", exact=True).wait_for()
+        table = page.get_by_role("button", name="Table", exact=True)
+        assert table.get_attribute("aria-pressed") == "true"
+        assert page.locator("#item-list .item-title").all_text_contents() == [title]
+        page.go_back()
+        composition.wait_for()
+
+
+def test_home_memory_links_total_opens_constellation(collection):
+    page = collection
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="Memory links 10", exact=True).click()
+    graph = page.get_by_role("group", name="Memory relationship graph", exact=True)
+    graph.wait_for()
+    assert (
+        page.get_by_role("button", name="Constellation", exact=True).get_attribute("aria-pressed")
+        == "true"
+    )
+    assert graph.locator(".memory-link-edge:not([hidden])").count() == 3
+    page.go_back()
+    page.get_by_role("heading", name="Memory composition", exact=True).wait_for()
+
+
+@pytest.mark.parametrize("collection", [True, False], indirect=True)
+def test_home_link_types_open_constellation_with_the_selected_type(collection, request):
+    page = collection
+    causal_enabled = request.node.callspec.params["collection"]
+    page.locator('[data-view="home"]').click()
+    legend = page.get_by_role("region", name="Link types", exact=True)
+    graph = page.get_by_role("group", name="Memory relationship graph", exact=True)
+    edges = graph.locator(".memory-link-edge:not([hidden])")
+
+    for label, kind in [
+        ("Temporal", "temporal"),
+        ("Semantic", "semantic"),
+        ("Entity", "entity"),
+        ("Causal", "causal"),
+    ]:
+        legend.get_by_role("button", name=label).click()
+        graph.wait_for()
+        assert edges.evaluate_all("lines => lines.map(line => line.dataset.kind)") == (
+            [kind] if label != "Causal" or causal_enabled else []
+        )
+        selected = page.get_by_role("group", name="Link types", exact=True).get_by_role(
+            "button", name=label, exact=True
+        )
+        assert selected.get_attribute("aria-pressed") == "true"
+        page.go_back()
+        legend.wait_for()
+
+    page.get_by_role("button", name="Memory links 10", exact=True).click()
+    graph.wait_for()
+    assert edges.count() == (4 if causal_enabled else 3)
 
 
 @pytest.mark.parametrize("collection", [True, False], indirect=True)

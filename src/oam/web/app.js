@@ -1009,23 +1009,27 @@
       const memoryCounts = countsFor(stats?.memory_categories, categories);
       const linkCounts = countsFor(stats?.link_types, linkKinds);
       const totalOf = counts => counts?.reduce((sum, count) => sum + count, 0);
+      const openMemoryLinks = kind => {
+        for (const control of byId("memory-link-types").querySelectorAll("button")) {
+          control.setAttribute("aria-pressed", String(kind ? control.dataset.linkKind === kind : !control.disabled));
+        }
+        state.collectionLayout = "links";
+        setView("memories", undefined, "push", { sourceId: "" });
+      };
       const summary = element("div", undefined, "card home-summary");
       const totals = element("div", undefined, "home-totals");
-      for (const [label, count, view] of [
-        ["Memories from messages", totalOf(memoryCounts) ?? facts.total, "memories"], ["Insights", insights.total, "insights"],
-        ["Resources", validCount(stats?.resource_count) ? stats.resource_count : null, "resources"],
-        ["Memory links", totalOf(linkCounts), null],
+      for (const [label, count, open] of [
+        ["Memories from messages", totalOf(memoryCounts) ?? facts.total, () => setView("memories")],
+        ["Insights", insights.total, () => setView("insights")],
+        ["Resources", validCount(stats?.resource_count) ? stats.resource_count : null, () => setView("resources")],
+        ["Memory links", totalOf(linkCounts), () => openMemoryLinks()],
       ]) {
-        const card = element(view && count != null ? "button" : "div", undefined, "home-total");
-        if (card.tagName === "BUTTON") {
-          card.type = "button";
-          card.addEventListener("click", () => setView(view));
-        }
+        const card = count != null ? button(undefined, open, "home-total") : element("div", undefined, "home-total");
         card.append(element("span", msg(label)), element("strong", () => formatCount(count)));
         totals.append(card);
       }
       const distributions = element("div", undefined, "home-distributions");
-      const distribution = (title, keys, labels, counts, totalLabel, emptyLabel) => {
+      const distribution = (title, keys, labels, counts, totalLabel, emptyLabel, onSelect) => {
         const section = element("section", undefined, "home-distribution");
         setAttribute(section, "aria-label", msg(title));
         section.append(element("h3", msg(title)));
@@ -1057,19 +1061,25 @@
         section.append(svg);
         const legend = element("ul", undefined, "home-distribution-legend");
         counts.forEach((count, index) => {
-          const row = element("li", undefined, "home-distribution-row");
+          const item = element("li");
+          const row = button(undefined, () => onSelect(keys[index]), "home-distribution-row");
           const swatch = element("span", undefined, `home-swatch home-color-${keys[index]}`);
           swatch.setAttribute("aria-hidden", "true");
           row.append(swatch, element("span", msg(labels[index])), element("span", () => formatCount(count)),
             element("span", () => new Intl.NumberFormat(language, { style: "percent", maximumFractionDigits: 1 }).format(count / total), "muted"));
-          legend.append(row);
+          item.append(row);
+          legend.append(item);
         });
         section.append(legend);
         return section;
       };
       distributions.append(
-        distribution("Memory composition", categories, ["Facts", "Preferences", "Experiences"], memoryCounts, "{count} memories from messages", "No memories from messages yet."),
-        distribution("Link types", linkKinds, ["Temporal", "Semantic", "Entity", "Causal"], linkCounts, "{count} memory links", "No memory links yet."),
+        distribution("Memory composition", categories, ["Facts", "Preferences", "Experiences"], memoryCounts, "{count} memories from messages", "No memories from messages yet.",
+          category => {
+            state.collectionLayout = "table";
+            setView("memories", undefined, "push", { category, sourceId: "" });
+          }),
+        distribution("Link types", linkKinds, ["Temporal", "Semantic", "Entity", "Causal"], linkCounts, "{count} memory links", "No memory links yet.", openMemoryLinks),
       );
       summary.append(totals, distributions);
       content.prepend(summary);
