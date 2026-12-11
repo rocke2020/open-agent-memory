@@ -31,6 +31,7 @@ from oam.db.entity_eligibility import (
     ELIGIBLE_ENTITY_MEMBERSHIPS,
     ELIGIBLE_ENTITY_NAME_SUPPORT,
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
+    query_entity_support_ctes,
 )
 from oam.db.entity_eligibility import fact_only_eligible as _fact_only_eligible
 from oam.db.entity_eligibility import scoped_graph_facts as _graph_fact_eligibility
@@ -461,11 +462,11 @@ class RecallRepository:
             r"AND left(n.name_key,1) !~ '[㐀-鿿]' THEN '\m' ELSE '' END || "
             r"regexp_replace(n.name_key,'([\\.^$|?*+(){}\[\]])','\\\1','g') || "
             r"CASE WHEN right(n.name_key,1) ~ '[[:alnum:]_]' "
-            r"AND right(n.name_key,1) !~ '[㐀-鿿]' THEN '\M' ELSE '' END)) "
-            "SELECT DISTINCT n.entity_id,n.name_text FROM matched_query_names n "
-            "WHERE EXISTS (SELECT 1 FROM ("
-            + ELIGIBLE_ENTITY_NAME_SUPPORT
-            + ") binding WHERE (binding.tenant_id,binding.user_id,binding.entity_id,"
+            r"AND right(n.name_key,1) !~ '[㐀-鿿]' THEN '\M' ELSE '' END))"
+            + query_entity_support_ctes()
+            + " SELECT DISTINCT n.entity_id,n.name_text FROM matched_query_names n "
+            "WHERE EXISTS (SELECT 1 FROM name_support binding WHERE "
+            "(binding.tenant_id,binding.user_id,binding.entity_id,"
             "binding.name_id)=(n.tenant_id,n.user_id,n.entity_id,n.name_id)) "
             "ORDER BY n.entity_id,n.name_text",
             parameters,
@@ -537,18 +538,14 @@ class RecallRepository:
             )
         if entity_names:
             parameters["query_entities"] = sorted({row["entity_id"] for row in entity_names})
-            memberships = ELIGIBLE_ENTITY_MEMBERSHIPS.replace(
-                "FROM unit_entities membership", "FROM query_entity_memberships membership"
-            )
             entity_prefix = (
                 ", query_entity_memberships AS MATERIALIZED ("
                 "SELECT * FROM unit_entities WHERE "
                 "tenant_id=current_setting('oam.tenant_id',true) "
                 "AND user_id=current_setting('oam.user_id',true) "
-                "AND entity_id=ANY(%(query_entities)s)), "
-                "query_entity_units AS MATERIALIZED (SELECT DISTINCT unit_id FROM ("
-                + memberships
-                + ") eligible_memberships)"
+                "AND entity_id=ANY(%(query_entities)s))"
+                + query_entity_support_ctes(include_memberships=True)
+                + ", query_entity_units AS MATERIALIZED (SELECT DISTINCT unit_id FROM memberships)"
             )
             if bm25:
                 # Carry scores through candidate deduplication to avoid rescanning

@@ -60,19 +60,18 @@ ENTITY_PROJECTIONS_FROM_FILTERED_FACTS = (
     _NAMES_FROM_FILTERED_FACTS + _MEMBERSHIPS_FROM_FILTERED_FACTS
 )
 
-# `seeds` already proves fact eligibility. Raw identities are an uncapped
-# superset; validation below can remove them but cannot discover another ID.
-# Retain every name/support within that set, including nonseed alias anchors.
-_NAMES_FROM_SEED_ENTITIES = (
-    ", seed_entity_ids AS MATERIALIZED ("
-    "SELECT DISTINCT s.tenant_id,s.user_id,ue.entity_id FROM seeds s "
-    "JOIN unit_entities ue USING(tenant_id,user_id,unit_id,generation_id) "
-    "WHERE ue.entity_id IS NOT NULL), "
-    "scoped_name_bindings AS MATERIALIZED ("
-    "SELECT ns.*,n.entity_id,n.name_text,n.name_key,n.name_kind "
-    "FROM seed_entity_ids scoped JOIN entity_names n USING(tenant_id,user_id,entity_id) "
-    "JOIN entity_name_support ns USING(tenant_id,user_id,name_id))"
-    + _NAMES_FROM_FILTERED_FACTS.replace(
+
+def _scoped_name_bindings(entity_ids: str) -> str:
+    return (
+        ", scoped_name_bindings AS MATERIALIZED ("
+        "SELECT ns.*,n.entity_id,n.name_text,n.name_key,n.name_kind "
+        f"FROM {entity_ids} scoped JOIN entity_names n USING(tenant_id,user_id,entity_id) "
+        "JOIN entity_name_support ns USING(tenant_id,user_id,name_id))"
+    )
+
+
+_NAMES_FROM_SCOPED_FACTS = (
+    _NAMES_FROM_FILTERED_FACTS.replace(
         "SELECT ns.*,n.entity_id,n.name_text,n.name_key,n.name_kind,", "SELECT ns.*,"
     )
     .replace(
@@ -83,11 +82,69 @@ _NAMES_FROM_SEED_ENTITIES = (
     .replace("n.user_id", "ns.user_id")
     .replace("n.entity_id", "ns.entity_id")
 )
+
+# `seeds` already proves fact eligibility. Raw identities are an uncapped
+# superset; validation below can remove them but cannot discover another ID.
+# Retain every name/support within that set, including nonseed alias anchors.
+_NAMES_FROM_SEED_ENTITIES = (
+    ", seed_entity_ids AS MATERIALIZED ("
+    "SELECT DISTINCT s.tenant_id,s.user_id,ue.entity_id FROM seeds s "
+    "JOIN unit_entities ue USING(tenant_id,user_id,unit_id,generation_id) "
+    "WHERE ue.entity_id IS NOT NULL)"
+    + _scoped_name_bindings("seed_entity_ids")
+    + _NAMES_FROM_SCOPED_FACTS
+)
 ENTITY_PROJECTIONS_FROM_SEED_ENTITIES = _NAMES_FROM_SEED_ENTITIES + _MEMBERSHIPS_FROM_FILTERED_FACTS
 # List readers only emit memberships of their seeds. Name witnesses may be off-page.
 ENTITY_PROJECTIONS_FOR_SEED_MEMBERSHIPS = _NAMES_FROM_SEED_ENTITIES + (
     _MEMBERSHIPS_FROM_FILTERED_FACTS.replace("JOIN filtered f", "JOIN seeds f")
 )
+
+
+def query_entity_support_ctes(*, include_memberships: bool = False) -> str:
+    """Validate only the facts needed by one lexical query's entity candidates."""
+    entity_scope = "query_entity_memberships" if include_memberships else "matched_query_names"
+    membership_units = (
+        "UNION SELECT tenant_id,user_id,unit_id FROM query_entity_memberships"
+        if include_memberships
+        else ""
+    )
+    memberships = (
+        _MEMBERSHIPS_FROM_FILTERED_FACTS.replace(
+            "FROM unit_entities membership", "FROM query_entity_memberships membership"
+        )
+        if include_memberships
+        else ""
+    )
+    eligible_facts = ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS.replace(
+        "FROM search_units u", "FROM raw_scoped_facts u"
+    )
+    # Include canonical witnesses even if their names did not match the query.
+    # Drive fact reads by the scoped keys before applying support eligibility.
+    return (
+        ", query_entity_ids AS MATERIALIZED ("
+        f"SELECT DISTINCT tenant_id,user_id,entity_id FROM {entity_scope})"
+        + _scoped_name_bindings("query_entity_ids")
+        + f""", support_memory_ids AS MATERIALIZED (
+    SELECT DISTINCT tenant_id,user_id,memory_id FROM scoped_name_bindings
+), scoped_fact_ids AS MATERIALIZED (
+    SELECT u.tenant_id,u.user_id,u.unit_id
+    FROM support_memory_ids k CROSS JOIN LATERAL (
+        SELECT u.tenant_id,u.user_id,u.unit_id FROM search_units u
+        WHERE (u.tenant_id,u.user_id,u.memory_id)=(k.tenant_id,k.user_id,k.memory_id)
+          AND u.kind='fact' OFFSET 0
+    ) u
+    {membership_units}
+), raw_scoped_facts AS MATERIALIZED (
+    SELECT u.* FROM scoped_fact_ids k CROSS JOIN LATERAL (
+        SELECT u.* FROM search_units u
+        WHERE (u.tenant_id,u.user_id,u.unit_id)=(k.tenant_id,k.user_id,k.unit_id)
+          AND u.kind='fact' OFFSET 0
+    ) u
+), filtered AS MATERIALIZED ({eligible_facts})"""
+        + _NAMES_FROM_SCOPED_FACTS
+        + memberships
+    )
 
 
 def fact_only_eligible() -> str:

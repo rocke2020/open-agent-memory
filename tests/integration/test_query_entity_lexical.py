@@ -194,6 +194,54 @@ def test_entity_boost_reads_each_bm25_hit_once(recall_database, monkeypatch):
     assert consumed == produced
 
 
+def test_entity_lexical_support_reads_follow_matched_entities(recall_database, monkeypatch):
+    connection, authority = recall_database
+    config, _ = alias_history(connection, authority)
+    entities = EntityRepository(
+        connection, config, generation_id="generation", key=(authority.tenant_id, authority.user_id)
+    )
+    for index in range(16):
+        name = f"Unrelated Orchard {index}"
+        text = f"{name} grows plums."
+        unit_id = f"orchard_{index}"
+        add_fact(connection, authority, unit_id, text)
+        entities.publish_fact(unit_id, (name,), text)
+    connection.execute("SET LOCAL ROLE oam_api")
+    query = "NR battery warranty"
+    repo = RecallRepository(
+        connection,
+        authority,
+        config,
+        deadline=time.monotonic() + 10,
+        request=SearchRequest(query=query, recall_level="fast"),
+    )
+    execute = repo._execute
+    proofs = []
+
+    def support_reads(node):
+        own = node["Actual Loops"] if node.get("Relation Name") == "support" else 0
+        return own + sum(support_reads(child) for child in node.get("Plans", ()))
+
+    def capture(sql, parameters):
+        (plan,) = execute("EXPLAIN (ANALYZE, FORMAT JSON) " + sql, parameters)
+        proofs.append(support_reads(plan["QUERY PLAN"][0]["Plan"]))
+        return execute(sql, parameters)
+
+    monkeypatch.setattr(repo, "_execute", capture)
+    rows = repo.lexical(query, 16)
+
+    assert {row["unit_id"] for row in rows if row["entity_match"]} == {
+        "definition",
+        "z_target",
+        "picnic",
+    }
+    # Only the three matching facts can support a recognized name. Candidate
+    # selection may separately check their final eligibility and the text-only hit.
+    assert len(proofs) == 2
+    assert proofs[0] <= 3
+    assert proofs[1] <= 7
+
+
 def test_revoked_alias_support_no_longer_grants_entity_priority(recall_database):
     connection, authority = recall_database
     config, _ = alias_history(connection, authority)

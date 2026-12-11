@@ -139,6 +139,8 @@ v0.1.0 的词法通道将 PostgreSQL 覆盖密度（`ts_rank_cd`）与准确引�
 
 召回以 PostgreSQL 全文搜索匹配候选，用带字段权重的 BM25 加两倍 PostgreSQL 覆盖密度分数对普通命中排序。BM25 利用词项在该用户索引中的稀有度并考虑文档长度。覆盖密度为彼此接近的查询词加分。严格全文和主词项匹配优先，受保护的引用短语和编号标识符使用文字精确匹配，只有功能词时使用已有 FTS 回退。三种模式的 `search.lexical_ranking` 默认为 `whole_query`，排序一份候选列表，可用 `per_term` 分别排序各词项列表再融合。[词法实现](../../src/oam/retrieval/repository.py)
 
+召回使用已存储的实体名称时，只检查与查询匹配的实体所依赖的事实证据，其中包括验证别名所需的规范名称证据。词法候选查询在与文本命中合并前，检查事实与这些实体之间的关联是否仍有有效来源支持。[实体资格校验](../../src/oam/db/entity_eligibility.py)
+
 BM25 统计按租户和用户统计已物理索引的单元。词法项插入、替换或物理删除时，PostgreSQL 在同一事务更新倒排项和统计。读取用当前统计评分。已撤回和被替代的来源立即不能召回，在物理清理时移出统计。迁移 0040 利用已有词法字段构建投影，无需重新抽取或计算向量。[词法投影迁移](../../migrations/0040_bm25.sql)
 
 11 月 22 日的 LME-500 结果通过评测适配器在保留的索引上采用 BM25 加覆盖密度，在 8,000 tokens 的 Fast 上限下获得 476/500。当前默认值为 `search.lexical_ranker: bm25` 和 `search.fast.context_max_tokens: 8000`。[评测设置](benchmarks.md#1-longmemeval-s-的-8k-与-18k-结果) · [默认配置](../../configs/defaults.yaml)
