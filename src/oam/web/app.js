@@ -288,6 +288,7 @@
   function clearSourceMessages() {
     closeAudioClip();
     clearPdfReader();
+    clearPassageImages();
     if (retrievedImageUrl) {
       URL.revokeObjectURL(retrievedImageUrl);
       retrievedImageUrl = null;
@@ -309,7 +310,7 @@
     return apiRequest(path, { ...options, headers });
   }
 
-  async function apiRequest(path, options = {}) {
+  async function apiRequest(path, { shouldHandleUnauthorized, ...options } = {}) {
     const directory = state.directory;
     const response = await fetch(path, { ...options, cache: "no-store" });
     if (!response.ok) {
@@ -321,7 +322,8 @@
         // The status code remains the safe error when a proxy returns non-JSON.
       }
       const error = new Error(code);
-      if (response.status === 401 && directory?.credential && directory === state.directory &&
+      if (response.status === 401 && !options.signal?.aborted && (shouldHandleUnauthorized?.() ?? true) &&
+          directory?.credential && directory === state.directory &&
           new Headers(options.headers).get("Authorization") === `Bearer ${directory.credential}`) {
         showConnection();
         showError(error);
@@ -2590,10 +2592,16 @@
 
   let retrievedImageUrl = null;
   let disposePdfReader = null;
+  let disposePassageImages = null;
 
   function clearPdfReader() {
     disposePdfReader?.();
     disposePdfReader = null;
+  }
+
+  function clearPassageImages() {
+    disposePassageImages?.();
+    disposePassageImages = null;
   }
 
   function appendExcerptNotice(detail, excerpt) {
@@ -2709,6 +2717,70 @@
     }
   }
 
+  function observePassageImages(item, previews) {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const urls = new Set();
+    const visible = new Set();
+    // Each asset request can decode the whole original, including the other images.
+    const maxConcurrent = 2;
+    let inFlight = 0;
+    const observer = new IntersectionObserver(entries => {
+      if (signal.aborted) return;
+      for (const { target, isIntersecting } of entries) {
+        if (!previews.has(target)) continue;
+        if (isIntersecting) visible.add(target);
+        else visible.delete(target);
+      }
+      loadVisible();
+    }, { rootMargin: "200px" });
+    for (const row of previews.keys()) observer.observe(row);
+
+    function loadVisible() {
+      while (!signal.aborted && inFlight < maxConcurrent && visible.size) {
+        const row = visible.values().next().value;
+        visible.delete(row);
+        observer.unobserve(row);
+        const preview = previews.get(row);
+        previews.delete(row);
+        inFlight++;
+        loadImage(preview).finally(() => {
+          inFlight--;
+          loadVisible();
+        });
+      }
+    }
+
+    async function loadImage({ slot, asset, text }) {
+      const unavailable = () => {
+        if (!signal.aborted) slot.replaceChildren(element("p", msg("Unavailable"), "form-note"));
+      };
+      try {
+        const response = await request(route(originalPath(item, { asset })), { signal });
+        const blob = await response.blob();
+        if (signal.aborted) return;
+        if (blob.type !== "image/png" || !blob.size) return unavailable();
+        const url = URL.createObjectURL(blob);
+        urls.add(url);
+        const image = element("img", undefined, "retrieved-image");
+        image.alt = text;
+        image.addEventListener("error", () => {
+          URL.revokeObjectURL(url);
+          urls.delete(url);
+          unavailable();
+        }, { once: true });
+        image.src = url;
+        slot.append(image);
+      } catch (_) { unavailable(); }
+    }
+
+    return () => {
+      observer.disconnect();
+      controller.abort();
+      for (const url of urls) URL.revokeObjectURL(url);
+    };
+  }
+
   function appendResourcePassages(detail, item) {
     const pageKey = item.media_type === "application/pdf" ? "page" : "slide";
     const pageLabel = msg(pageKey === "page" ? "Page" : "Slide");
@@ -2716,7 +2788,9 @@
     const results = element("div");
 
     function render({ passages = [], passages_truncated }) {
+      clearPassageImages();
       results.replaceChildren();
+      const previews = new Map();
       let previousPage;
       for (const passage of passages) {
         const page = passage.locator?.[pageKey];
@@ -2725,11 +2799,18 @@
           previousPage = page;
         }
         const row = element("div", undefined, "citation");
+        const asset = passage.locator?.asset;
+        if (asset) {
+          const slot = element("div");
+          row.append(slot);
+          previews.set(row, { slot, asset, text: passage.text });
+        }
         row.append(element("p", passage.text, "source-text"), labelValue(msg("Locator"), JSON.stringify(passage.locator)));
         appendAudioClip(row, item, passage.locator);
-        if (passage.locator?.asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, passage.locator.asset)));
+        if (asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, asset)));
         results.append(row);
       }
+      if (previews.size) disposePassageImages = observePassageImages(item, previews);
       if (!passages.length) results.append(element("p", msg("No matching items.")));
       if (passages_truncated) results.append(element("p", msg("More passages exist than this detail view displays.")));
     }
@@ -2758,6 +2839,7 @@
       form.addEventListener("submit", async event => {
         event.preventDefault();
         const requestId = ++filterRequest;
+        clearPassageImages();
         results.replaceChildren(element("p", msg("Loading details…")));
         try {
           const filtered = await json(route(`${resourcePath(item)}?${new URLSearchParams({ page: number.valueAsNumber })}`));
@@ -2893,9 +2975,10 @@
     original.setAttribute("aria-expanded", "false");
     original.setAttribute("aria-controls", "pdf-original-page");
     const download = () => button(msg("Download original"), () => downloadOriginal(item));
+    const openOriginal = () => button(msg("Open original PDF"), () => openOriginalPdf(item));
     const close = button(msg("Close PDF reader"), closeReader);
     const passages = openPassages && button(msg("Extracted passages"), openPassages);
-    toolbar.append(original, download());
+    toolbar.append(original, openOriginal(), download());
     if (passages) toolbar.append(passages);
     toolbar.append(close);
     const options = element("div", undefined, "pdf-reading-methods");
@@ -2934,6 +3017,7 @@
     let summary = item.pdf_markdown;
     let page = initialPage, count = summary?.page_count || item.page_count || null;
     let selected = null, preferredMethod = null, imageUrl = null, imageRequest = 0;
+    let imageController = null;
     let documentSubmitting = false;
     const figureUrls = new Set();
     const active = selection => selection && selected === selection && reader.isConnected && current(generation) && view === state.view;
@@ -2941,8 +3025,8 @@
     const version = new URLSearchParams({ version: item.active_version });
     const pagePath = (selection, suffix = "") => route(`${resourcePath(item)}/pages/${selection.page}${suffix}?${version}`);
 
-    async function pdfPng(path) {
-      const response = await request(path);
+    async function pdfPng(path, options) {
+      const response = await request(path, options);
       const blob = await response.blob();
       if (blob.type !== "image/png" || !blob.size) throw new Error("PdfPageImageUnavailable");
       return blob;
@@ -2994,6 +3078,8 @@
 
     function hideImage() {
       imageRequest++;
+      imageController?.abort();
+      imageController = null;
       if (imageUrl) URL.revokeObjectURL(imageUrl);
       imageUrl = null;
       preview.replaceChildren();
@@ -3004,27 +3090,28 @@
     async function showImage(selection) {
       if (!active(selection) || !preview.hidden) return;
       const requestId = ++imageRequest;
+      const controller = new AbortController();
+      imageController = controller;
       const currentImage = () => active(selection) && requestId === imageRequest;
+      const unavailable = () => {
+        if (!currentImage()) return;
+        if (imageUrl) URL.revokeObjectURL(imageUrl);
+        imageUrl = null;
+        preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
+      };
       preview.hidden = false;
       original.setAttribute("aria-expanded", "true");
       preview.replaceChildren(element("p", msg("Loading original page…")));
       try {
-        const blob = await pdfPng(pagePath(selection, "/image"));
+        const blob = await pdfPng(pagePath(selection, "/image"), { signal: controller.signal });
         if (!currentImage()) return;
         imageUrl = URL.createObjectURL(blob);
         const image = element("img");
         setAttribute(image, "alt", msg("Original PDF page {page}", { page: selection.page }));
-        image.addEventListener("error", () => {
-          if (!currentImage()) return;
-          URL.revokeObjectURL(imageUrl);
-          imageUrl = null;
-          preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
-        });
+        image.addEventListener("error", unavailable, { once: true });
         image.src = imageUrl;
         preview.replaceChildren(image);
-      } catch (_) {
-        if (currentImage()) preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
-      }
+      } catch (_) { unavailable(); }
     }
 
     function disposeSelection() {
@@ -3041,7 +3128,7 @@
         number.focus({ preventScroll: true });
       });
       const actions = element("div", undefined, "actions");
-      actions.append(open, download());
+      actions.append(open, openOriginal(), download());
       mount.replaceChildren(actions);
       open.focus({ preventScroll: true });
     }
@@ -3503,6 +3590,41 @@
     }
   }
 
+  async function openOriginalPdf(item) {
+    const generation = state.generation, view = state.view, requestId = state.detailRequest;
+    const viewer = window.open("about:blank", "_blank");
+    if (!viewer) {
+      status(msg("The original PDF could not be opened. Use Download original."), true);
+      return;
+    }
+    const active = () => !viewer.closed && currentDetail(generation, view, requestId);
+    let url;
+    try {
+      viewer.opener = null;
+      viewer.document.title = translate(msg("Open original PDF"));
+      viewer.document.body.textContent = translate(msg("Loading details…"));
+      const response = await request(route(originalPath(item)), { shouldHandleUnauthorized: active });
+      const blob = await response.blob();
+      if (!active()) {
+        viewer.close();
+        return;
+      }
+      if (blob.type !== "application/pdf" || !blob.size) throw new Error("ResourceUnavailable");
+      url = URL.createObjectURL(blob);
+      viewer.location.replace(url);
+      const release = setInterval(() => {
+        if (!viewer.closed) return;
+        clearInterval(release);
+        URL.revokeObjectURL(url);
+      }, 1000);
+    } catch (error) {
+      if (url) URL.revokeObjectURL(url);
+      const shouldReport = active();
+      viewer.close();
+      if (shouldReport) showError(error);
+    }
+  }
+
   function field(title, control) {
     const label = element("label");
     label.append(element("span", title));
@@ -3711,6 +3833,7 @@
       } catch (error) { if (current(generation)) showError(error); }
     });
     clearPdfReader();
+    clearPassageImages();
     detail.replaceChildren(form);
     name.focus();
   }
@@ -3736,6 +3859,7 @@
       const operation = await json(route(`operations/${encodeURIComponent(operationId)}`));
       if (!current(generation) || state.view !== view || (view === "profiles" ? requestId !== state.profileRequest : requestId !== state.detailRequest)) return;
       clearPdfReader();
+      clearPassageImages();
       byId("detail").replaceChildren(
         element("h3", msg("Operation {id}", { id: operationId })),
         labelValue(msg("Status"), enumLabel(operation.status)),

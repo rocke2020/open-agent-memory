@@ -1,6 +1,7 @@
 """Exercise the PDF reading path through the bundled Inspector."""
 
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
@@ -179,6 +180,128 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         assert originals == [{"version": ["2"]}]
         assert images == [(2, {"figure": ["1"]}), (2, {}), (3, {})]
         assert errors == []
+
+
+def test_pdf_reader_cancels_original_image_on_navigation(inspector_browser):
+    browser, url = inspector_browser
+    pending_images = []
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if match := re.search(r"/resources/handbook/pages/(\d+)(/image)?$", request.path):
+            page = int(match[1])
+            assert request.query == "version=2"
+            if match[2]:
+                if page == 3:
+                    pending_images.append(route)
+                else:
+                    route.fulfill(
+                        content_type="image/png", body=PNG if page == 1 else b"invalid PNG"
+                    )
+            else:
+                body = rendition(page if page != 3 else 1)
+                route.fulfill(json={**body, "page": page})
+        elif request.path.endswith("/resources/handbook"):
+            route.fulfill(json=RESOURCE)
+        else:
+            route.fulfill(json={"items": [RESOURCE] if request.path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US", viewport={"width": 390, "height": 844}) as context:
+        page = open_inspector(context, url, respond)
+        page.locator('[data-view="resources"]').click()
+        reader = page.get_by_role("region", name="PDF reader")
+        playwright.expect(reader.get_by_role("heading", name="Operating procedure")).to_be_visible()
+        image = reader.get_by_role("img", name="Original PDF page 1")
+        playwright.expect(image).to_have_count(0)
+        original = reader.get_by_role("button", name="Original page", exact=True)
+        original.click()
+        playwright.expect(image).to_have_js_property("naturalWidth", 1)
+        reader.get_by_role("button", name="Next page").click()
+        original.click()
+        playwright.expect(
+            reader.get_by_text("The original page preview is unavailable.", exact=False)
+        ).to_be_visible()
+        playwright.expect(reader.get_by_role("heading", name="Inspection figures")).to_be_visible()
+        reader.get_by_role("button", name="Next page").click()
+        with page.expect_request("**/pages/3/image?version=2"):
+            original.click()
+        with page.expect_event("requestfailed", predicate=lambda r: "/pages/3/image?" in r.url):
+            reader.get_by_role("button", name="Next page").click()
+        playwright.expect(reader.get_by_role("heading", name="Shutdown procedure")).to_be_visible()
+
+
+@pytest.mark.parametrize("close_during_request", [False, True])
+def test_pdf_reader_opens_versioned_original_in_native_viewer(
+    inspector_browser, close_during_request
+):
+    browser, url = inspector_browser
+    pdf = Path("conformance/fixtures/medical/bilingual/en-native.pdf").read_bytes()
+    pending = []
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if request.path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": "shared_key"})
+        elif request.path == "/v1/users":
+            route.fulfill(json={"items": [{"user_id": "alice"}], "total": 1})
+        elif request.path.endswith("/resources/handbook/original"):
+            assert request.query == "version=2"
+            assert route.request.headers["authorization"] == "Bearer synthetic-local-only"
+            if close_during_request:
+                pending.append(route)
+            else:
+                route.fulfill(content_type="application/pdf", body=pdf)
+        elif request.path.endswith("/resources/handbook/pages/1"):
+            route.fulfill(json=rendition(1))
+        elif request.path.endswith("/resources/handbook"):
+            route.fulfill(json=RESOURCE)
+        else:
+            route.fulfill(json={"items": [RESOURCE] if request.path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US") as context:
+        # The headless shell does not ship the desktop PDF viewer.
+        context.add_init_script("""
+          window.open = () => {
+            window.originalPdfPopup = {
+              opener: window,
+              closed: false,
+              document: document.implementation.createHTMLDocument(),
+              location: { replace(url) { window.nativePdfUrl = url; } },
+              close() { this.closed = true; },
+            };
+            return window.originalPdfPopup;
+          };
+        """)
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", respond)
+        page.goto(url)
+        page.get_by_label("Shared API key", exact=True).fill("synthetic-local-only")
+        page.get_by_role("button", name="Unlock collections", exact=True).click()
+        page.get_by_role("button", name="alice", exact=True).click()
+        page.locator('[data-view="resources"]').click()
+        reader = page.get_by_role("region", name="PDF reader")
+        with page.expect_request("**/original?version=2"):
+            reader.get_by_role("button", name="Open original PDF", exact=True).click()
+        if close_during_request:
+            page.evaluate("window.originalPdfPopup.close()")
+            with page.expect_response("**/original?version=2") as response:
+                pending.pop().fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
+            response.value.finished()
+            page.evaluate("() => new Promise(resolve => requestAnimationFrame(resolve))")
+            playwright.expect(
+                reader.get_by_role("heading", name="Operating procedure")
+            ).to_be_visible()
+            return
+        page.wait_for_function("window.nativePdfUrl?.startsWith('blob:')")
+        assert page.evaluate("window.originalPdfPopup.opener === null")
+        payload = page.evaluate("""async () => {
+          const response = await fetch(window.nativePdfUrl);
+          const bytes = [...new Uint8Array(await response.arrayBuffer())];
+          return [response.headers.get('content-type'), bytes];
+        }""")
+        assert payload[0] == "application/pdf" and bytes(payload[1]) == pdf
+        playwright.expect(reader.get_by_role("heading", name="Operating procedure")).to_be_visible()
 
 
 @pytest.mark.parametrize("active_version", [2, 3])

@@ -1,9 +1,10 @@
 """Read Resource details and browse indexed passages by physical page number."""
 
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 from test_inspector_languages import inspector_browser as inspector_browser
+from test_inspector_retrieved_resources import PNG
 from test_inspector_ui import playwright, stub_operator_discovery
 
 
@@ -71,6 +72,148 @@ def test_resource_details_show_content_before_management_and_metadata(inspector_
         page.set_viewport_size({"width": 320, "height": 844})
         page.locator("#language").select_option("fr")
         assert detail.get_by_role("textbox").bounding_box()["width"] >= 100
+
+
+@pytest.mark.parametrize(
+    ("media_type", "filename", "asset", "location"),
+    [
+        (
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            "training.pptx",
+            "slide:2:image:2",
+            {"slide": 2, "image": 2},
+        ),
+        ("image/png", "diagram.png", "image:0001", {"image": 1}),
+    ],
+    ids=["presentation", "image-resource"],
+)
+def test_resource_details_preview_cited_image_before_download(
+    inspector_browser, media_type, filename, asset, location
+):
+    browser, url = inspector_browser
+    image_path = "/v1/users/alice/resources/sample/original"
+    credential = "browser-test-key"
+    caption = f"Image in {filename} ({asset})"
+    text_passage = {"text": "Training agenda", "locator": {"slide": 1, "block": "slide:1:text:1"}}
+    resource = {
+        "resource_id": "sample",
+        "title": "Training material",
+        "media_type": media_type,
+        "active_version": 3,
+        "passages": [
+            {
+                "text": caption,
+                "locator": {**location, "asset": asset, "content_kind": "image"},
+            },
+        ],
+    }
+    if "slide" in location:
+        resource["page_count"] = 2
+        resource["passages"].insert(0, text_passage)
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if request.path == image_path:
+            if (
+                parse_qs(request.query) == {"version": ["3"], "asset": [asset]}
+                and route.request.headers.get("authorization") == f"Bearer {credential}"
+            ):
+                route.fulfill(content_type="image/png", body=PNG)
+            else:
+                route.fulfill(status=404)
+        elif request.path.endswith("/resources/sample"):
+            body = resource
+            if request.query == "page=1":
+                body = {**resource, "passages": [text_passage]}
+            route.fulfill(json=body)
+        else:
+            route.fulfill(json={"items": [resource] if request.path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US", viewport={"width": 390, "height": 844}) as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#credential").fill(credential)
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.locator('[data-view="resources"]').click()
+        page.locator('#item-list [data-unit-id="sample"]').click()
+
+        detail = page.locator("#detail")
+        download = detail.get_by_role("button", name="Download cited image", exact=True)
+        download.scroll_into_view_if_needed()
+        preview = detail.get_by_role("img", name=caption, exact=True)
+        playwright.expect(preview).to_have_js_property("naturalWidth", 1, timeout=3000)
+        assert preview.bounding_box()["y"] < download.bounding_box()["y"]
+        with page.expect_download() as downloaded:
+            download.click()
+        assert downloaded.value.path().read_bytes() == PNG
+
+        if "slide" in location:
+            number = detail.get_by_role("spinbutton", name="Slide", exact=True)
+            number.fill("1")
+            number.press("Enter")
+            playwright.expect(detail.get_by_text("Training agenda", exact=True)).to_be_visible()
+            playwright.expect(preview).to_have_count(0)
+            detail.get_by_role("button", name="All", exact=True).click()
+            download.scroll_into_view_if_needed()
+            playwright.expect(preview).to_have_js_property("naturalWidth", 1, timeout=3000)
+
+
+def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browser):
+    browser, url = inspector_browser
+    resource = {
+        "resource_id": "sample",
+        "title": "Figure collection",
+        "media_type": "image/png",
+        "active_version": 3,
+        "passages": [{"text": "An image", "locator": {"asset": "image:0001"}}],
+    }
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": "shared_key"})
+        elif path == "/v1/users":
+            route.fulfill(json={"items": [{"user_id": "alice"}], "total": 1})
+        elif path.endswith("/resources/sample/original"):
+            route.fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
+        elif path.endswith("/resources/sample"):
+            route.fulfill(json=resource)
+        else:
+            route.fulfill(json={"items": [resource] if path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US", viewport={"width": 1440, "height": 900}) as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.add_init_script("""(() => {
+          const fetch = window.fetch.bind(window);
+          window.fetch = async (url, options) => {
+            const response = await fetch(url, options);
+            if (response.status === 401 && url.includes('/resources/sample/original?')) {
+              response.json = () => new Promise((_, reject) => {
+                window.previewReadingError = true;
+                options.signal.addEventListener('abort', () => {
+                  window.previewAborted = true;
+                  reject(options.signal.reason);
+                }, { once: true });
+              });
+            }
+            return response;
+          };
+        })()""")
+        page.route("**/v1/**", respond)
+        page.goto(url)
+        page.get_by_label("Shared API key", exact=True).fill("root-fixture")
+        page.get_by_role("button", name="Unlock collections", exact=True).click()
+        page.get_by_role("button", name="alice", exact=True).click()
+        page.get_by_role("button", name="Resources", exact=True).click()
+        page.wait_for_function("window.previewReadingError === true")
+        page.locator('[data-view="memories"]').click()
+        page.wait_for_function("window.previewAborted === true")
+        playwright.expect(page.locator("#workspace")).to_be_visible()
 
 
 @pytest.mark.parametrize(
