@@ -2,7 +2,7 @@
 
 [English](README.md) · [插件参考](../../integrations/openclaw/README_CN.md)
 
-将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.2 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
+将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.3 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
 
 ## 1. 安装并选择所有者通道
 
@@ -33,7 +33,7 @@ openclaw config get plugins.slots.memory
 
 ## 2. 选择批处理和召回
 
-省略 `conversationBatching` 使用默认行为：OAM 0.3.2 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间；服务管理员可以调整策略。插件捕获带稳定标识且已完成的用户轮次，并保存可用的最终可见助手回复。
+省略 `conversationBatching` 使用默认行为：OAM 0.3.3 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间；服务管理员可以调整策略。插件捕获带稳定标识且已完成的用户轮次，并保存可用的最终可见助手回复。
 
 如需改为客户端阈值，执行：
 

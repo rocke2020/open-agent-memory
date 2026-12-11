@@ -4,7 +4,7 @@
 
 ## 概述
 
-此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 0.3.2。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。连接启用认证的 OAM 时，还需提供共享 Bearer 密钥或用户级密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
+此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 服务。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。连接启用认证的 OAM 时，还需提供共享 Bearer 密钥或用户级密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
 
 ## 从源码安装
 

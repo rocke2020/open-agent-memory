@@ -6,7 +6,7 @@
 
 OAM 保存合格的会话原文，抽取各自有证据支持的记忆，整合为有来源的洞察，并为调用方返回带引用的上下文。调用方负责最终回答。文档单独组成证据池。PostgreSQL 保存原件、派生索引、策略、操作和工作归属，无状态 API 和持久化工作进程共用这些信息。
 
-本文描述 v0.3.2 的索引与召回设计。接口见 [API 参考](api.md)，设置见[召回配置](../../configs/README_CN.md)，验证范围见[验收](acceptance.md)。
+本文描述 v0.3.3 的索引与召回设计。接口见 [API 参考](api.md)，设置见[召回配置](../../configs/README_CN.md)，验证范围见[验收](acceptance.md)。
 
 OAM v0.3.0 包含可选的[决策模型客户端](../../src/oam/models/decision.py)，通过共享的[运行时](../../src/oam/models/runtime.py)、[绑定解析器](../../src/oam/models/bindings.py)及[预检](../../src/oam/models/preflight.py)提供类型化的 Jev/System One 判断。[运维文档](operations.md#可选决策模型)说明启用、路由及失败行为。来源 → L1 → L2 和显式画像刷新流程仍由生成模型负责语义决策及正文。L2 仅支持更新捷径与画像影响筛选仍是拟议使用方，须遵循既有发布及预算规则。
 

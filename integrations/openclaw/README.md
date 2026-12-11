@@ -4,7 +4,7 @@
 
 ## Overview
 
-This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start OAM 0.3.2 before installing the plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
+This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start your OAM service before installing the plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
 
 ## Source installation
 

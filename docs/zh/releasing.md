@@ -62,6 +62,8 @@ npm --prefix integrations/dsh test
 
 针对 v0.3.2，在含有现存数据的隔离 v0.3.1 数据库上应用迁移 0058–0060，并运行[变更验收](acceptance.md#15-v032-变更验收)。验证标准镜像的用户密钥访问和独立镜像的两种启动模式。
 
+针对 v0.3.3，沿用已有数据的 v0.3.2 数据库及 0060 模式，并运行[变更验收](acceptance.md#16-v033-变更验收)。
+
 针对 v0.2.1，执行[变更验收](acceptance.md#12-v021-变更验收)，并在已有索引的数据上验证[迁移 0040 升级](operations.md#3-初始化与凭据)。历史版本 v0.1.0 使用[对应标签的验收标准（英文）](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks)和[升级说明（英文）](../releases/0.1.0.md#upgrade)。
 
 发布检查只使用本次任务专用的 PostgreSQL/pgvector 实例和合成用户，避开持久保存的个人和评测数据库。保留历史基准证据，发布冒烟测试与重新执行 LME-500 或 BEAM-10M 是各自独立的工作。[验收标准](acceptance.md)和该版本的发布记录说明实际测量的范围与尚存限制。
@@ -105,7 +107,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 确认确切版本标签和滚动别名均解析到已发布、已审阅的镜像清单。未变更的客户端继续下载并验证既有归档。已发布的 npm 版本保持不变。分别报告 GitHub 源码与镜像发布结果，以及任何单独的集成包发布结果。
 
-以已验证的 `open-agent-memory` 多架构镜像摘要为基础构建 `open-agent-memory-standalone`。构建 `deploy/standalone/Dockerfile` 时，通过 `--build-arg OAM_IMAGE=...` 传入该镜像引用。对每个架构的候选镜像测试两种模式。运行 `uv run python tests/release/verify_standalone.py IMAGE --no-auth` 验证新独立部署的默认行为，再运行 `uv run python tests/release/verify_standalone.py IMAGE` 验证密钥模式。将已验证的独立镜像发布到 `open-agent-memory-standalone` 软件包，使用相同的版本标签，并单独验证其公开摘要。
+以已验证的 `open-agent-memory` 多架构镜像摘要为基础构建 `open-agent-memory-standalone`。构建 `deploy/standalone/Dockerfile` 时，通过 `--build-arg OAM_IMAGE=...` 传入该镜像引用。对每个架构的候选镜像测试两种模式。运行 `uv run python tests/release/verify_standalone.py IMAGE --no-auth` 验证新独立部署的默认行为，再运行 `uv run python tests/release/verify_standalone.py IMAGE` 验证密钥模式。将已验证的独立镜像发布到 `ghcr.io/rocke2020/oam-standalone`，使用相同的版本标签，并单独验证其公开摘要。
 
 ## 5. 检查公开下载
 

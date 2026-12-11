@@ -31,7 +31,7 @@ The configured path follows the same write and byte checks. A file that is both 
 
 ## Connect to an existing OAM server
 
-Install the plugin as described below, enable it in your private DSH profile, and start OAM 0.3.2. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
+Install the plugin as described below, enable it in your private DSH profile, and start your OAM service. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
 
 ```dotenv
 OAM_DSH_URL=http://127.0.0.1:17333

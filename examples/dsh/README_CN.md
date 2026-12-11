@@ -2,7 +2,7 @@
 
 [English](README.md) · [插件参考](../../integrations/dsh/README_CN.md)
 
-将仅供所有者使用的 DeepSeek Harness 配置连接到已有 OAM 0.3.2 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。使用回环 HTTP 或 HTTPS 地址。插件保存已完成轮次中的用户消息和最终可见的助手回复，不捕获子代理。
+将仅供所有者使用的 DeepSeek Harness 配置连接到已有 OAM 0.3.3 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。使用回环 HTTP 或 HTTPS 地址。插件保存已完成轮次中的用户消息和最终可见的助手回复，不捕获子代理。
 
 ## 1. 安装和连接
 
@@ -25,7 +25,7 @@ dsh --profile headless
 
 ## 2. 选择新记忆何时可用
 
-省略 `conversationBatching` 时，0.3.3 插件在 OAM 0.3.2 上默认使用服务端批处理：第一个已接受轮次开启固定的 180 秒窗口，窗口关闭后进行索引。后续轮次不会延长截止时间；服务管理员可以调整策略。接受回执不代表索引就绪。
+省略 `conversationBatching` 时，0.3.3 插件在 OAM 0.3.3 上默认使用服务端批处理：第一个已接受轮次开启固定的 180 秒窗口，窗口关闭后进行索引。后续轮次不会延长截止时间；服务管理员可以调整策略。接受回执不代表索引就绪。
 
 如需由客户端控制阈值，将以下片段合入 `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml` 已有的 `oam-memory` 条目，保留其他配置，然后重启：
 

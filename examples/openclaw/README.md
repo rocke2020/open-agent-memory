@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.2 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.3 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
 
 ## 1. Install and select the owner route
 
@@ -33,7 +33,7 @@ The slot should be `oam-openclaw`; also inspect the running Gateway's plugin sta
 
 ## 2. Choose batching and recall
 
-Omit `conversationBatching` for the default: on OAM 0.3.2, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
+Omit `conversationBatching` for the default: on OAM 0.3.3, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
 
 To opt into client thresholds instead, run:
 

@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务支持 `dev`、`api_key` 和 `trusted`。独立镜像在启动时将 `standalone` 配置解析为 `none` 或 `shared_key`。OIDC 和 LDAP 是后续计划。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.2.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。服务支持 `dev`、`api_key` 和 `trusted`。独立镜像在启动时将 `standalone` 配置解析为 `none` 或 `shared_key`。OIDC 和 LDAP 是后续计划。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。对应验证范围见[发布记录（英文）](../releases/0.3.3.md)。
 
 ## 1. 全局路由
 
@@ -65,7 +65,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
 | `POST /v1/users/{user_id}/search-many` | 接收 `queries`，按一个模式共享绝对期限并分配上下文总量，按输入顺序返回每个查询结果 |
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |
-| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。传入 `?include_page_count=true` 时，原件可读取的 PDF 和演示文稿也会返回 `page_count`，包含空白页或幻灯片。`passages_truncated` 表示是否还有符合条件的段落。 |
+| `GET /v1/users/{user_id}/resources` and `/resources/{resource_id}` | 列出或检查文档资源、当前版本、段落、摘要状态及操作状态。列表按首次创建时间倒序排列，时间相同则按资源 ID 倒序排列。将返回的 `next_after` 作为下一页的 `after`。有页码或幻灯片编号时，详情按其物理顺序排列段落。传入 `?page=N` 可查看指定页或幻灯片的段落，编号从 1 开始。传入 `?include_page_count=true` 时，原件可读取的 PDF 和演示文稿也会返回 `page_count`，包含空白页或幻灯片。`passages_truncated` 表示是否还有符合条件的段落。 |
 | `GET /v1/users/{user_id}/profile-data` and `/profile-data/{profile_data_id}` | 仅列出或检查结构化画像资料、当前版本和精确映射字段 |
 | `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}?version=N` | 读取活跃 PDF 版本指定物理页当前发布的 Markdown，包括实际方法、页码和总页数、状态、正文与替换进度。页面已就绪且含受支持的栅格插图时，`reading_markdown` 在 `markdown` 正文后附上插图链接。自动转换尚未完成时可返回待处理或失败状态。旧 PDF 可继续使用本地阅读。 |
 | `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` | 读取限定像素的原页 PNG 以核对版式和内容。可选参数 `figure` 从 1 起计，用于读取该页栅格插图的裁剪区域。 |

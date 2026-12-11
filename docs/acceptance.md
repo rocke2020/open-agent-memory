@@ -141,3 +141,10 @@ Verify source-lease exhaustion settles operations, completed extraction/vector c
 - Upgrade a populated v0.3.1 database through 0060. Read existing Resource metadata, original bytes and cited indexes after migration.
 - In the standard deployment, verify that a user key reads its own collection and that the administrator key cannot read personal content. In standalone, verify a fresh keyless deployment, a fresh shared-key deployment, restart persistence and continuity for an existing user-key database.
 - Upload a mixed-content PDF. Verify that a citation opens its physical page, that Markdown and the rendered original can be read, and that whole-document replacement keeps the current pages until all new pages succeed. Upload an audio Resource with a configured speech-recognition endpoint and verify a time-bounded citation returns the matching playable clip.
+
+## 16. v0.3.3 changed-surface checks
+
+- Start the candidate on a populated v0.3.2 database at schema 0060. Verify that existing Resource IDs, original bytes and cited recall still work with the same collection and embedding settings.
+- Open the Inspector in headless Chromium. Follow Home totals and drill down by memory category and link type. Check related entities in the memory table and use the same lookup field for a source ID and an exact memory ID. Verify the new server version, successful asset loads and an error-free console.
+- Browse Resource pages in descending first-added order, including tied timestamps and a revised Resource. Continue with the returned cursor. In lexical recall, check that a supported alias can find a cited memory and that withdrawn support no longer qualifies.
+- With the independently versioned clients, exercise DSH and OpenClaw recovery of finalized outputs from failed runs and verify keyless MCP connection and cited recall. Record host and package coverage separately from mocked tests.

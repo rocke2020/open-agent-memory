@@ -26,7 +26,7 @@ Open Agent Memory（OAM）は、セルフホストできる AI エージェン�
 
 ## ちょっと待って、何を売ってるの？
 
-何も売っていません。自分のエージェントでできる限り優れたメモリプラグインを使いたくて、OAM を作りました。OpenClaw 標準のメモリ機能、Hindsight、OpenViking、Mem0、TencentDB Agent Memory を使い、ほかのエージェント向けメモリプロジェクトのドキュメントも読みました。これらのプロジェクトや gbrain から多くを学びました。試したシステムの中に、私のニーズを満たすものはありませんでした。
+何も売っていません。自分のエージェントで、できる限り良いメモリプラグインを使いたくて、OAM を作りました。OpenClaw に標準で備わっているメモリ機能や、Hindsight、OpenViking、Mem0、gbrain、TencentDB Agent Memory を試し、ほかのエージェント向けメモリプロジェクトのドキュメントにも目を通しました。どのプロジェクトからも多くのヒントを得ましたが、実際に使った中で、自分の用途に本当に合うものはありませんでした。
 
 私が欲しかったのは、記憶をすばやく検索でき、自分で運用できる、完全にオープンソースのメモリエンジンです。だから Open Agent Memory と名付けました。私が OAM をあなたの望まない方向に進めたら、フォークして、自分が欲しいバージョンを自分の名前とブランドで公開できます。
 
@@ -52,7 +52,7 @@ PDF の **2,942 ページ**を対象に **309 クエリ**を評価したとこ�
 
 ## クイックスタート
 
-信頼できるローカルマシンで、新しいデータボリュームを使って `open-agent-memory-standalone:0.3.2` を起動します。このイメージには PostgreSQL と埋め込みモデルが同梱されています。すぐに試せて個人でも使いやすいように、OAM のスタンドアロン版では既定でユーザーログインも API キーも不要です。
+信頼できるローカルマシンで、新しいデータボリュームを使って `open-agent-memory-standalone:0.3.3` を起動します。このイメージには PostgreSQL と埋め込みモデルが同梱されています。すぐに試せて個人でも使いやすいように、OAM のスタンドアロン版では既定でユーザーログインも API キーも不要です。
 
 ### 1. 設定を準備する
 
@@ -69,10 +69,10 @@ VLM_API_KEY=your-provider-api-key
 リポジトリのルートで以下を実行します。まず公式のスタンドアロンイメージを取得し、取得できない場合は同じバージョンをローカルでビルドします。
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.3
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.2
-  docker build --target runtime -t open-agent-memory:0.3.2 . &&
+  image=open-agent-memory-standalone:0.3.3
+  docker build --target runtime -t open-agent-memory:0.3.3 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -107,21 +107,21 @@ DSH に「食事はベジタリアン料理が好きで、旅行では鉄道を�
 | `open-agent-memory-standalone` | pgvector を含む PostgreSQL を同梱 | 同梱の EmbeddingGemma 2 または外部エンドポイント | 新規インストール時は認証なし | [クイックスタート](#1-設定を準備する) |
 | `open-agent-memory` | pgvector を含む PostgreSQL を別途用意 | 別途設定した埋め込みサービス | ユーザーごとの API キー | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
-## 公式の 0.3.2 イメージを起動する
+## 0.3.3 のレジストリイメージを認証付きで起動する
 
-以下の手順では、新しいボリュームを使い、公開済みの 0.3.2 イメージと DSH プラグイン 0.3.3 を設定します。
+以下の手順では、新しいボリュームを使い、0.3.3 のレジストリイメージと DSH プラグイン 0.3.3 で認証付きの環境を設定します。イメージタグがまだ利用できない場合は、[ソースからスタンドアロンイメージをビルド](deploy/README.md#5-run-the-standalone-image)し、起動コマンドで `open-agent-memory-standalone:0.3.3` を指定します。
 
-GitHub Container Registry から公開済みのイメージを取得します。
+GitHub Container Registry からイメージを取得します。
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-中国本土では 1ms ミラーからも取得できます。取得したイメージに、後述の 0.3.2 の起動コマンドで使うタグを付けます。
+中国本土では 1ms ミラーからも取得できます。取得したイメージに、後述の 0.3.3 の起動コマンドで使うタグを付けます。
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.3
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.3 ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
 ### キー認証の設定を準備する
@@ -152,12 +152,12 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 `oam.env` を保存した非公開ディレクトリから、キー認証を有効にしたインスタンスを起動します。
 
 ```bash
-docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-033 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
+  -v oam-033-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-`docker ps` で `oam-032` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-032-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。
+`docker ps` で `oam-033` の状態が healthy になったら、[ユーザーキーを作成する](#ユーザーキーを作成する)に進みます。メモリは `oam-033-data` ボリュームに保存されます。インデックス作成には設定したモデルを使うため、プロバイダーの利用料金がかかる場合があります。
 
 ### ユーザーキーを作成する
 
@@ -167,14 +167,14 @@ OAM の状態が healthy になったら、同じディレクトリで Bash、`c
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-032.env || exit 0
+  test ! -e dsh-033.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-032.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-033.env
 )
 ```
 
@@ -184,11 +184,11 @@ OAM の状態が healthy になったら、同じディレクトリで Bash、`c
 
 ```bash
 dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-032.env
+. ./dsh-033.env
 dsh web
 ```
 
-次回以降も、DSH を起動する前に `dsh-032.env` を読み込みます。DSH をサービスとして実行する場合は、このファイルにある 3 つの変数をサービスに設定し、再起動します。
+次回以降も、DSH を起動する前に `dsh-033.env` を読み込みます。DSH をサービスとして実行する場合は、このファイルにある 3 つの変数をサービスに設定し、再起動します。
 
 DSH のチャットモデルは DSH 側で選びます。中国本土で使う場合は、**Settings → Models** の **DeepSeek API** カードに DeepSeek API キーを入力できます。
 
@@ -207,6 +207,16 @@ DSH のチャットモデルは DSH 側で選びます。中国本土で使う�
 
 ## エージェントの記憶を確認する
 
+### 定期ジョブの成果物を Resources に保存する
+
+最近は、OAM を主に Resources の保存に使っています。毎日のテクノロジーダイジェストなど、定期ジョブで完成したレポートを OAM の連携プラグインが保存します。OAM は原文をインデックス化し、要約を自動で用意します。Inspector で要約に目を通し、必要になったときにエージェントにレポートを探してもらえます。
+
+![ローカルの OAM の Resources 画面に並ぶ定期テクノロジーダイジェストと自動生成された要約](docs/assets/inspect-resources.png)
+
+私のローカル OAM の画面です。コレクションの情報は伏せています。
+
+### 会話から得たメモリ
+
 ![検索した証拠と元の出典を表示する Memory Inspector](docs/assets/inspect-memory.png)
 
 Inspector では、保存した出典の閲覧、検索したメモリと出典の確認、Resources の管理、名前付きプロファイルの作成と更新ができます。このスクリーンショットは合成デモデータを使用しています。[Inspector ガイド](docs/memory-web-ui.md)
@@ -219,11 +229,11 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 [メモリと検索の設計](docs/indexing-retrieval.md) · [アーキテクチャ](docs/architecture.md) · [設定](configs/README.md)
 
-## リリース v0.3.2
+## リリース v0.3.3
 
-v0.3.2 では Inspector の出典ナビゲーションと検索結果の再表示が改善され、ページごとの Markdown を表示する PDF リーダーと、タイムスタンプ付きの音声エビデンスが追加されます。スタンドアロン Docker イメージには PostgreSQL とローカルのテキスト・画像埋め込みが同梱されています。
+v0.3.3 では、Inspector のホーム画面の集計から該当ビューを開けます。メモリ一覧に関連エンティティが表示され、出典 ID とメモリ ID の両方で検索できます。リソースは追加日時の新しい順に表示されます。語彙検索では、クエリに一致するエンティティ候補を対象に、裏付けとなる事実を確認します。
 
-アップグレードと検証範囲は[リリースノート](docs/releases/0.3.2.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.4 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
+アップグレードと検証範囲は[リリースノート](docs/releases/0.3.3.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.4 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
 
 ## ドキュメントと開発
 
@@ -235,7 +245,7 @@ v0.3.2 では Inspector の出典ナビゲーションと検索結果の再表�
 | HTTP での保存と検索 | [クイックスタート](docs/quickstart.md) · [API リファレンス](docs/api.md) |
 | エージェントにメモリを追加 | [連携例（英語）](examples/README.md) |
 | プロバイダー設定とサービス運用 | [運用](docs/operations.md) |
-| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.3.2.md) |
+| 検証済みの動作と制約の確認 | [受け入れ要件](docs/acceptance.md) · [リリースノート](docs/releases/0.3.3.md) |
 | ビルド・テスト・開発への参加 | [貢献ガイド](CONTRIBUTING.md) · [リリース手順](docs/releasing.md) |
 
 今後は、導入体験の改善、インデックス作成と回答コンテキストのトークン削減、Resources の共有所有権に取り組む予定です。Python SDK、ホスティングサービス、データベースの高可用性、OIDC/LDAP 対応は今後の対象です。設定や検索に関するフィードバックは [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) で共有してください。

@@ -6,13 +6,13 @@
 
 Conversation batch indexing gives OAM a broader view of related turns. A decision in one turn and the reason given in the next can reach extraction together. Eligible passages that fit in one extraction group can share a model call, so batching can reduce L1 extraction calls. The savings depend on how the turns fit within the indexing limits.
 
-OAM 0.3.2 and the DeepSeek Harness (DSH) and OpenClaw 0.3.3 plugins can group turns before indexing. The plugins capture human messages and final visible assistant replies from completed runs. Grouping retains the messages' text, order, timestamps, and learning eligibility. New memories become available for recall after the batch closes and the worker finishes indexing.
+OAM 0.3.3 and the DeepSeek Harness (DSH) and OpenClaw 0.3.3 plugins can group turns before indexing. The plugins capture human messages and final visible assistant replies from completed runs. Grouping retains the messages' text, order, timestamps, and learning eligibility. New memories become available for recall after the batch closes and the worker finishes indexing.
 
 ## 1. Choose where turns are grouped
 
 | Plugin configuration | Where the batch builds | When it goes to indexing |
 | --- | --- | --- |
-| Omit `conversationBatching` (default) | The plugin checks server capabilities. OAM 0.3.2 groups supported turns in PostgreSQL. OAM 0.2.1 receives ordinary retain requests for individual turns. | On OAM 0.3.2, the default window closes 180 seconds after the first accepted turn. |
+| Omit `conversationBatching` (default) | The plugin checks server capabilities. OAM 0.3.3 groups supported turns in PostgreSQL. OAM 0.2.1 receives ordinary retain requests for individual turns. | On OAM 0.3.3, the default window closes 180 seconds after the first accepted turn. |
 | `mode: server` | OAM groups turns in PostgreSQL. The plugin requires the server conversation endpoint. | When the server's fixed window or selected thresholds are met. |
 | `mode: client` | The plugin groups turns in its local SQLite outbox. | At 30 completed turns, 30 minutes idle, or 100,000 estimated tokens by default, whichever comes first. |
 | `mode: immediate` | New turns go directly to `POST /v1/retain`. | Ordinary retain admission applies. Already queued turns keep their existing delivery policy. |
@@ -21,7 +21,7 @@ In a fixed window, later turns join the batch without moving its deadline. Under
 
 ## 2. Configure DSH and OpenClaw
 
-For server batching by default, install the 0.3.3 plugin, connect it to OAM 0.3.2, and omit `conversationBatching`. Use explicit server mode if the plugin must require the batching endpoint. Use client mode when you want the host to decide how long a batch waits.
+For server batching by default, install the 0.3.3 plugin, connect it to OAM 0.3.3, and omit `conversationBatching`. Use explicit server mode if the plugin must require the batching endpoint. Use client mode when you want the host to decide how long a batch waits.
 
 In DSH, update the existing `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml`. Preserve the other configuration in that entry, then restart or reload the profile.
 

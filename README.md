@@ -26,7 +26,7 @@ I keep in mind the boundary of agent and agent memories. OAM retrieves the evide
 
 ## Wait, what are you selling me?
 
-Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them and from gbrain. None of the systems I tried met my needs.
+Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, gbrain and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them. None of the systems I tried really met my needs.
 
 I wanted a fully open-source memory engine with fast recall and self-hosting. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
 
@@ -52,7 +52,7 @@ On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and *
 
 ## Quick Start
 
-Run `open-agent-memory-standalone:0.3.2` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
+Run `open-agent-memory-standalone:0.3.3` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
 
 ### 1. Prepare your settings
 
@@ -69,10 +69,10 @@ VLM_API_KEY=your-provider-api-key
 From the repository root, pull the official standalone image. If the pull fails, the commands below build the same version locally.
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.3
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.2
-  docker build --target runtime -t open-agent-memory:0.3.2 . &&
+  image=open-agent-memory-standalone:0.3.3
+  docker build --target runtime -t open-agent-memory:0.3.3 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -107,21 +107,21 @@ Tell DSH “Remember that I prefer vegetarian meals and train travel.” After t
 | `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Quick Start](#1-prepare-your-settings) |
 | `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
-## Run the official 0.3.2 image
+## Run the 0.3.3 registry image with authentication
 
-Use a fresh volume and the settings below for the published 0.3.2 image and DSH plugin 0.3.3.
+Use a fresh volume and the settings below for an authenticated setup with the 0.3.3 registry image and DSH plugin 0.3.3. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.3` in the startup command.
 
-Pull the published image from GitHub Container Registry.
+Pull the image from GitHub Container Registry.
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.2 startup command.
+In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.3 startup command.
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.3
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.3 ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
 ### Prepare settings for a keyed installation
@@ -152,12 +152,12 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 From the private directory containing `oam.env`, start the keyed instance.
 
 ```bash
-docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-033 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
+  -v oam-033-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-When `docker ps` shows `oam-032` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-032-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
+When `docker ps` shows `oam-033` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-033-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
 
 ### Create a user key
 
@@ -167,14 +167,14 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-032.env || exit 0
+  test ! -e dsh-033.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-032.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-033.env
 )
 ```
 
@@ -184,11 +184,11 @@ Add the plugin to your private DeepSeek Harness (DSH) Web profile. If you need `
 
 ```bash
 dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-032.env
+. ./dsh-033.env
 dsh web
 ```
 
-On later launches, load `dsh-032.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
+On later launches, load `dsh-033.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
 
 DSH selects its own chat model. For a mainland setup, you can use the **DeepSeek API** card in **Settings → Models** with your DeepSeek API key.
 
@@ -207,6 +207,16 @@ For a source build where DSH Web starts OAM with local embeddings, see the [DSH 
 
 ## See What Your Agent Remembers
 
+### Resources from scheduled jobs
+
+I mostly use OAM for Resources these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
+
+![Resources in my local OAM showing scheduled technology digests and a generated abstract](docs/assets/inspect-resources.png)
+
+This screenshot is from my local OAM. Collection details are hidden.
+
+### Memories from conversations
+
 ![Memory Inspector showing recalled evidence and its original source](docs/assets/inspect-memory.png)
 
 The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
@@ -219,11 +229,11 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
 
-## Release v0.3.2
+## Release v0.3.3
 
-v0.3.2 makes it easier to follow citations and reopen retrieval results in the Inspector. It adds a PDF reader with page-by-page Markdown, timestamped audio evidence, and a standalone Docker image with PostgreSQL and local text and image embeddings.
+v0.3.3 adds navigation from Inspector Home summaries, displays related entities in the memory table, and looks up both source and memory IDs. Resources appear newest added first. Lexical recall checks fact support only for entity candidates relevant to the query.
 
-See the [release notes](docs/releases/0.3.2.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.4. Both can connect to a keyless standalone instance using its URL and a user ID.
+See the [release notes](docs/releases/0.3.3.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.4. Both can connect to a keyless standalone instance using its URL and a user ID.
 
 ## Documentation & Development
 
@@ -235,7 +245,7 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
 | Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |
-| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.2.md) |
+| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.3.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
 Future work includes smoother onboarding, lower indexing and answer-context token usage, and shared Resource ownership. The Python SDK, hosted service, database high availability and OIDC/LDAP support remain future work. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).

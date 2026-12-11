@@ -8,7 +8,7 @@ This example uses Python's standard library to recall cited evidence for the cur
 
 ## 1. Run
 
-1. Use Python 3.11+ and a running OAM v0.3.2 service in `api_key` mode. [Create a personal collection and user key](../../docs/api.md#2-administration). Use the user key to read and write that collection.
+1. Use Python 3.11+ and a running OAM v0.3.3 service in `api_key` mode. [Create a personal collection and user key](../../docs/api.md#2-administration). Use the user key to read and write that collection.
 2. Configure the user's connection and run from the repository root. Use HTTPS for a remote OAM service.
 
 ```bash

@@ -62,6 +62,8 @@ For v0.3.1, apply migrations 0052–0057 to an isolated populated v0.3.0 databas
 
 For v0.3.2, apply migrations 0058–0060 to an isolated populated v0.3.1 database and run the [changed-surface checks](acceptance.md#15-v032-changed-surface-checks). Verify standard user-key access and both standalone startup modes.
 
+For v0.3.3, keep the populated v0.3.2 database at schema 0060 and use the [changed-surface checks](acceptance.md#16-v033-changed-surface-checks).
+
 For v0.2.1, apply the [changed-surface criteria](acceptance.md#12-v021-changed-surface-checks) and verify the [migration 0040 upgrade](operations.md#3-bootstrap-and-credentials) on existing indexed data. For the historical v0.1.0 release, use its [tagged acceptance criteria](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks) and [upgrade instructions](releases/0.1.0.md#upgrade).
 
 Use a task-owned PostgreSQL/pgvector instance and synthetic users for release checks. Never select persistent personal/evaluation databases. Keep historical benchmark evidence unchanged; a release smoke test is not a fresh LME-500 or BEAM-10M evaluation. [Acceptance](acceptance.md) and the version's release record define the measured scope and outstanding limits.
@@ -105,7 +107,7 @@ docker buildx build --platform linux/amd64,linux/arm64 \
 
 Verify that the version tags and moving aliases resolve to the published reviewed manifest. For unchanged clients, fetch and verify their existing archives. Keep existing npm versions immutable. GitHub source/image publication and any separate package publication have distinct results and must be reported separately.
 
-Build `open-agent-memory-standalone` from the verified `open-agent-memory` multi-architecture image digest. Pass its image reference as `--build-arg OAM_IMAGE=...` to `deploy/standalone/Dockerfile`. For each architecture, test the candidate in both modes. Run `uv run python tests/release/verify_standalone.py IMAGE --no-auth` to verify the fresh standalone default and `uv run python tests/release/verify_standalone.py IMAGE` to verify a keyed deployment. Publish the verified image in the `open-agent-memory-standalone` package with the same version tag and verify its public digest separately.
+Build `open-agent-memory-standalone` from the verified `open-agent-memory` multi-architecture image digest. Pass its image reference as `--build-arg OAM_IMAGE=...` to `deploy/standalone/Dockerfile`. For each architecture, test the candidate in both modes. Run `uv run python tests/release/verify_standalone.py IMAGE --no-auth` to verify the fresh standalone default and `uv run python tests/release/verify_standalone.py IMAGE` to verify a keyed deployment. Publish the verified image as `ghcr.io/rocke2020/oam-standalone` with the same version tag and verify its public digest separately.
 
 ## 5. Check public downloads
 

@@ -26,7 +26,7 @@ Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引�
 
 ## 等等，你这是要卖我什么？
 
-什么都不卖。我做 OAM，是因为我想使用可能是最好的 Agent 记忆插件。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们和 gbrain 都给了我不少启发。我试过的系统里，没有一个能满足我的需求。
+什么都不卖。我做 OAM，是因为我想使用可能是最好的 Agent 记忆插件。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0、gbrain 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们给了我不少启发。我试过的系统里，没有一个真正满足我的需求。
 
 我想要的是一个完全开源的记忆引擎，能快速召回，也能自己部署。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
 
@@ -52,7 +52,7 @@ Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。模型选择�
 
 ## 快速开始
 
-在可信的本机上使用新的数据卷运行 `open-agent-memory-standalone:0.3.2`。镜像自带 PostgreSQL 和本地嵌入模型。为方便快速上手和个人使用，OAM 独立版默认无需用户登录或 API 密钥。
+在可信的本机上使用新的数据卷运行 `open-agent-memory-standalone:0.3.3`。镜像自带 PostgreSQL 和本地嵌入模型。为方便快速上手和个人使用，OAM 独立版默认无需用户登录或 API 密钥。
 
 ### 1. 准备配置
 
@@ -69,10 +69,10 @@ VLM_API_KEY=your-provider-api-key
 在仓库根目录运行以下命令，优先拉取官方独立镜像。如果拉取失败，将从本地源码构建同一版本。
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.2
+image=ghcr.io/rocke2020/oam-standalone:0.3.3
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.2
-  docker build --target runtime -t open-agent-memory:0.3.2 . &&
+  image=open-agent-memory-standalone:0.3.3
+  docker build --target runtime -t open-agent-memory:0.3.3 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -107,21 +107,21 @@ OAM_DSH_USER_ID=dsh-personal
 | `open-agent-memory-standalone` | 内置 PostgreSQL 和 pgvector | 内置 EmbeddingGemma 2 或外部端点 | 全新安装时无认证 | [快速开始](#1-准备配置) |
 | `open-agent-memory` | 独立 PostgreSQL 和 pgvector | 单独配置嵌入服务 | 每用户 API 密钥 | [Docker Compose](deploy/README_CN.md#1-准备配置) |
 
-## 运行官方 0.3.2 镜像
+## 使用 0.3.3 仓库镜像并启用认证
 
-以下步骤使用新的数据卷，配置已发布的 0.3.2 镜像和 0.3.3 版 DSH 插件。
+以下步骤使用新数据卷，为 0.3.3 仓库镜像和 0.3.3 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.3`。
 
-从 GitHub Container Registry 拉取已发布的镜像。
+从 GitHub Container Registry 拉取镜像。
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-在中国大陆也可以从 1ms 镜像站拉取镜像，再为它添加下文 0.3.2 启动命令使用的标签。
+在中国大陆也可以从 1ms 镜像站拉取镜像，再为它添加下文 0.3.3 启动命令使用的标签。
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.2
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.2 ghcr.io/rocke2020/oam-standalone:0.3.2
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.3
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.3 ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
 ### 准备启用密钥认证的配置
@@ -152,12 +152,12 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 在保存 `oam.env` 的私有目录中启动启用密钥认证的实例。
 
 ```bash
-docker run -d --name oam-032 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-033 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-032-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.2
+  -v oam-033-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.3
 ```
 
-等 `docker ps` 显示 `oam-032` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-032-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
+等 `docker ps` 显示 `oam-033` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-033-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
 
 ### 创建用户密钥
 
@@ -167,14 +167,14 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-032.env || exit 0
+  test ! -e dsh-033.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-032.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-033.env
 )
 ```
 
@@ -184,11 +184,11 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 
 ```bash
 dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-032.env
+. ./dsh-033.env
 dsh web
 ```
 
-以后每次启动 DSH 前，都要重新加载 `dsh-032.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
+以后每次启动 DSH 前，都要重新加载 `dsh-033.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
 
 DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **设置 → 模型** 中打开 **DeepSeek API** 卡片，并填写你的 DeepSeek API 密钥。
 
@@ -207,6 +207,16 @@ DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **�
 
 ## 查看 Agent 记住了什么
 
+### 定时任务生成的资源
+
+我现在主要用 OAM 保存资源。我的定时任务会生成每日科技摘要之类的报告，OAM 插件会保存完成的产物。OAM 为原文建立索引，并自动提供内容摘要。我可以在 Inspector 里快速浏览摘要，需要时再让 Agent 找出原来的报告。
+
+![我的本地 OAM 资源界面，展示定时生成的科技简报和一份自动摘要](docs/assets/inspect-resources.png)
+
+截图来自我的本地 OAM，已隐藏集合信息。
+
+### 来自对话的记忆
+
 ![Memory Inspector 展示召回证据及其原始来源](docs/assets/inspect-memory.png)
 
 Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、管理资源，以及创建和刷新具名画像。截图使用合成演示数据。[Inspector 指南](docs/zh/memory-web-ui.md)
@@ -219,11 +229,11 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
-## v0.3.2 版本
+## v0.3.3 版本
 
-v0.3.2 改善了 Inspector 中的引用导航和召回结果回看，新增逐页 Markdown PDF 阅读器和带时间戳的音频证据，并提供自带 PostgreSQL 和本地文本、图像嵌入的独立 Docker 镜像。
+v0.3.3 支持从 Inspector 首页的统计项直接打开相应视图，在记忆表格中显示相关实体，并用来源 ID 或记忆 ID 进行查找。资源按首次添加时间倒序显示。词法召回仅为匹配查询的候选实体检查事实证据。
 
-升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.2.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.4。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
+升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.3.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.4。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
 
 ## 文档与开发
 
@@ -235,7 +245,7 @@ v0.3.2 改善了 Inspector 中的引用导航和召回结果回看，新增逐�
 | 通过 HTTP 保存与召回 | [快速入门](docs/zh/quickstart.md) · [API 参考](docs/zh/api.md) |
 | 为 Agent 接入记忆 | [接入示例](examples/README_CN.md) |
 | 配置服务商并运维服务 | [运维](docs/zh/operations.md) |
-| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.2.md) |
+| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.3.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
 后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量，以及共享资源所有权。Python SDK、托管服务、数据库高可用和 OIDC/LDAP 支持仍属于未来工作。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。
