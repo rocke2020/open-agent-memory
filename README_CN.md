@@ -36,13 +36,13 @@ Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。模型选择�
 
 小时候，我很爱看《哆啦A梦》。现在有了 AI，也许我们每个人都能做一个自己的哆啦A梦。我希望它能分辨哪些事值得长期记住，也希望它足够了解我，能给我意想不到又确实有用的提醒。它现在是个数字伙伴，说不定有一天还会有自己的身体。
 
-2026 年 3 月，我开始用 OpenClaw 当个人 Agent。我先试了它自带的记忆功能，后来又试了 TencentDB Agent Memory、OpenViking、Mem0 和 Hindsight。我对这些系统的工作原理很好奇，于是开始给这些项目提 issue、交 PR。
+2026 年 3 月，我开始用 OpenClaw 当个人 Agent。我先试了它自带的记忆功能，后来又试了 TencentDB Agent Memory、OpenViking、Mem0 和 Hindsight。起初，我只是想帮忙把自己在用的这些系统做得更好。
 
-2026 年 8 月到 9 月间，我花了一个月的业余时间，对 Hindsight、Mem0 和 OpenViking 做了一次小规模评测，希望能公平地比较它们。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+**我是从提 PR 开始的。** 我花了很多时间读代码、提 issue，给好几个项目贡献代码。有些 PR 被合并了。可我慢慢发现，我对这些项目未来走向的影响很有限。我开始想，如果由我自己来做决定，我会做出一个什么样的记忆系统？
 
-这次评测促使我动手做了 OAM。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。我还发现，OAM 提取的一条事实往往已经说清了发生了什么、为什么会发生，所以我选择默认关闭因果链接。
+2026 年 8 月到 9 月间，我花了一个月的业余时间，在 [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark) 里对比评测了 Hindsight、Mem0 和 OpenViking。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。这次评测让我下定决心自己做 OAM。9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。
 
-我刻意控制记忆系统和 Agent 的边界。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次，由 Agent 自己决定。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。
+有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。我还发现，OAM 提取的一条事实往往已经说清了发生了什么、为什么会发生，所以我选择默认关闭因果链接。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次，由 Agent 自己决定。如果还有一个关键的“为什么”没弄清楚，Agent 可以在 ReAct 循环中带着更具体的问题再查一次。
 
 ## 等等，你这是要卖我什么？
 

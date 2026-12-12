@@ -36,13 +36,13 @@ On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and *
 
 I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surprising and useful reminders. It is a digital companion now, though maybe one day it could have a body, too.
 
-In March 2026, I started using OpenClaw as my personal agent. I tried OpenClaw’s built-in memory first, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. Curiosity about how these systems worked led me to open issues and contribute pull requests.
+In March 2026, I began using OpenClaw as my personal agent. I tried its built-in memory, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. At first, I just wanted to help improve the systems I was using.
 
-In August and September 2026, I spent a month of my spare time to make a small evaluation on Hindsight, Mem0, and OpenViking to give each system a fair test. Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+**I started by sending pull requests.** I spent many hours reading code, opening issues, and working on changes for several of those projects. Some of my pull requests were merged. Over time, though, I realized how little say I had in where those projects were headed. I began to wonder what I’d build if I could make those decisions myself.
 
-This evaluation led me to build OAM. I began using OAM daily with OpenClaw in September 2026 and later switched to DeepSeek Harness. Sometimes, looking through the memories, entities, and insights in OAM helps me notice things about myself that I’d missed. I watch that the extracted chunks of facts often already self-contain both the event and its reason, so I leave causal links off by default.
+In August and September 2026, I spent a month of my spare time comparing Hindsight, Mem0, and OpenViking for [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark). Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. That evaluation convinced me to build OAM. I began using it daily with OpenClaw in September and later switched to DeepSeek Harness.
 
-I keep in mind the boundary of agent and agent memories. OAM retrieves the evidences and entities, generate insights and profiles; the agent decides whether to search again. If the first search leaves an important “why” unanswered, the agent can decide what it needs to know and search memory again by generating a more focused question in its ReAct loop.
+Sometimes, looking through OAM’s memories, entities, and insights helps me notice things about myself that I’d missed. I also found that a single extracted fact often captures both what happened and why, so I leave causal links off by default. OAM retrieves evidence and entities and generates insights and profiles. The agent decides whether to search again. If an important “why” is still missing, it can ask a more focused question in its ReAct loop.
 
 ## Wait, what are you selling me?
 
