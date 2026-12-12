@@ -157,6 +157,10 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, resource_id: str, labels: list[str]
     ) -> dict: ...
 
+    def set_resource_title(
+        self, actor: RequestActor, user_id: str, resource_id: str, title: str
+    ) -> dict: ...
+
     def get_resource(
         self,
         actor: RequestActor,
@@ -715,6 +719,14 @@ class DatabaseRuntime:
                 connection, authority, resource_id, labels
             )
             return {"labels": saved}
+
+    def set_resource_title(
+        self, actor: RequestActor, user_id: str, resource_id: str, title: str
+    ) -> dict:
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "resource:write")
+            saved = SourceRepository().set_resource_title(connection, authority, resource_id, title)
+            return {"title": saved}
 
     def get_resource(
         self,

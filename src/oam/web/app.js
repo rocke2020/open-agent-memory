@@ -146,6 +146,8 @@
   })();
   const current = (generation) => generation === state.generation;
   const currentDetail = (generation, view, requestId) => current(generation) && view === state.view && requestId === state.detailRequest;
+  const pendingResourceTitles = new Map();
+  let pendingResourceListTitles = null;
   const state = {
     authMode: null,
     directory: null,
@@ -1623,6 +1625,8 @@
     state.pendingListRequest = requestId;
     const isCurrent = () => current(generation) && view === state.view && requestId === state.listRequest && (!background || !state.resourceExport);
     const detailRequest = state.detailRequest;
+    const savedTitles = view === "resources" ? new Map() : null;
+    pendingResourceListTitles = savedTitles;
     const memoryId = view === "memories" ? state.collectionMemoryId : "";
     const params = new URLSearchParams();
     if (append && state.nextAfter && view !== "request-logs") params.set("after", state.nextAfter);
@@ -1652,6 +1656,12 @@
     try {
       const data = memoryId ? await lookupMemory(memoryId) : await json(route(`${endpoint}${suffix}`));
       if (isCurrent()) {
+        // A title saved during this request takes precedence over its older list snapshot.
+        if (savedTitles?.size) {
+          for (const row of data.items) {
+            if (savedTitles.has(row.resource_id)) row.title = savedTitles.get(row.resource_id);
+          }
+        }
         if (!append && !memoryId && !params.has("category") && !params.has("source_role") && !params.has("source_id") && ["memories", "insights", "resources"].includes(view)) {
           state.collectionUpdatedAt[view] = data.updated_at || null;
           renderCollectionUpdated();
@@ -1673,6 +1683,7 @@
       }
     } finally {
       if (state.pendingListRequest === requestId) state.pendingListRequest = null;
+      if (pendingResourceListTitles === savedTitles) pendingResourceListTitles = null;
     }
   }
 
@@ -2190,8 +2201,15 @@
     const view = state.view;
     byId("detail").replaceChildren(element("p", msg("Loading details…")));
     try {
+      const sourceId = view === "resources" ? item.resource_id
+        : view === "retrieve" && item.kind === "resource_passage" ? item.citations?.[0]?.source_id : null;
+      const pendingTitle = sourceId && pendingResourceTitles.get(`${generation}:${sourceId}`);
+      if (pendingTitle) {
+        try { await pendingTitle; }
+        catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+        if (!currentDetail(generation, view, requestId)) return;
+      }
       if (["resources", "profile-data"].includes(state.view)) {
-        const view = state.view;
         const suffix = view === "resources" && !isPdfResource(item) ? "?include_page_count=true" : "";
         const detail = await json(route(`${resourcePath(item)}${suffix}`));
         if (current(generation) && state.view === view && requestId === state.detailRequest) showResource(detail);
@@ -2618,7 +2636,7 @@
     if (resource.active_version !== citation.source_version) throw new Error("ResourceUnavailable");
     const detail = byId("detail");
     detail.replaceChildren(
-      element("h3", resource.title || resource.metadata?.filename || resourceTitle(resource), "resource-title"),
+      element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"),
     );
     if (isPdfResource(resource)) {
       const page = citation.page ?? 1;
@@ -2652,6 +2670,48 @@
     }
   }
 
+  function resourceTitleEditor(item, heading) {
+    const editor = element("details", undefined, "resource-title-editor");
+    const edit = element("summary", msg("Edit title"));
+    const form = element("form", undefined, "inline-fields resource-metadata-editor");
+    const title = element("textarea");
+    title.rows = 1;
+    title.value = item.title ?? "";
+    setAttribute(title, "aria-label", msg("Resource title"));
+    const save = element("button", msg("Save title"), "secondary");
+    save.type = "submit";
+    form.append(title, save);
+    editor.append(edit, form);
+    editor.addEventListener("toggle", () => { if (editor.open) title.focus(); });
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      const generation = state.generation, view = state.view, requestId = state.detailRequest;
+      const key = `${generation}:${item.resource_id}`;
+      save.disabled = title.readOnly = true;
+      const pending = json(route(`${resourcePath(item)}/title`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: title.value }) });
+      pendingResourceTitles.set(key, pending);
+      try {
+        const result = await pending;
+        if (!current(generation) || state.view !== view) return;
+        pendingResourceListTitles?.set(item.resource_id, result.title);
+        item.title = result.title;
+        if (currentDetail(generation, view, requestId)) {
+          setText(heading, resourceTitle(item));
+          title.value = result.title;
+          editor.open = false;
+          edit.focus();
+        }
+        const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, title: result.title } : row);
+        applyList({ items: rows, next_after: state.nextAfter }, false, false);
+      } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+      finally {
+        pendingResourceTitles.delete(key);
+        save.disabled = title.readOnly = false;
+      }
+    });
+    return editor;
+  }
+
   function showResource(item) {
     const detail = byId("detail");
     const pdf = isPdfResource(item);
@@ -2662,10 +2722,9 @@
       labelValue("SHA-256", item.sha256),
       labelValue(msg("Index operation"), item.operation_status ? enumLabel(item.operation_status) : msg("Pending")),
     ];
-    detail.replaceChildren(
-      element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"),
-      element("h3", resourceTitle(item), "resource-title"),
-    );
+    const heading = element("h3", resourceTitle(item), "resource-title");
+    detail.replaceChildren(element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"), heading);
+    if (!item.profile_data_id) detail.append(resourceTitleEditor(item, heading));
     if (item.profile_data_id) {
       detail.append(...metadata, labelValue(msg("Subtype"), item.subtype), element("h4", msg("Exact Profile fields")));
       for (const value of item.mapped_fields || []) {
@@ -2691,7 +2750,7 @@
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
     if (!item.profile_data_id) {
-      const form = element("form", undefined, "inline-fields resource-label-editor");
+      const form = element("form", undefined, "inline-fields resource-metadata-editor");
       const labels = element("input"); labels.value = (item.labels || []).join(", ");
       const save = element("button", msg("Save labels"), "secondary"); save.type = "submit";
       form.append(field(msg("Labels (comma-separated)"), labels), save);

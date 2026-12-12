@@ -7,16 +7,205 @@ from secrets import token_hex
 from threading import Thread
 from urllib.request import urlopen
 
+import httpx
 import pytest
 import uvicorn
 from api_test_app import create_api_only_app
+from psycopg.conninfo import make_conninfo
 from test_core_http import ROOT, SyntheticIndexModels
 from test_core_http import core_database as core_database
 from test_memory_removal import INSIGHT, REMOVED_MEMORY, SURVIVING_MEMORY, USER, _content
 from test_memory_removal import removal_database as removal_database
 
+from oam.config import load_config
+from oam.workers.index_source import process_one
+
 pytestmark = pytest.mark.integration
 playwright = pytest.importorskip("playwright.sync_api")
+
+
+def test_browser_renames_and_clears_resource_title(core_database):
+    dsn, _, root_headers = core_database
+    config_path = ROOT / "configs/oam.yaml"
+    app = create_api_only_app(config_path)
+    models = SyntheticIndexModels()
+    app.state.runtime.models = models
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    original_title = "中医基础员工培训：\n从整体观念、辨证论治到临床各科与AI拓展"
+    new_title = "中医基础与AI 拓展"
+    original = "Example training material for checking title edits. " * 85
+    resources = "/v1/users/scope/resources"
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        address = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            with urlopen(address + "/ui/", timeout=10):
+                pass
+            with httpx.Client(base_url=address, headers=root_headers, trust_env=False) as client:
+                created = client.post("/v1/users", json={"user_id": "scope"})
+                assert created.status_code == 201, created.text
+                secret = created.json()["secret"]
+                other = client.post("/v1/users", json={"user_id": "other"})
+                assert other.status_code == 201, other.text
+                client.headers["Authorization"] = f"Bearer {secret}"
+                admitted = client.post(
+                    resources,
+                    json={"input_type": "document", "title": original_title, "text": original},
+                    headers={"Idempotency-Key": "title-edit-browser"},
+                )
+                assert admitted.status_code == 202, admitted.text
+                receipt = admitted.json()
+                path = f"{resources}/{receipt['source_id']}"
+                assert client.put(path + "/title", json={"title": "x" * 257}).status_code == 422
+                assert (
+                    client.put(
+                        path + "/title", json={"title": "unauthorized"}, headers=root_headers
+                    ).status_code
+                    == 404
+                )
+                denied = client.put(
+                    path + "/title",
+                    json={"title": "foreign"},
+                    headers={"Authorization": f"Bearer {other.json()['secret']}"},
+                )
+                assert denied.status_code == 404
+
+                with (
+                    playwright.sync_playwright() as api,
+                    api.chromium.launch(headless=True) as browser,
+                ):
+                    page = browser.new_page(locale="en-US", viewport={"width": 390, "height": 844})
+                    page.set_default_timeout(5000)
+                    errors = []
+                    page.on("pageerror", lambda error: errors.append(str(error)))
+                    page.goto(address + "/ui/")
+                    assert page.locator("#tenant").count() == 0
+                    page.locator("#user").fill("scope")
+                    page.locator("#credential").fill(secret)
+                    page.locator("#connect-form button").click()
+                    page.get_by_role("button", name="Resources", exact=True).click()
+                    row = page.locator("#item-list .list-item")
+                    detail = page.locator("#detail")
+                    detail.get_by_role("heading", name=original_title, exact=True).wait_for()
+                    reads = []
+                    buffered_lists = []
+                    page.on(
+                        "request",
+                        lambda request: (
+                            reads.append(request.url)
+                            if request.url.split("?", 1)[0] == address + path
+                            else None
+                        ),
+                    )
+                    for value, shown in [
+                        (f"  {new_title}  ", new_title),
+                        ("", "Untitled resource"),
+                    ]:
+                        detail.get_by_text("Edit title", exact=True).click()
+                        assert detail.get_by_text("Resource title", exact=True).count() == 0
+                        title_field = detail.get_by_role(
+                            "textbox", name="Resource title", exact=True
+                        )
+                        previous_title = title_field.input_value()
+                        title_field.fill(value)
+                        save = detail.get_by_role("button", name="Save title", exact=True)
+                        if value:
+                            held = []
+                            page.route("**/title", held.append)
+                            with page.expect_request("**/title"):
+                                save.click()
+                            page.route(
+                                address + resources,
+                                lambda request: buffered_lists.append((request, request.fetch())),
+                            )
+                            page.locator("#refresh-list").click()
+                            before_reopen = len(reads)
+                            row.click()
+                            page.evaluate("() => fetch('/health/live').then(r => r.ok)")
+                            assert len(reads) == before_reopen
+                            with page.expect_response("**/title") as saved:
+                                held.pop().continue_()
+                            page.unroute("**/title")
+                        else:
+                            with page.expect_response("**/title") as saved:
+                                save.click()
+                        assert saved.value.status == 200, saved.value.text()
+                        assert saved.value.json() == {"title": value.strip()}
+                        row.get_by_text(shown, exact=True).wait_for()
+                        detail.get_by_role("heading", name=shown, exact=True).wait_for()
+                        if value:
+                            list_route, old_list = buffered_lists.pop()
+                            assert old_list.json()["items"][0]["title"] == original_title
+                            list_route.fulfill(response=old_list)
+                            page.unroute(address + resources)
+                            playwright.expect(page.locator("#status")).to_have_text(
+                                "1 current resources shown."
+                            )
+                            assert row.locator(".resource-title").text_content() == new_title
+                            assert previous_title == original_title
+                        with page.expect_response(
+                            lambda response: response.url.split("?", 1)[0] == address + path
+                        ) as reopened:
+                            row.click()
+                        assert reopened.value.json()["title"] == value.strip()
+                        detail.get_by_role("heading", name=shown, exact=True).wait_for()
+                    assert process_one(
+                        load_config(config_path).config,
+                        make_conninfo(dsn, options="-c role=oam_queue"),
+                        make_conninfo(dsn, options="-c role=oam_content"),
+                        models=models,
+                        worker_id="title-edit-browser",
+                    )
+                    after = client.get(path).json()
+                    assert (after["title"], after["active_version"], after["operation_id"]) == (
+                        "",
+                        1,
+                        receipt["operation_id"],
+                    )
+                    assert after["abstract_status"] == "current"
+                    assert models.generation_calls == ["abstract"]
+                    assert client.get(resources).json()["items"][0]["title"] == ""
+                    assert client.get(path + "/original").text == original
+                    assert after["passages"]
+                    renamed = client.put(path + "/title", json={"title": new_title})
+                    assert renamed.status_code == 200, renamed.text
+                    assert client.get(path).json() == {**after, "title": new_title}
+
+                    row.click()
+                    detail.get_by_role("heading", name=new_title, exact=True).wait_for()
+                    detail.get_by_text("Edit title", exact=True).click()
+                    detail.get_by_role("textbox", name="Resource title", exact=True).fill("")
+                    pending_clear = []
+                    page.route("**/title", pending_clear.append)
+                    with page.expect_request("**/title"):
+                        detail.get_by_role("button", name="Save title", exact=True).click()
+                    page.get_by_role("button", name="Retrieve", exact=True).click()
+                    page.locator("#query").fill("Example training material")
+                    with page.expect_response("**/v1/recall") as recalled:
+                        page.locator("#search-form button").click()
+                    assert recalled.value.status == 200, recalled.value.text()
+                    assert any(
+                        citation["source_id"] == receipt["source_id"]
+                        for item in recalled.value.json()["items"]
+                        for citation in item.get("citations", [])
+                    )
+                    before_citation = len(reads)
+                    row.first.click()
+                    page.evaluate("() => fetch('/health/live').then(r => r.ok)")
+                    assert len(reads) == before_citation
+                    with page.expect_response("**/title") as cleared:
+                        pending_clear.pop().continue_()
+                    assert cleared.value.json() == {"title": ""}
+                    detail.get_by_role("heading", name="Untitled resource", exact=True).wait_for()
+                    assert errors == []
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()
 
 
 def test_browser_reads_insights_connections_and_retrieval_from_public_api(

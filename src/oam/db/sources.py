@@ -709,6 +709,26 @@ class SourceRepository:
                 raise SourceNotFound(resource_id)
             return list(row[0])
 
+    def set_resource_title(
+        self, connection: Connection, authority: AuthorizedUser, resource_id: str, title: str
+    ) -> str:
+        if not authority.allows("resource:write"):
+            raise PermissionError("resource:write is required")
+        with connection.transaction():
+            cursor = connection.cursor()
+            bind_user(cursor, authority)
+            # An explicitly cleared title is empty. NULL allows the worker to generate a title.
+            cursor.execute(
+                "UPDATE sources SET title=%s WHERE tenant_id=%s AND user_id=%s "
+                "AND source_id=%s AND input_role='evidence_resource' AND status='active' "
+                "RETURNING title",
+                (title, authority.tenant_id, authority.user_id, resource_id),
+            )
+            row = cursor.fetchone()
+            if row is None:
+                raise SourceNotFound(resource_id)
+            return str(row[0])
+
     def read_original(
         self,
         connection: Connection,

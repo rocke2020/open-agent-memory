@@ -18,15 +18,15 @@ from oam.contracts.evidence import FrozenContract, NonBlank, SourceInputMetadata
 
 MAX_RESOURCE_LABELS = 32
 MAX_RESOURCE_TITLE_CHARS = 256
-ResourceTitle = Annotated[
+ResourceDisplayTitle = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True,
-        min_length=1,
         max_length=MAX_RESOURCE_TITLE_CHARS,
         pattern=r"^[^\x00]*$",
     ),
 ]
+ResourceTitle = Annotated[ResourceDisplayTitle, StringConstraints(min_length=1)]
 RESOURCE_TITLE = TypeAdapter(ResourceTitle)
 
 # Commas separate labels in the Inspector. Control characters are invalid in label text.
@@ -49,6 +49,10 @@ DocumentLabels = Annotated[
 
 class ResourceLabelsRequest(FrozenContract):
     labels: DocumentLabels
+
+
+class ResourceTitleRequest(FrozenContract):
+    title: ResourceDisplayTitle
 
 
 class PdfConversionRequest(FrozenContract):

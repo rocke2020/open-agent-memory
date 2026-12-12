@@ -58,7 +58,6 @@ async def test_worker_publishes_resource_title_and_abstract(
         body = {"input_type": "document", "text": source_text}
         if supplied:
             body["title"] = supplied
-            body["text"] = "Annual revenue increased. " * 150
         response = await client.post(
             "/v1/users/scope/resources", json=body, headers={"Idempotency-Key": "resource"}
         )

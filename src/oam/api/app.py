@@ -90,6 +90,7 @@ from oam.contracts.resources import (
     PdfConversionRequest,
     ResourceLabel,
     ResourceLabelsRequest,
+    ResourceTitleRequest,
 )
 from oam.contracts.retain import (
     RETAIN_JSON,
@@ -1307,6 +1308,32 @@ def _register_reserved_routes(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).set_resource_labels(
                     request.state.actor, user_id, resource_id, body.labels
+                )
+            )
+        )
+
+    @app.put(
+        "/v1/users/{user_id}/resources/{resource_id}/title",
+        tags=["Resources"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/ResourceTitleRequest"}
+                    }
+                },
+            }
+        },
+    )
+    async def set_resource_title(
+        request: Request, user_id: str, resource_id: str
+    ) -> ResourceTitleRequest:
+        body = await bounded_resource_body(request, ResourceTitleRequest)
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).set_resource_title(
+                    request.state.actor, user_id, resource_id, body.title
                 )
             )
         )

@@ -123,6 +123,8 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且当前已发布段落中包含 “attention” 的文档。查询可以匹配单个段落中不区分大小写的字面子串，也可以精确匹配当前已发布段落的 ID。所有条件先组合筛选，再分页。上传成功后即可按标签筛选，正文则随段落发布逐步可查。
 
+持有 `resource:write` 权限的用户可向 `PUT /v1/users/lin/resources/{resource_id}/title` 提交 `{"title":"新标题"}` 来编辑显示标题，或提交 `{"title":""}` 清空。响应包含保存后的 `title`。OAM 去除首尾空白，接受最多 256 个字符。此操作保留资源 ID、原始字节、版本和索引。后台索引完成后，已清空的标题仍为空。如果编辑后工作进程才开始索引不超过 400 词的纯文本资源，则可复用原文作为摘要。
+
 文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。演示文稿按物理幻灯片合并文本，较长的幻灯片仍遵循常规分块限制。PowerPoint Open XML 格式保留软换行。将演示文稿重新上传为新版本可重建其段落。索引续跑时，已发布的文本块保留原有位置，精确指向文本块的标注也保留原有位置。
 
 | 原件 | 可检索的位置 |
