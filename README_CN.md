@@ -9,26 +9,8 @@ Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引�
 
 - **OAM 不卖云服务。** 你可以用内置的多模态嵌入模型和数据库，在自己的机器上为个人 Agent 运行 OAM，也可以接入外部嵌入服务和数据库，为商业应用部署多个节点。数据和模型都由你掌控。
 - **准确、快速、省成本。** 在 LongMemEval S 上，每道题的检索上下文上限为 8,000 个 token，OAM 用 DeepSeek 4.1 Flash 提取记忆，用 MiniMax M3.1 Flash 作答和评分，获得了 95.2%（476/500）。我做 OAM 看重实用。比如，根据日常使用和基准评测的结果，我选择默认关闭因果链接，让检索上下文更短、召回更快。
-- **多模态检索。** OAM 为文档、图像和语音建立索引，作为知识库按需使用。支持决策模型，对检索所得的文档排序。
+- **多模态。** OAM 为文档、图像和录音建立索引，使其成为可检索的知识资源。可选用决策模型，按相关性对文档页面排序。
 - **开源。** 源码采用 MIT 许可证。
-
-## 我为什么做 OAM
-
-小时候，我很爱看《哆啦A梦》。现在有了 AI，也许我们每个人都能做一个自己的哆啦A梦。我希望它能分辨哪些事值得长期记住，也希望它足够了解我，能给我意想不到又确实有用的提醒。它现在是个数字伙伴，说不定有一天还会有自己的身体。
-
-2026 年 3 月，我开始用 OpenClaw 当个人 Agent。我先试了它自带的记忆功能，后来又试了 TencentDB Agent Memory、OpenViking、Mem0 和 Hindsight。我对这些系统的工作原理很好奇，于是开始给这些项目提 issue、交 PR。
-
-2026 年 8 月到 9 月间，我花了一个月的业余时间，对 Hindsight、Mem0 和 OpenViking 做了一次小规模评测，希望能公平地比较它们。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
-
-这次评测促使我动手做了 OAM。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。我还发现，OAM 提取的一条事实往往已经说清了发生了什么、为什么会发生，所以我选择默认关闭因果链接。
-
-我刻意控制记忆系统和 Agent 的边界。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次，由 Agent 自己决定。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。
-
-## 等等，你这是要卖我什么？
-
-什么都不卖。我做 OAM，是因为我想使用可能是最好的 Agent 记忆插件。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0、gbrain 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们给了我不少启发。我试过的系统里，没有一个真正满足我的需求。
-
-我想要的是一个完全开源的记忆引擎，能快速召回，也能自己部署。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
 
 ## 性能与准确率
 
@@ -49,6 +31,24 @@ Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。模型选择�
 ### ViDoRe V3 Finance English
 
 这项评测包含 **309 条查询**，检索范围是 **2,942 页 PDF**。OAM 的 **nDCG@10 为 74.77%**，**Recall@10 为 79.10%**。Hindsight 公布的 PDF 检索成绩分别为 **74.78%** 和 **78.56%**。OAM 和 Hindsight 的第 95 百分位检索耗时分别为 **4.63 秒**和 **6.21 秒**。[ViDoRe PDF 结果与评测方法（英文）](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日期归档](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+
+## 我为什么做 OAM
+
+小时候，我很爱看《哆啦A梦》。现在有了 AI，也许我们每个人都能做一个自己的哆啦A梦。我希望它能分辨哪些事值得长期记住，也希望它足够了解我，能给我意想不到又确实有用的提醒。它现在是个数字伙伴，说不定有一天还会有自己的身体。
+
+2026 年 3 月，我开始用 OpenClaw 当个人 Agent。我先试了它自带的记忆功能，后来又试了 TencentDB Agent Memory、OpenViking、Mem0 和 Hindsight。我对这些系统的工作原理很好奇，于是开始给这些项目提 issue、交 PR。
+
+2026 年 8 月到 9 月间，我花了一个月的业余时间，对 Hindsight、Mem0 和 OpenViking 做了一次小规模评测，希望能公平地比较它们。Hindsight 的检索准确率让我很惊喜。我也很欣赏 OpenViking 和其他 Agent 记忆系统的设计。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+
+这次评测促使我动手做了 OAM。2026 年 9 月，我开始每天在 OpenClaw 里用 OAM，后来换到了 DeepSeek Harness。有时，翻看 OAM 里的记忆、实体和洞察，我会发现自己以前没留意到的一面。我还发现，OAM 提取的一条事实往往已经说清了发生了什么、为什么会发生，所以我选择默认关闭因果链接。
+
+我刻意控制记忆系统和 Agent 的边界。OAM 负责检索证据和实体，生成洞察和画像。要不要再查一次，由 Agent 自己决定。如果第一次检索没能回答一个关键的“为什么”，Agent 可以在 ReAct 循环中判断还缺哪些信息，再带着更具体的问题查一次记忆。
+
+## 等等，你这是要卖我什么？
+
+什么都不卖。我做 OAM，是因为我想使用可能是最好的 Agent 记忆插件。我用过 OpenClaw 自带的记忆功能、Hindsight、OpenViking、Mem0、gbrain 和 TencentDB Agent Memory，也读过其他 Agent 记忆项目的文档。它们给了我不少启发。我试过的系统里，没有一个真正满足我的需求。
+
+我想要一个完全开源的记忆引擎，能用较少的 token 快速找到需要的记忆。所以我给它取名叫 Open Agent Memory。如果有一天你觉得我把 OAM 带偏了，可以 fork 源码，用自己的名字和品牌发布你想要的版本。
 
 ## 快速开始
 
@@ -229,12 +229,6 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 
-## v0.3.3 版本
-
-v0.3.3 支持从 Inspector 首页的统计项直接打开相应视图，在记忆表格中显示相关实体，并用来源 ID 或记忆 ID 进行查找。资源按首次添加时间倒序显示。词法召回仅为匹配查询的候选实体检查事实证据。在资源视图中，可以导入 ZIP、打包下载选中的原始文件、修改或清空标题、预览引用的图片，以及打开原始 PDF。还可以根据嵌入模型自定义查询和段落的输入格式。
-
-升级步骤和验证范围见[版本说明（英文）](docs/releases/0.3.3.md)。当前源码中的 DSH 和 OpenClaw 插件版本均为 0.3.4。连接未启用密钥认证的独立实例时，只需配置服务地址和用户 ID。
-
 ## 文档与开发
 
 浏览[英文文档](docs/README.md)或[简体中文文档](docs/zh/README.md)。
@@ -252,7 +246,7 @@ v0.3.3 支持从 Inspector 首页的统计项直接打开相应视图，在记�
 
 ## 致谢
 
-OAM 参考了 [Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) 和 [gbrain](https://github.com/garrytan/gbrain) 的开源工作。感谢 [LongMemEval](https://github.com/xiaowu0162/LongMemEval) 和 [BEAM](https://github.com/mohammadtavakoli78/BEAM) 的作者与贡献者。详见[完整致谢](ACKNOWLEDGMENTS.md)和[第三方声明](THIRD_PARTY.md)。
+OAM 参考了 [Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) 和 [gbrain](https://github.com/garrytan/gbrain) 的开源工作。感谢 [LongMemEval](https://github.com/xiaowu0162/LongMemEval)、[BEAM](https://github.com/mohammadtavakoli78/BEAM) 和 [ViDoRe V3](https://huggingface.co/collections/vidore/vidore-benchmark-v3) 的作者与贡献者。详见[完整致谢](ACKNOWLEDGMENTS.md)和[第三方声明](THIRD_PARTY.md)。
 
 ## 许可证
 

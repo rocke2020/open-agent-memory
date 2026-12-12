@@ -9,26 +9,8 @@ Open Agent Memory（OAM）は、セルフホストできる AI エージェン�
 
 - **OAM はクラウドサービスを販売していません。** 個人用エージェントなら、内蔵の VLM 埋め込みモデルとデータベースを使って、手元のマシンで OAM を運用できます。商用のマルチノード構成では、外部の埋め込みサービスとデータベースを使えます。データとモデルは自分で管理できます。
 - **高精度で速く、コストも抑えられます。** LongMemEval S では、1 問あたりの検索コンテキストを 8,000 トークンに制限し、メモリの抽出に DeepSeek 4.1 Flash、回答と判定に MiniMax M3.1 Flash を使い、95.2%（476/500 問）に正答しました。OAM は実用性を重視しています。たとえば、日々の利用とベンチマーク評価を踏まえ、コンテキストを小さく保ち、検索を速くするために、因果リンクは既定でオフにしています。
-- **マルチモーダル検索。** OAM では、文書・画像・音声をインデックス化し、必要なときに検索できるナレッジベースを作れます。判定モデルを使って、検索結果の文書を順位付けすることもできます。
+- **マルチモーダル。** OAM は文書・画像・録音をインデックス化し、検索可能なナレッジリソースにします。必要に応じて、判定モデルで文書のページを関連性の高い順に並べられます。
 - **オープン。** ソースコードは MIT ライセンスで公開しています。
-
-## OAM を作り始めた理由
-
-子どもの頃、『ドラえもん』を見るのが大好きでした。今は、AI があれば、一人ひとりが自分のドラえもんを作れるかもしれないと思っています。私のドラえもんには、長く覚えておく価値のあることを見分けてほしいです。私のことをよく理解して、思いがけない形で役に立つリマインダーをくれたらうれしいです。今はデジタルの相棒ですが、いつかは体を持つ日も来るかもしれません。
-
-2026 年 3 月、OpenClaw を個人用のエージェントとして使い始めました。最初は OpenClaw 標準のメモリ機能を使い、その後 TencentDB Agent Memory、OpenViking、Mem0、Hindsight を試しました。仕組みをもっと知りたくなり、これらのプロジェクトで Issue を立てたり、プルリクエストを送ったりしました。
-
-2026 年 8 月から 9 月にかけて、1 か月間、余暇を使って Hindsight、Mem0、OpenViking を比較しました。小規模な評価でしたが、どのシステムもできるだけ公平に試すよう心がけました。Hindsight の検索精度には驚きました。OpenViking やほかのエージェント向けメモリシステムの設計にも感心しました。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
-
-この評価をきっかけに OAM を作り始めました。2026 年 9 月に OpenClaw で OAM を毎日使うようになり、その後、使うエージェントを DeepSeek Harness に切り替えました。OAM の記憶やエンティティ、洞察を読み返していると、自分でも気づいていなかった一面が見えてくることがあります。抽出された事実を見ていると、一つの記録に出来事とその理由がすでに含まれていることが多いので、因果リンクは既定でオフにしています。
-
-エージェントとそのメモリの役割の境界を意識しています。OAM は根拠やエンティティを検索し、洞察やプロファイルを生成します。もう一度検索するかどうかはエージェントが決めます。最初の検索で肝心の「なぜ」が分からなければ、エージェントは ReAct ループの中で何を知る必要があるかを判断し、問いを絞ってもう一度メモリを検索できます。
-
-## ちょっと待って、何を売ってるの？
-
-何も売っていません。自分のエージェントで、できる限り良いメモリプラグインを使いたくて、OAM を作りました。OpenClaw に標準で備わっているメモリ機能や、Hindsight、OpenViking、Mem0、gbrain、TencentDB Agent Memory を試し、ほかのエージェント向けメモリプロジェクトのドキュメントにも目を通しました。どのプロジェクトからも多くのヒントを得ましたが、実際に使った中で、自分の用途に本当に合うものはありませんでした。
-
-私が欲しかったのは、記憶をすばやく検索でき、自分で運用できる、完全にオープンソースのメモリエンジンです。だから Open Agent Memory と名付けました。私が OAM をあなたの望まない方向に進めたら、フォークして、自分が欲しいバージョンを自分の名前とブランドで公開できます。
 
 ## パフォーマンスと精度
 
@@ -49,6 +31,24 @@ Past.dev が GPT-5.6 Luna を使って公表した平均評価点は **85.03%** 
 ### ViDoRe V3 Finance English
 
 PDF の **2,942 ページ**を対象に **309 クエリ**を評価したところ、OAM は **nDCG@10 で 74.77%**、**Recall@10 で 79.10%** を記録しました。Hindsight の公開 PDF スコアはそれぞれ **74.78%**、**78.56%** でした。検索時間の 95 パーセンタイルは OAM が **4.63 秒**、Hindsight が **6.21 秒**でした。[ViDoRe の PDF 評価結果と方法](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [OAMB 日付別記録](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+
+## OAM を作り始めた理由
+
+子どもの頃、『ドラえもん』を見るのが大好きでした。今は、AI があれば、一人ひとりが自分のドラえもんを作れるかもしれないと思っています。私のドラえもんには、長く覚えておく価値のあることを見分けてほしいです。私のことをよく理解して、思いがけない形で役に立つリマインダーをくれたらうれしいです。今はデジタルの相棒ですが、いつかは体を持つ日も来るかもしれません。
+
+2026 年 3 月、OpenClaw を個人用のエージェントとして使い始めました。最初は OpenClaw 標準のメモリ機能を使い、その後 TencentDB Agent Memory、OpenViking、Mem0、Hindsight を試しました。仕組みをもっと知りたくなり、これらのプロジェクトで Issue を立てたり、プルリクエストを送ったりしました。
+
+2026 年 8 月から 9 月にかけて、1 か月間、余暇を使って Hindsight、Mem0、OpenViking を比較しました。小規模な評価でしたが、どのシステムもできるだけ公平に試すよう心がけました。Hindsight の検索精度には驚きました。OpenViking やほかのエージェント向けメモリシステムの設計にも感心しました。[Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+
+この評価をきっかけに OAM を作り始めました。2026 年 9 月に OpenClaw で OAM を毎日使うようになり、その後、使うエージェントを DeepSeek Harness に切り替えました。OAM の記憶やエンティティ、洞察を読み返していると、自分でも気づいていなかった一面が見えてくることがあります。抽出された事実を見ていると、一つの記録に出来事とその理由がすでに含まれていることが多いので、因果リンクは既定でオフにしています。
+
+エージェントとそのメモリの役割の境界を意識しています。OAM は根拠やエンティティを検索し、洞察やプロファイルを生成します。もう一度検索するかどうかはエージェントが決めます。最初の検索で肝心の「なぜ」が分からなければ、エージェントは ReAct ループの中で何を知る必要があるかを判断し、問いを絞ってもう一度メモリを検索できます。
+
+## ちょっと待って、何を売ってるの？
+
+何も売っていません。自分のエージェントで、できる限り良いメモリプラグインを使いたくて、OAM を作りました。OpenClaw に標準で備わっているメモリ機能や、Hindsight、OpenViking、Mem0、gbrain、TencentDB Agent Memory を試し、ほかのエージェント向けメモリプロジェクトのドキュメントにも目を通しました。どのプロジェクトからも多くのヒントを得ましたが、実際に使った中で、自分の用途に本当に合うものはありませんでした。
+
+私が欲しかったのは、トークン消費を抑えながら必要な記憶をすばやく見つけられる、完全にオープンソースのメモリエンジンです。だから Open Agent Memory と名付けました。私が OAM をあなたの望まない方向に進めたら、フォークして、自分が欲しいバージョンを自分の名前とブランドで公開できます。
 
 ## クイックスタート
 
@@ -229,12 +229,6 @@ OAM は元の会話（**L0**）を保持し、出典に裏付けられた事実�
 
 [メモリと検索の設計](docs/indexing-retrieval.md) · [アーキテクチャ](docs/architecture.md) · [設定](configs/README.md)
 
-## リリース v0.3.3
-
-v0.3.3 では、Inspector のホーム画面の集計から該当ビューを開けます。メモリ一覧に関連エンティティが表示され、出典 ID とメモリ ID の両方で検索できます。リソースは追加日時の新しい順に表示されます。語彙検索では、クエリに一致するエンティティ候補を対象に、裏付けとなる事実を確認します。リソース画面では、ZIP のインポート、選択した原本の一括ダウンロード、タイトルの変更や消去、引用画像のプレビュー、元の PDF の閲覧ができます。埋め込みモデルに合わせてクエリとパッセージの入力形式も指定できます。
-
-アップグレードと検証範囲は[リリースノート](docs/releases/0.3.3.md)を参照してください。このチェックアウトの DSH プラグインと OpenClaw プラグインはどちらも 0.3.4 です。キー認証を使わないスタンドアロン環境には、サービスの URL とユーザー ID で接続できます。
-
 ## ドキュメントと開発
 
 [英語のドキュメント](docs/README.md)と[簡体字中国語のドキュメント](docs/zh/README.md)を参照できます。
@@ -252,7 +246,7 @@ v0.3.3 では、Inspector のホーム画面の集計から該当ビューを開
 
 ## 謝辞
 
-OAM は、[Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory)、[gbrain](https://github.com/garrytan/gbrain) のオープンソースの取り組みを参考にしています。[LongMemEval](https://github.com/xiaowu0162/LongMemEval) と [BEAM](https://github.com/mohammadtavakoli78/BEAM) の著者および貢献者の皆様にも感謝します。[謝辞の全文](ACKNOWLEDGMENTS.md)と[サードパーティに関する表示](THIRD_PARTY.md)を参照してください。
+OAM は、[Hindsight](https://github.com/vectorize-io/hindsight)、[OpenViking](https://github.com/volcengine/OpenViking)、[Mem0](https://github.com/mem0ai/mem0)、[MemOS](https://github.com/MemTensor/MemOS)、[TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory)、[gbrain](https://github.com/garrytan/gbrain) のオープンソースの取り組みを参考にしています。[LongMemEval](https://github.com/xiaowu0162/LongMemEval)、[BEAM](https://github.com/mohammadtavakoli78/BEAM)、[ViDoRe V3](https://huggingface.co/collections/vidore/vidore-benchmark-v3) の著者および貢献者の皆様にも感謝します。[謝辞の全文](ACKNOWLEDGMENTS.md)と[サードパーティに関する表示](THIRD_PARTY.md)を参照してください。
 
 ## ライセンス
 

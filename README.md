@@ -9,26 +9,8 @@ Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agent
 
 - **OAM doest not sell cloud services.** You can use at your hosts for personal agent with built-in VLM embedder and DB locally, or with external embedder and DB for the multi-node deployment for commercial usage. You own your data and models.
 - **Accurate, fast, and economical** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token context cap of retrieved context per question, with DeepSeek 4.1 Flash to extract memories and MiniMax M3.1 Flash to answer and judge the questions. OAM is practical. For example, daily use and benchmarking led me to leave causal links off by default to keep context small and retrieval fast.
-- **Multimodal search.** OAM indexes documents, images, and audio recordings as searchable knowledge resources. An optional decision model can rank document pages by relevance.
+- **Multimodal.** OAM indexes documents, images, and audio recordings as searchable knowledge resources. An optional decision model can rank document pages by relevance.
 - **Open.** Source code is MIT licensed.
-
-## Why I started OAM
-
-I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surprising and useful reminders. It is a digital companion now, though maybe one day it could have a body, too.
-
-In March 2026, I started using OpenClaw as my personal agent. I tried OpenClaw’s built-in memory first, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. Curiosity about how these systems worked led me to open issues and contribute pull requests.
-
-In August and September 2026, I spent a month of my spare time to make a small evaluation on Hindsight, Mem0, and OpenViking to give each system a fair test. Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
-
-This evaluation led me to build OAM. I began using OAM daily with OpenClaw in September 2026 and later switched to DeepSeek Harness. Sometimes, looking through the memories, entities, and insights in OAM helps me notice things about myself that I’d missed. I watch that the extracted chunks of facts often already self-contain both the event and its reason, so I leave causal links off by default.
-
-I keep in mind the boundary of agent and agent memories. OAM retrieves the evidences and entities, generate insights and profiles; the agent decides whether to search again. If the first search leaves an important “why” unanswered, the agent can decide what it needs to know and search memory again by generating a more focused question in its ReAct loop.
-
-## Wait, what are you selling me?
-
-Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, gbrain and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them. None of the systems I tried really met my needs.
-
-I wanted a fully open-source memory engine with fast recall and self-hosting. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
 
 ## Performance & Accuracy
 
@@ -49,6 +31,24 @@ Past.dev published **85.03%** using GPT-5.6 Luna. But models do affect the score
 ### ViDoRe V3 Finance English
 
 On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10**. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+
+## Why I started OAM
+
+I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surprising and useful reminders. It is a digital companion now, though maybe one day it could have a body, too.
+
+In March 2026, I started using OpenClaw as my personal agent. I tried OpenClaw’s built-in memory first, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. Curiosity about how these systems worked led me to open issues and contribute pull requests.
+
+In August and September 2026, I spent a month of my spare time to make a small evaluation on Hindsight, Mem0, and OpenViking to give each system a fair test. Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark)
+
+This evaluation led me to build OAM. I began using OAM daily with OpenClaw in September 2026 and later switched to DeepSeek Harness. Sometimes, looking through the memories, entities, and insights in OAM helps me notice things about myself that I’d missed. I watch that the extracted chunks of facts often already self-contain both the event and its reason, so I leave causal links off by default.
+
+I keep in mind the boundary of agent and agent memories. OAM retrieves the evidences and entities, generate insights and profiles; the agent decides whether to search again. If the first search leaves an important “why” unanswered, the agent can decide what it needs to know and search memory again by generating a more focused question in its ReAct loop.
+
+## Wait, what are you selling me?
+
+Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, gbrain and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them. None of the systems I tried really met my needs.
+
+I wanted a fully open-source memory engine that could find the right memories quickly while keeping token use low. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
 
 ## Quick Start
 
@@ -229,12 +229,6 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
 
-## Release v0.3.3
-
-v0.3.3 adds navigation from Inspector Home summaries, displays related entities in the memory table, and looks up both source and memory IDs. Resources appear newest added first. Lexical recall checks fact support only for entity candidates relevant to the query. In Resources, you can import a ZIP, export selected originals, edit or clear titles, preview cited images and open the original PDF. You can also customize how OAM formats queries and passages for your embedding model.
-
-See the [release notes](docs/releases/0.3.3.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.4. Both can connect to a keyless standalone instance using its URL and a user ID.
-
 ## Documentation & Development
 
 Browse the [English documentation](docs/README.md) or [Simplified Chinese documentation](docs/zh/README.md).
@@ -252,7 +246,7 @@ Future work includes smoother onboarding, lower indexing and answer-context toke
 
 ## Acknowledgments
 
-OAM is informed by open-source work from [Hindsight](https://github.com/vectorize-io/hindsight), [OpenViking](https://github.com/volcengine/OpenViking), [Mem0](https://github.com/mem0ai/mem0), [MemOS](https://github.com/MemTensor/MemOS), [TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) and [gbrain](https://github.com/garrytan/gbrain). We thank the [LongMemEval](https://github.com/xiaowu0162/LongMemEval) and [BEAM](https://github.com/mohammadtavakoli78/BEAM) authors and contributors. See [full acknowledgments](ACKNOWLEDGMENTS.md) and [third-party notices](THIRD_PARTY.md).
+OAM is informed by open-source work from [Hindsight](https://github.com/vectorize-io/hindsight), [OpenViking](https://github.com/volcengine/OpenViking), [Mem0](https://github.com/mem0ai/mem0), [MemOS](https://github.com/MemTensor/MemOS), [TencentDB Agent Memory](https://github.com/TencentCloud/TencentDB-Agent-Memory) and [gbrain](https://github.com/garrytan/gbrain). We thank the [LongMemEval](https://github.com/xiaowu0162/LongMemEval), [BEAM](https://github.com/mohammadtavakoli78/BEAM), and [ViDoRe V3](https://huggingface.co/collections/vidore/vidore-benchmark-v3) authors and contributors. See [full acknowledgments](ACKNOWLEDGMENTS.md) and [third-party notices](THIRD_PARTY.md).
 
 ## License
 
