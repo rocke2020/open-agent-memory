@@ -274,6 +274,21 @@ def test_same_spelling_keeps_both_supported_entity_identities(recall_database):
     assert {row["unit_id"] for row in rows if row.get("entity_match")} == {"colleague", "coach"}
 
 
+def test_single_han_name_in_a_longer_query_only_admits_supported_entity_hits(recall_database):
+    connection, authority = recall_database
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    text = "李，周末有空。"
+    add_fact(connection, authority, "contact", text)
+    add_fact(connection, authority, "unrelated", "李，姓氏之一。")
+    EntityRepository(
+        connection, config, generation_id="generation", key=(authority.tenant_id, authority.user_id)
+    ).publish_fact("contact", ("李",), text)
+    connection.execute("SET LOCAL ROLE oam_api")
+    rows = lexical(connection, authority, config, "李说了什么")
+    assert [(r["unit_id"], r["entity_match"]) for r in rows] == [("contact", True)]
+    assert lexical(connection, authority, config, "王说了什么") == []
+
+
 def test_entity_match_requires_whole_name_not_stemming_equivalence(recall_database):
     connection, authority = recall_database
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config

@@ -47,7 +47,7 @@ from oam.retrieval.algorithms import (
     ordinary_graph_activation,
     reciprocal_rank_fusion,
 )
-from oam.retrieval.fts import KANA_OR_HANGUL, QueryTerms, query_terms
+from oam.retrieval.fts import CJK, HAN, QueryTerms, query_terms
 
 
 def _causal_ctes() -> str:
@@ -180,7 +180,7 @@ def _simple_pairs(terms: tuple[tuple[str, str], ...]) -> bool:
     # fallback input, English stemming and mixed dictionaries on the plain path.
     return (
         len(terms) > 1
-        and any(KANA_OR_HANGUL.search(word) for _, word in terms)
+        and any(CJK.search(word) for _, word in terms)
         and all(config == "simple" and word.isalpha() for config, word in terms)
     )
 
@@ -467,7 +467,14 @@ class RecallRepository:
             "entity_query": normalized,
             "query_name_keys": list(
                 dict.fromkeys(
-                    [normalized, *normalized.split(), *re.findall(r"\w+(?:[.-]\w+)*", normalized)]
+                    [
+                        normalized,
+                        *normalized.split(),
+                        *re.findall(r"\w+(?:[.-]\w+)*", normalized),
+                        # Single-Han names inside a run have no shared bigram.
+                        # Probe only the exact name key, never the body postings.
+                        *HAN.findall(normalized),
+                    ]
                 )
             ),
         }

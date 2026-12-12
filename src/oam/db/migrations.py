@@ -59,9 +59,9 @@ def load_migrations(directory: str | Path) -> tuple[Migration, ...]:
     return tuple(sorted(discovered, key=lambda migration: migration.version))
 
 
-def _refresh_script_terms(connection: psycopg.Connection) -> None:
+def _refresh_script_terms(connection: psycopg.Connection, pattern: str) -> None:
     """Refresh derived fields only. Existing triggers replace each unit's postings."""
-    from oam.retrieval.fts import KANA_OR_HANGUL, index_streams
+    from oam.retrieval.fts import index_streams
 
     for table, key, source in (
         ("search_units", "unit_id", "content_text"),
@@ -71,7 +71,7 @@ def _refresh_script_terms(connection: psycopg.Connection) -> None:
             rows.execute(
                 f"SELECT tenant_id,user_id,{key},{source} FROM {table} "
                 f'WHERE normalize({source}, NFKC) COLLATE "C" ~ %s',
-                (KANA_OR_HANGUL.pattern,),
+                (pattern,),
             )
             for tenant, user, identifier, text in rows:
                 streams = index_streams(text)
@@ -133,9 +133,15 @@ def apply_migrations(
             statement = migration.path.read_text(encoding="utf-8").replace(
                 "__OAM_EMBEDDING_DIMENSIONS__", str(embedding_dimensions)
             )
-            if migration.version == 61 and migration.name == "japanese_korean_lexical":
+            if (migration.version, migration.name) in {
+                (61, "japanese_korean_lexical"),
+                (62, "chinese_lexical"),
+            }:
+                from oam.retrieval.fts import HAN, KANA_OR_HANGUL
+
                 cursor.execute(statement.rstrip().removesuffix("__OAM_REFRESH_SCRIPT_TERMS__"))
-                _refresh_script_terms(connection)
+                script = KANA_OR_HANGUL if migration.version == 61 else HAN
+                _refresh_script_terms(connection, script.pattern)
             else:
                 cursor.execute(statement)
             cursor.execute(

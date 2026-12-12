@@ -264,3 +264,39 @@ def test_script_upgrade_refreshes_bodies_and_names_without_reextracting(
         assert [r["unit_id"] for r in repo.lexical("ラーメン", 5)] == ["ja"]
         assert [r["unit_id"] for r in repo.lexical("서울", 5)] == ["ko"]
     assert apply_migrations(dsn, migrations) == 0
+
+
+def test_han_upgrade_replaces_jieba_postings_and_entity_terms(
+    tmp_path, synthetic_model_environment
+):
+    dsn, migrations, owner = _upgrade_database(tmp_path, 62)
+    with psycopg.connect(dsn) as c:
+        add_fact(c, owner, "zh", "看村超时")
+        add_fact(c, owner, "mixed", "北京で")
+        c.execute(
+            "UPDATE search_units SET lexical_simple=CASE unit_id WHEN 'zh' THEN '看 村 超时' "
+            "ELSE '北京 京で' END,lexical_heading_simple='标题'"
+        )
+        c.execute("INSERT INTO entity_units VALUES ('upgrade','scope','e','generation','董存瑞')")
+        c.execute(
+            "INSERT INTO entity_names VALUES "
+            "('upgrade','scope','n','e','董存瑞','董存瑞','canonical','','董存瑞')"
+        )
+        contents = (
+            "SELECT unit_id,generation_id,content_text,embedding::text FROM search_units ORDER BY 1"
+        )
+        original = c.execute(contents).fetchall()
+    apply_migrations(dsn, migrations)
+    with psycopg.connect(dsn) as c:
+        assert c.execute(contents).fetchall() == original
+        assert c.execute("SELECT lexical_simple FROM entity_names").fetchone() == ("董存 存瑞",)
+        assert c.execute(
+            "SELECT unit_id,lexical_simple,lexical_heading_simple FROM search_units ORDER BY 1"
+        ).fetchall() == [("mixed", "北京 京で 北 京", "标题"), ("zh", "看村 村超 超时", "标题")]
+        assert projection(c, owner)[2] == [(1, 2, 7), (3, 2, 2)]
+        assert c.execute("SELECT count(*) FROM bm25_postings WHERE lexeme='村'").fetchone() == (0,)
+        cfg = load_config(migrations.parent / "configs/oam.yaml").config
+        c.execute("SET LOCAL ROLE oam_api")
+        repo = RecallRepository(c, owner, cfg, deadline=time.monotonic() + 5)
+        assert [row["unit_id"] for row in repo.lexical("村超", 5)] == ["zh"]
+    assert apply_migrations(dsn, migrations) == 0

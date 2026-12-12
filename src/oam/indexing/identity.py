@@ -3,13 +3,30 @@
 import hashlib
 import json
 from collections.abc import Mapping
+from pathlib import Path
+
+import jieba  # type: ignore[import-untyped]
 
 from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
 from oam.models.bindings import resolve_model_binding
 from oam.models.embedding_inputs import configured_embedding_admission
 from oam.models.embedding_text import passage_prefix
-from oam.retrieval.fts import FTS_RECIPE
 from oam.tokens import ESTIMATOR
+
+_JIEBA_VERSION = "0.42.1"
+_DICTIONARY_SHA256 = "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8"
+# Preserve the historical generation identity. Jieba still determines mention
+# boundaries and Resource abstract reuse. Lexical projections migrate separately.
+FTS_RECIPE = f"jieba-{_JIEBA_VERSION}-{_DICTIONARY_SHA256}-hmm-false-english-simple-v1"
+
+if (
+    jieba.__version__ != _JIEBA_VERSION
+    or hashlib.sha256(Path(jieba.__file__).with_name("dict.txt").read_bytes()).hexdigest()
+    != _DICTIONARY_SHA256
+):
+    raise RuntimeError("installed Chinese indexing dictionary differs from the pinned recipe")
+
+jieba.setLogLevel(30)
 
 INDEX_RECIPE = "oam-source-fact-insight-v42"
 RESOURCE_VISION_RECIPE = "oam-vision-downscale-v1"

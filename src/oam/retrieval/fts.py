@@ -2,33 +2,17 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 import unicodedata
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 
-import jieba
-
-_JIEBA_VERSION = "0.42.1"
-_DICTIONARY_SHA256 = "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8"
-# Part of the content generation identity. Migration 0061 refreshes derived
-# lexical projections in place without invalidating completed model work.
-FTS_RECIPE = f"jieba-{_JIEBA_VERSION}-{_DICTIONARY_SHA256}-hmm-false-english-simple-v1"
-
-if (
-    jieba.__version__ != _JIEBA_VERSION
-    or hashlib.sha256(Path(jieba.__file__).with_name("dict.txt").read_bytes()).hexdigest()
-    != _DICTIONARY_SHA256
-):
-    raise RuntimeError("installed Chinese FTS dictionary differs from the pinned recipe")
-
-jieba.setLogLevel(30)
 _HAN_RANGE = "\u3400-\u9fff"
 _KANA = "ぁ-ゖァ-ヺー々ゝゞヽヾ"
 _HANGUL = "가-힣ᄀ-ᇿ"
-_HAN = re.compile(f"[{_HAN_RANGE}]+")
+HAN = re.compile(f"[{_HAN_RANGE}]")
+CJK = re.compile(f"[{_HAN_RANGE}{_KANA}{_HANGUL}]")
+_KANA_CHAR = re.compile(f"[{_KANA}]")
 KANA_OR_HANGUL = re.compile(f"[{_KANA}{_HANGUL}]")
 _PART = re.compile(
     f"[{_HAN_RANGE}{_KANA}]+|[{_HANGUL}]+|"
@@ -57,17 +41,12 @@ class QueryTerms:
 
 def _parts(text: str):
     for part in _PART.findall(unicodedata.normalize("NFKC", text).casefold()):
-        if not KANA_OR_HANGUL.search(part):
+        if not CJK.match(part):
             yield part, (), ()
             continue
         pairs = [part[i : i + 2] for i in range(max(1, len(part) - 1))]
-        # A Han-only query still goes through Jieba. Keep its terms alongside
-        # mixed Japanese pairs, without counting an identical pair twice.
-        han = _HAN.findall(part)
-        seen = set(pairs) if han else set()
-        extra = [
-            word for run in han for word in jieba.cut_for_search(run, HMM=False) if word not in seen
-        ]
+        # A kanji can stand alone in a Japanese query and touch kana in the source.
+        extra = HAN.findall(part) if _KANA_CHAR.search(part) else ()
         yield part, pairs, extra
 
 
@@ -79,8 +58,6 @@ def index_streams(text: str) -> IndexStreams:
         if pairs:
             simple.extend(pairs)
             simple.extend(extra)
-        elif _HAN.fullmatch(part):
-            simple.extend(jieba.cut_for_search(part, HMM=False))
         elif any(character.isdigit() for character in part):
             simple.append(part)
         else:
@@ -94,31 +71,23 @@ def query_terms(
     text: str, *, prioritized_names: Sequence[str] = (), max_terms: int | None = _MAX_QUERY_TERMS
 ) -> QueryTerms:
     """Keep search expansions in OR candidates and primary terms in full-match ranking."""
-    candidates: list[tuple[str, str]] = []
+    expansions: list[tuple[str, str]] = []
     primary: list[tuple[str, str]] = []
     modifiers: list[tuple[str, str]] = []
     for part, pairs, extra in _parts(text):
-        if pairs or _HAN.fullmatch(part):
-            if pairs:
-                candidates.extend(("simple", word) for word in pairs)
-                primary.extend(("simple", word) for word in pairs)
-            for word in extra if pairs else jieba.cut_for_search(part, HMM=False):
-                if word not in _CHINESE_STOP and word not in _CHINESE_MODIFIERS:
-                    candidates.append(("simple", word))
-            if pairs:
+        if pairs:
+            if part in _CHINESE_STOP:
                 continue
-            for word in jieba.cut(part, HMM=False):
-                if word in _CHINESE_STOP:
-                    continue
-                target = modifiers if word in _CHINESE_MODIFIERS else primary
-                target.append(("simple", word))
+            if part in _CHINESE_MODIFIERS:
+                modifiers.append(("simple", part))
+                continue
+            primary.extend(("simple", word) for word in pairs)
+            expansions.extend(("simple", word) for word in extra)
         elif any(character.isdigit() for character in part):
-            candidates.append(("simple", part))
             primary.append(("simple", part))
         elif part in _PROTECTED_ENGLISH:
             modifiers.append(("simple", part))
         else:
-            candidates.append(("english", part))
             primary.append(("english", part))
     preferred = {
         term for name in prioritized_names for term in query_terms(name, max_terms=None).candidates
@@ -129,4 +98,9 @@ def query_terms(
         ordered = sorted(distinct, key=lambda term: term not in preferred)
         return tuple(ordered)[:max_terms]
 
-    return QueryTerms(bounded(candidates), bounded(primary), bounded(modifiers))
+    # Keep every retained primary term searchable before spending slots on optional kanji.
+    required = bounded(primary)
+    candidates = required
+    if expansions:
+        candidates = tuple(dict.fromkeys((*required, *expansions)))[:max_terms]
+    return QueryTerms(candidates, required, bounded(modifiers))
