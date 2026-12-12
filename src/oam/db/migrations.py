@@ -59,6 +59,29 @@ def load_migrations(directory: str | Path) -> tuple[Migration, ...]:
     return tuple(sorted(discovered, key=lambda migration: migration.version))
 
 
+def _refresh_script_terms(connection: psycopg.Connection) -> None:
+    """Refresh derived fields only. Existing triggers replace each unit's postings."""
+    from oam.retrieval.fts import KANA_OR_HANGUL, index_streams
+
+    for table, key, source in (
+        ("search_units", "unit_id", "content_text"),
+        ("entity_names", "name_id", "name_text"),
+    ):
+        with connection.cursor(name="lexical_backfill") as rows:
+            rows.execute(
+                f"SELECT tenant_id,user_id,{key},{source} FROM {table} "
+                f'WHERE normalize({source}, NFKC) COLLATE "C" ~ %s',
+                (KANA_OR_HANGUL.pattern,),
+            )
+            for tenant, user, identifier, text in rows:
+                streams = index_streams(text)
+                connection.execute(
+                    f"UPDATE {table} SET lexical_english=%s,lexical_simple=%s "
+                    f"WHERE tenant_id=%s AND user_id=%s AND {key}=%s",
+                    (streams.english, streams.simple, tenant, user, identifier),
+                )
+
+
 def apply_migrations(
     dsn: str, directory: str | Path, *, embedding_dimensions: int | None = None
 ) -> int:
@@ -107,11 +130,14 @@ def apply_migrations(
                             f"applied migration {migration.version} checksum changed"
                         )
                 continue
-            cursor.execute(
-                migration.path.read_text(encoding="utf-8").replace(
-                    "__OAM_EMBEDDING_DIMENSIONS__", str(embedding_dimensions)
-                )
+            statement = migration.path.read_text(encoding="utf-8").replace(
+                "__OAM_EMBEDDING_DIMENSIONS__", str(embedding_dimensions)
             )
+            if migration.version == 61 and migration.name == "japanese_korean_lexical":
+                cursor.execute(statement.rstrip().removesuffix("__OAM_REFRESH_SCRIPT_TERMS__"))
+                _refresh_script_terms(connection)
+            else:
+                cursor.execute(statement)
             cursor.execute(
                 "INSERT INTO schema_migrations (version, name, sha256) VALUES (%s, %s, %s)",
                 (migration.version, migration.name, migration.sha256),

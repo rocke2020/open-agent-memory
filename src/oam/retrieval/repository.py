@@ -47,7 +47,7 @@ from oam.retrieval.algorithms import (
     ordinary_graph_activation,
     reciprocal_rank_fusion,
 )
-from oam.retrieval.fts import QueryTerms, query_terms
+from oam.retrieval.fts import KANA_OR_HANGUL, QueryTerms, query_terms
 
 
 def _causal_ctes() -> str:
@@ -175,7 +175,20 @@ def _anchor_predicate(query: str) -> tuple[str, dict[str, object]]:
     return " OR ".join(predicates), parameters
 
 
+def _simple_pairs(terms: tuple[tuple[str, str], ...]) -> bool:
+    # Only analyzer-produced letters are safe in a joined tsquery. Keep raw
+    # fallback input, English stemming and mixed dictionaries on the plain path.
+    return (
+        len(terms) > 1
+        and any(KANA_OR_HANGUL.search(word) for _, word in terms)
+        and all(config == "simple" and word.isalpha() for config, word in terms)
+    )
+
+
 def _tsquery(terms: tuple[tuple[str, str], ...], operator: str, parameters: dict, name: str):
+    if _simple_pairs(terms):
+        parameters[name] = (" | " if operator == "||" else " & ").join(word for _, word in terms)
+        return f"to_tsquery('simple',%({name})s)"
     parts = []
     for index, (configuration, word) in enumerate(terms):
         key = f"{name}_{index}"
@@ -197,18 +210,27 @@ def _rank_queries(terms: QueryTerms, parameters: dict) -> tuple[str, str, str, s
     return candidate, primary, full, term_queries
 
 
-def _bm25_candidate_ctes(candidates: tuple[tuple[str, str], ...]) -> str:
+def _bm25_candidate_ctes(
+    candidates: tuple[tuple[str, str], ...], parameters: dict, *, matched_terms: bool
+) -> str:
     # Use the same PostgreSQL dictionaries and parameters as the candidate tsquery.
-    lexemes = " || ".join(
-        f"tsvector_to_array(to_tsvector('{configuration}',%(candidate_{index})s))"
-        for index, (configuration, _) in enumerate(candidates)
-    )
+    if _simple_pairs(candidates):
+        parameters["simple_terms"] = " ".join(word for _, word in candidates)
+        lexemes = "tsvector_to_array(to_tsvector('simple',%(simple_terms)s))"
+    else:
+        lexemes = " || ".join(
+            f"tsvector_to_array(to_tsvector('{configuration}',%(candidate_{index})s))"
+            for index, (configuration, _) in enumerate(candidates)
+        )
+    # For ORs of single simple words, missing alternatives contribute no
+    # positions. Use the matching posting terms once per hit across all fields.
+    matched = "string_agg(DISTINCT w.lexeme,'|')::tsquery AS matched," if matched_terms else ""
     return f"""
         , requested_lexemes AS MATERIALIZED (
             SELECT q.lexeme,oam_bm25_term_key(q.lexeme) AS term_key
             FROM (SELECT DISTINCT unnest({lexemes}) AS lexeme) q
         ), term_weights AS MATERIALIZED (
-            SELECT t.term_key,t.field,
+            SELECT t.term_key,t.field,q.lexeme,
                 (%(weights)s::float8[])[t.field]
                     * ln(1.0 + (s.n - t.df + 0.5) / (t.df + 0.5))::float8 AS weight,
                 s.total_length::float8 / s.n AS avgdl
@@ -217,7 +239,7 @@ def _bm25_candidate_ctes(candidates: tuple[tuple[str, str], ...]) -> str:
             JOIN bm25_corpus_stats s USING (tenant_id,user_id,field)
             WHERE (t.tenant_id,t.user_id)=(%(ann_tenant)s,%(ann_user)s)
         ), bm25_hits AS MATERIALIZED (
-            SELECT p.unit_id,
+            SELECT p.unit_id,{matched}
                 sum(w.weight * p.tf * 2.2 / (p.tf + 1.2 * (0.25 + 0.75*p.length/w.avgdl)))
                     AS score
             FROM term_weights w JOIN bm25_postings p
@@ -526,11 +548,17 @@ class RecallRepository:
             and request.include.chunks
             and limit > 1
         )
-        bm25_prefix = _bm25_candidate_ctes(candidates) if bm25 else ""
+        matched_terms = bm25 and whole_query and not entity_names and _simple_pairs(candidates)
+        bm25_prefix = (
+            _bm25_candidate_ctes(candidates, parameters, matched_terms=matched_terms)
+            if bm25
+            else ""
+        )
+        score_query = "bm.matched" if matched_terms else "q.candidate"
         bm25_score = "bm.score"
         entity_prefix = ""
         entity_match = "false"
-        hits_predicate = f"{lexical_vector} @@ q.candidate"
+        hits_predicate = f"{lexical_vector} @@ {score_query}"
         hits_source = "search_units u"
         if bm25:
             hits_source += (
@@ -586,7 +614,7 @@ class RecallRepository:
             )
             score_vector = "score_vector.value"
         cover_density = (
-            f"ts_rank_cd(%(weights)s::float4[],{score_vector},q.candidate,%(normalization)s)"
+            f"ts_rank_cd(%(weights)s::float4[],{score_vector},{score_query},%(normalization)s)"
         )
         partial_score = (
             f"coalesce({bm25_score},0) + 2.0 * {cover_density}" if bm25 else cover_density

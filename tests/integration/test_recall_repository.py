@@ -854,6 +854,67 @@ def test_underscore_identifier_uses_exact_anchor_instead_of_partial_fts(recall_d
     assert [row["unit_id"] for row in repository.anchors("patient_42", 10)] == ["exact"]
 
 
+@pytest.mark.parametrize("mode", ["fast", "normal", "deep"])
+@pytest.mark.parametrize(
+    ("query", "target", "other"),
+    [
+        ("東京のラーメン", "東京のラーメンがおいしい", "東京のうどんがおいしい"),
+        ("서울 라면", "서울에서 라면을 먹었다", "서울에서 우동을 먹었다"),
+    ],
+)
+def test_script_pairs_reach_ranked_lexical_hits_and_cited_context(
+    recall_database, mode, query, target, other
+):
+    from oam.retrieval.repository import RecallRepository
+    from oam.retrieval.service import RecallService
+
+    connection, authority = recall_database
+    add_fact(connection, authority, "a_other", other, with_original=True)
+    add_fact(connection, authority, "z_target", target, with_original=True)
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    connection.execute("SET LOCAL ROLE oam_api")
+    request = SearchRequest(query=query, recall_level=mode, include={"chunks": False})
+    repo = RecallRepository(
+        connection, authority, config, request=request, deadline=time.monotonic() + 5
+    )
+    assert [r["unit_id"] for r in repo.lexical(query, 2)] == ["z_target", "a_other"]
+    models = FixedModels(config.index.embedding_dimensions)
+    service = RecallService(config, TransactionPool(connection), models, generation_id="generation")
+    result = service.search(authority, request)
+    assert target in result["context"] and "z_target" in result["context"]
+    assert 0 < result["context_tokens"] <= getattr(config.search, mode).context_max_tokens
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+def test_partial_pair_scores_match_full_or_query_with_repeats_and_multiple_fields(
+    recall_database, mode
+):
+    from oam.retrieval.repository import RecallRepository
+
+    connection, authority = recall_database
+    add_fact(connection, authority, "repeat", "ラーメン ラーメン")
+    add_fact(connection, authority, "partial", "ラーメンとカフェ")
+    add_fact(connection, authority, "other", "서울역 앞")
+    connection.execute(
+        "UPDATE search_units SET lexical_title_simple='ラー ーメ メン' WHERE unit_id='repeat'"
+    )
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    connection.execute("SET LOCAL ROLE oam_api")
+    query = "東京でラーメンとカフェを探している 서울역"
+    repo = RecallRepository(
+        connection,
+        authority,
+        config,
+        deadline=time.monotonic() + 5,
+        request=SearchRequest(query=query, recall_level=mode),
+    )
+    rows = repo.lexical(query, 3)
+    assert {r["unit_id"] for r in rows} == {"repeat", "partial", "other"}
+    # An absent English alternative exercises the general dictionary/scoring
+    # path. It cannot contribute a posting, a position or a strict match.
+    assert rows == repo.lexical(query + " kumquat", 3)
+
+
 def test_fast_service_returns_cited_context_with_mode_total(recall_database):
     from oam.retrieval.service import RecallService
 

@@ -1,4 +1,4 @@
-"""Pinned English/Chinese lexical representation shared by indexing and recall."""
+"""Shared English, Chinese, Japanese and Korean lexical representation."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ import jieba
 
 _JIEBA_VERSION = "0.42.1"
 _DICTIONARY_SHA256 = "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8"
+# Part of the content generation identity. Migration 0061 refreshes derived
+# lexical projections in place without invalidating completed model work.
 FTS_RECIPE = f"jieba-{_JIEBA_VERSION}-{_DICTIONARY_SHA256}-hmm-false-english-simple-v1"
 
 if (
@@ -23,10 +25,15 @@ if (
     raise RuntimeError("installed Chinese FTS dictionary differs from the pinned recipe")
 
 jieba.setLogLevel(30)
+_HAN_RANGE = "\u3400-\u9fff"
+_KANA = "ぁ-ゖァ-ヺー々ゝゞヽヾ"
+_HANGUL = "가-힣ᄀ-ᇿ"
+_HAN = re.compile(f"[{_HAN_RANGE}]+")
+KANA_OR_HANGUL = re.compile(f"[{_KANA}{_HANGUL}]")
 _PART = re.compile(
-    r"[\u3400-\u9fff]+|[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff0-9]+"
+    f"[{_HAN_RANGE}{_KANA}]+|[{_HANGUL}]+|"
+    r"[A-Za-z\u00c0-\u00d6\u00d8-\u00f6\u00f8-\u024f\u1e00-\u1eff0-9]+"
 )
-_HAN = re.compile(r"^[\u3400-\u9fff]+$")
 _PROTECTED_ENGLISH = frozenset({"no", "not", "before", "after", "because", "from", "to", "until"})
 _CHINESE_STOP = frozenset({"的", "了", "吗", "呢", "啊", "吧", "我", "你", "您"})
 _CHINESE_MODIFIERS = frozenset(
@@ -49,15 +56,30 @@ class QueryTerms:
 
 
 def _parts(text: str):
-    return _PART.findall(unicodedata.normalize("NFKC", text).casefold())
+    for part in _PART.findall(unicodedata.normalize("NFKC", text).casefold()):
+        if not KANA_OR_HANGUL.search(part):
+            yield part, (), ()
+            continue
+        pairs = [part[i : i + 2] for i in range(max(1, len(part) - 1))]
+        # A Han-only query still goes through Jieba. Keep its terms alongside
+        # mixed Japanese pairs, without counting an identical pair twice.
+        han = _HAN.findall(part)
+        seen = set(pairs) if han else set()
+        extra = [
+            word for run in han for word in jieba.cut_for_search(run, HMM=False) if word not in seen
+        ]
+        yield part, pairs, extra
 
 
 def index_streams(text: str) -> IndexStreams:
     """Route each original source field once; retain query stop words in evidence."""
     english: list[str] = []
     simple: list[str] = []
-    for part in _parts(text):
-        if _HAN.fullmatch(part):
+    for part, pairs, extra in _parts(text):
+        if pairs:
+            simple.extend(pairs)
+            simple.extend(extra)
+        elif _HAN.fullmatch(part):
             simple.extend(jieba.cut_for_search(part, HMM=False))
         elif any(character.isdigit() for character in part):
             simple.append(part)
@@ -75,11 +97,16 @@ def query_terms(
     candidates: list[tuple[str, str]] = []
     primary: list[tuple[str, str]] = []
     modifiers: list[tuple[str, str]] = []
-    for part in _parts(text):
-        if _HAN.fullmatch(part):
-            for word in jieba.cut_for_search(part, HMM=False):
+    for part, pairs, extra in _parts(text):
+        if pairs or _HAN.fullmatch(part):
+            if pairs:
+                candidates.extend(("simple", word) for word in pairs)
+                primary.extend(("simple", word) for word in pairs)
+            for word in extra if pairs else jieba.cut_for_search(part, HMM=False):
                 if word not in _CHINESE_STOP and word not in _CHINESE_MODIFIERS:
                     candidates.append(("simple", word))
+            if pairs:
+                continue
             for word in jieba.cut(part, HMM=False):
                 if word in _CHINESE_STOP:
                     continue

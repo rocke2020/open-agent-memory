@@ -158,10 +158,7 @@ def test_bm25_concurrent_same_owner_insert_keeps_exact_statistics(core_database)
         assert projection(connection, owner)[1:] == ([(1, "alpha", 2), (1, "beta", 2)], [(1, 2, 6)])
 
 
-@pytest.mark.parametrize("long_key", [False, True], ids=["typical", "wide-owner-and-term"])
-def test_bm25_upgrade_backfills_stored_lexical_fields(
-    tmp_path, synthetic_model_environment, long_key
-):
+def _upgrade_database(tmp_path, before_version, user_id="scope"):
     dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
     if not dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
         pytest.skip("requires an explicitly isolated PostgreSQL database")
@@ -173,16 +170,9 @@ def test_bm25_upgrade_backfills_stored_lexical_fields(
     previous = tmp_path / "previous"
     previous.mkdir()
     for migration in migrations.glob("*.sql"):
-        if int(migration.name[:4]) < 40:
+        if int(migration.name[:4]) < before_version:
             shutil.copy2(migration, previous / migration.name)
     apply_migrations(dsn, previous)
-    random = Random(17)
-    user_id = (
-        "".join(chr(random.randrange(0x20000, 0x2A6E0)) for _ in range(256))
-        if long_key
-        else "scope"
-    )
-    text = "".join(random.choices(string.ascii_lowercase, k=2040)) if long_key else "Cats cats"
     owner = AuthorizedUser("key", "upgrade", "reader", user_id, frozenset({"memory:read"}))
     with psycopg.connect(dsn) as connection:
         connection.execute("INSERT INTO tenants(tenant_id,state) VALUES ('upgrade','active')")
@@ -191,6 +181,22 @@ def test_bm25_upgrade_backfills_stored_lexical_fields(
             "VALUES ('upgrade',%s,'synthetic','test','persistent','generation')",
             (user_id,),
         )
+    return dsn, migrations, owner
+
+
+@pytest.mark.parametrize("long_key", [False, True], ids=["typical", "wide-owner-and-term"])
+def test_bm25_upgrade_backfills_stored_lexical_fields(
+    tmp_path, synthetic_model_environment, long_key
+):
+    random = Random(17)
+    user_id = (
+        "".join(chr(random.randrange(0x20000, 0x2A6E0)) for _ in range(256))
+        if long_key
+        else "scope"
+    )
+    text = "".join(random.choices(string.ascii_lowercase, k=2040)) if long_key else "Cats cats"
+    dsn, migrations, owner = _upgrade_database(tmp_path, 40, user_id)
+    with psycopg.connect(dsn) as connection:
         add_fact(connection, owner, "old", text)
         connection.execute(
             "UPDATE search_units SET lexical_heading_english='birds',lexical_title_simple='中文'"
@@ -211,3 +217,50 @@ def test_bm25_upgrade_backfills_stored_lexical_fields(
             [(1, "cat", 1), (3, "bird", 1), (4, "中文", 1)],
             [(1, 1, 2), (3, 1, 1), (4, 1, 1)],
         )
+
+
+def test_script_upgrade_refreshes_bodies_and_names_without_reextracting(
+    tmp_path, synthetic_model_environment
+):
+    dsn, migrations, owner = _upgrade_database(tmp_path, 61)
+    with psycopg.connect(dsn) as c:
+        # Older CLIs can discover the checkout's SQL but cannot run the
+        # Python projection step. They must fail before registering 0061.
+        with pytest.raises(psycopg.errors.SyntaxError), c.transaction(force_rollback=True):
+            c.execute((migrations / "0061_japanese_korean_lexical.sql").read_text())
+        add_fact(c, owner, "ja", "ﾗｰﾒﾝ")
+        add_fact(c, owner, "ko", "서울역")
+        add_fact(c, owner, "control", "中文")
+        c.execute(
+            "UPDATE search_units SET lexical_simple='', lexical_title_simple='中文' "
+            "WHERE unit_id IN ('ja','ko')"
+        )
+        c.execute("INSERT INTO entity_units VALUES ('upgrade','scope','e','generation','㌔')")
+        c.execute(
+            "INSERT INTO entity_names VALUES "
+            "('upgrade','scope','n','e','㌔','キロ','canonical','','')"
+        )
+        contents = (
+            "SELECT unit_id,generation_id,content_text,embedding::text FROM search_units ORDER BY 1"
+        )
+        original = c.execute(contents).fetchall()
+    apply_migrations(dsn, migrations)
+    with psycopg.connect(dsn) as c:
+        assert c.execute(contents).fetchall() == original
+        assert c.execute("SELECT lexical_simple FROM entity_names").fetchone() == ("キロ",)
+        assert c.execute(
+            "SELECT unit_id,lexical_simple,lexical_title_simple FROM search_units ORDER BY 1"
+        ).fetchall() == [
+            ("control", "中文", None),
+            ("ja", "ラー ーメ メン", "中文"),
+            ("ko", "서울 울역", "中文"),
+        ]
+        assert c.execute(
+            "SELECT field,n,total_length FROM bm25_corpus_stats ORDER BY field"
+        ).fetchall() == [(1, 3, 6), (4, 2, 2)]
+        config = load_config(migrations.parent / "configs/oam.yaml").config
+        c.execute("SET LOCAL ROLE oam_api")
+        repo = RecallRepository(c, owner, config, deadline=time.monotonic() + 5)
+        assert [r["unit_id"] for r in repo.lexical("ラーメン", 5)] == ["ja"]
+        assert [r["unit_id"] for r in repo.lexical("서울", 5)] == ["ko"]
+    assert apply_migrations(dsn, migrations) == 0

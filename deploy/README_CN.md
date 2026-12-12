@@ -53,7 +53,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.3`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
-从 v0.3.2 升级时沿用已有的 0060 数据库模式和索引。从更早版本升级时，为截至 0060 的待执行迁移安排写维护窗口。从 v0.3.1 升级时，0058–0060 添加 PDF 页面呈现、Markdown 转换及独立镜像的集合目录。从 v0.2.0 升级还会执行迁移 0040，从已有词法字段回填 BM25 投影，无需调用模型。数据库迁移不会自动为已有文档重新建索引；启用新检索选项前，请核对其索引要求。在仓库根目录运行以下命令。迁移失败时先检查报错，再启动升级后的 API 和工作进程。[迁移详情](../docs/zh/operations.md#3-初始化与凭据)
+从 v0.3.2 升级至 v0.3.3 时沿用 0060 数据库模式和已有索引。如果目标版本包含迁移 0061，先让旧版本完成已接收的任务并停止写入进程，再使用新版本的迁移命令刷新日文和韩文词法索引。请为待执行的迁移安排写维护窗口。从 v0.3.1 升级时，0058–0060 添加 PDF 页面呈现、Markdown 转换及独立镜像的集合目录。从 v0.2.0 升级还会执行迁移 0040，从已有词法字段回填 BM25 投影，无需调用模型。这些迁移复用已有向量。启用新检索选项前，请核对其索引要求。在仓库根目录运行以下命令。迁移失败时先检查报错，再启动升级后的 API 和工作进程。[迁移详情](../docs/zh/operations.md#3-初始化与凭据)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
