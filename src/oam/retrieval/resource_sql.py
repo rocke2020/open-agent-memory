@@ -135,7 +135,11 @@ PAGE_EVIDENCE = (
          =(lead.tenant_id,lead.user_id,lead.source_id,lead.source_version)
     LEFT JOIN LATERAL (
         SELECT COALESCE(
-            string_agg(u.content_text,'' ORDER BY u.ordinal,u.unit_id)
+            string_agg(
+                CASE WHEN u.locator ? 'figure' THEN chr(10) || u.content_text
+                     ELSE u.content_text END,
+                '' ORDER BY u.ordinal,u.unit_id
+            )
                 FILTER (WHERE u.locator->>'extraction_method' IN ('native_text','mineru')),
             string_agg(u.content_text,chr(10) ORDER BY u.ordinal,u.unit_id)
                 FILTER (WHERE u.locator->>'extraction_method'='vision')

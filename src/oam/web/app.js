@@ -3051,13 +3051,13 @@
       }) ? lines.length : 0;
     }
 
-    async function showFigure(selection, number) {
+    async function showFigure(selection, number, loaded) {
       const slot = element("figure", undefined, "pdf-inline-figure");
       const available = () => active(selection) && slot.isConnected;
       const failed = () => slot.replaceChildren(element("span", msg("Unavailable")));
       body.append(slot);
       try {
-        const blob = await pdfPng(pagePath(selection, "/image") + `&figure=${number}`);
+        const blob = await pdfPng(pagePath(selection, "/image") + `&figure=${number}`, { shouldHandleUnauthorized: available });
         if (!available()) return;
         const url = URL.createObjectURL(blob);
         figureUrls.add(url);
@@ -3069,8 +3069,11 @@
           figureUrls.delete(url);
           failed();
         }, { once: true });
+        image.addEventListener("load", () => {
+          if (available()) loaded?.();
+        }, { once: true });
+        slot.append(image, button(msg("Download cited image"), () => saveDownload(blob, `figure-${number}.png`)));
         image.src = url;
-        slot.append(image);
       } catch (_) {
         if (available()) failed();
       }
@@ -3246,14 +3249,26 @@
       if (result.state === "ready") {
         updateText(notice, result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
         const figures = figureCount(selection, result);
-        if (selection.markdown !== result.markdown || selection.retained !== retained || selection.figures !== figures) {
+        const display = figures === 1 && typeof result.display_markdown === "string"
+          ? result.display_markdown : "";
+        if (selection.markdown !== result.markdown || selection.retained !== retained ||
+            selection.figures !== figures || selection.display !== display) {
           clearPageBody();
-          if (retained) body.append(element("p", result.markdown));
-          else renderPdfMarkdown(body, result.markdown);
-          for (let figure = 1; figure <= figures; figure++) showFigure(selection, figure);
+          const text = element("div");
+          for (let figure = 1; figure <= figures; figure++) {
+            showFigure(selection, figure, display ? () => {
+              if (!text.isConnected) return;
+              text.replaceChildren();
+              renderPdfMarkdown(text, display);
+            } : null);
+          }
+          if (retained) text.append(element("p", result.markdown));
+          else renderPdfMarkdown(text, result.markdown);
+          body.append(text);
           selection.markdown = result.markdown;
           selection.retained = retained;
           selection.figures = figures;
+          selection.display = display;
         }
         return;
       }

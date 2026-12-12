@@ -6,7 +6,6 @@ from dataclasses import replace
 from pathlib import PurePath
 
 from oam.contracts.resources import ResourceMediaType
-from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
 from oam.models.embedding_inputs import EmbeddingAdmission
 from oam.models.embedding_text import document_prefix
 from oam.models.runtime import ImageEmbeddingInput
@@ -132,10 +131,12 @@ def index_resource_page_embeddings(
 
     title = PurePath(filename).stem.replace("_", " ")
     prefix = document_prefix(title) if passage_prefix is None else passage_prefix
-    layout_enabled = store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
-    fallback_text = defaultdict(list)
+    fallback_text: dict[int, list[str]] = defaultdict(list)
+    figure_text: dict[int, list[str]] = defaultdict(list)
     for block in blocks:
-        fallback_text[spans[block.locator]["page"]].append(block.text)
+        span = spans[block.locator]
+        target = figure_text if span.get("figure") else fallback_text
+        target[span["page"]].append(block.text)
 
     for page in pages:
         number = page.page_number
@@ -165,17 +166,31 @@ def index_resource_page_embeddings(
         )["vectors"]
         metadata = {}
         units: list[str] = []
-        needs_fallback = not layout_enabled or not page.layout_blocks
-        if layout_enabled:
-            for block in page.layout_blocks:
-                parts = _layout_embedding_blocks(block, prefix, admission)
-                needs_fallback = needs_fallback or not parts
-                for part in parts:
-                    metadata[len(units)] = part
-                    units.append(part.text)
+        figure = page.vector_figure if figure_text[number] else None
+        needs_fallback = not page.layout_blocks
+        for block in page.layout_blocks:
+            if figure:
+                left, bottom, right, top = figure.region
+                if any(
+                    x0 < right and left < x1 and y0 < top and bottom < y1
+                    for x0, y0, x1, y1 in block.regions
+                ):
+                    needs_fallback = True
+                    continue
+            parts = _layout_embedding_blocks(block, prefix, admission)
+            needs_fallback = needs_fallback or not parts
+            for part in parts:
+                metadata[len(units)] = part
+                units.append(part.text)
         if needs_fallback:
-            fallback = _pdf_text_units(page.text or "\n".join(fallback_text[number]))
+            text = figure.body if figure else page.text or "\n".join(fallback_text[number])
+            fallback = _pdf_text_units(text)
             units.extend(unit for unit in fallback if admission.fits(prefix + unit))
+        if figure:
+            for unit in _pdf_text_units(figure.text):
+                if admission.fits(prefix + unit):
+                    metadata[len(units)] = PdfLayoutBlock("figure", "", unit, (figure.region,))
+                    units.append(unit)
         vectors = [("image", 0, image)]
         if units:
             prompt = tuple(prefix + unit for unit in units)

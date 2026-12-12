@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from contextlib import suppress
 from io import BytesIO
 
 from pypdf import PageObject, PdfReader, PdfWriter
@@ -16,6 +17,8 @@ from oam.resources.types import (
     PdfFigureOutOfRange,
     PdfPageOutOfRange,
     PdfParseResult,
+    PdfRegion,
+    PdfVectorFigure,
     ResourceLimitError,
     ResourceParseError,
 )
@@ -142,7 +145,7 @@ def render_pdf_page(
                 crop = (0.0, 0.0, 0.0, 0.0)
                 pixel_limit = limits.max_pixels_per_image
                 if figure is not None:
-                    crops = _page_figure_crops(page)
+                    crops, _ = page_figures(page)
                     if not 1 <= figure <= len(crops):
                         raise PdfFigureOutOfRange("PDF figure is out of range")
                     crop = crops[figure - 1]
@@ -187,7 +190,7 @@ def render_pdf_page(
         raise ResourceParseError("PDF page rendering failed") from exc
 
 
-def _page_figure_crops(page) -> tuple[tuple[float, float, float, float], ...]:
+def page_figures(page) -> tuple[tuple[PdfRegion, ...], PdfRegion | None]:
     import pypdfium2 as pdfium
 
     page_left, page_bottom, page_right, page_top = page.get_bbox()
@@ -211,19 +214,36 @@ def _page_figure_crops(page) -> tuple[tuple[float, float, float, float], ...]:
         crops.append(margins[quarter_turns:] + margins[:quarter_turns])
         if len(crops) == PDF_READER_MAX_FIGURES:
             break
-    return tuple(crops)
+    region = None
+    if not crops and not quarter_turns:
+        from oam.resources.pdf_layout import captioned_vector_figure
+
+        region = captioned_vector_figure(page, (page_left, page_bottom, page_right, page_top))
+        if region is not None:
+            left, bottom, right, top = region
+            crops.append(
+                (left - page_left, bottom - page_bottom, page_right - right, page_top - top)
+            )
+    return tuple(crops), region
 
 
-def count_pdf_page_figures(
-    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
-) -> int:
+def inspect_pdf_page_figures(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig, *, include_text: bool
+) -> tuple[int, PdfVectorFigure | None]:
     import pypdfium2 as pdfium
+
+    from oam.resources.pdf_layout import vector_figure_text
 
     select_pdf_page(original, page_number, limits)
     with pdfium.PdfDocument(original.content) as document:
         page = document[page_number - 1]
         try:
-            return len(_page_figure_crops(page))
+            crops, region = page_figures(page)
+            figure = None
+            if region is not None and include_text:
+                with suppress(OSError, RuntimeError, ValueError):
+                    figure = vector_figure_text(page, region)
+            return len(crops), figure
         finally:
             page.close()
 

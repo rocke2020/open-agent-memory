@@ -12,6 +12,7 @@ import time
 from collections import deque
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import suppress
+from dataclasses import replace
 from importlib.resources import files
 from itertools import combinations, groupby, islice
 from uuid import uuid4
@@ -40,12 +41,12 @@ from oam.indexing.grouping import (
 )
 from oam.indexing.identity import (
     INDEX_RECIPE,
-    PDF_LAYOUT_GENERATION_SUFFIX,
     PLAIN_TEXT_OPENING_GENERATION_PREFIX,
     PLAIN_TEXT_OPENING_WORDS,
     RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX,
     TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX,
     index_generation,
+    pdf_layout_enabled,
 )
 from oam.indexing.references import eligible_reference_ids, freeze_extraction_references
 from oam.indexing.store import (
@@ -98,6 +99,7 @@ IMAGE_VISION_USER = (
     .rstrip("\n")
 )
 PDF_NATIVE_PARSE_REVISION = 2
+PDF_VECTOR_FIGURE_PARSE_REVISION = 3
 LEGACY_RESOURCE_PARSE_REVISION = 1
 PASSAGE_EMBED_BATCH_SIZE = 16
 EXTRACTION_WINDOW_BATCHES = 2
@@ -918,7 +920,7 @@ def _resource(store, models):
     from oam.resources.images import prepare_image_for_vision
     from oam.resources.limits import enforce_byte_limit
     from oam.resources.originals import OriginalDescriptor
-    from oam.resources.pdf_isolated import inspect_pdf, render_page
+    from oam.resources.pdf_isolated import inspect_page_figures, inspect_pdf, render_page
     from oam.resources.types import ParsedBlock, ResourceParseError
 
     content = bytes(store.source["original_bytes"])
@@ -939,8 +941,17 @@ def _resource(store, models):
     pages = ()
     rendered_pixels = 0
     page_embeddings_enabled = store.config.resource_page_embeddings_enabled
-    pdf_page_embeddings = page_embeddings_enabled and not store.generation_id.endswith(
-        TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX
+    page_generation = store.generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+    pdf_layout = pdf_layout_enabled(
+        store.generation_id,
+        opted_in=_indexing_snapshot(store).get("pdf_layout_text_grouping") is True,
+    )
+    pdf_page_embeddings = page_embeddings_enabled and (
+        pdf_layout
+        or (
+            page_generation
+            and not store.generation_id.endswith(TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+        )
     )
     legacy_image = original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG} and (
         not metadata.file_upload or not page_embeddings_enabled
@@ -1018,8 +1029,7 @@ def _resource(store, models):
             pages = inspect_pdf(
                 original,
                 pdf_limits,
-                include_layout=pdf_page_embeddings
-                and store.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX),
+                include_layout=pdf_page_embeddings and pdf_layout,
             )
         except ResourceParseError:
             if needs_plan:
@@ -1041,8 +1051,24 @@ def _resource(store, models):
                 len(pages),
                 (time.monotonic() - parse_started) * 1000,
             )
+        resolved_pages = []
         native_blocks_by_page: dict[int, list[ParsedBlock]] = {}
         for page in pages:
+            body_locator = page.locator + ":body"
+            figure_locator = page.locator + ":figure:1"
+            if page.vector_figure is None and any(
+                locator in (body_locator, figure_locator)
+                or locator.startswith((body_locator + ":span:", figure_locator + ":span:"))
+                for locator in saved_passages
+            ):
+                # Bulk inspection may omit optional figure data to stay within its transfer limit.
+                _, figure = inspect_page_figures(
+                    original, page.page_number, pdf_limits, include_text=True
+                )
+                if figure is None:
+                    raise ResourceParseError("published PDF figure text is unavailable")
+                page = replace(page, vector_figure=figure)
+            resolved_pages.append(page)
             native_blocks: list[ParsedBlock] = []
             native_blocks_by_page[page.page_number] = native_blocks
             if page.text:
@@ -1061,41 +1087,60 @@ def _resource(store, models):
                         "parse_revision": LEGACY_RESOURCE_PARSE_REVISION,
                     }
                 else:
-                    saved_spans = []
-                    for locator, text in saved_passages.items():
-                        if locator == page.locator:
-                            saved_spans.append((0, text))
-                        else:
-                            match = re.fullmatch(
-                                re.escape(page.locator) + r":span:(\d+):(\d+)", locator
-                            )
-                            if match:
-                                saved_spans.append((int(match.group(1)), text))
-                    saved_spans.sort()
-                    chunks = tuple(
-                        chunk
-                        for chunk in resume_chunks(
-                            page.text,
-                            [text for _, text in saved_spans],
-                            store.config.chunk.ingestion,
-                            counter=_ingestion_counter(store.config, models),
-                            embedding_fits=fit,
-                        )
-                        if chunk.text.strip()
+                    figure = page.vector_figure
+                    legacy_page = any(
+                        locator == page.locator or locator.startswith(page.locator + ":span:")
+                        for locator in (*saved_passages, *annotated_locators)
                     )
-                    for chunk in chunks:
-                        locator = (
-                            page.locator
-                            if len(chunks) == 1
-                            else f"{page.locator}:span:{chunk.start}:{chunk.end}"
+                    sections = [(page.locator, page.text, page_span, None)]
+                    revision = PDF_NATIVE_PARSE_REVISION
+                    if figure is not None and not legacy_page:
+                        revision = PDF_VECTOR_FIGURE_PARSE_REVISION
+                        sections = [
+                            (body_locator, figure.body, page_span, None),
+                            (
+                                figure_locator,
+                                figure.text,
+                                {**page_span, "figure": 1},
+                                figure.caption,
+                            ),
+                        ]
+                    for base, text, span, caption in sections:
+                        published = []
+                        span_pattern = re.compile(re.escape(base) + r":span:(\d+):(\d+)")
+                        for locator, saved in saved_passages.items():
+                            if locator == base:
+                                published.append((0, saved))
+                            elif match := span_pattern.fullmatch(locator):
+                                published.append((int(match.group(1)), saved))
+                        chunks = tuple(
+                            chunk
+                            for chunk in resume_chunks(
+                                text,
+                                [saved for _, saved in sorted(published)],
+                                store.config.chunk.ingestion,
+                                counter=_ingestion_counter(store.config, models),
+                                embedding_fits=fit,
+                            )
+                            if chunk.text.strip()
                         )
-                        native_blocks.append(ParsedBlock(locator=locator, text=chunk.text))
-                        spans[locator] = {
-                            **page_span,
-                            "parse_revision": PDF_NATIVE_PARSE_REVISION,
-                            "start": chunk.start,
-                            "end": chunk.end,
-                        }
+                        for chunk in chunks:
+                            chunk_locator = f"{base}:span:{chunk.start}:{chunk.end}"
+                            locator = (
+                                base
+                                if len(chunks) == 1 and chunk_locator not in saved_passages
+                                else chunk_locator
+                            )
+                            native_blocks.append(
+                                ParsedBlock(locator=locator, text=chunk.text, caption=caption)
+                            )
+                            spans[locator] = {
+                                **span,
+                                "parse_revision": revision,
+                                "start": chunk.start,
+                                "end": chunk.end,
+                            }
+        pages = tuple(resolved_pages)
         blocks = []
         for page in pages:
             blocks.extend(native_blocks_by_page[page.page_number])
@@ -1368,13 +1413,10 @@ def _resource(store, models):
         if processing_error_stage is not None:
             store.mark_deferred_failure_stage(processing_error_stage)
         raise processing_error
-    if (
+    if (pdf_page_embeddings and original.media_type is ResourceMediaType.PDF) or (
         page_embeddings_enabled
-        and store.generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
-        and (
-            original.media_type is ResourceMediaType.TEXT
-            or (original.media_type is ResourceMediaType.PDF and pdf_page_embeddings)
-        )
+        and page_generation
+        and original.media_type is ResourceMediaType.TEXT
     ):
         from oam.resources.page_embeddings import index_resource_page_embeddings
 

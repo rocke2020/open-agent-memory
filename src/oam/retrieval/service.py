@@ -605,7 +605,10 @@ class RecallService:
         resource_page_search = (
             self.config.resource_page_embeddings_enabled
             and (request.include.chunks or rank_pages)
-            and generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+            and (
+                generation_id.endswith(RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
+                or self.config.resource.pdf_layout_text_grouping
+            )
         )
         resource_guidance = (
             mode == "normal"

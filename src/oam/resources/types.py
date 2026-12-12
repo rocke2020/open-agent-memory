@@ -52,6 +52,18 @@ PdfRegion = tuple[float, float, float, float]
 
 
 @dataclass(frozen=True, slots=True)
+class PdfVectorFigure:
+    body: str
+    caption: str
+    labels: str
+    region: PdfRegion
+
+    @property
+    def text(self) -> str:
+        return f"{self.caption}\n\n{self.labels}"
+
+
+@dataclass(frozen=True, slots=True)
 class PdfLayoutBlock:
     kind: str
     qualifiers: str

@@ -20,6 +20,7 @@ from oam.resources.types import (
     PdfFigureOutOfRange,
     PdfLayoutBlock,
     PdfPageOutOfRange,
+    PdfVectorFigure,
     ResourceLimitError,
     ResourceParseError,
 )
@@ -35,6 +36,7 @@ class InspectedPdfPage:
     text: str
     needs_vision: bool
     layout_blocks: tuple[PdfLayoutBlock, ...] = ()
+    vector_figure: PdfVectorFigure | None = None
 
 
 def _run_child(
@@ -48,6 +50,7 @@ def _run_child(
     page_numbers: tuple[int, ...] = (),
     timeout_seconds: float | None = None,
     include_layout: bool = False,
+    include_figure_text: bool = False,
     validate_source: bool = False,
     figure: int | None = None,
 ) -> bytes:
@@ -67,6 +70,8 @@ def _run_child(
         command.append("--search")
     if include_layout:
         command.append("--layout")
+    if include_figure_text:
+        command.append("--figure-text")
     if validate_source:
         command.append("--validate-source")
     if figure is not None:
@@ -132,15 +137,45 @@ def isolate_page_pdf(
     return response
 
 
-def count_page_figures(
-    original: OriginalDescriptor, page_number: int, limits: ResourceConfig
-) -> int:
+def _vector_figure_from_json(payload: dict | None) -> PdfVectorFigure | None:
+    if payload is None:
+        return None
+    figure = PdfVectorFigure(
+        payload["body"], payload["caption"], payload["labels"], tuple(payload["region"])
+    )
+    region = figure.region
+    if (
+        not all(isinstance(t, str) and t for t in (figure.body, figure.caption, figure.labels))
+        or len(region) != 4
+        or not all(map(math.isfinite, region))
+        or region[0] >= region[2]
+        or region[1] >= region[3]
+    ):
+        raise ValueError("invalid vector figure")
+    return figure
+
+
+def inspect_page_figures(
+    original: OriginalDescriptor, page_number: int, limits: ResourceConfig, *, include_text: bool
+) -> tuple[int, PdfVectorFigure | None]:
     from oam.resources.pdf import PDF_READER_MAX_FIGURES
 
-    response = _run_child("figures", original, limits, page_number=page_number)
-    if len(response) != 1 or response[0] > PDF_READER_MAX_FIGURES:
-        raise ResourceParseError("PDF child returned an invalid figure count")
-    return response[0]
+    response = _run_child(
+        "figures", original, limits, page_number=page_number, include_figure_text=include_text
+    )
+    try:
+        count, payload = json.loads(response)
+        figure = _vector_figure_from_json(payload)
+        if (
+            type(count) is not int
+            or not 0 <= count <= PDF_READER_MAX_FIGURES
+            or (figure is not None and (not include_text or count != 1))
+            or (figure is not None and len(figure.body.encode()) > PDF_MARKDOWN_MAX_BYTES)
+        ):
+            raise ValueError
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ResourceParseError("PDF child returned invalid figure information") from exc
+    return count, figure
 
 
 def inspect_pdf(
@@ -177,7 +212,8 @@ def inspect_pdf(
                 for block in layout
             ):
                 raise ValueError("invalid layout block")
-            parsed.append(InspectedPdfPage(**item, layout_blocks=layout))
+            figure = _vector_figure_from_json(item.pop("vector_figure", None))
+            parsed.append(InspectedPdfPage(**item, layout_blocks=layout, vector_figure=figure))
         pages = tuple(parsed)
     except ResourceParseError:
         raise
@@ -339,8 +375,9 @@ def _page_markdown_child(
 def _main() -> int:
     _apply_linux_limits()
     from oam.resources.pdf import (
-        count_pdf_page_figures,
+        inspect_pdf_page_figures,
         native_text_usable,
+        page_figures,
         page_has_visual_structure,
         parse_pdf,
         render_pdf_page,
@@ -359,6 +396,7 @@ def _main() -> int:
     parser.add_argument("--search", action="store_true")
     parser.add_argument("--pages", default="")
     parser.add_argument("--layout", action="store_true")
+    parser.add_argument("--figure-text", action="store_true")
     parser.add_argument("--validate-source", action="store_true")
     parser.add_argument("--figure", type=int)
     arguments = parser.parse_args()
@@ -370,6 +408,8 @@ def _main() -> int:
     try:
         if arguments.mode == "inspect":
             import pypdfium2 as pdfium  # type: ignore[import-untyped]
+
+            from oam.resources.pdf_layout import has_figure_caption, vector_figure_text
 
             builtin = limits.pdf_parser == "builtin"
             parsed = parse_pdf(original, limits, include_text=builtin)
@@ -391,6 +431,18 @@ def _main() -> int:
                         pdf_page = document[page.page_number - 1]
                         try:
                             item["needs_vision"] = page_has_visual_structure(pdf_page)
+                            if has_figure_caption(page.text):
+                                try:
+                                    _, region = page_figures(pdf_page)
+                                    figure = (
+                                        vector_figure_text(pdf_page, region)
+                                        if region is not None
+                                        else None
+                                    )
+                                except (OSError, RuntimeError, ValueError):
+                                    figure = None
+                                if figure:
+                                    item["vector_figure"] = asdict(figure)
                             if arguments.layout:
                                 try:
                                     blocks = extract_pdf_layout(pdf_page)
@@ -402,13 +454,23 @@ def _main() -> int:
                             pdf_page.close()
                     pages.append(item)
             output = json.dumps({"pages": pages}, ensure_ascii=False).encode()
+            if len(output) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:
+                for item in pages:
+                    item.pop("vector_figure", None)
+                output = json.dumps({"pages": pages}, ensure_ascii=False).encode()
         elif arguments.mode == "markdown":
             rendition = _page_markdown_child(original, arguments.page_number, limits)
             output = json.dumps(rendition, ensure_ascii=False).encode()
         elif arguments.mode == "select":
             output = selected_page_pdf(original, arguments.page_number, limits)
         elif arguments.mode == "figures":
-            output = bytes((count_pdf_page_figures(original, arguments.page_number, limits),))
+            count, vector_figure = inspect_pdf_page_figures(
+                original, arguments.page_number, limits, include_text=arguments.figure_text
+            )
+            output = json.dumps(
+                (count, asdict(vector_figure) if vector_figure is not None else None),
+                ensure_ascii=False,
+            ).encode()
         elif arguments.mode == "rerank":
             selected = tuple(int(number) for number in arguments.pages.split(",") if number)
             images = render_pdf_rerank_pages(original, selected, limits)

@@ -37,7 +37,7 @@ from oam.db.entity_eligibility import fact_only_eligible as _fact_only_eligible
 from oam.db.entity_eligibility import scoped_graph_facts as _graph_fact_eligibility
 from oam.db.sources import READ_ORIGINAL_SQL
 from oam.indexing.entity_names import normalize_entity_text
-from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
+from oam.indexing.identity import pdf_layout_enabled
 from oam.resources.originals import OriginalDescriptor
 from oam.retrieval import resource_sql
 from oam.retrieval.algorithms import (
@@ -1001,7 +1001,9 @@ class RecallRepository:
         """Rank eligible pages by their best admitted vector and choose a citable passage."""
         query = (
             resource_sql.PAGE_LAYOUT_DENSE
-            if generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+            if pdf_layout_enabled(
+                generation_id, opted_in=self.config.resource.pdf_layout_text_grouping
+            )
             else resource_sql.PAGE_DENSE
         )
         rows = self._execute(
@@ -1021,7 +1023,9 @@ class RecallRepository:
         """Rank pages and return their eligible passages with the same-snapshot revision."""
         query = (
             resource_sql.PAGE_LAYOUT_DENSE_GROUPS
-            if generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+            if pdf_layout_enabled(
+                generation_id, opted_in=self.config.resource.pdf_layout_text_grouping
+            )
             else resource_sql.PAGE_DENSE_GROUPS
         )
         rows = self._execute(

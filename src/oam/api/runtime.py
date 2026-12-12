@@ -824,8 +824,9 @@ class DatabaseRuntime:
         return "", "no_text", False
 
     def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict:
-        from oam.resources.pdf_isolated import count_page_figures
+        from oam.resources.pdf_isolated import inspect_page_figures
         from oam.resources.pdf_markdown import read_local_page
+        from oam.resources.pdf_markdown_format import literal_markdown
         from oam.resources.types import PdfPageOutOfRange, ResourceParseError
 
         state, methods = self._pdf_state(actor, user_id, resource_id, version, page)
@@ -892,10 +893,17 @@ class DatabaseRuntime:
         }
         if status == "ready":
             original = original or self._pdf_original(actor, user_id, resource_id, version)
-            figures = 0
+            figures, figure_text = 0, None
             with suppress(ResourceParseError, OSError):
-                figures = count_page_figures(original, page, self.config.resource)
+                figures, figure_text = inspect_page_figures(
+                    original,
+                    page,
+                    self.config.resource,
+                    include_text=method == "local" and origin == "native_text",
+                )
             self._require_active_pdf(actor, user_id, resource_id, version)
+            if figure_text is not None:
+                result["display_markdown"] = literal_markdown(figure_text.body)
             if figures:
                 result["reading_markdown"] = "\n\n".join(
                     (

@@ -71,6 +71,46 @@ def open_inspector(context, url, respond):
     return page
 
 
+@pytest.mark.parametrize("valid_crop", [True, False])
+def test_pdf_reader_hides_figure_labels_only_after_crop_decodes(inspector_browser, valid_crop):
+    browser, url = inspector_browser
+    label = "Diagram node label"
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if path.endswith("/pages/1/image"):
+            route.fulfill(content_type="image/png", body=PNG if valid_crop else b"invalid PNG")
+        elif path.endswith("/pages/1"):
+            result = rendition(1)
+            result["content_origin"] = "native_text"
+            result["display_markdown"] = "Readable paragraph."
+            result["markdown"] = f"Readable paragraph.\n\n{label}"
+            result["reading_markdown"] = (
+                result["markdown"] + "\n\n![Figure 1](./1/image?version=2&figure=1)"
+            )
+            route.fulfill(json=result)
+        elif path.endswith("/resources/handbook"):
+            route.fulfill(json=RESOURCE)
+        elif path.endswith("/resources"):
+            route.fulfill(json={"items": [RESOURCE]})
+        else:
+            route.fulfill(json={"items": []})
+
+    with browser.new_context(locale="en-US") as context:
+        page = open_inspector(context, url, respond)
+        page.locator('[data-view="resources"]').click()
+        reader = page.get_by_role("region", name="PDF reader")
+        playwright.expect(reader.get_by_text("Readable paragraph.")).to_be_visible()
+        if valid_crop:
+            playwright.expect(reader.get_by_role("img", name="Image 1")).to_have_js_property(
+                "naturalWidth", 1
+            )
+            playwright.expect(reader.get_by_text(label)).to_have_count(0)
+        else:
+            playwright.expect(reader.locator("figure").get_by_text("Unavailable")).to_be_visible()
+            playwright.expect(reader.get_by_text(label)).to_be_visible()
+
+
 def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspector_browser):
     browser, url = inspector_browser
     reads = []
@@ -159,6 +199,12 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         playwright.expect(figure).to_have_js_property("naturalWidth", 1)
         figure_url = figure.get_attribute("src")
         assert figure_url and figure_url.startswith("blob:")
+        download_figure = reader.get_by_role("button", name="Download cited image", exact=True)
+        assert figure.bounding_box()["y"] < download_figure.bounding_box()["y"]
+        assert figure.bounding_box()["y"] < reader.get_by_role("table").bounding_box()["y"]
+        with page.expect_download() as cropped:
+            download_figure.click()
+        assert cropped.value.path().read_bytes() == PNG
         assert not page.evaluate("window.escaped")
         assert page.evaluate("document.documentElement.scrollWidth === window.innerWidth")
         assert images == [(2, {"figure": ["1"]})]

@@ -2,10 +2,13 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthenticatedPrincipal, AuthorizedUser
+from oam.config import EmbeddingModelBinding, ModelsConfig, load_config
 from oam.db import sources
 
 
@@ -35,6 +38,10 @@ class RecordingConnection:
             self.transaction_events.append("end")
 
     def cursor(self) -> RecordingCursor:
+        return self.cursor_value
+
+    def execute(self, query: str, parameters: tuple[object, ...] = ()) -> RecordingCursor:
+        self.cursor_value.execute(query, parameters)
         return self.cursor_value
 
 
@@ -129,6 +136,35 @@ def test_pdf_upload_commits_selected_method_before_page_discovery():
     original = next(args for sql, args in calls if "INSERT INTO source_versions" in sql)
     assert original[-1] == "vlm"
     assert not any("INSERT INTO pdf_page_renditions" in sql for sql, _ in calls)
+
+
+def test_pdf_upload_snapshots_layout_while_retaining_collection_generation(tmp_path):
+    config_path: Path = tmp_path / "oam.yaml"
+    config_path.write_text("resource:\n  pdf_layout_text_grouping: true\n")
+    base = load_config(config_path).config
+    config = base.model_copy(
+        update={
+            "models": ModelsConfig(
+                embedding=EmbeddingModelBinding(
+                    protocol="openai_compatible",
+                    model="fixture",
+                    endpoint_env="TEST_EMBEDDING_URL",
+                    capabilities=frozenset({"embeddings", "image_embeddings"}),
+                )
+            )
+        }
+    )
+    connection = RecordingConnection([(4, "existing-generation"), None, (1, {}), ("source-1",)])
+    sources.SourceRepository().accept(
+        connection, _authority(), _command(media_type="application/pdf"), indexing_config=config
+    )
+
+    calls = connection.cursor_value.calls
+    state = next(args[-1] for sql, args in calls if "INSERT INTO operations" in sql)
+    assert isinstance(state, Jsonb)
+    assert state.obj["indexing_settings"]["pdf_layout_text_grouping"] is True
+    work = next(args for sql, args in calls if "INSERT INTO work_units" in sql)
+    assert "existing-generation" in work
 
 
 def test_duplicate_pdf_upload_reuses_accepted_method_without_requeueing():

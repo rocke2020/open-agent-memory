@@ -9,7 +9,7 @@ import httpx
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
-from pypdf.generic import DecodedStreamObject, NameObject
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from oam.api.app import create_app
 from oam.api.runtime import AuthorizationFailed, DatabaseRuntime
@@ -309,6 +309,70 @@ async def test_mixed_pdf_reading_markdown_links_original_figures_in_source_order
         still_active = False
         assert (await http.get(PAGE + "?version=7")).status_code == 404
         assert (await http.get(PAGE + "/image?version=7&figure=1")).status_code == 404
+
+
+async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatch):
+    from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
+
+    writer = PdfWriter()
+    font = DictionaryObject(
+        {
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    for caption in (b"Fig. 1 shows the topology in the text.", b"Figure 1: Service topology."):
+        page = writer.add_blank_page(600, 500)
+        page[NameObject("/Resources")] = DictionaryObject(
+            {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+        )
+        stream = DecodedStreamObject()
+        stream.set_data(
+            b"q 1 0 0 rg 35 320 180 65 re f\n"
+            b"0 0 1 rg 340 315 40 35 re f\n"
+            b"0 1 0 rg 410 335 40 50 re f\n"
+            b"0 0 1 rg 470 315 40 35 re f Q\n"
+            b"BT /F1 12 Tf 65 385 Td (Queue traffic is metered.) Tj ET\n"
+            b"BT /F1 12 Tf 352 330 Td (Queue label) Tj ET\n"
+            b"BT /F1 12 Tf 314 270 Td (" + caption + b") Tj ET"
+        )
+        page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+
+    saved = PdfRendition(
+        "local",
+        "Queue traffic is metered.\nQueue label\nFigure 1: Service topology.",
+        {"content_origin": "native_text"},
+        "op",
+        "succeeded",
+    )
+    page_state = {"current": saved, "summary": {"page_count": 2}, "replacement": None}
+    monkeypatch.setattr(PdfRenditionRepository, "page_state", lambda *a, **kw: page_state)
+    monkeypatch.setattr(PdfRenditionRepository, "require_active", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        SourceInspector, "get_original", lambda *a, **kw: (output.getvalue(), "application/pdf")
+    )
+
+    async with client(ReaderHarness()) as http:
+        response = await http.get(PAGE + "?version=7")
+        assert response.status_code == 200
+        page = response.json()
+        assert page["reading_markdown"] == (
+            saved.markdown + "\n\n![Figure 1](./2/image?version=7&figure=1)"
+        )
+        assert page["display_markdown"] == (
+            "Queue traffic is metered.\nFigure 1: Service topology."
+        )
+        image = await http.get(PAGE + "/image?version=7&figure=1")
+        assert image.status_code == 200
+        with Image.open(BytesIO(image.content)) as result:
+            rgb = result.convert("RGB")
+            colors = set(rgb.get_flattened_data())
+            assert (0, 0, 255) in colors and (0, 255, 0) in colors and (255, 0, 0) not in colors
+            assert 300 < rgb.width < 600 and rgb.height < 350
+        prose = await http.get(PAGE.replace("/2", "/1") + "?version=7")
+        assert prose.status_code == 200 and "reading_markdown" not in prose.json()
 
 
 async def test_legacy_saved_page_can_navigate_without_a_persisted_count(monkeypatch):

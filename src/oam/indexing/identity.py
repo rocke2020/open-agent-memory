@@ -25,6 +25,10 @@ INSIGHT_RETRIEVAL_RECIPE = "oam-incremental-insight-v3"
 INSIGHT_MODEL_RECIPE = "oam-insight-model-v1"
 
 
+def pdf_layout_enabled(generation_id: str, *, opted_in: bool) -> bool:
+    return opted_in or generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX)
+
+
 def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
     roles = {}
     roles_to_hash: tuple[str, ...] = (

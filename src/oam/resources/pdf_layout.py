@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import ctypes
+import math
 import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from statistics import median
+from unicodedata import bidirectional, category
 
 from pypdfium2 import raw  # type: ignore[import-untyped]
 
 from oam.resources.pdf_markdown_format import literal_markdown, markdown_table
-from oam.resources.types import PdfLayoutBlock, PdfRegion
+from oam.resources.types import PdfLayoutBlock, PdfRegion, PdfVectorFigure
 
 _NOTE = re.compile(r"^(\d{1,2})\.\s+")
 _ENUMERATED_PROSE_LEAD = re.compile(r"^(\([A-Za-z0-9]{1,4}\))\s+\S")
@@ -26,6 +28,10 @@ _MAX_PAGE_RULES = 800
 _PROSE_RUN_GAP_POINTS = 6
 _PROSE_RUN_GLYPH_JUMP = 20
 _LIST_ITEM = re.compile(r"^(?:[•◦▪]|([-*+] |\d+[.)] ))\s*(\S.*)$")
+_FIGURE_CAPTION = re.compile(r"^(?:Figure|Fig\.)\s+\d+[a-z]?(?:[:：]|\.\s)\s*\S", re.I)
+_FIGURE_LABEL_PADDING = 24
+_FIGURE_CAPTION_GAP = 64
+_FIGURE_PATH_GAP = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,6 +147,139 @@ def _join(glyphs: list[_Glyph]) -> str:
 def _in_box(glyphs: list[_Glyph], box: PdfRegion) -> list[_Glyph]:
     left, bottom, right, top = box
     return [g for g in glyphs if left <= g.x < right and bottom <= g.baseline < top]
+
+
+def has_figure_caption(text: str) -> bool:
+    return any(_FIGURE_CAPTION.match(line.lstrip()) for line in text.splitlines())
+
+
+def captioned_vector_figure(page, page_box: PdfRegion) -> PdfRegion | None:
+    """Find one crop above an unambiguous numbered caption on an upright vector page."""
+    textpage = page.get_textpage()
+    try:
+        lines = _lines(_glyphs(textpage), gap=16, split_prose_runs=True)
+    finally:
+        textpage.close()
+    captions = [_bounds(line) for line in lines if _FIGURE_CAPTION.match(_text(line))]
+    if len(captions) != 1:
+        return None
+    caption_left, _, caption_right, caption_top = captions[0]
+    page_left, _, page_right, page_top = page_box
+    midpoint = (page_left + page_right) / 2
+    lane_left = midpoint if caption_left >= midpoint else page_left
+    lane_right = midpoint if caption_right <= midpoint else page_right
+
+    paths = []
+    for index, path in enumerate(page.get_objects(filter=(raw.FPDF_PAGEOBJ_PATH,), max_depth=1)):
+        if index >= _MAX_PAGE_RULES:
+            return None
+        left, bottom, right, top = path.get_bounds()
+        if (
+            all(map(math.isfinite, (left, bottom, right, top)))
+            and lane_left <= left < right <= lane_right
+            and caption_top <= bottom < top <= page_top
+            and right - left >= 4
+            and top - bottom >= 4
+        ):
+            paths.append((left, bottom, right, top))
+    if not paths:
+        return None
+    paths.sort(key=lambda box: box[1])
+    if paths[0][1] - caption_top > _FIGURE_CAPTION_GAP:
+        return None
+    band = [paths[0]]
+    band_top = paths[0][3]
+    for path in paths[1:]:
+        if path[1] > band_top + _FIGURE_PATH_GAP:
+            break
+        band.append(path)
+        band_top = max(band_top, path[3])
+    if len(band) < 3:
+        return None
+
+    left = max(lane_left, min(caption_left, min(box[0] for box in band) - _FIGURE_LABEL_PADDING))
+    right = min(lane_right, max(caption_right, max(box[2] for box in band) + _FIGURE_LABEL_PADDING))
+    top = min(page_top, band_top + _FIGURE_LABEL_PADDING)
+    for line in lines:
+        line_left, line_bottom, line_right, line_top = _bounds(line)
+        if line_right - line_left < (right - left) * 0.6 or not left <= line_left < right:
+            continue
+        if caption_top < line_bottom and line_top < band[0][1]:
+            return None
+        if band_top < line_bottom < top:
+            top = line_bottom
+    return left, caption_top + 2, right, top
+
+
+def vector_figure_text(page, region: PdfRegion) -> PdfVectorFigure | None:
+    """Separate complete native text lines within the same region used by the preview."""
+    textpage = page.get_textpage()
+    try:
+        native = textpage.get_text_bounded(errors="replace")
+        if not native or any(bidirectional(char) in {"R", "AL"} for char in native):
+            return None
+        glyphs = _glyphs(textpage)
+        if not glyphs:
+            return None
+        # Bounded extraction can omit characters with no visible bounds. Only use raw
+        # coordinates when the character stream and the native reading string align.
+        if len(native) != textpage.count_chars() or any(
+            ord(char) != raw.FPDFText_GetUnicode(textpage, index)
+            for index, char in enumerate(native)
+        ):
+            return None
+    finally:
+        textpage.close()
+
+    left, bottom, right, top = region
+    inside = {
+        glyph.index
+        for glyph in glyphs
+        if left <= glyph.box[0] < glyph.box[2] <= right
+        and bottom <= glyph.box[1] < glyph.box[3] <= top
+    }
+    body, labels = [], []
+    offset = 0
+    for line in native.splitlines(keepends=True):
+        visible = {
+            offset + index
+            for index, char in enumerate(line)
+            if char.isprintable() and not char.isspace()
+        }
+        offset += len(line)
+        if visible and visible <= inside:
+            labels.append("".join(char for char in line if category(char) != "Cc").strip())
+        else:
+            body.append(line)
+    if not labels:
+        return None
+
+    lines = _lines(glyphs, gap=16, split_prose_runs=True)
+    caption_lines: list[list[_Glyph]] = []
+    for line in lines:
+        x, _, end, y = _bounds(line)
+        if not caption_lines:
+            if bottom - 3 <= y < bottom and _FIGURE_CAPTION.match(_text(line)):
+                caption_lines.append(line)
+            continue
+        previous = caption_lines[-1]
+        step = previous[0].baseline - line[0].baseline
+        if (
+            0 < step <= previous[0].font_size * 1.5
+            and abs(x - caption_lines[0][0].box[0]) <= 2
+            and end <= right
+            and abs(line[0].font_size - previous[0].font_size) < 0.5
+            and min(g.index for g in line) > max(g.index for g in previous)
+        ):
+            caption_lines.append(line)
+    if not caption_lines:
+        return None
+    remaining = "".join(body).replace("\r\n", "\n").replace("\r", "\n").strip()
+    remaining = "".join(char for char in remaining if char in "\n\t" or category(char) != "Cc")
+    if not remaining:
+        return None
+    caption = " ".join(_text(line) for line in caption_lines)
+    return PdfVectorFigure(remaining, caption, ", ".join(dict.fromkeys(labels)), region)
 
 
 def _bold(textpage, index: int) -> bool:

@@ -439,6 +439,12 @@ class SourceRepository:
                 snapshot = settings.indexing_snapshot(indexing_config)
                 resource_format = indexing_config.resource.passage_embedding_format
                 snapshot["passage_embedding_format"] = resource_format
+                if (
+                    command.media_type == "application/pdf"
+                    and indexing_config.resource_page_embeddings_enabled
+                    and indexing_config.resource.pdf_layout_text_grouping
+                ):
+                    snapshot["pdf_layout_text_grouping"] = True
                 snapshot["passage_prefix"] = (
                     command.passage_prefix
                     if command.passage_prefix is not None

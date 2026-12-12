@@ -16,6 +16,7 @@ import httpx
 import pytest
 from PIL import Image
 from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from oam.config import EmbeddingModelBinding, ModelCapability, ModelsConfig, load_config
 from oam.indexing.identity import index_generation
@@ -541,6 +542,106 @@ def test_native_pdf_resource_indexes_page_text_with_page_citation():
     assert models.generated_roles == ["abstract"]
 
 
+@pytest.mark.parametrize("mode", ["layout", "missing_on_resume", "legacy"])
+def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mode, monkeypatch):
+    from oam.resources import pdf_isolated
+    from oam.resources.originals import OriginalDescriptor
+    from oam.resources.pdf import parse_pdf
+
+    writer = PdfWriter()
+    page = writer.add_blank_page(600, 500)
+    page[NameObject("/Resources")] = DictionaryObject(
+        {
+            NameObject("/Font"): DictionaryObject(
+                {
+                    NameObject("/F1"): DictionaryObject(
+                        {
+                            NameObject("/Subtype"): NameObject("/Type1"),
+                            NameObject("/BaseFont"): NameObject("/Helvetica"),
+                        }
+                    )
+                }
+            )
+        }
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(
+        b"q 95 320 40 35 re f 160 335 40 50 re f 225 315 40 35 re f Q\n"
+        b"BT /F1 12 Tf 70 420 Td (Queue traffic is metered.) Tj ET\n"
+        b"BT /F1 10 Tf 100 333 Td (Queue label) Tj ET\n"
+        b"BT /F1 10 Tf 165 350 Td (Queue label) Tj ET\n"
+        b"BT /F1 10 Tf 230 330 Td (Dispatcher) Tj ET\n"
+        b"BT /F1 10 Tf 230 315 Td (++) Tj ET\n"
+        b"BT /F1 12 Tf 72 270 Td (Figure 1: Service topology.) Tj ET\n"
+        b"BT /F1 12 Tf 72 254 Td (Three nodes share the request load.) Tj ET\n"
+        b"BT /F1 12 Tf 72 200 Td (Every node has a timeout.) Tj ET"
+    )
+    page[NameObject("/Contents")] = writer._add_object(stream)
+    output = BytesIO()
+    writer.write(output)
+    original = OriginalDescriptor.from_bytes("application/pdf", output.getvalue())
+
+    class PageStore(MemoryStore):
+        def publish_resource_page_embeddings(self, evidence, page, vectors, *, layout_blocks=None):
+            self.page_projection = (page, vectors, layout_blocks)
+
+    store = PageStore(content=original.content, media_type="application/pdf")
+    if mode == "layout":
+        store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+        store.source["stage_state"] = {"indexing_settings": {"pdf_layout_text_grouping": True}}
+    models = LocalModels()
+    if mode == "legacy":
+        [legacy] = parse_pdf(original, store.config.resource).pages
+        store.resource_passages = lambda: {legacy.locator: legacy.text}
+
+    index_source._resource(store, models)
+
+    assert models.generated_roles == ["abstract"]
+    if mode == "legacy":
+        [unit] = store.units
+        assert (unit["locator"]["block"], unit["text"]) == (legacy.locator, legacy.text)
+        return
+
+    body, figure = store.units
+    assert "Queue traffic is metered." in body["text"]
+    assert "Every node has a timeout." in body["text"]
+    assert "Queue label" not in body["text"]
+    assert "Dispatcher" not in body["text"]
+    assert "Figure 1: Service topology." in figure["text"]
+    assert "Three nodes share the request load." in figure["text"]
+    assert "Queue label" in figure["text"] and "Dispatcher" in figure["text"]
+    assert "++" in figure["text"]
+    assert figure["text"].count("Queue label") == 1
+    assert figure["locator"]["page"] == 1 and figure["locator"]["figure"] == 1
+    assert figure["text"] in models.embedded and body["text"] in models.embedded
+
+    if mode == "layout":
+        page, vectors, layout = store.page_projection
+        assert page == 1 and vectors[0][:2] == ("image", 0)
+        assert layout
+        assert any(
+            block.kind == "figure"
+            and "Figure 1: Service topology." in block.text
+            and "Dispatcher" in block.text
+            and block.regions
+            and any(kind == "unit" and ordinal == index for kind, ordinal, _ in vectors)
+            for index, block in layout.items()
+        )
+
+    saved = {unit["locator"]["block"]: unit["text"] for unit in (body, figure)}
+    store.resource_passages = lambda: saved
+    store.units.clear()
+    if mode == "missing_on_resume":
+        inspect_pdf = pdf_isolated.inspect_pdf
+
+        def inspect_without_optional_geometry(*args, **kwargs):
+            return tuple(replace(page, vector_figure=None) for page in inspect_pdf(*args, **kwargs))
+
+        monkeypatch.setattr(pdf_isolated, "inspect_pdf", inspect_without_optional_geometry)
+    index_source._resource(store, models)
+    assert {unit["locator"]["block"]: unit["text"] for unit in store.units} == saved
+
+
 @pytest.mark.parametrize("valid_page_index", [True, False])
 def test_mineru_pdf_indexes_ocr_and_tables_by_physical_page(
     tmp_path, monkeypatch, valid_page_index
@@ -636,6 +737,53 @@ def test_existing_pdf_generation_does_not_inherit_new_layout_setting(monkeypatch
 
     assert requested_layout == [False]
     assert store.units[0]["text"] == "Report text"
+
+
+def test_pdf_opt_in_indexes_whole_page_and_layout_in_existing_generation():
+    from test_pdf_layout import document, text
+
+    original = document(
+        [
+            *(f"40 {y} m 290 {y} l S" for y in (710, 686, 662, 637)),
+            *(f"{x} 637 m {x} 710 l S" for x in (40, 108, 216, 290)),
+            text(40, 725, "Staff metrics", font=2),
+            text(45, 694, "Category"),
+            text(111, 694, "Metric"),
+            text(220, 694, "December 2024"),
+            text(45, 672, "Workforce"),
+            text(111, 672, "Voluntary attrition"),
+            text(223, 672, "9%"),
+            text(45, 646, "Workforce"),
+            text(111, 646, "Women officers"),
+            text(223, 646, "29%"),
+        ]
+    )
+
+    class PageStore(MemoryStore):
+        def publish_resource_page_embeddings(self, evidence, page, vectors, *, layout_blocks=None):
+            self.projection = (evidence, page, vectors, layout_blocks)
+
+    store = PageStore(content=original.content, media_type="application/pdf")
+    store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+    store.source["stage_state"] = {"indexing_settings": {"pdf_layout_text_grouping": True}}
+    models = LocalModels()
+
+    index_source._resource(store, models)
+
+    evidence, page, vectors, layout = store.projection
+    assert page == 1 and evidence == store.units[0]["evidence_id"]
+    [image] = [item for item in models.embedded if isinstance(item, ImageEmbeddingInput)]
+    with Image.open(BytesIO(image.png)) as png:
+        assert png.width >= 1100 and png.height == 1536
+    assert vectors[0][:2] == ("image", 0)
+    assert layout
+    assert any(
+        "Staff metrics" in block.text
+        and "Voluntary attrition" in block.text
+        and "9%" in block.text
+        and "December 2024" in block.text
+        for block in layout.values()
+    )
 
 
 @pytest.mark.parametrize("add_image_capability", [False, True])

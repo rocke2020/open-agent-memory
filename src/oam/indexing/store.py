@@ -23,7 +23,7 @@ from oam.capacity import CAPACITY_POLL_SECONDS, CapacityUnavailable
 from oam.config import InsightSourceBatchConfig, OAMConfig
 from oam.db.context import bind_user
 from oam.indexing.budget import GenerationBudgetRejection
-from oam.indexing.identity import PDF_LAYOUT_GENERATION_SUFFIX
+from oam.indexing.identity import pdf_layout_enabled
 from oam.models.embedding_inputs import EmbeddingInputLimitError
 from oam.workers.claims import RENEW_LEASE_SQL, ClaimedWork
 
@@ -593,7 +593,10 @@ class IndexStore:
                         for kind, ordinal, vector in vectors
                     ],
                 )
-                if page and self.generation_id.endswith(PDF_LAYOUT_GENERATION_SUFFIX):
+                snapshot = self.source["stage_state"].get("indexing_settings", {})
+                if page and pdf_layout_enabled(
+                    self.generation_id, opted_in=snapshot.get("pdf_layout_text_grouping") is True
+                ):
                     # A transient layout fallback can change unit count on source retry.
                     cursor.execute(
                         "DELETE FROM resource_page_embeddings WHERE "

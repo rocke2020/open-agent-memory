@@ -198,6 +198,27 @@ def test_text_only_embedding_skips_page_recall_on_an_existing_generation():
     assert "resource_page_lexical" not in result["diagnostics"]["executed_arms"]
 
 
+def test_layout_page_recall_can_read_projections_in_an_existing_generation():
+    service = ResourceService(guidance=False)
+    service.config = service.config.model_copy(
+        update={
+            "resource": service.config.resource.model_copy(
+                update={"enable_img_embedding": True, "pdf_layout_text_grouping": True}
+            )
+        }
+    )
+    service.repo.user_state = lambda: dict(
+        DatedRepository.user_state(service.repo), index_generation_id="existing-generation"
+    )
+    service.repo.resource_page_lexical = lambda *_: []
+    service.repo.resource_page_dense = lambda *_, **_kwargs: []
+
+    result = recall(service)
+
+    assert "resource_page_dense" in result["diagnostics"]["timing_ms"]
+    assert "General discussion." in result["context"]
+
+
 def test_pdf_visual_agreement_uses_distinct_measured_pages_and_breaks_ties_by_page():
     scores = [(1, 0.9), (1, 0.85), (2, 0.8), (3, 0.7), (4, 0.6), (5, 0.5), (6, 0.5)]
     pages = [

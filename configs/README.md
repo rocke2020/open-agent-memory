@@ -92,7 +92,7 @@ Fields by group
 
 ### `resource` fields
 
-Existing YAML can still use `resource.index_page_embeddings` for `resource.enable_img_embedding` and `resource.pdf_layout_embeddings` for `resource.pdf_layout_text_grouping`. The new name wins when both appear in one file. Resource page vectors now require an image-capable embedding binding and a page-enabled index generation.
+Existing YAML can still use `resource.index_page_embeddings` for `resource.enable_img_embedding` and `resource.pdf_layout_embeddings` for `resource.pdf_layout_text_grouping`. The new name wins when both appear in one file. Resource page vectors require an image-capable embedding binding. PDF layout grouping can add page vectors for newly accepted PDFs in an existing collection.
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
@@ -107,7 +107,7 @@ Existing YAML can still use `resource.index_page_embeddings` for `resource.enabl
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` formats Resource passage input as `title: FILENAME &#124; text: PASSAGE`, using `none` when there is no filename. Use the matching query prefix. Citations still quote the original evidence. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | On a new index generation, prepend up to the first 40 words of a plain-text Resource to passage embedding input when the opening and passage text fit the embedding limits. |
 | `resource.enable_img_embedding` | boolean | `true` | Enable pixel embeddings for uploaded images and supported figures, plus PDF page image/text vectors and eligible whole-text Resource vectors. Requires `image_embeddings` on `models.embedding`. Without pixel indexing, standalone PNG and JPEG uploads use vision-generated text. |
-| `resource.pdf_layout_text_grouping` | boolean | `false` | Group usable native PDF text by detected layout, such as table rows, for page text embeddings. Requires the built-in PDF parser, a new page-enabled index generation, and an embedding binding with `image_embeddings`. Pages without usable layout can fall back to ordinary text units. |
+| `resource.pdf_layout_text_grouping` | boolean | `false` | Group native PDF text by detected layout, such as table rows, and embed the full-page image. Requires `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. Newly accepted PDFs use the collection's current generation. The built-in parser supplies layout, with ordinary text units as a fallback. |
 | `resource.page_decision_enabled` | boolean | `true` | Use an active decision route to rank eligible Resource pages in Normal recall. |
 | `resource.page_reranker_enabled` | boolean | `false` | Use `models.reranker` to rank eligible Resource pages in Normal recall. It supplies the primary order when page decision scoring is inactive and may refine the decision order when it is active. |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | Resource reranker input: text only, or text plus selected PDF page images with DashScope. |
@@ -664,7 +664,7 @@ The additional experimental value `ranked_deduplicated` uses the same ranked adm
 
 Normal and Deep can use `models.reranker` to score fused candidate texts before context assembly. Normal recall uses the page-ranking path below when eligible page search returns Resource candidates, even when both page-ranking model switches are off. `rerank_candidates` defaults to 48 for each preset. For ordinary reranking, null sends the full bounded fused list. Fast skips model reranking.
 
-Whole-text and PDF page projections require `resource.enable_img_embedding`, an embedding binding with `image_embeddings`, and a generation built with page projections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Standalone PNG and JPEG uploads use vision-generated text when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
+Whole-text and PDF page projections require `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. A page-enabled generation supports both kinds of projections. Setting `resource.pdf_layout_text_grouping: true` also enables projections for new PDFs in existing collections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Standalone PNG and JPEG uploads use vision-generated text when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
 
 Recall embeds the complete query with its effective prefix. When the formatted query exceeds the embedding limit, lexical recall continues and diagnostics report embedding degradation.
 
@@ -674,7 +674,7 @@ PDF passage and page text-unit embeddings are batched within the configured requ
 
 ### Resource ranking pipeline choices
 
-These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Page ranking requires `resource.enable_img_embedding`, a binding with `image_embeddings`, and a generation built with page embeddings. A suitable generation can be reused when either ranking switch changes.
+These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Page ranking requires `resource.enable_img_embedding`, a binding with `image_embeddings`, and eligible page embeddings. A suitable generation can be reused when either ranking switch changes.
 
 All configurations start by fusing the available retrieval results, including lexical and vector matches. A stage participates when its switch is on and its model route is active.
 
