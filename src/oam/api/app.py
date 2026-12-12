@@ -750,9 +750,16 @@ def create_app(
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
     async def inspector() -> HTMLResponse:
         page = files("oam.web").joinpath("index.html").read_text(encoding="utf-8")
+        page = page.replace("__OAM_VERSION__", escape(__version__), 1)
+        shortcuts = []
+        if loopback and app.state.auth_mode == "dev":
+            shortcuts = [
+                item.model_dump(exclude_none=True)
+                for item in resolved.config.auth.dev_inspector_collections
+            ]
         return HTMLResponse(
-            page.replace("__OAM_VERSION__", escape(__version__), 1),
-            headers={"Content-Security-Policy": CSP},
+            page.replace("__OAM_DEV_COLLECTIONS__", escape(json.dumps(shortcuts), quote=True), 1),
+            headers={"Content-Security-Policy": CSP, "Cache-Control": "private, no-store"},
         )
 
     @app.get("/ui/styles.css", include_in_schema=False)

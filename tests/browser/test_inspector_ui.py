@@ -449,7 +449,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 )
                 assert navigation.bounding_box()["width"] <= 190
                 assert header.bounding_box()["height"] <= 72
-                assert header.locator("#scope-label").inner_text() == "default / alice"
+                assert header.locator("#scope-label").inner_text() == "alice"
                 assert header.locator("#collection-updated").is_hidden()
                 assert (
                     navigation.get_by_role("button", name="Profile Data", exact=True).count() == 0

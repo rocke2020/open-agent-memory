@@ -58,7 +58,7 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                 )
                 try:
                     page.goto(address + "/ui/")
-                    page.locator("#tenant").fill(database.tenant)
+                    assert page.locator("#tenant").count() == 0
                     page.locator("#user").fill(USER)
                     page.locator("#credential").fill(
                         database.headers["Authorization"].removeprefix("Bearer ")
@@ -156,7 +156,6 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     page.get_by_text("Settings saved.", exact=True).wait_for()
                     page.get_by_role("button", name="Sign out", exact=True).click()
 
-                    page.locator("#tenant").fill(database.tenant)
                     page.locator("#user").fill(USER)
                     page.locator("#credential").fill(
                         database.headers["Authorization"].removeprefix("Bearer ")

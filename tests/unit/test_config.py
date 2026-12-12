@@ -670,3 +670,39 @@ def test_default_resource_page_index_requires_image_embeddings(tmp_path, capabil
         assert generation.endswith("_resource_pages_v1")
     else:
         assert generation == disabled_generation
+
+
+def test_inspector_shortcuts_stay_out_of_indexing_snapshots_and_config_digest(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text("{}")
+    baseline = load_config(path)
+    assert not baseline.config.auth.dev_inspector_collections
+    path.write_text("auth: {dev_inspector_collections: [{tenant_id: team, user_id: Alice}]}")
+    resolved = load_config(path)
+    assert resolved.config.auth.dev_inspector_collections[0].user_id == "Alice"
+    assert resolved.sha256 == baseline.sha256
+    assert "dev_inspector_collections" not in resolved.config.model_dump(mode="json")["auth"]
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"tenant_id": "team", "user_id": "alex", "label": "Other"},
+        {"tenant_id": "other", "user_id": "alex"},
+        {"tenant_id": "other", "user_id": "alex", "label": "Work"},
+        {"tenant_id": "team", "user_id": " "},
+        {"tenant_id": " team", "user_id": "bob"},
+        {"tenant_id": "team", "user_id": "a\nb"},
+        {"tenant_id": "team", "user_id": "a/b"},
+        {"tenant_id": "team", "user_id": ".."},
+        {"tenant_id": "用户", "user_id": "bob"},
+        {"tenant_id": "team", "user_id": "bob", "label": " "},
+        {"tenant_id": "team", "user_id": "bob", "api_key": "secret"},
+    ],
+)
+def test_inspector_shortcuts_reject_invalid_or_ambiguous_entries(tmp_path, entry):
+    path = tmp_path / "config.yaml"
+    first = {"tenant_id": "team", "user_id": "alex", "label": "Work"}
+    path.write_text(yaml.safe_dump({"auth": {"dev_inspector_collections": [first, entry]}}))
+    with pytest.raises(ConfigurationError, match="dev_inspector_collections"):
+        load_config(path)

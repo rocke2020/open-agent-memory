@@ -141,6 +141,9 @@
   }
 
   const byId = (id) => document.getElementById(id);
+  const devCollections = (() => {
+    try { return JSON.parse(byId("inspector-main").dataset.devCollections); } catch (_) { return []; }
+  })();
   const current = (generation) => generation === state.generation;
   const currentDetail = (generation, view, requestId) => current(generation) && view === state.view && requestId === state.detailRequest;
   const state = {
@@ -276,7 +279,9 @@
     byId("account").hidden = true;
     byId("switch-collection").hidden = true;
     byId("sign-out").hidden = false;
+    byId("scope-label").hidden = false;
     setText(byId("scope-label"), "");
+    setText(byId("switch-collection-label"), "");
     byId("scope-label").removeAttribute("title");
   }
 
@@ -299,7 +304,7 @@
   function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (state.credential) headers.set("Authorization", `Bearer ${state.credential}`);
-    if (!state.directory) headers.set("X-OAM-Tenant", state.tenant);
+    if (state.tenant) headers.set("X-OAM-Tenant", state.tenant);
     headers.set("X-OAM-User", state.user);
     return apiRequest(path, { ...options, headers });
   }
@@ -395,7 +400,8 @@
     byId("lock-collections").hidden = state.authMode !== "shared_key";
   }
 
-  function showConnection(operator = false) {
+  function showConnection(operator = false, personalKey = false) {
+    closeCollectionSwitcher();
     resetContent();
     state.credential = "";
     state.tenant = "";
@@ -415,7 +421,9 @@
     byId("shared-connect-form").reset();
     byId("shared-connect-form").querySelector("button").disabled = false;
     byId("collection-picker-items").replaceChildren();
+    byId("collection-search").value = "";
     byId("collection-picker-empty").hidden = true;
+    byId("collection-search-empty").hidden = true;
     byId("collection-picker-help").hidden = true;
     byId("load-more-collections").hidden = true;
     byId("load-more-collections").disabled = false;
@@ -429,17 +437,61 @@
     byId("operator-connection").hidden = !operator;
     if (operator) {
       byId("operator-credential").focus();
-    } else if (state.authMode === "none") {
+    } else if (state.authMode === "none" || (state.authMode === "dev" && devCollections.length && !linkedTenant())) {
       state.directory = { credential: "", nextOffset: null };
       renderConnection();
       loadDirectory(state.directory);
     } else {
-      renderConnection();
-      byId(state.authMode === "shared_key" ? "shared-credential" : "user").focus();
+      renderConnection(personalKey);
+      byId(state.authMode === "shared_key" && !personalKey ? "shared-credential" : "user").focus();
     }
   }
 
-  async function loadDirectory(directory, offset = 0) {
+  function collectionSearch() {
+    return byId("collection-search").value.trim().toLowerCase();
+  }
+
+  function collectionPickerActive() {
+    return !byId("connection").hidden || byId("collection-switcher").matches(":popover-open");
+  }
+
+  function filterCollections() {
+    const search = collectionSearch();
+    const rows = Array.from(byId("collection-picker-items").children);
+    for (const row of rows) row.hidden = !row.dataset.search.includes(search);
+    byId("collection-search-empty").hidden = !search || state.directory?.nextOffset !== null || rows.some(row => !row.hidden);
+  }
+
+  function updateCurrentCollection() {
+    for (const row of byId("collection-picker-items").children) {
+      const selected = row.dataset.tenant === state.tenant && row.dataset.user === state.user;
+      row.querySelector("button").setAttribute("aria-current", String(selected));
+    }
+  }
+
+  function collectionRow(item, directory) {
+    const tenant = item.tenant_id || "";
+    const label = item.label || item.user_id;
+    const row = element("li");
+    row.dataset.tenant = tenant;
+    row.dataset.user = item.user_id;
+    row.dataset.search = `${label}\n${item.user_id}`.toLowerCase();
+    row.append(button(label, () => {
+      closeCollectionSwitcher();
+      if (tenant === state.tenant && item.user_id === state.user && !byId("workspace").hidden) return;
+      openCollection(tenant, item.user_id, directory.credential, label);
+    }));
+    if (item.last_write_at) {
+      const time = element("time", () => displayTime(item.last_write_at));
+      time.dateTime = item.last_write_at;
+      row.append(time);
+    }
+    return row;
+  }
+
+  async function loadDirectory(directory, offset = 0, focusPage = false) {
+    if (directory.loading) return;
+    directory.loading = true;
     const generation = state.generation;
     const list = byId("collection-picker-items");
     const more = byId("load-more-collections");
@@ -449,51 +501,72 @@
     status(msg("Loading collections…"));
     try {
       const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
-      const response = await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers });
-      const page = await response.json();
-      if (!current(generation)) return;
-      state.directory = directory;
-      const nextOffset = page.offset + page.items.length;
-      directory.nextOffset = page.items.length && nextOffset < page.total ? nextOffset : null;
-      if (!offset) list.replaceChildren();
-      const rows = page.items.map(item => {
-        const row = element("li");
-        row.append(button(item.user_id, () => openCollection("", item.user_id, directory.credential)));
-        if (item.last_write_at) {
-          const time = element("time", () => displayTime(item.last_write_at));
-          time.dateTime = item.last_write_at;
-          row.append(time);
-        }
-        return row;
-      });
-      list.append(...rows);
+      do {
+        const page = state.authMode === "dev" ? { items: devCollections, offset: 0, total: devCollections.length }
+          : await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers })).json();
+        if (!current(generation) && state.directory !== directory) return;
+        state.directory = directory;
+        const nextOffset = page.offset + page.items.length;
+        directory.nextOffset = page.items.length && nextOffset < page.total ? nextOffset : null;
+        if (!offset) list.replaceChildren();
+        const rows = page.items.map(item => collectionRow(item, directory));
+        list.append(...rows);
+        updateCurrentCollection();
+        filterCollections();
+        if (focusPage && offset && !collectionSearch()) rows[0]?.querySelector("button").focus();
+        offset = directory.nextOffset;
+      } while (offset !== null && collectionPickerActive() && collectionSearch());
       const empty = !list.children.length;
       byId("collection-picker-empty").hidden = !empty;
       byId("collection-picker-help").hidden = !empty;
       more.hidden = directory.nextOffset === null;
-      renderConnection();
-      if (offset) rows[0]?.querySelector("button").focus();
-      status("");
+      if (current(generation)) {
+        renderConnection();
+        status("");
+      }
     } catch (error) {
-      if (current(generation)) showError(error);
+      if (current(generation) || (state.directory === directory && collectionPickerActive())) showError(error);
     } finally {
-      if (current(generation)) more.disabled = reload.disabled = unlock.disabled = false;
+      directory.loading = false;
+      if (current(generation) || state.directory === directory) more.disabled = reload.disabled = unlock.disabled = false;
     }
   }
 
-  function switchCollection() {
-    resetContent();
-    state.credential = "";
-    state.tenant = "";
-    state.user = "";
-    const url = new URL(window.location.href);
-    for (const key of ["view", "type", "category", "source_role"]) url.searchParams.delete(key);
-    window.history.replaceState(window.history.state, "", url);
-    byId("connection").hidden = false;
-    byId("load-more-collections").disabled = false;
-    byId("reload-collections").disabled = false;
-    byId("collection-picker-items").querySelector("button")?.focus();
-    status("");
+  function returnCollectionPicker() {
+    byId("switcher-operator").hidden = true;
+    byId("collection-picker-home").append(byId("collection-picker"));
+  }
+
+  function closeCollectionSwitcher() {
+    const switcher = byId("collection-switcher");
+    if (switcher.matches(":popover-open")) switcher.hidePopover();
+    byId("switch-collection").removeAttribute("aria-expanded");
+    returnCollectionPicker();
+  }
+
+  function switchCollection(event) {
+    event.preventDefault();
+    if (!state.directory) {
+      showConnection(false, state.authMode === "shared_key");
+      status("");
+      return;
+    }
+    const toggle = byId("switch-collection");
+    const switcher = byId("collection-switcher");
+    if (switcher.matches(":popover-open")) {
+      closeCollectionSwitcher();
+      return;
+    }
+    const bounds = toggle.getBoundingClientRect();
+    switcher.style.setProperty("--switcher-top", `${bounds.bottom + 6}px`);
+    switcher.style.setProperty("--switcher-left", `${bounds.left}px`);
+    byId("switcher-operator").hidden = byId("operator-sign-in").hidden;
+    switcher.prepend(byId("collection-picker"));
+    byId("collection-search").value = "";
+    filterCollections();
+    switcher.showPopover();
+    toggle.setAttribute("aria-expanded", "true");
+    byId("collection-search").focus();
   }
 
   function renderOperatorSettings(settings) {
@@ -742,7 +815,7 @@
     if (state.directory || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
     let key;
     try {
-      const scope = new TextEncoder().encode(JSON.stringify([state.tenant, state.user, state.credential]));
+      const scope = new TextEncoder().encode(JSON.stringify([state.tenant || "default", state.user, state.credential]));
       const digest = await crypto.subtle.digest("SHA-256", scope);
       key = `oam-inspector-retrieval:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`;
       const saved = JSON.parse(localStorage.getItem(key));
@@ -753,15 +826,21 @@
     return { key };
   }
 
+  function linkedTenant() {
+    return new URLSearchParams(window.location.search).get("tenant")?.trim();
+  }
+
   async function connect(event) {
     event.preventDefault();
     const credential = byId("credential").value;
     byId("credential").value = "";
     setCredentialVisibility(byId("show-credential"), false);
-    await openCollection(byId("tenant").value.trim(), byId("user").value.trim(), credential);
+    const assertsTenant = !state.authMode || state.authMode === "dev" || state.authMode === "trusted";
+    const tenant = assertsTenant ? linkedTenant() || "default" : "";
+    await openCollection(tenant, byId("user").value.trim(), credential);
   }
 
-  async function openCollection(tenant, user, credential) {
+  async function openCollection(tenant, user, credential, label = user) {
     resetContent();
     state.tenant = tenant;
     state.user = user;
@@ -778,13 +857,24 @@
       if (generation !== state.generation) return;
       state.retrievalStorageKey = key;
       state.latestRetrieval = saved;
-      const scope = state.directory ? state.user : `${state.tenant} / ${state.user}`;
-      setText(byId("scope-label"), scope);
-      setAttribute(byId("scope-label"), "title", scope);
+      setText(byId("scope-label"), label);
+      setAttribute(byId("scope-label"), "title", label);
+      byId("scope-label").hidden = Boolean(state.directory);
+      setText(byId("switch-collection-label"), state.directory ? label : msg("Switch user"));
+      setAttribute(byId("switch-collection"), "aria-label", msg(state.directory ? "Switch collection" : "Switch user"));
+      const toggle = byId("switch-collection");
+      if (state.directory) {
+        toggle.setAttribute("aria-haspopup", "dialog");
+        toggle.setAttribute("popovertarget", "collection-switcher");
+      } else {
+        toggle.removeAttribute("aria-haspopup");
+        toggle.removeAttribute("popovertarget");
+      }
+      updateCurrentCollection();
       byId("connection").hidden = true;
       byId("workspace").hidden = false;
       byId("account").hidden = false;
-      byId("switch-collection").hidden = state.directory === null;
+      byId("switch-collection").hidden = false;
       byId("sign-out").hidden = state.authMode === "none";
       state.collectionUpdatedAt.memories = memories.updated_at || null;
       state.collectionUpdatedAt.resources = resources.updated_at || null;
@@ -797,6 +887,7 @@
       if (generation !== state.generation) return;
       state.credential = "";
       resetContent();
+      byId("connection").hidden = false;
       showError(error);
     }
   }
@@ -3917,6 +4008,7 @@
     const signIn = byId("operator-sign-in");
     if (features?.administrator_memory_settings === true) {
       setText(signIn, msg("Administrator sign-in"));
+      setText(byId("switcher-operator"), msg("Administrator sign-in"));
       setText(byId("operator-connection-title"), msg("Administrator sign-in"));
       setText(byId("operator-credential-label"), msg("API credential"));
     }
@@ -3942,13 +4034,32 @@
   });
   byId("use-shared-key").addEventListener("click", () => { showConnection(); status(""); });
   byId("reload-collections").addEventListener("click", () => loadDirectory(state.directory));
-  byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset));
+  byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset, true));
+  byId("collection-search").addEventListener("input", () => {
+    filterCollections();
+    const directory = state.directory;
+    if (collectionSearch() && directory && directory.nextOffset !== null) loadDirectory(directory, directory.nextOffset);
+  });
+  byId("collection-switcher").addEventListener("toggle", event => {
+    if (event.newState === "closed" && !event.target.matches(":popover-open")) {
+      byId("switch-collection").removeAttribute("aria-expanded");
+      returnCollectionPicker();
+    }
+  });
+  byId("collection-switcher").addEventListener("keydown", event => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeCollectionSwitcher();
+      byId("switch-collection").focus();
+    }
+  });
   byId("switch-collection").addEventListener("click", switchCollection);
   byId("lock-collections").addEventListener("click", signOut);
   for (const id of ["show-credential", "show-operator-credential"]) {
     byId(id).addEventListener("change", event => setCredentialVisibility(event.target, event.target.checked));
   }
   byId("operator-sign-in").addEventListener("click", () => { showConnection(true); status(""); });
+  byId("switcher-operator").addEventListener("click", () => { showConnection(true); status(""); });
   byId("personal-sign-in").addEventListener("click", () => { showConnection(); status(""); });
   byId("operator-connect-form").addEventListener("submit", connectOperator);
   for (const control of document.querySelectorAll("[data-operator-view]")) {

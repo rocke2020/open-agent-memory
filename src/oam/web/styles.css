@@ -173,6 +173,61 @@ a:focus-visible {
   flex: none;
 }
 
+#switch-collection {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+  max-width: 15rem;
+}
+
+#switch-collection-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#switch-collection:not([aria-haspopup]) [aria-hidden] {
+  display: none;
+}
+
+#collection-switcher {
+  position: fixed;
+  inset: var(--switcher-top, 4rem) auto auto clamp(0.75rem, var(--switcher-left, 0.75rem), calc(100vw - min(24rem, 100vw - 1.5rem) - 0.75rem));
+  width: min(24rem, 100vw - 1.5rem);
+  max-height: 75dvh;
+  margin: 0;
+  padding: 0.85rem;
+  overflow: auto;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 0.17);
+}
+
+#collection-switcher .collection-actions {
+  gap: 0.25rem 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+
+#collection-switcher .collection-actions button {
+  padding: 0.25rem 0.5rem;
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.875rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+#collection-switcher .collection-actions button:is(:hover, :focus-visible) {
+  background: var(--selected);
+  color: var(--text);
+}
+
 .language-control {
   display: block;
 }
@@ -291,6 +346,14 @@ main:has(> #workspace:not([hidden])) {
   margin-top: 0.9rem;
 }
 
+.connection-card #collection-search {
+  margin-top: 1rem;
+}
+
+#collection-search {
+  width: 100%;
+}
+
 #collection-picker-items {
   display: grid;
   gap: 0.5rem;
@@ -309,6 +372,23 @@ main:has(> #workspace:not([hidden])) {
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: start;
+  min-height: 2.75rem;
+}
+
+#collection-picker-items button[aria-current="true"] {
+  background: var(--selected);
+  border-color: var(--accent);
+}
+
+#collection-picker-items button[aria-current="true"]::before {
+  display: inline-block;
+  width: 0.35em;
+  height: 0.65em;
+  margin-inline-end: 0.65em;
+  border: solid var(--accent);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+  content: "";
 }
 
 #collection-picker-items time {

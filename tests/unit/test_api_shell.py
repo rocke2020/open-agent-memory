@@ -1,5 +1,6 @@
 import json
 from datetime import UTC, datetime
+from html import unescape
 from importlib.metadata import version
 from pathlib import Path
 
@@ -52,7 +53,7 @@ async def test_recall_preset_overrides_are_validated_before_runtime_dispatch(inv
 
 
 @pytest.fixture
-async def client(tmp_path):
+def unbound_config(tmp_path):
     config = tmp_path / "unbound.yaml"
     config.write_text(
         "models:\n  embedding: null\n  reasoning_effort:\n"
@@ -60,7 +61,12 @@ async def client(tmp_path):
             f"    {role}: null\n" for role in ("abstract", "extraction", "insights", "profile")
         )
     )
-    transport = httpx.ASGITransport(app=create_app(config))
+    return config
+
+
+@pytest.fixture
+async def client(unbound_config):
+    transport = httpx.ASGITransport(app=create_app(unbound_config))
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as value:
         yield value
 
@@ -88,6 +94,47 @@ async def test_inspector_serves_a_same_origin_script_under_its_csp(client) -> No
     assert page.text.index("/ui/locales.js") < page.text.index("/ui/app.js")
     assert locales.status_code == 200
     assert locales.headers["content-type"].startswith("text/javascript")
+
+
+@pytest.mark.parametrize(
+    ("mode", "bind_host", "visible"),
+    [
+        ("dev", "127.0.0.1", True),
+        ("dev", "0.0.0.0", False),
+        ("none", "127.0.0.1", False),
+        ("trusted", "127.0.0.1", False),
+        ("shared_key", "127.0.0.1", False),
+        ("api_key", "127.0.0.1", False),
+    ],
+)
+async def test_only_effective_dev_inspector_receives_local_shortcuts(
+    unbound_config, mode, bind_host, visible
+):
+    shortcuts = [
+        {"tenant_id": "team-a", "user_id": "alex", "label": '私有"><script>&'},
+        {"tenant_id": "team-b", "user_id": "alex", "label": "Work"},
+        {"tenant_id": "team-b", "user_id": "sam"},
+    ]
+    with unbound_config.open("a") as config:
+        config.write("auth:\n  mode: null\n  dev_inspector_collections: " + json.dumps(shortcuts))
+    app = create_app(unbound_config, bind_host=bind_host)
+    # Exercise the renderer independently of database startup and its loopback guard.
+    app.state.auth_mode = mode
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        page = await client.get("/ui/")
+        capabilities = await client.get("/v1/capabilities")
+    assert page.status_code == capabilities.status_code == 200
+    assert "private" in page.headers["cache-control"]
+    assert "no-store" in page.headers["cache-control"]
+    assert "<script>" not in page.text
+    encoded = page.text.split('data-dev-collections="', 1)[1].split('"', 1)[0]
+    assert json.loads(unescape(encoded)) == (shortcuts if visible else [])
+    if not visible:
+        assert "team-a" not in page.text
+    assert "dev_inspector_collections" not in capabilities.text
+    assert "team-a" not in capabilities.text
 
 
 async def test_inspector_serves_its_logo_and_uses_it_as_the_favicon(client) -> None:

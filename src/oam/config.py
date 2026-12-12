@@ -310,6 +310,33 @@ class MemorySettingsAdministrator(FrozenModel):
     credential_id: str = Field(min_length=1)
 
 
+class DevInspectorCollection(FrozenModel):
+    tenant_id: str = Field(min_length=1)
+    user_id: str = Field(min_length=1)
+    label: str | None = None
+
+    @field_validator("tenant_id", "user_id")
+    @classmethod
+    def validate_identity_header(cls, value: str) -> str:
+        if not value.isascii() or not value.isprintable() or value != value.strip():
+            raise ValueError("identity must be printable ASCII without surrounding whitespace")
+        return value
+
+    @field_validator("user_id")
+    @classmethod
+    def validate_user_path(cls, value: str) -> str:
+        if "/" in value or value in {".", ".."}:
+            raise ValueError("user_id must be a single URL path segment")
+        return value
+
+    @field_validator("label")
+    @classmethod
+    def validate_label(cls, value: str | None) -> str | None:
+        if value is not None and (not value.strip() or value != value.strip()):
+            raise ValueError("label must be nonempty without surrounding whitespace")
+        return value
+
+
 class AuthConfig(FrozenModel):
     mode: Literal["dev", "api_key", "trusted", "standalone"] | None
     root_key_env: str = Field(min_length=1)
@@ -317,6 +344,26 @@ class AuthConfig(FrozenModel):
     cache_ttl_seconds: PositiveInt
     cache_max_entries: PositiveInt
     credential_page_size: PositiveInt
+    # Presentation only. Keep out of public limits, the config digest and indexing snapshots.
+    dev_inspector_collections: tuple[DevInspectorCollection, ...] = Field(default=(), exclude=True)
+
+    @field_validator("dev_inspector_collections")
+    @classmethod
+    def validate_shortcuts(
+        cls, entries: tuple[DevInspectorCollection, ...]
+    ) -> tuple[DevInspectorCollection, ...]:
+        pairs = set()
+        labels_by_user: dict[str, set[str | None]] = {}
+        for entry in entries:
+            pair = (entry.tenant_id, entry.user_id)
+            if pair in pairs:
+                raise ValueError("duplicate tenant_id and user_id")
+            pairs.add(pair)
+            labels = labels_by_user.setdefault(entry.user_id, set())
+            if labels and (None in labels or entry.label is None or entry.label in labels):
+                raise ValueError("repeated user_id requires distinct labels across tenants")
+            labels.add(entry.label)
+        return entries
 
 
 class ConversationBatchingConfig(FrozenModel):
