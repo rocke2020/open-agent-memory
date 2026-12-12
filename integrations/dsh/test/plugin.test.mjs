@@ -16,12 +16,23 @@ test('schedule catalog never becomes retained memory', async () => {
   assert.equal(scheduleInjected, false);
 });
 
-for (const apiKey of [undefined, 'test-key']) {
-  test(`recalls human input and retains it after successful completion (${apiKey ? 'keyed' : 'local'})`, async () => {
+for (const [mode, apiKey, tenantId] of [
+  ['standalone'], ['keyed', 'test-key'], ['dev', undefined, 'test-tenant'], ['dev environment', undefined, 'env-tenant'],
+]) {
+  test(`recalls human input and retains it after successful completion (${mode})`, async t => {
+    const tenantFromEnv = mode === 'dev environment';
+    if (tenantFromEnv) {
+      const previousTenant = process.env.OAM_DSH_TENANT_ID;
+      process.env.OAM_DSH_TENANT_ID = tenantId;
+      t.after(() => {
+        if (previousTenant === undefined) delete process.env.OAM_DSH_TENANT_ID;
+        else process.env.OAM_DSH_TENANT_ID = previousTenant;
+      });
+    }
     const requests = [];
     const server = createServer(async (req, res) => {
       let data = ''; for await (const chunk of req) data += chunk;
-      requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'], authorization: req.headers.authorization });
+      requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'], headers: req.headers });
       res.setHeader('content-type', 'application/json');
       if (req.url === '/v1/recall') res.end(JSON.stringify({ context: '[source 1] Likes tea.', context_tokens: 8, items: [{}] }));
       else { res.statusCode = 202; res.end(JSON.stringify({operation_id:'op1', source_id:'src1', revision:1, readiness:{accepted:true}})); }
@@ -30,7 +41,7 @@ for (const apiKey of [undefined, 'test-key']) {
     try {
       const hooks = {}; const tools = []; const effects = [];
       const ctx = { on(name, fn) { hooks[name] = fn; }, inject(_, fn) { fn({ tools: { register(tool) { tools.push(tool); } } }); }, effect(fn) { effects.push(fn()); }, logger: { info() {}, warn() {} } };
-      apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey });
+      apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey, tenantId: tenantFromEnv ? undefined : tenantId });
       const session = { header: { id:'s1' } };
       const human = { id:'m1', role:'user', source:{kind:'user'}, content:[{type:'text',text:'I like tea.'}] };
       const decision = await hooks['agent/pre-step']({ agent:{session}, signal:new AbortController().signal }, async () => ({kind:'enter', messages:[human], marker: true}));
@@ -46,11 +57,37 @@ for (const apiKey of [undefined, 'test-key']) {
       assert.equal(requests[1].body.messages[0].content, 'I like tea.');
       assert.equal(requests[1].body.messages[0].event_time, '1970-01-01T00:00:01.000Z');
       assert.ok(requests[1].key);
-      assert.deepEqual(requests.map(request => request.authorization), Array(2).fill(apiKey ? 'Bearer test-key' : undefined));
+      for (const {headers} of requests) {
+        assert.equal(headers.authorization, apiKey ? 'Bearer test-key' : undefined);
+        assert.equal(headers['x-oam-tenant'], tenantId);
+        assert.equal(headers['x-oam-user'], tenantId === undefined ? undefined : 'u1');
+      }
       assert.equal(tools[0].name, 'memory_search');
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
 }
+
+test('rejects a tenant assertion on a remote origin or with a bearer key', () => {
+  const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
+  assert.throws(() => apply(ctx, {baseUrl:'https://example.test', userId:'u1', tenantId:'tenant-a'}), /tenantId.*loopback/);
+  assert.throws(() => apply(ctx, {baseUrl:'http://127.0.0.1:1', userId:'u1', tenantId:'tenant-a', apiKey:'test-key'}), /tenantId.*API key/);
+});
+
+test('rejects invalid tenant and user header values', () => {
+  const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
+  const config = {baseUrl:'http://127.0.0.1:1', userId:'u1', tenantId:'tenant-a'};
+  for (const tenantId of ['', ' ', 'tenant\nother', 42]) {
+    assert.throws(() => apply(ctx, {...config, tenantId}), /tenantId/);
+  }
+  assert.throws(() => apply(ctx, {...config, userId:' u1 '}), /userId/);
+});
+
+test('rejects an asserted user ID that cannot address a user route', () => {
+  const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
+  for (const userId of ['a/b', '.', '..']) {
+    assert.throws(() => apply(ctx, {baseUrl:'http://127.0.0.1:1', tenantId:'tenant-a', userId}), /one URL path segment/);
+  }
+});
 
 test('excludes synthetic input, subagents and failed turns without contacting OAM', async () => {
   const hooks = {}; const registered = []; const effects = [];

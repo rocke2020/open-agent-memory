@@ -25,6 +25,7 @@ const INTERNAL_SESSION = /^(?:cron|subagent|acp|internal-session-effects):/;
 const INCOGNITO_SESSION = /^(?:dashboard|subagent|internal-session-effects):incognito-[^:]+$/;
 const CHANNEL_SESSION = /^[^:]+:(?:group|channel|dm|direct):|^[^:]+:[^:]+:(?:dm|direct):/;
 const REMOVAL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+const IDENTITY_HEADER_VALUE = /^[\x20-\x7e\xa0-\xff]+$/;
 const TYPED_REMOVAL_REQUEST = /^memory_remove\(\s*(?:memory_id|insight_id)\s*=\s*(?:[A-Za-z0-9][A-Za-z0-9_-]*|"[A-Za-z0-9][A-Za-z0-9_-]*"|'[A-Za-z0-9][A-Za-z0-9_-]*')\s*\)$/;
 
 function sha256(value) {
@@ -33,6 +34,7 @@ function sha256(value) {
 
 function configured(raw, registrationMode) {
   const key = raw?.apiKey;
+  const tenantId = raw?.tenantId;
   const targetAgentId = raw?.targetAgentId ?? DEFAULT_TARGET_AGENT_ID;
   const inspectionSecretRef = ['discovery', 'tool-discovery'].includes(registrationMode) &&
     key && typeof key === 'object' && ['env', 'file', 'exec'].includes(key.source) &&
@@ -43,6 +45,18 @@ function configured(raw, registrationMode) {
   if ((baseUrl.protocol !== 'https:' && !(baseUrl.protocol === 'http:' && loopback)) ||
       baseUrl.username || baseUrl.password || baseUrl.search || baseUrl.hash || baseUrl.pathname !== '/') {
     throw new Error('OAM baseUrl must be an HTTPS origin or loopback HTTP origin');
+  }
+  if (tenantId !== undefined) {
+    if (!loopback) throw new Error('tenantId requires a loopback OAM origin');
+    if (key !== undefined) throw new Error('tenantId cannot be combined with an API key');
+    for (const [field, value] of [['tenantId', tenantId], ['userId', raw.userId]]) {
+      if (typeof value !== 'string' || value !== value.trim() || !IDENTITY_HEADER_VALUE.test(value)) {
+        throw new Error(`${field} must be a nonempty string that can be sent as an HTTP header without surrounding whitespace`);
+      }
+    }
+    if (raw.userId.includes('/') || raw.userId === '.' || raw.userId === '..') {
+      throw new Error('userId must fit in one URL path segment');
+    }
   }
   if (typeof targetAgentId !== 'string' || !AGENT_ID.test(targetAgentId.trim())) {
     throw new Error('targetAgentId must be a valid OpenClaw agent ID');
@@ -135,6 +149,7 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
     headers: {
       'content-type': 'application/json',
       ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
+      ...(config.tenantId !== undefined ? { 'X-OAM-Tenant': config.tenantId, 'X-OAM-User': config.userId } : {}),
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
     body: JSON.stringify(body),
@@ -376,8 +391,10 @@ const plugin = {
         id: 'oam-openclaw-conversation-batching',
         async start() {
           const stateDir = resolve(api.runtime.state.resolveStateDir());
-          batcherIdentity = sha256(JSON.stringify(['oam-openclaw', stateDir, config.baseUrl,
-            config.userId, config.apiKey === undefined ? null : sha256(config.apiKey), config.targetAgentId]));
+          const batcherScope = ['oam-openclaw', stateDir, config.baseUrl, config.userId,
+            config.apiKey === undefined ? null : sha256(config.apiKey), config.targetAgentId];
+          if (config.tenantId !== undefined) batcherScope.push(config.tenantId);
+          batcherIdentity = sha256(JSON.stringify(batcherScope));
           batcher = await createConversationBatcher({
             options: config.conversationBatching,
             directory: join(stateDir, 'oam-openclaw', 'conversation-batching', batcherIdentity),

@@ -21,6 +21,8 @@ npm run setup -- --user-id '<oam-user-id>'
 
 如果已有非空的私聊允许列表，脚本会拒绝配置，以免将已有会话悄悄绑定到其他用户。要使用已批准的私聊，请核对用户范围，再手动设置 `plugins.entries.oam-openclaw.config.allowedDirectConversations`，明确指定渠道、聊天 ID 和发送者 ID。脚本也不会覆盖显式禁用的会话钩子。请保存原有记忆插件槽位配置和 `memory-core` 的启用状态，以便回滚。Gateway 启动后，检查插件在运行中的实际状态。离线检查可以在不解析 SecretRef 的情况下注册模式定义，运行中的 Gateway 才使用解析出的密钥。
 
+若要读取以 `dev` 模式运行的环回 OAM 服务中的现有记忆集合，请手动将 `plugins.entries.oam-openclaw.config.tenantId` 设为该集合所属的租户 ID，并保留其 `userId`。用户 ID 须适用于单个 URL 路径段。移除已有的 `plugins.entries.oam-openclaw.config.apiKey` 后重启 Gateway。插件会通过请求头向环回服务发送租户和用户标识。
+
 本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及所有者的其他 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
 
 ## 从注册源安装 OpenClaw 0.3.3 插件

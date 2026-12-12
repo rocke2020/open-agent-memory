@@ -25,7 +25,7 @@ async function fixture(t, { activeLimits = limits, loseFirstResponse = false, fi
       } }));
       return;
     }
-    requests.push({ path: req.url, key: req.headers['idempotency-key'], body: JSON.parse(body) });
+    requests.push({ path: req.url, key: req.headers['idempotency-key'], body: JSON.parse(body), tenant: req.headers['x-oam-tenant'] });
     if (loseFirstResponse && requests.length === 1) return res.destroy();
     res.writeHead(202, { 'content-type': 'application/json' });
     const reply = requests.length === 1 ? firstRetainReceipt : receipt;
@@ -40,11 +40,11 @@ async function fixture(t, { activeLimits = limits, loseFirstResponse = false, fi
     if (previousHome === undefined) delete process.env.DSH_HOME;
     else process.env.DSH_HOME = previousHome;
   });
-  return { requests, setDefaultCapture(value) { defaultCapture = value; }, mount(conversationBatching) {
+  return { requests, setDefaultCapture(value) { defaultCapture = value; }, mount(conversationBatching, tenantId) {
     const hooks = {};
     let close;
     const ctx = { on(n, f) { hooks[n] = f; }, inject() {}, effect(f) { close = f(); }, logger: { info() {}, warn() {} } };
-    apply(ctx, { baseUrl: `http://127.0.0.1:${server.address().port}`, userId: 'dsh', apiKey: 'test', conversationBatching });
+    apply(ctx, { baseUrl: `http://127.0.0.1:${server.address().port}`, userId: 'dsh', apiKey: tenantId === undefined ? 'test' : undefined, tenantId, conversationBatching });
     closes.push(close);
     return { close, async capture(sessionId, turn, texts) {
       const session = { header: { id: sessionId } };
@@ -172,6 +172,29 @@ test('DSH server mode submits a complete turn without waiting for a local thresh
   assert.equal(requests[0].path, '/v1/users/dsh/conversation-turns');
   assert.match(requests[0].body.conversation_id, /^[a-f0-9]{64}$/);
   assert.ok(requests[0].key);
+});
+
+test('DSH resumes queued turns only for their original asserted tenant', async t => {
+  const { mount, requests } = await fixture(t);
+  const options = { maxTurns: 2 };
+  const first = mount(options, 'tenant-a');
+  await first.capture('same-session', 1, ['tenant A first']);
+  await first.close();
+  assert.equal(requests.length, 0);
+
+  const second = mount(options, 'tenant-b');
+  await second.capture('same-session', 1, ['tenant B first']);
+  await second.capture('same-session', 2, ['tenant B second']);
+  await waitFor(() => requests.length === 1);
+  assert.deepEqual(requests[0].body.messages.map(item => item.content), ['tenant B first', 'tenant B second']);
+  assert.equal(requests[0].tenant, 'tenant-b');
+  await second.close();
+
+  const resumed = mount(options, 'tenant-a');
+  await resumed.capture('same-session', 2, ['tenant A second']);
+  await waitFor(() => requests.length === 2);
+  assert.deepEqual(requests[1].body.messages.map(item => item.content), ['tenant A first', 'tenant A second']);
+  assert.equal(requests[1].tenant, 'tenant-a');
 });
 
 test('DSH default capture sends ordered turns to a server that supports the fixed window', async t => {

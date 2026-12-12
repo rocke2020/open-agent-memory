@@ -150,6 +150,24 @@ test('recalls for the configured user without a bearer when apiKey is omitted', 
   assert.equal(request.path, '/v1/recall');
   assert.equal(request.body.user_id, 'u1');
   assert.equal(request.headers.authorization, undefined);
+  assert.equal(request.headers['x-oam-tenant'], undefined);
+  assert.equal(request.headers['x-oam-user'], undefined);
+});
+
+test('rejects an empty tenant assertion, remote origin, or accompanying bearer key', async () => {
+  await assert.rejects(installedPlugin({ tenantId: '  ', apiKey: undefined }), /tenantId.*nonempty string/);
+  await assert.rejects(installedPlugin({ tenantId: 'tenant\nA', apiKey: undefined }), /tenantId.*HTTP header/);
+  await assert.rejects(installedPlugin({ tenantId: 'tenant-a', userId: '用户', apiKey: undefined }), /userId.*HTTP header/);
+  await assert.rejects(installedPlugin({ baseUrl: 'https://example.test', tenantId: 'tenant-a', apiKey: undefined }), /tenantId.*loopback/);
+  await assert.rejects(installedPlugin({ tenantId: 'tenant-a' }), /tenantId.*API key/);
+  const apiKey = { source: 'env', provider: 'default', id: 'OAM_USER_API_KEY' };
+  await assert.rejects(installedPlugin({ tenantId: 'tenant-a', apiKey }, 'discovery'), /tenantId.*API key/);
+});
+
+test('rejects an asserted user ID that cannot address a user route', async () => {
+  for (const userId of ['a/b', '.', '..']) {
+    await assert.rejects(installedPlugin({ tenantId: 'tenant-a', userId, apiKey: undefined }), /one URL path segment/);
+  }
 });
 
 test('both recall consumers keep closing tags and role-like text inside the evidence boundary', async () => {
@@ -654,9 +672,9 @@ test('cron Resource capture rejects non-202 acceptance envelopes', async () => {
   } finally { retainResponses = {}; }
 });
 
-test('owner-authorized local main turn recalls and captures its exact human text', async () => {
+test('owner-authorized local main turn recalls and captures its exact human text with loopback tenant identity', async () => {
   requests.length = 0;
-  const { hooks, tool } = await installedPlugin({ allowLocalMainAgent: true, allowedDirectConversations: [] });
+  const { hooks, tool } = await installedPlugin({ allowLocalMainAgent: true, allowedDirectConversations: [], apiKey: undefined, tenantId: 'tenant-a' });
   const ownerTool = tool.create({
     agentId: 'main', sessionKey: 'agent:main:openresponses-user:owner',
     messageChannel: 'webchat', senderIsOwner: true,
@@ -677,6 +695,12 @@ test('owner-authorized local main turn recalls and captures its exact human text
   ] }, localRoute);
   assert.deepEqual(requests.map((request) => request.path), ['/v1/recall', '/v1/retain']);
   assert.equal(requests[1].body.messages[0].content, 'Remember I prefer concise answers.');
+  for (const request of requests) {
+    assert.equal(request.body.user_id, 'u1');
+    assert.equal(request.headers['x-oam-tenant'], 'tenant-a');
+    assert.equal(request.headers['x-oam-user'], 'u1');
+    assert.equal(request.headers.authorization, undefined);
+  }
 });
 
 test('owner default main WebChat turn recalls and captures its exact human text', async () => {
@@ -1566,6 +1590,52 @@ test('conversation batching resumes after service restart and preserves ordered 
   }
 });
 
+
+test('conversation batching keeps pending turns in their configured tenant across restarts', async () => {
+  requests.length = 0;
+  const stateDir = await mkdtemp(join(tmpdir(), 'oam-openclaw-batching-'));
+  const options = { apiKey: undefined, conversationBatching: { maxTurns: 2 } };
+  const turn = (text) => ({
+    success: true,
+    messages: [{ role: 'user', content: text, timestamp: 1780000000000, idempotencyKey: text }],
+  });
+  const retains = () => requests.filter(({ path }) => path === '/v1/retain');
+  let service;
+  try {
+    const first = await installedPlugin({ ...options, tenantId: 'tenant-a' }, 'full', stateDir);
+    service = first.services[0];
+    await service.start();
+    await first.hooks.agent_end(turn('First tenant A turn'), route);
+    await service.stop();
+    assert.equal(retains().length, 0);
+
+    const other = await installedPlugin({ ...options, tenantId: 'tenant-b' }, 'full', stateDir);
+    service = other.services[0];
+    await service.start();
+    await other.hooks.agent_end(turn('First tenant B turn'), route);
+    await other.hooks.agent_end(turn('Second tenant B turn'), route);
+    for (let attempt = 0; attempt < 100 && retains().length < 1; attempt++) await delay(10);
+    await service.stop();
+    assert.deepEqual(retains().map(({ body }) => body.messages.map(({ content }) => content)), [
+      ['First tenant B turn', 'Second tenant B turn'],
+    ]);
+
+    const resumed = await installedPlugin({ ...options, tenantId: 'tenant-a' }, 'full', stateDir);
+    service = resumed.services[0];
+    await service.start();
+    await resumed.hooks.agent_end(turn('Second tenant A turn'), route);
+    for (let attempt = 0; attempt < 100 && retains().length < 2; attempt++) await delay(10);
+    assert.deepEqual(retains().map(({ headers, body }) => [
+      headers['x-oam-tenant'], headers['x-oam-user'], body.messages.map(({ content }) => content),
+    ]), [
+      ['tenant-b', 'u1', ['First tenant B turn', 'Second tenant B turn']],
+      ['tenant-a', 'u1', ['First tenant A turn', 'Second tenant A turn']],
+    ]);
+  } finally {
+    await service?.stop();
+    await rm(stateDir, { recursive: true, force: true });
+  }
+});
 
 test('server batching requires HTTP 202 before removing a captured turn from the outbox', { timeout: 15000 }, async () => {
   requests.length = 0;

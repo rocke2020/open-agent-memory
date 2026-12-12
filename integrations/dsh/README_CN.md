@@ -38,7 +38,7 @@ OAM_DSH_URL=http://127.0.0.1:17333
 OAM_DSH_USER_ID=dsh-personal
 ```
 
-认证部署还需设置 `OAM_DSH_API_KEY`，填写共享密钥或用户级密钥。服务地址支持 HTTPS 或环回 HTTP。用户明确要求移除记忆时，模型可以调用 `memory_remove`。
+连接以 `auth.mode: dev` 运行且无需密钥的 OAM 时，使用环回地址，将 `OAM_DSH_TENANT_ID` 设为已有租户的 ID（例如已存在的 `default`）。插件会通过身份请求头发送该租户 ID 和 `OAM_DSH_USER_ID`。用户 ID 须适用于单个 URL 路径段。请省略 `OAM_DSH_API_KEY`。连接需要认证的服务时，无需设置租户 ID，将 `OAM_DSH_API_KEY` 设为共享密钥或用户级密钥。服务地址支持 HTTPS 或环回 HTTP。用户明确要求移除记忆时，模型可以调用 `memory_remove`。
 
 ## 在 DSH 网页中设置个人记忆
 
