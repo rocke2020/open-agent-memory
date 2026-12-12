@@ -1004,21 +1004,24 @@ def test_readiness_selects_current_operations_without_rescanning_each_history(re
             "VALUES (%s,%s,%s,%s,'index',%s,'generation','succeeded',1)",
             (authority.tenant_id, authority.user_id, source_id, source_id, b"x" * 32),
         )
-    # The latest base operation counts across generations; consolidation does not.
-    for operation_id, kind, generation in (
-        ("wrong-generation", "retain", "other"),
-        ("consolidation", "consolidate", "generation"),
+    # Neither consolidation nor a later PDF reading copy determines index readiness.
+    failure = {"parse_coverage": "partial", "error": "failed"}
+    for operation_id, kind, generation, stage_state, created in (
+        ("wrong-generation", "retain", "other", failure, "2026-02-01"),
+        ("consolidation", "consolidate", "generation", failure, "2026-02-02"),
+        ("wrong-generation:pdf-page:1", "convert_pdf_page", "pdf-rendition-v1", {}, "2026-02-03"),
     ):
         connection.execute(
             "INSERT INTO operations(tenant_id,user_id,operation_id,principal_id,source_id,"
             "source_version,kind,schema_version,status,stage_state,created_at) "
-            "VALUES (%s,%s,%s,'reader','session-00',1,%s,1,'failed_terminal',%s,'2026-02-01')",
+            "VALUES (%s,%s,%s,'reader','session-00',1,%s,1,'failed_terminal',%s,%s)",
             (
                 authority.tenant_id,
                 authority.user_id,
                 operation_id,
                 kind,
-                Jsonb({"parse_coverage": "partial", "error": "failed"}),
+                Jsonb(stage_state),
+                created,
             ),
         )
         connection.execute(

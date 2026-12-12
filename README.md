@@ -231,7 +231,7 @@ Recall defaults to **Fast** and returns cited context for your agent to use. Fas
 
 ## Release v0.3.3
 
-v0.3.3 adds navigation from Inspector Home summaries, displays related entities in the memory table, and looks up both source and memory IDs. Resources appear newest added first. Lexical recall checks fact support only for entity candidates relevant to the query.
+v0.3.3 adds navigation from Inspector Home summaries, displays related entities in the memory table, and looks up both source and memory IDs. Resources appear newest added first. Lexical recall checks fact support only for entity candidates relevant to the query. In Resources, you can import a ZIP, export selected originals, edit or clear titles, preview cited images and open the original PDF. You can also customize how OAM formats queries and passages for your embedding model.
 
 See the [release notes](docs/releases/0.3.3.md) for the upgrade and verification scope. The DSH and OpenClaw plugins in this checkout are version 0.3.4. Both can connect to a keyless standalone instance using its URL and a user ID.
 

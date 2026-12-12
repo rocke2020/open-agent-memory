@@ -44,19 +44,25 @@ def queue_database():
         connection.execute("INSERT INTO tenants(tenant_id,state) VALUES ('t','active')")
         connection.execute(
             "INSERT INTO principals(tenant_id,principal_id,role,state) "
-            "VALUES ('t','writer','writer','active')"
+            "VALUES ('t','writer','writer','active'),('t','user:u','user','active')"
         )
         connection.execute(
             "INSERT INTO users(tenant_id,user_id,subject,namespace,lifetime) "
             "VALUES ('t','u','synthetic','test','persistent'),"
             "('t','other','synthetic','test','persistent')"
         )
-    principal = AuthenticatedPrincipal("key", "t", "writer", "writer", None)
+    principal = AuthenticatedPrincipal("key", "t", "user:u", "user", None)
     authority = AuthorizedUser.from_database_grant(
         principal,
         user_id="u",
         capabilities={"memory:append", "memory:read", "resource:write", "source:delete"},
     )
+    with psycopg.connect(dsn) as connection:
+        connection.execute(
+            "INSERT INTO grants(tenant_id,user_id,principal_id,capabilities) "
+            "VALUES ('t','u','user:u',%s)",
+            (sorted(authority.capabilities),),
+        )
     return dsn, authority
 
 

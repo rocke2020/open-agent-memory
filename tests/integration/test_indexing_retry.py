@@ -921,7 +921,8 @@ async def test_source_budget_reuses_capacity_when_model_dispatch_never_starts(
             "UPDATE operations SET stage_state=jsonb_set(stage_state,"
             "'{indexing_settings,index_generation_token_budget}',%s::jsonb) "
             "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
-            (Jsonb(2600 if overlap else 1300), *store.key, store.claim.operation_id),
+            # Allow one complete request per slot, including the serialized model envelope.
+            (Jsonb(3000 if overlap else 1500), *store.key, store.claim.operation_id),
         )
     admission_waiting, reject_dispatch = Event(), Event()
     started_requests = []

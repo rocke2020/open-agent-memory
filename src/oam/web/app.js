@@ -1656,6 +1656,8 @@
     try {
       const data = memoryId ? await lookupMemory(memoryId) : await json(route(`${endpoint}${suffix}`));
       if (isCurrent()) {
+        // A replacement page can omit selected rows or contain newer versions.
+        if (view === "resources" && !append) state.resourceExport?.selected.clear();
         // A title saved during this request takes precedence over its older list snapshot.
         if (savedTitles?.size) {
           for (const row of data.items) {
@@ -3711,7 +3713,6 @@
     panel.hidden = !panel.hidden;
     byId("batch-upload").setAttribute("aria-expanded", String(!panel.hidden));
     if (panel.hidden || panel.firstChild) return;
-    const generation = state.generation;
     const form = element("form", undefined, "resource-form");
     const file = element("input");
     file.type = "file";
@@ -3735,7 +3736,7 @@
       results.replaceChildren(labelValue(msg("Operation ID"), operationId), refresh, summary);
       try {
         const data = await json(route(`resource-collection-imports/${encodeURIComponent(operationId)}`));
-        if (!current(generation) || !results.contains(summary)) return;
+        if (!form.isConnected || !results.contains(summary)) return;
         const label = data.status === "accepted" ? "pending" : operationFailureLabels[data.status] || data.status;
         setText(summary, msg("Operation {status}.", { status: msg(label) }));
         const members = element("ul", undefined, "archive-members");
@@ -3750,7 +3751,7 @@
           await loadList(false, false, { background: true }).catch(showError);
         }
       } catch (error) {
-        if (current(generation)) setText(summary, errorMessage(error));
+        if (form.isConnected) setText(summary, errorMessage(error));
       } finally {
         refresh.disabled = false;
       }
@@ -3773,13 +3774,13 @@
           headers: { "Content-Type": "application/zip", "Idempotency-Key": uploadKey },
           body: archive,
         });
-        if (!current(generation)) return;
+        if (!form.isConnected) return;
         form.reset();
         uploadKey = undefined;
         setText(notice, msg("ZIP accepted for processing."));
         await refreshImport(receipt.operation_id);
       } catch (error) {
-        if (current(generation)) setText(notice, errorMessage(error));
+        if (form.isConnected) setText(notice, errorMessage(error));
       } finally {
         file.disabled = submit.disabled = false;
       }

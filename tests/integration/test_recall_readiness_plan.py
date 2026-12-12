@@ -48,10 +48,10 @@ def test_readiness_does_not_repeat_operation_lookup_for_each_source():
             "SELECT count(*) FROM sources WHERE tenant_id=%s AND user_id=%s",
             (tenant, user),
         ).fetchone()[0]
+        # Each work unit can require a lookup to determine the operation kind,
+        # including consolidation and PDF conversion jobs filtered out afterwards.
         work_units = connection.execute(
-            "SELECT count(*) FROM operations o "
-            "JOIN work_units w USING (tenant_id,user_id,operation_id) "
-            "WHERE o.tenant_id=%s AND o.user_id=%s AND o.kind<>'consolidate'",
+            "SELECT count(*) FROM work_units WHERE tenant_id=%s AND user_id=%s",
             (tenant, user),
         ).fetchone()[0]
         if min(sources, work_units) < 3:

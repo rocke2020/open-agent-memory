@@ -543,7 +543,7 @@ async def test_short_source_uses_one_call_and_keeps_mixed_message_citations(
         assert [(r[0], r[1], r[2].isoformat()) for r in rows] == [
             ("I prefer tea.", "user", "2026-09-24T09:00:00+00:00"),
             ("I prefer tea.", "user", "2026-09-24T09:00:00+00:00"),
-            ("Try green tea.", "assistant", "2026-09-24T10:00:00+00:00"),
+            ("Assistant: Try green tea.", "assistant", "2026-09-24T10:00:00+00:00"),
             ("I now prefer coffee.", "user", "2026-09-25T09:00:00+00:00"),
         ]
         relation = connection.execute(

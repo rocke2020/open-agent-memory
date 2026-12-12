@@ -24,18 +24,15 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
 ):
     dsn, tenant, headers = core_database
     off_path = tmp_path / "off.yaml"
+    # Pin enough for L1 alone or for both stages when the interaction is accepted.
+    budget_limit = 100_000 if budget_exhausted else 200_000
     off_path.write_text(
-        "index:\n  insights_enabled: false\n"
-        + ("" if budget_exhausted else "  generation_token_budget: 200000\n")
+        f"index:\n  insights_enabled: false\n  generation_token_budget: {budget_limit}\n"
     )
     on_path = tmp_path / "on.yaml"
     on_path.write_text("{}\n")
     off = load_config(off_path).config
     on = load_config(on_path).config
-    if budget_exhausted:
-        on = on.model_copy(
-            update={"index": on.index.model_copy(update={"generation_token_budget": 1})}
-        )
     models = SyntheticIndexModels()
     queue = make_conninfo(dsn, options="-c role=oam_queue")
     content = make_conninfo(dsn, options="-c role=oam_content")

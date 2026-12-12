@@ -176,6 +176,39 @@ def test_batch_upload_sends_zip_and_displays_member_outcomes(resources_page):
     assert page.get_by_role("button", name="Export ZIP (2)", exact=True).is_enabled()
 
 
+def test_zip_import_still_shows_receipt_after_resource_deletion(resources_page):
+    page, runtime = resources_page
+    choose_zip(page, {"after.txt": b"After deletion"})
+    page.get_by_role("button", name="First resource", exact=False).click()
+    page.route(
+        "**/resources/first",
+        lambda route: route.fulfill(
+            status=202, json={"cleanup_operation_id": "delete-op", "cleanup_status": "queued"}
+        ),
+    )
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/resources"):
+        page.get_by_role("button", name="Delete Resource", exact=True).click()
+    page.get_by_role("button", name="Upload ZIP", exact=True).click()
+    page.get_by_text("after.txt", exact=False).wait_for()
+    runtime.import_status = "partial_failed"
+    page.get_by_role("button", name="Refresh import status", exact=True).click()
+    page.get_by_text("Operation partial.", exact=True).wait_for()
+
+
+def test_refresh_does_not_select_a_revised_original_for_export(resources_page):
+    page, runtime = resources_page
+    page.get_by_role("button", name="Select originals", exact=True).click()
+    selected = page.get_by_role("checkbox", name="Select First resource", exact=True)
+    selected.check()
+    revised = {**runtime.item("first"), "active_version": 3}
+    page.route("**/resources", lambda route: route.fulfill(json={"items": [revised]}))
+    page.locator("#refresh-list").click()
+    page.locator("#item-list").get_by_text("version 3", exact=False).wait_for()
+    playwright.expect(selected).not_to_be_checked()
+    playwright.expect(page.locator("#export-originals")).to_be_disabled()
+
+
 def test_import_status_localizes_running_and_partial_failure(resources_page):
     page, runtime = resources_page
     runtime.import_status = "running"
