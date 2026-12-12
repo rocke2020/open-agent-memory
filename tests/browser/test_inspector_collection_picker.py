@@ -252,7 +252,7 @@ def test_dev_switcher_searches_exact_shortcuts_without_admin_access(inspector):
         {"user_id": "dsh", "tenant_id": "sandbox", "label": "Sandbox DSH"},
     ]
     page.route(
-        url,
+        lambda request_url: request_url.split("?", 1)[0] == url,
         lambda route: route.fulfill(
             content_type="text/html",
             body=(WEB / "index.html")
@@ -320,6 +320,24 @@ def test_dev_switcher_searches_exact_shortcuts_without_admin_access(inspector):
         ("sandbox", "dsh"),
     }
 
+    page.get_by_role("button", name="Home", exact=True).click()
+    home = page.locator("#inspector-home")
+    recent = home.locator(".home-record")
+    playwright.expect(recent).to_have_text("Evidence for sandbox/dsh")
+    page.reload()
+    playwright.expect(recent).to_have_text("Evidence for sandbox/dsh")
+    assert urlparse(page.url).query == "view=home"
+
+    entries.pop()
+    page.reload()
+    page.get_by_role("heading", name="Memory collections", exact=True).wait_for()
+    page.get_by_role("button", name="DSH", exact=True).click()
+    playwright.expect(recent).to_have_text("Evidence for default/dsh")
+    page.get_by_role("button", name="Sign out", exact=True).click()
+    page.reload()
+    playwright.expect(page.get_by_role("button", name="DSH", exact=True)).to_be_visible()
+    playwright.expect(home).to_be_hidden()
+
 
 @pytest.mark.parametrize("mode", ["none", "shared_key"])
 def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
@@ -367,14 +385,17 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
     alice.wait_for()
     operator = page.get_by_role("button", name="Operator sign-in", exact=True)
     playwright.expect(operator).to_have_count(1)
+    region = page.get_by_role("region", name="Memory collections")
+    playwright.expect(region.get_by_role("button", name="alice", exact=True)).to_be_visible()
+    playwright.expect(region.get_by_role("button", name="Operator sign-in")).to_have_count(0)
+    playwright.expect(page.get_by_role("button", name="Refresh", exact=True)).to_have_count(0)
     alice.click()
     page.set_viewport_size({"width": 320, "height": 640})
     page.get_by_role("button", name="Switch collection", exact=True).click()
     switcher = page.get_by_role("dialog", name="Switch collection", exact=True)
     actions = switcher.locator(".collection-actions")
     assert actions.get_by_role("button", name="alice", exact=True).count() == 0
-    with page.expect_response(lambda response: urlparse(response.url).path == "/v1/users"):
-        actions.get_by_role("button", name="Refresh", exact=True).click()
+    playwright.expect(switcher.get_by_role("button", name="Refresh", exact=True)).to_have_count(0)
     playwright.expect(switcher.get_by_role("button", name="alice", exact=True)).to_have_attribute(
         "aria-current", "true"
     )
@@ -394,7 +415,7 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
         assert page.get_by_label("Shared API key", exact=True).input_value() == ""
 
 
-@pytest.mark.parametrize("action", ["reload", "open"])
+@pytest.mark.parametrize("action", ["load_more", "open"])
 def test_rejected_shared_credential_locks_the_directory(inspector, action):
     page, url = inspector
     active = True
@@ -404,7 +425,7 @@ def test_rejected_shared_credential_locks_the_directory(inspector, action):
         if path == "/v1/capabilities":
             route.fulfill(json={"auth_mode": "shared_key"})
         elif active and path == "/v1/users":
-            route.fulfill(json={"items": [{"user_id": "alice"}], "total": 1, "offset": 0})
+            route.fulfill(json={"items": [{"user_id": "alice"}], "total": 2, "offset": 0})
         else:
             route.fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
 
@@ -415,7 +436,9 @@ def test_rejected_shared_credential_locks_the_directory(inspector, action):
     alice = page.get_by_role("button", name="alice", exact=True)
     alice.wait_for()
     active = False
-    control = page.locator("#reload-collections") if action == "reload" else alice
+    control = (
+        page.get_by_role("button", name="Load more collections") if action == "load_more" else alice
+    )
     control.click()
     playwright.expect(page.get_by_label("Shared API key", exact=True)).to_be_visible()
     assert page.locator("#collection-picker-items").inner_text() == ""

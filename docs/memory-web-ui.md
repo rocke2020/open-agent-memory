@@ -32,7 +32,7 @@ The sign-in form has no Tenant field. How you choose a collection depends on the
 
 For manual entry on local `dev` and `trusted` servers, the tenant defaults to `default`. For a different active tenant, open a scoped link such as `/ui/?tenant=team`. With shortcuts configured, use a scoped link to open the manual form directly, including `/ui/?tenant=default` for the default tenant. Never put credentials in a URL.
 
-To offer shortcuts on a loopback `dev` server, add `dev_inspector_collections` under `auth` in the server configuration and restart the API. The list defaults to empty. Anyone who can open this local page can read the shortcuts. They grant no permissions and must contain no secrets.
+To offer shortcuts on a loopback `dev` server, add `dev_inspector_collections` under `auth` in the server configuration and restart the API. The list defaults to empty. Anyone who can open this local page can read the shortcuts. They grant no permissions and must contain no secrets. Reloading the browser tab reopens its last successfully opened shortcut if it is still configured and accessible. **Sign out** clears the tab's selection.
 
 ```yaml
 auth:
@@ -89,7 +89,7 @@ The site header shows the connected scope and the active collection's latest rec
 
 ## 4. Manage retrieval defaults
 
-Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in**, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a trusted gateway that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
+Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in** below the sign-in card, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a trusted gateway that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
 
 Choose **Configuration** to change the default recall mode, the Fast, Normal and Deep context token budgets, or the indexing chunk limits and generation budget. Recall edits apply to new recall requests. Indexing edits apply to source versions accepted after the save. Previously queued jobs and retries keep their original settings, and completed indexes remain searchable. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings before editing. [Operator API](api.md#deployment-memory-settings)
 

@@ -206,14 +206,14 @@ a:focus-visible {
   box-shadow: 0 0.6rem 1.8rem rgb(0 0 0 / 0.17);
 }
 
-#collection-switcher .collection-actions {
+#collection-switcher .collection-actions:has(> button:not([hidden])) {
   gap: 0.25rem 0.5rem;
   margin-top: 0.75rem;
   padding-top: 0.5rem;
   border-top: 1px solid var(--border);
 }
 
-#collection-switcher .collection-actions button {
+#collection-switcher .collection-actions button, .connection-utility {
   padding: 0.25rem 0.5rem;
   border-color: transparent;
   background: transparent;
@@ -223,9 +223,16 @@ a:focus-visible {
   overflow-wrap: anywhere;
 }
 
-#collection-switcher .collection-actions button:is(:hover, :focus-visible) {
+#collection-switcher .collection-actions button:is(:hover, :focus-visible),
+.connection-utility:is(:hover, :focus-visible) {
   background: var(--selected);
   color: var(--text);
+}
+
+.connection-utility {
+  display: block;
+  margin-block-start: 0.35rem;
+  margin-inline-start: auto;
 }
 
 .language-control {
@@ -368,11 +375,31 @@ main:has(> #workspace:not([hidden])) {
 }
 
 #collection-picker-items button {
+  position: relative;
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: start;
   min-height: 2.75rem;
+  padding-inline-end: 2.25rem;
+  background: var(--background);
+}
+
+#collection-picker-items button::after {
+  content: "";
+  position: absolute;
+  inset-block-start: calc(50% - 0.2rem);
+  inset-inline-end: 0.9rem;
+  width: 0.4rem;
+  height: 0.4rem;
+  border-block-start: 2px solid var(--muted);
+  border-inline-end: 2px solid var(--muted);
+  transform: rotate(45deg);
+}
+
+#collection-picker-items button:is(:hover, :focus-visible) {
+  background: var(--selected);
+  filter: none;
 }
 
 #collection-picker-items button[aria-current="true"] {

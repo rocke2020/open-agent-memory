@@ -32,7 +32,7 @@ uv run oam api --config configs/oam.yaml --host 127.0.0.1
 
 在本地 `dev` 和 `trusted` 服务器上手动输入用户 ID 时，默认租户为 `default`。若要访问其他活跃租户，可打开指定租户的链接，例如 `/ui/?tenant=team`。配置快捷入口后，可使用指定租户的链接直接打开手动登录表单。默认租户可用 `/ui/?tenant=default`。请勿在 URL 中填写凭据。
 
-要在仅监听环回地址的 `dev` 服务器上提供快捷入口，请将 `dev_inspector_collections` 添加到服务器配置的 `auth` 下并重启 API。列表默认为空。任何能打开本地页面的人都能看到这些入口。快捷入口不授予权限，请勿填写任何机密信息。
+要在仅监听环回地址的 `dev` 服务器上提供快捷入口，请将 `dev_inspector_collections` 添加到服务器配置的 `auth` 下并重启 API。列表默认为空。任何能打开本地页面的人都能看到这些入口。快捷入口不授予权限，请勿填写任何机密信息。刷新浏览器标签页时，如果上次成功打开的快捷入口仍有配置且可访问，Inspector 会重新打开该集合。点击**退出登录**会清除该标签页的选择。
 
 ```yaml
 auth:
@@ -89,7 +89,7 @@ auth:
 
 ## 4. 管理召回默认设置
 
-应用数据库迁移并升级所有 API 副本。要授权已有管理员编辑部署设置，在每个副本的 `auth.memory_settings_administrator` 下填写该管理员凭据的 `tenant_id` 和 `credential_id`。通过 HTTPS 或环回地址打开 Inspector，选择**管理员登录**并输入对应的 API 密钥。需要独立运维访问时，用 `openssl rand -hex 32` 生成专用密钥，并将其设为每个副本的 `OAM_OPERATOR_API_KEY`。只配置此方式时，入口显示**运维登录**。如果可信网关会替换 `Authorization`，请通过限制访问且保留该请求头的路由访问，或使用环回地址。
+应用数据库迁移并升级所有 API 副本。要授权已有管理员编辑部署设置，在每个副本的 `auth.memory_settings_administrator` 下填写该管理员凭据的 `tenant_id` 和 `credential_id`。通过 HTTPS 或环回地址打开 Inspector，选择登录卡片下方的**管理员登录**，并输入对应的 API 密钥。需要独立运维访问时，用 `openssl rand -hex 32` 生成专用密钥，并将其设为每个副本的 `OAM_OPERATOR_API_KEY`。只配置此方式时，入口显示**运维登录**。如果可信网关会替换 `Authorization`，请通过限制访问且保留该请求头的路由访问，或使用环回地址。
 
 在**配置**中修改默认召回模式、Fast、Normal 和 Deep 的上下文 token 预算，以及索引切块限制和生成预算。召回设置对新召回请求生效，索引设置对保存后接收的来源版本生效。已排队任务及其重试沿用原有设置，已完成的索引仍可搜索。重置字段可恢复 YAML 默认值。若另一位运维已保存更改，请重新加载当前设置后再编辑。[运维 API](api.md#部署级记忆设置)
 

@@ -47,38 +47,39 @@
 
   <div id="collection-switcher" popover="auto" role="dialog" aria-label="Switch collection" data-i18n-aria-label="Switch collection"></div>
   <main id="inspector-main" data-dev-collections="__OAM_DEV_COLLECTIONS__">
-    <section id="connection" class="card connection-card" aria-labelledby="connection-title" hidden>
-      <h2 id="connection-title" data-i18n="Connect to a personal memory">Connect to a personal memory</h2>
-      <p id="connect-description" data-i18n="Use a user credential and the user ID it belongs to. Trusted and local development hosts may provide identity without a credential.">Use a user credential and the user ID it belongs to. Trusted and local development hosts may provide identity without a credential.</p>
-      <form id="connect-form">
-        <label><span data-i18n="User ID">User ID</span> <input id="user" autocomplete="off" required></label>
-        <label><span data-i18n="API credential">API credential</span> <input id="credential" type="password" autocomplete="off"></label>
-        <label class="credential-visibility"><input id="show-credential" type="checkbox" aria-controls="credential"> <span data-i18n="Show API credential">Show API credential</span></label>
-        <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
-        <button type="submit" data-i18n="Connect">Connect</button>
-      </form>
-      <form id="shared-connect-form" hidden>
-        <label><span data-i18n="Shared API key">Shared API key</span> <input id="shared-credential" type="password" autocomplete="off" required></label>
-        <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
-        <button type="submit" data-i18n="Unlock collections">Unlock collections</button>
-      </form>
-      <div id="collection-picker-home"><div id="collection-picker" hidden>
-        <input id="collection-search" type="search" autocomplete="off" aria-label="Search collections" data-i18n-aria-label="Search collections" placeholder="Search collections" data-i18n-placeholder="Search collections">
-        <ul id="collection-picker-items"></ul>
-        <p id="collection-picker-empty" class="form-note" hidden data-i18n="No memory collections yet.">No memory collections yet.</p>
-        <p id="collection-search-empty" class="form-note" role="status" hidden data-i18n="No matching collections.">No matching collections.</p>
-        <p id="collection-picker-help" class="form-note" hidden data-i18n="A collection appears after an agent first saves memory for that user.">A collection appears after an agent first saves memory for that user.</p>
-        <div class="actions collection-actions">
-          <button id="reload-collections" type="button" class="secondary" data-i18n="Refresh">Refresh</button>
-          <button id="load-more-collections" type="button" class="secondary" hidden data-i18n="Load more collections">Load more collections</button>
-          <button id="lock-collections" type="button" class="secondary" hidden data-i18n="Sign out">Sign out</button>
-          <button id="switcher-operator" type="button" class="secondary" hidden data-i18n="Operator sign-in">Operator sign-in</button>
-        </div>
-      </div></div>
-      <button id="use-user-key" class="secondary connection-switch" type="button" hidden data-i18n="Personal memory sign-in">Personal memory sign-in</button>
-      <button id="use-shared-key" class="secondary connection-switch" type="button" hidden data-i18n="Use shared API key">Use shared API key</button>
-      <button id="operator-sign-in" class="secondary connection-switch" type="button" hidden data-i18n="Operator sign-in">Operator sign-in</button>
-    </section>
+    <div id="connection" class="connection-card" hidden>
+      <section class="card" aria-labelledby="connection-title">
+        <h2 id="connection-title" data-i18n="Connect to a personal memory">Connect to a personal memory</h2>
+        <p id="connect-description" data-i18n="Use a user credential and the user ID it belongs to. Trusted and local development hosts may provide identity without a credential.">Use a user credential and the user ID it belongs to. Trusted and local development hosts may provide identity without a credential.</p>
+        <form id="connect-form">
+          <label><span data-i18n="User ID">User ID</span> <input id="user" autocomplete="off" required></label>
+          <label><span data-i18n="API credential">API credential</span> <input id="credential" type="password" autocomplete="off"></label>
+          <label class="credential-visibility"><input id="show-credential" type="checkbox" aria-controls="credential"> <span data-i18n="Show API credential">Show API credential</span></label>
+          <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
+          <button type="submit" data-i18n="Connect">Connect</button>
+        </form>
+        <form id="shared-connect-form" hidden>
+          <label><span data-i18n="Shared API key">Shared API key</span> <input id="shared-credential" type="password" autocomplete="off" required></label>
+          <p class="form-note" data-i18n="The credential stays in page memory and clears on sign-out or reload.">The credential stays in page memory and clears on sign-out or reload.</p>
+          <button type="submit" data-i18n="Unlock collections">Unlock collections</button>
+        </form>
+        <div id="collection-picker-home"><div id="collection-picker" hidden>
+          <input id="collection-search" type="search" autocomplete="off" aria-label="Search collections" data-i18n-aria-label="Search collections" placeholder="Search collections" data-i18n-placeholder="Search collections">
+          <ul id="collection-picker-items"></ul>
+          <p id="collection-picker-empty" class="form-note" hidden data-i18n="No memory collections yet.">No memory collections yet.</p>
+          <p id="collection-search-empty" class="form-note" role="status" hidden data-i18n="No matching collections.">No matching collections.</p>
+          <p id="collection-picker-help" class="form-note" hidden data-i18n="A collection appears after an agent first saves memory for that user.">A collection appears after an agent first saves memory for that user.</p>
+          <div class="actions collection-actions">
+            <button id="load-more-collections" type="button" class="secondary" hidden data-i18n="Load more collections">Load more collections</button>
+            <button id="lock-collections" type="button" class="secondary" hidden data-i18n="Sign out">Sign out</button>
+            <button id="switcher-operator" type="button" class="secondary" hidden data-i18n="Operator sign-in">Operator sign-in</button>
+          </div>
+        </div></div>
+        <button id="use-user-key" class="secondary connection-switch" type="button" hidden data-i18n="Personal memory sign-in">Personal memory sign-in</button>
+        <button id="use-shared-key" class="secondary connection-switch" type="button" hidden data-i18n="Use shared API key">Use shared API key</button>
+      </section>
+      <button id="operator-sign-in" class="connection-utility" type="button" hidden data-i18n="Operator sign-in">Operator sign-in</button>
+    </div>
 
     <section id="operator-connection" class="card connection-card" aria-labelledby="operator-connection-title" hidden>
       <h2 id="operator-connection-title" data-i18n="Operator sign-in">Operator sign-in</h2>

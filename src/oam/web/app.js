@@ -2,6 +2,7 @@
   "use strict";
 
   const LANGUAGE_STORAGE_KEY = "oam-inspector-language";
+  const DEV_COLLECTION_STORAGE_KEY = "oam-inspector-dev-collection";
   const bindings = new WeakMap();
   const msg = (key, params = {}) => ({ uiMessage: true, key, params });
   let language = "en";
@@ -431,7 +432,6 @@
     byId("collection-picker-help").hidden = true;
     byId("load-more-collections").hidden = true;
     byId("load-more-collections").disabled = false;
-    byId("reload-collections").disabled = false;
     setCredentialVisibility(byId("show-credential"), false);
     byId("operator-connect-form").reset();
     setCredentialVisibility(byId("show-operator-credential"), false);
@@ -499,9 +499,8 @@
     const generation = state.generation;
     const list = byId("collection-picker-items");
     const more = byId("load-more-collections");
-    const reload = byId("reload-collections");
     const unlock = byId("shared-connect-form").querySelector("button");
-    more.disabled = reload.disabled = unlock.disabled = true;
+    more.disabled = unlock.disabled = true;
     status(msg("Loading collections…"));
     try {
       const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
@@ -532,7 +531,7 @@
       if (current(generation) || (state.directory === directory && collectionPickerActive())) showError(error);
     } finally {
       directory.loading = false;
-      if (current(generation) || state.directory === directory) more.disabled = reload.disabled = unlock.disabled = false;
+      if (current(generation) || state.directory === directory) more.disabled = unlock.disabled = false;
     }
   }
 
@@ -834,6 +833,18 @@
     return new URLSearchParams(window.location.search).get("tenant")?.trim();
   }
 
+  function restoreDevCollection() {
+    if (state.authMode !== "dev" || !state.directory) return;
+    let saved;
+    try { saved = JSON.parse(sessionStorage.getItem(DEV_COLLECTION_STORAGE_KEY)); }
+    catch (_) { return; }
+    if (!saved) return;
+    const shortcut = devCollections.find(item => (item.tenant_id || "") === saved.tenant && item.user_id === saved.user);
+    if (!shortcut) return;
+    byId("connection").hidden = true;
+    openCollection(saved.tenant, saved.user, "", shortcut.label || shortcut.user_id);
+  }
+
   async function connect(event) {
     event.preventDefault();
     const credential = byId("credential").value;
@@ -859,6 +870,10 @@
       if (generation !== state.generation) return;
       const { key = null, saved = null } = await loadSavedRetrieval();
       if (generation !== state.generation) return;
+      if (state.authMode === "dev" && state.directory) {
+        try { sessionStorage.setItem(DEV_COLLECTION_STORAGE_KEY, JSON.stringify({ tenant, user })); }
+        catch (_) { /* The shortcut still works when storage is unavailable. */ }
+      }
       state.retrievalStorageKey = key;
       state.latestRetrieval = saved;
       setText(byId("scope-label"), label);
@@ -897,6 +912,7 @@
   }
 
   function signOut() {
+    try { sessionStorage.removeItem(DEV_COLLECTION_STORAGE_KEY); } catch (_) { /* Storage may be unavailable. */ }
     showConnection();
     status(msg("Signed out. Page-held content and credential were cleared."));
   }
@@ -4214,6 +4230,7 @@
     signIn.hidden = features?.operator_memory_settings !== true;
     state.authMode = auth_mode;
     showConnection();
+    restoreDevCollection();
   }).catch(() => { showConnection(); });
 
   byId("connect-form").addEventListener("submit", connect);
@@ -4232,7 +4249,6 @@
     status("");
   });
   byId("use-shared-key").addEventListener("click", () => { showConnection(); status(""); });
-  byId("reload-collections").addEventListener("click", () => loadDirectory(state.directory));
   byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset, true));
   byId("collection-search").addEventListener("input", () => {
     filterCollections();
