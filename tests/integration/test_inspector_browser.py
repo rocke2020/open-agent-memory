@@ -86,7 +86,7 @@ def test_browser_renames_and_clears_resource_title(core_database):
                     page.locator("#user").fill("scope")
                     page.locator("#credential").fill(secret)
                     page.locator("#connect-form button").click()
-                    page.get_by_role("button", name="Resources", exact=True).click()
+                    page.get_by_role("button", name="Knowledge Base", exact=True).click()
                     row = page.locator("#item-list .list-item")
                     detail = page.locator("#detail")
                     detail.get_by_role("heading", name=original_title, exact=True).wait_for()

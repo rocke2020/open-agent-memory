@@ -622,6 +622,28 @@ def test_home_summary_uses_full_scope_counts_and_csp_safe_segments(collection):
     ]
     summary.get_by_role("button", name="Resources 7", exact=True).click()
     assert parse_qs(urlparse(page.url).query)["view"] == ["resources"]
+    assert page.locator("#list-title").inner_text() == "Knowledge Base"
+
+
+def test_knowledge_base_navigation_distinguishes_the_collection_from_its_items(collection):
+    page = collection
+    page.locator("#language").select_option("zh-CN")
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="资料 7", exact=True).wait_for()
+    page.get_by_role("button", name="知识库", exact=True).click()
+    assert page.locator("#list-title").inner_text() == "知识库"
+    assert page.get_by_role("button", name="添加资料", exact=True).is_visible()
+    page.locator("#language").select_option("en")
+    assert page.locator("#list-title").inner_text() == "Knowledge Base"
+    assert page.get_by_role("button", name="Add Resource", exact=True).is_visible()
+    page.set_viewport_size({"width": 320, "height": 844})
+    tab = page.get_by_role("button", name="Knowledge Base", exact=True)
+    assert tab.evaluate("""button => {
+        const word = document.createRange();
+        word.setStart(button.firstChild, 0);
+        word.setEnd(button.firstChild, "Knowledge".length);
+        return word.getClientRects().length === 1;
+    }""")
 
 
 @pytest.mark.parametrize("stats_state", ["zero", "failed", "malformed"])

@@ -209,7 +209,7 @@ def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browse
         page.get_by_label("Shared API key", exact=True).fill("root-fixture")
         page.get_by_role("button", name="Unlock collections", exact=True).click()
         page.get_by_role("button", name="alice", exact=True).click()
-        page.get_by_role("button", name="Resources", exact=True).click()
+        page.get_by_role("button", name="Knowledge Base", exact=True).click()
         page.wait_for_function("window.previewReadingError === true")
         page.locator('[data-view="memories"]').click()
         page.wait_for_function("window.previewAborted === true")

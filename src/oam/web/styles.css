@@ -540,7 +540,7 @@ label {
 
 #workspace {
   display: grid;
-  grid-template-columns: 10rem minmax(0, 1fr);
+  grid-template-columns: minmax(10rem, min-content) minmax(0, 1fr);
   align-items: start;
   gap: .75rem;
 }
@@ -580,7 +580,6 @@ label {
 }
 
 .sidebar-version {
-  grid-column: 1 / -1;
   margin: auto 0 0;
   padding: 0.65rem 0.7rem 0.35rem;
   border-top: 1px solid var(--border);
@@ -1206,8 +1205,7 @@ pre {
   }
 
   .tabs {
-    display: grid;
-    grid-template-columns: repeat(5, minmax(0, 1fr));
+    flex-flow: row wrap;
     position: static;
     min-height: 0;
     margin-bottom: 1rem;
@@ -1228,11 +1226,17 @@ pre {
   }
 
   .tabs button {
+    flex: 1 1 auto;
+    min-width: 3.25rem;
     min-height: 2.25rem;
     padding: 0.35rem 0.2rem;
     text-align: center;
     font-size: 0.78rem;
     overflow-wrap: anywhere;
+  }
+
+  .sidebar-version {
+    flex-basis: 100%;
   }
 
   .detail-row {

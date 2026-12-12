@@ -207,11 +207,11 @@ For a source build where DSH Web starts OAM with local embeddings, see the [DSH 
 
 ## See What Your Agent Remembers
 
-### Resources from scheduled jobs
+### Scheduled reports in the Knowledge Base
 
-I mostly use OAM for Resources these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
+I mostly use OAM’s Knowledge Base these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
 
-![Resources in my local OAM showing scheduled technology digests and a generated abstract](docs/assets/inspect-resources.png)
+![My local OAM Knowledge Base showing scheduled technology digests and a generated abstract](docs/assets/inspect-resources.png)
 
 This screenshot from my local OAM shows the generated abstract and extracted passages for a technology digest.
 
@@ -219,11 +219,11 @@ This screenshot from my local OAM shows the generated abstract and extracted pas
 
 ![Memory Inspector showing recalled evidence and its original source](docs/assets/inspect-memory.png)
 
-The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
+The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources in the Knowledge Base, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
 
 ## How Memory Works
 
-OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. Document, code and image **Resources** remain separate evidence and can be retrieved alongside learned memory.
+OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. The **Knowledge Base** stores documents, code and images as individual **Resources**. OAM keeps them as separate evidence and can retrieve them alongside learned memory.
 
 Recall defaults to **Fast** and returns cited context for your agent to use. Fast, Normal and Deep have default context limits of **8,000**, **16,000** and **24,000** tokens. Set `search.default_recall_level` in YAML to `fast`, `normal` or `deep` for API requests that omit `recall_level`. An explicit request mode takes precedence.
 
