@@ -1,0 +1,258 @@
+"""Exercise ZIP import and original-file export through the Inspector."""
+
+import socket
+from io import BytesIO
+from threading import Thread
+from zipfile import ZipFile
+
+import pytest
+import uvicorn
+from test_inspector_ui import playwright
+
+from oam.api.app import create_app
+from oam.db.sources import SourceNotFound
+from oam.resources.collections import prepare_archive
+
+ORIGINALS = {"first": b"First original\r\n", "second": b"Second original\x00\xff"}
+
+
+class ResourceRuntime:
+    members = ()
+    unavailable = None
+    import_status = "succeeded"
+
+    def list_memories(self, actor, user_id, **options):
+        self.check_scope(actor, user_id)
+        return {"items": []}
+
+    def get_profile(self, actor, user_id, *options):
+        self.check_scope(actor, user_id)
+        return {"profile_revision": None}
+
+    def list_resources(self, actor, user_id, *, after, **options):
+        self.check_scope(actor, user_id)
+        key = "second" if after else "first"
+        return {"items": [self.item(key)], "next_after": None if after else key}
+
+    @staticmethod
+    def item(key):
+        return {
+            "resource_id": key,
+            "title": f"{key.capitalize()} resource",
+            "media_type": "text/plain",
+            "active_version": 2,
+            "byte_length": len(ORIGINALS[key]),
+        }
+
+    def get_resource(self, actor, user_id, resource_id, **options):
+        self.check_scope(actor, user_id)
+        return {**self.item(resource_id), "metadata": {"filename": "../笔记.txt"}, "passages": []}
+
+    def get_resource_original(self, actor, user_id, resource_id, *, version):
+        self.check_scope(actor, user_id)
+        assert version == 2
+        if resource_id == self.unavailable:
+            raise SourceNotFound(resource_id)
+        return ORIGINALS[resource_id], "text/plain"
+
+    def resource_collection(self, actor, user_id, **options):
+        self.check_scope(actor, user_id)
+        if options.get("preflight"):
+            return {}
+        if "operation_id" in options:
+            assert options["operation_id"] == "op_zip"
+            return {
+                "operation_id": "op_zip",
+                "status": self.import_status,
+                "members": [
+                    {
+                        "key": child.key,
+                        "outcome": "indexed" if child.key.endswith(".txt") else "skipped",
+                        "error": None if child.key.endswith(".txt") else "unsupported_format",
+                    }
+                    for child in self.members
+                ],
+            }
+        self.members = prepare_archive(options["content"])
+        return {"operation_id": "op_zip", "reused": False}
+
+    @staticmethod
+    def check_scope(actor, user_id):
+        assert (actor, user_id) == ("synthetic-key", "alice")
+
+
+@pytest.fixture
+def resources_page(tmp_path, monkeypatch):
+    monkeypatch.delenv("OAM_ROOT_API_KEY", raising=False)
+    monkeypatch.delenv("OAM_OPERATOR_API_KEY", raising=False)
+    for name in ("VLM_MODEL", "OAM_EMBEDDING_MODEL", "VLM_API_KEY", "OAM_EMBEDDING_KEY"):
+        monkeypatch.setenv(name, "fixture")
+    for name in ("VLM_BASE_URL", "OAM_EMBEDDING_URL"):
+        monkeypatch.setenv(name, "http://127.0.0.1:1/v1")
+    config = tmp_path / "inspector-test.yaml"
+    config.write_text(
+        "auth: {mode: api_key}\nworker: {embedded_enabled: false}\n", encoding="utf-8"
+    )
+    runtime = ResourceRuntime()
+    app = create_app(config, runtime=runtime)
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning", ws="none"))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        url = f"http://127.0.0.1:{listener.getsockname()[1]}/ui/"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            with playwright.sync_playwright() as driver, driver.chromium.launch() as browser:
+                page = browser.new_page(locale="en-US", viewport={"width": 320, "height": 844})
+                page.set_default_timeout(3500)
+                errors = []
+                assets = {}
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("response", lambda response: assets.update({response.url: response.status}))
+                page.goto(url + "?view=resources", timeout=10000)
+                page.locator("#user").fill("alice")
+                page.locator("#credential").fill("synthetic-key")
+                page.get_by_role("button", name="Connect", exact=True).click()
+                page.get_by_role("button", name="First resource", exact=False).wait_for()
+                yield page, runtime
+                assert not errors
+                for asset in (
+                    "styles.css",
+                    "app.js",
+                    "locales.js",
+                    "entity-graph.js",
+                    "memory-constellation.js",
+                ):
+                    assert assets[url + asset] == 200
+                assert page.evaluate("document.documentElement.scrollWidth === innerWidth")
+        finally:
+            server.should_exit = True
+            thread.join(timeout=5)
+
+
+def choose_zip(page, files):
+    archive = BytesIO()
+    with ZipFile(archive, "w") as zipped:
+        for name, content in files.items():
+            zipped.writestr(name, content)
+    page.get_by_role("button", name="Batch upload", exact=True).click()
+    page.get_by_label("ZIP archive", exact=True).set_input_files(
+        {"name": "project.zip", "mimeType": "application/zip", "buffer": archive.getvalue()}
+    )
+
+
+def test_batch_upload_sends_zip_and_displays_member_outcomes(resources_page):
+    page, runtime = resources_page
+
+    page.get_by_role("button", name="Select originals", exact=True).click()
+    page.get_by_role("button", name="Load more", exact=True).click()
+    page.get_by_role("checkbox", name="Select Second resource", exact=True).wait_for()
+    page.get_by_role("button", name="Select shown", exact=True).click()
+
+    choose_zip(page, {"project/a.txt": b"Retained first file\n", "project/b.bin": b"\0unsupported"})
+    uploads = []
+    import_path = "**/resource-collections/*/imports"
+    page.route(import_path, uploads.append)
+    with page.expect_request(import_path):
+        page.get_by_role("button", name="Upload ZIP", exact=True).click()
+    with page.expect_download() as saved:
+        page.get_by_role("button", name="Export ZIP (2)", exact=True).click()
+    with ZipFile(saved.value.path()) as zipped:
+        assert len(zipped.namelist()) == 2
+    uploads.pop().continue_()
+    page.get_by_text("project/a.txt", exact=False).wait_for()
+    assert page.get_by_text("project/b.bin", exact=False).is_visible()
+    assert page.get_by_text("unsupported_format", exact=False).is_visible()
+    assert {child.key: child.content for child in runtime.members} == {
+        "project/a.txt": b"Retained first file\n",
+        "project/b.bin": b"\0unsupported",
+    }
+    page.get_by_role("button", name="First resource", exact=False).click()
+    page.get_by_role("button", name="Batch upload", exact=True).click()
+    page.get_by_role("button", name="Batch upload", exact=True).click()
+    page.get_by_role("button", name="Refresh import status", exact=True).click()
+    page.get_by_text("project/a.txt", exact=False).wait_for()
+    assert page.get_by_role("button", name="Export ZIP (2)", exact=True).is_enabled()
+
+
+def test_import_status_localizes_running_and_partial_failure(resources_page):
+    page, runtime = resources_page
+    runtime.import_status = "running"
+    choose_zip(page, {"test.txt": b"Test"})
+    page.locator("#language").select_option("zh-CN")
+    page.get_by_role("button", name="上传 ZIP", exact=True).click()
+    page.get_by_text("操作状态：处理中。", exact=True).wait_for()
+
+    runtime.import_status = "partial_failed"
+    page.get_by_role("button", name="刷新导入状态", exact=True).click()
+    page.get_by_text("操作状态：部分完成。", exact=True).wait_for()
+
+
+def test_import_refresh_preserves_export_selection_made_while_list_is_loading(resources_page):
+    page, _ = resources_page
+    choose_zip(page, {"test.txt": b"Test"})
+    page.get_by_role("button", name="Upload ZIP", exact=True).click()
+    refresh = page.get_by_role("button", name="Refresh import status", exact=True)
+    playwright.expect(refresh).to_be_enabled()
+    page.get_by_role("button", name="Load more", exact=True).click()
+    page.get_by_role("button", name="Second resource", exact=False).wait_for()
+
+    lists = []
+    list_path = "**/v1/users/alice/resources"
+    page.route(list_path, lists.append)
+    with page.expect_request(list_path):
+        refresh.click()
+    page.get_by_role("button", name="Select originals", exact=True).click()
+    second = page.get_by_role("checkbox", name="Select Second resource", exact=True)
+    second.check()
+    lists.pop().continue_()
+    playwright.expect(refresh).to_be_enabled()
+    playwright.expect(second).to_be_checked(timeout=1500)
+    assert page.get_by_role("button", name="Export ZIP (1)", exact=True).is_enabled()
+
+
+def test_import_refresh_preserves_pending_pagination(resources_page):
+    page, _ = resources_page
+    choose_zip(page, {"test.txt": b"Test"})
+    page.get_by_role("button", name="Upload ZIP", exact=True).click()
+    refresh = page.get_by_role("button", name="Refresh import status", exact=True)
+    playwright.expect(refresh).to_be_enabled()
+
+    pages = []
+    page_two = "**/v1/users/alice/resources?after=first"
+    page.route(page_two, pages.append)
+    with page.expect_request(page_two):
+        page.get_by_role("button", name="Load more", exact=True).click()
+    refresh.click()
+    playwright.expect(refresh).to_be_enabled()
+    pages.pop().continue_()
+    page.get_by_role("button", name="Second resource", exact=False).wait_for(timeout=1500)
+
+
+def test_batch_export_downloads_selected_versioned_originals_across_pages(resources_page):
+    page, runtime = resources_page
+    downloads = []
+    page.on("download", downloads.append)
+    page.get_by_role("button", name="Select originals", exact=True).click()
+    page.get_by_role("checkbox", name="Select First resource", exact=True).check()
+    page.get_by_role("button", name="Load more", exact=True).click()
+    page.get_by_role("checkbox", name="Select Second resource", exact=True).check()
+    assert page.get_by_role("checkbox", name="Select First resource", exact=True).is_checked()
+
+    runtime.unavailable = "second"
+    download = page.get_by_role("button", name="Export ZIP (2)", exact=True)
+    with page.expect_response("**/resources/second/original?version=2") as denied:
+        download.click()
+    assert denied.value.status == 404
+    page.locator("#status[data-state=error]").get_by_text("Second resource", exact=False).wait_for()
+    assert not downloads
+
+    runtime.unavailable = None
+    with page.expect_download() as saved:
+        download.click()
+    assert saved.value.suggested_filename == "resource-originals.zip"
+    with ZipFile(saved.value.path()) as zipped:
+        assert zipped.namelist() == ["笔记.txt", "笔记 (2).txt"]
+        assert zipped.read("笔记.txt") == ORIGINALS["first"]
+        assert zipped.read("笔记 (2).txt") == ORIGINALS["second"]

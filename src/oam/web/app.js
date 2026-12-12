@@ -80,7 +80,7 @@
   }
   const operatorSettingsPath = "/v1/operator/memory-settings";
   const operatorMonitoringPath = "/v1/operator/monitoring";
-  const operatorFailureLabels = { failed_terminal: "failed", partial_failed: "partial" };
+  const operationFailureLabels = { failed_terminal: "failed", partial_failed: "partial" };
 
   function insightTitle(item) {
     const title = item.kind === "insight" ? item.title || item.locator?.title || item.locator?.retrieval_text : null;
@@ -157,6 +157,7 @@
     view: "memories",
     items: [],
     selectedItemKey: null,
+    resourceExport: null,
     nextAfter: null,
     generation: 0,
     draftKey: null,
@@ -168,6 +169,7 @@
     profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
+    pendingListRequest: null,
     retrievalRequest: 0,
     latestRetrieval: null,
     retrievalStorageKey: null,
@@ -217,6 +219,10 @@
     state.collectionMemoryId = "";
     byId("memory-id-filter").reset();
     state.resourceLabels = []; state.resourceQuery = "";
+    state.resourceExport = null;
+    byId("resource-batch-upload").replaceChildren();
+    byId("resource-batch-upload").hidden = true;
+    byId("batch-upload").setAttribute("aria-expanded", "false");
     byId("resource-filters").reset();
     state.profileRequest += 1;
     state.profilePolicyRequest += 1;
@@ -585,7 +591,7 @@
         ["Due now", queue?.ready], ["Scheduled", queue?.scheduled], ["Running", queue?.running],
         ["Expired leases", queue?.expired_leases],
         ["Oldest due work", queue?.oldest_ready_seconds != null ? msg("{seconds} s", { seconds: Math.floor(queue.oldest_ready_seconds) }) : msg(queue ? "None" : "Unavailable")],
-        ["Recent failures", snapshot && operations.filter(row => Object.hasOwn(operatorFailureLabels, row.status)).length],
+        ["Recent failures", snapshot && operations.filter(row => Object.hasOwn(operationFailureLabels, row.status)).length],
       ]),
       operatorStatusCard("Model capacity", [
         ["Generation slots occupied", capacity?.llm_occupied],
@@ -613,7 +619,7 @@
     for (const row of operations) {
       const { usage, embedding_usage: embedding } = row;
       const values = [
-        () => displayTime(row.updated_at), row.kind.replaceAll("_", " "), enumLabel(operatorFailureLabels[row.status] || row.status),
+        () => displayTime(row.updated_at), row.kind.replaceAll("_", " "), enumLabel(operationFailureLabels[row.status] || row.status),
         usage.input_tokens, usage.output_tokens, usage.cached_input_tokens, usage.reasoning_tokens, embedding.input_tokens,
       ];
       body.insertRow().append(...values.map(value => element("td", value ?? "—")));
@@ -883,6 +889,14 @@
     setText(byId("list-title"), view === "profiles" ? msg("Saved Profiles") : viewLabel(view, true));
     byId("new-resource").hidden = !["resources", "profile-data"].includes(view);
     setText(byId("new-resource"), msg(view === "profile-data" ? "Add Profile Data" : "Add Resource"));
+    byId("batch-upload").hidden = view !== "resources";
+    byId("select-originals").hidden = view !== "resources";
+    if (view !== "resources") {
+      byId("resource-batch-upload").hidden = true;
+      byId("batch-upload").setAttribute("aria-expanded", "false");
+    }
+    state.resourceExport = null;
+    renderResourceExport();
     byId("resource-filters").hidden = view !== "resources";
     byId("entity-search-form").hidden = view !== "entities";
     byId("log-filter-form").hidden = view !== "request-logs";
@@ -1506,11 +1520,15 @@
     return { items, total: items.length, next_after: null };
   }
 
-  async function loadList(append, updateDetail = true) {
+  async function loadList(append, updateDetail = true, { background = false } = {}) {
     const view = state.view;
     if (!["memories", "insights", "resources", "profile-data", "entities", "request-logs"].includes(view)) return;
+    // Import status refreshes must yield to active browse requests.
+    if (background && state.pendingListRequest === state.listRequest) return;
     const generation = state.generation;
     const requestId = ++state.listRequest;
+    state.pendingListRequest = requestId;
+    const isCurrent = () => current(generation) && view === state.view && requestId === state.listRequest && (!background || !state.resourceExport);
     const detailRequest = state.detailRequest;
     const memoryId = view === "memories" ? state.collectionMemoryId : "";
     const params = new URLSearchParams();
@@ -1537,10 +1555,10 @@
     const isGraph = view === "entities" && state.entityLayout === "relationships";
     const endpoint = isGraph ? "entities/graph" : view === "insights" ? "memories" : view;
     const suffix = params.size ? `?${params}` : "";
-    status(msg("Loading {view}…", { view: viewLabel(view) }));
+    if (!background) status(msg("Loading {view}…", { view: viewLabel(view) }));
     try {
       const data = memoryId ? await lookupMemory(memoryId) : await json(route(`${endpoint}${suffix}`));
-      if (current(generation) && view === state.view && requestId === state.listRequest) {
+      if (isCurrent()) {
         if (!append && !memoryId && !params.has("category") && !params.has("source_role") && !params.has("source_id") && ["memories", "insights", "resources"].includes(view)) {
           state.collectionUpdatedAt[view] = data.updated_at || null;
           renderCollectionUpdated();
@@ -1553,13 +1571,15 @@
           if (data.truncated || data.edges_truncated) byId("entity-graph").append(element("p", msg("Showing up to 500 entities and 5,000 co-occurrences. Search to narrow the graph."), "graph-bound-note"));
           if (!data.nodes.length) byId("entity-graph").append(element("p", msg("No entities found."), "graph-empty"));
         } else applyList(data, append, updateDetail && detailRequest === state.detailRequest);
-        status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
+        if (!background) status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
       }
     } catch (error) {
-      if (current(generation) && view === state.view && requestId === state.listRequest) {
+      if (isCurrent()) {
         if (updateDetail && detailRequest === state.detailRequest && !state.items.length) byId("detail").replaceChildren(element("p", errorMessage(error)));
         throw error;
       }
+    } finally {
+      if (state.pendingListRequest === requestId) state.pendingListRequest = null;
     }
   }
 
@@ -1776,9 +1796,23 @@
         control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
       }
       if (state.view === "resources" && item.labels?.length) control.append(element("small", item.labels.join(", ")));
+      if (state.view === "resources") {
+        const checkbox = element("input");
+        checkbox.type = "checkbox";
+        checkbox.dataset.resourceId = item.resource_id;
+        setAttribute(checkbox, "aria-label", msg("Select {title}", { title }));
+        checkbox.addEventListener("change", () => {
+          const selected = state.resourceExport.selected;
+          if (checkbox.checked) selected.add(item.resource_id);
+          else selected.delete(item.resource_id);
+          renderResourceExport();
+        });
+        row.append(checkbox);
+      }
       row.append(control);
       list.append(row);
     }
+    if (state.view === "resources") renderResourceExport();
     byId("load-more").hidden = !state.nextAfter;
     setText(byId("list-summary"), msg(data.total == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count: state.items.length, total: data.total, support: state.view === "insights" ? msg(" · supported by memories") : "" }));
     if (!append && updateDetail && ["resources", "profile-data"].includes(state.view)) {
@@ -3236,14 +3270,146 @@
       const response = await request(route(originalPath(item, { asset })));
       const blob = await response.blob();
       if (!currentDetail(generation, view, requestId)) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = asset ? "figure.png" : (item.metadata?.filename || "original");
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      saveDownload(blob, asset ? "figure.png" : (item.metadata?.filename || "original"));
       status(msg("Original download started."));
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+  }
+
+  function saveDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = filename;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function renderResourceExport() {
+    const selection = state.resourceExport;
+    const inputs = byId("item-list").querySelectorAll("[data-resource-id]");
+    let count = 0;
+    for (const input of inputs) {
+      input.hidden = !selection;
+      input.disabled = selection?.busy ?? false;
+      input.checked = selection?.selected.has(input.dataset.resourceId) ?? false;
+      if (input.checked) count += 1;
+      input.parentElement.classList.toggle("resource-export-row", !!selection);
+    }
+    byId("select-originals").setAttribute("aria-pressed", String(!!selection));
+    byId("select-originals").disabled = selection?.busy ?? false;
+    byId("resource-export-actions").hidden = !selection;
+    byId("select-shown-resources").disabled = !selection || selection.busy || count === inputs.length;
+    const download = byId("export-originals");
+    download.disabled = !selection || selection.busy || count === 0;
+    setText(download, msg("Export ZIP ({count})", { count }));
+  }
+
+  async function exportResourceOriginals() {
+    const selection = state.resourceExport;
+    if (!selection || selection.busy) return;
+    const items = state.items.filter(item => selection.selected.has(item.resource_id));
+    if (!items.length) return;
+    selection.busy = true;
+    renderResourceExport();
+    status(msg("Preparing ZIP export…"));
+    const isCurrent = () => state.resourceExport === selection;
+    const names = new Set();
+    let item;
+    try {
+      const archive = new StoredZip();
+      for (item of items) {
+        const detail = await json(route(resourcePath(item)));
+        if (!isCurrent()) return;
+        const response = await request(route(originalPath(item)));
+        const blob = await response.blob();
+        if (!isCurrent()) return;
+        const filename = exportFilename(detail, names);
+        await archive.add(filename, blob);
+        if (!isCurrent()) return;
+      }
+      saveDownload(archive.blob(), "resource-originals.zip");
+      status(msg("ZIP download started."));
+    } catch (error) {
+      if (isCurrent()) status(msg("Could not export {title}. {error}", { title: resourceTitle(item), error: errorMessage(error) }), true);
+    } finally {
+      if (isCurrent()) {
+        selection.busy = false;
+        renderResourceExport();
+      }
+    }
+  }
+
+  function exportFilename(item, names) {
+    const fallback = `${item.resource_id}.${item.media_type === "application/pdf" ? "pdf" : item.media_type === "text/html" ? "html" : item.media_type === "text/plain" ? "txt" : "bin"}`;
+    const leaf = (item.metadata?.filename || fallback).split(/[\\/]/).at(-1);
+    const cleaned = leaf.replace(/[<>:"|?*\u0000-\u001f]/g, "_").trim().replace(/[. ]+$/, "");
+    const filename = cleaned || "original";
+    const dot = filename.lastIndexOf(".");
+    const stem = dot > 0 ? filename.slice(0, dot) : filename;
+    const extension = dot > 0 ? filename.slice(dot) : "";
+    const key = (name) => name.normalize("NFC").toLowerCase();
+    let unique = filename;
+    for (let suffix = 2; names.has(key(unique)); suffix += 1) unique = `${stem} (${suffix})${extension}`;
+    names.add(key(unique));
+    return unique;
+  }
+
+  // ZIP32 with stored entries. Keep original bodies as Blobs so assembling the
+  // archive doesn't require copying all originals into one JavaScript buffer.
+  class StoredZip {
+    static crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
+      for (let bit = 0; bit < 8; bit += 1) value = (value >>> 1) ^ (value & 1 ? 0xedb88320 : 0);
+      return value;
+    });
+    parts = [];
+    directory = [];
+    offset = 0;
+    directorySize = 0;
+
+    async add(filename, original) {
+      const name = new TextEncoder().encode(filename);
+      const local = new Uint8Array(30 + name.length);
+      const entry = new Uint8Array(46 + name.length);
+      if (name.length > 0xffff || this.directory.length >= 0xfffe ||
+          this.offset + local.length + original.size + this.directorySize + entry.length + 22 >= 0xffffffff) {
+        throw new Error("ZipSizeLimitExceeded");
+      }
+      let crc = 0xffffffff;
+      for await (const chunk of original.stream()) {
+        for (const byte of chunk) crc = (crc >>> 8) ^ StoredZip.crcTable[(crc ^ byte) & 0xff];
+      }
+      const header = new DataView(local.buffer);
+      header.setUint32(0, 0x04034b50, true);
+      header.setUint16(4, 20, true);
+      header.setUint16(6, 0x0800, true); // UTF-8 filename
+      header.setUint16(12, 33, true); // DOS date for 1980-01-01
+      header.setUint32(14, (crc ^ 0xffffffff) >>> 0, true);
+      header.setUint32(18, original.size, true);
+      header.setUint32(22, original.size, true);
+      header.setUint16(26, name.length, true);
+      local.set(name, 30);
+
+      const record = new DataView(entry.buffer);
+      record.setUint32(0, 0x02014b50, true);
+      record.setUint16(4, 20, true);
+      entry.set(local.subarray(4, 30), 6); // Fields shared by the two headers.
+      record.setUint32(42, this.offset, true);
+      entry.set(name, 46);
+      this.parts.push(local, original);
+      this.directory.push(entry);
+      this.offset += local.length + original.size;
+      this.directorySize += entry.length;
+    }
+
+    blob() {
+      const end = new DataView(new ArrayBuffer(22));
+      end.setUint32(0, 0x06054b50, true);
+      end.setUint16(8, this.directory.length, true);
+      end.setUint16(10, this.directory.length, true);
+      end.setUint32(12, this.directorySize, true);
+      end.setUint32(16, this.offset, true);
+      return new Blob([...this.parts, ...this.directory, end.buffer], { type: "application/zip" });
+    }
   }
 
   function field(title, control) {
@@ -3251,6 +3417,88 @@
     label.append(element("span", title));
     label.append(control);
     return label;
+  }
+
+  function showArchiveForm() {
+    const panel = byId("resource-batch-upload");
+    panel.hidden = !panel.hidden;
+    byId("batch-upload").setAttribute("aria-expanded", String(!panel.hidden));
+    if (panel.hidden || panel.firstChild) return;
+    const generation = state.generation;
+    const form = element("form", undefined, "resource-form");
+    const file = element("input");
+    file.type = "file";
+    file.accept = ".zip,application/zip";
+    file.required = true;
+    const submit = element("button", msg("Upload ZIP"));
+    submit.type = "submit";
+    const results = element("div");
+    const notice = element("p", undefined, "form-note");
+    notice.setAttribute("aria-live", "polite");
+    let uploadKey;
+    file.addEventListener("change", () => { uploadKey = undefined; });
+    form.append(field(msg("ZIP archive"), file), submit);
+
+    async function refreshImport(operationId) {
+      const listRequest = state.listRequest;
+      const refresh = button(msg("Refresh import status"), () => refreshImport(operationId));
+      refresh.disabled = true;
+      const summary = element("p", msg("Loading details…"));
+      summary.setAttribute("role", "status");
+      results.replaceChildren(labelValue(msg("Operation ID"), operationId), refresh, summary);
+      try {
+        const data = await json(route(`resource-collection-imports/${encodeURIComponent(operationId)}`));
+        if (!current(generation) || !results.contains(summary)) return;
+        const label = data.status === "accepted" ? "pending" : operationFailureLabels[data.status] || data.status;
+        setText(summary, msg("Operation {status}.", { status: msg(label) }));
+        const members = element("ul", undefined, "archive-members");
+        for (const member of data.members) {
+          const row = element("li");
+          row.append(element("strong", member.key), " · ", element("span", msg(member.outcome)));
+          if (member.error) row.append(" · ", element("span", member.error));
+          members.append(row);
+        }
+        results.append(members);
+        if (state.view === "resources" && listRequest === state.listRequest && !state.resourceExport) {
+          await loadList(false, false, { background: true }).catch(showError);
+        }
+      } catch (error) {
+        if (current(generation)) setText(summary, errorMessage(error));
+      } finally {
+        refresh.disabled = false;
+      }
+    }
+
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submit.disabled || !file.files.length) return;
+      const archive = file.files[0];
+      if (!archive.name.toLowerCase().endsWith(".zip")) {
+        setText(notice, msg("Select a ZIP archive."));
+        return;
+      }
+      uploadKey ??= crypto.randomUUID();
+      file.disabled = submit.disabled = true;
+      setText(notice, msg("Uploading ZIP…"));
+      try {
+        const receipt = await json(route(`resource-collections/${uploadKey}/imports`), {
+          method: "POST",
+          headers: { "Content-Type": "application/zip", "Idempotency-Key": uploadKey },
+          body: archive,
+        });
+        if (!current(generation)) return;
+        form.reset();
+        uploadKey = undefined;
+        setText(notice, msg("ZIP accepted for processing."));
+        await refreshImport(receipt.operation_id);
+      } catch (error) {
+        if (current(generation)) setText(notice, errorMessage(error));
+      } finally {
+        file.disabled = submit.disabled = false;
+      }
+    });
+    panel.append(form, notice, results);
+    file.focus();
   }
 
   async function showResourceForm(existing = null) {
@@ -3723,10 +3971,22 @@
     }
   });
   byId("new-resource").addEventListener("click", () => showResourceForm());
+  byId("batch-upload").addEventListener("click", showArchiveForm);
+  byId("select-originals").addEventListener("click", () => {
+    state.resourceExport = state.resourceExport ? null : { selected: new Set(), busy: false };
+    renderResourceExport();
+  });
+  byId("select-shown-resources").addEventListener("click", () => {
+    state.resourceExport.selected = new Set(state.items.map(item => item.resource_id));
+    renderResourceExport();
+  });
+  byId("export-originals").addEventListener("click", exportResourceOriginals);
   byId("search-form").addEventListener("submit", search);
   byId("reflect-form").addEventListener("submit", reflect);
   byId("resource-filters").addEventListener("submit", event => {
     event.preventDefault();
+    state.resourceExport = null;
+    renderResourceExport();
     state.resourceLabels = parseLabels(byId("resource-filter-labels").value);
     state.resourceQuery = byId("resource-filter-query").value.trim();
     state.nextAfter = null;

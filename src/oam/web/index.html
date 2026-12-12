@@ -232,13 +232,22 @@
               <textarea id="reflect-instruction" rows="4" maxlength="4000" required></textarea>
               <button type="submit" data-i18n="Reflect">Reflect</button>
             </form>
-            <button id="new-resource" type="button" class="secondary" hidden data-i18n="Add Resource">Add Resource</button>
+            <div class="actions">
+              <button id="new-resource" type="button" class="secondary" hidden data-i18n="Add Resource">Add Resource</button>
+              <button id="batch-upload" type="button" class="secondary" aria-expanded="false" aria-controls="resource-batch-upload" hidden data-i18n="Batch upload">Batch upload</button>
+              <button id="select-originals" type="button" class="secondary" aria-pressed="false" hidden data-i18n="Select originals">Select originals</button>
+            </div>
+            <div id="resource-batch-upload" hidden></div>
             <form id="resource-filters" class="search-form" hidden>
               <label for="resource-filter-labels" data-i18n="Filter labels (comma-separated)">Filter labels (comma-separated)</label>
               <input id="resource-filter-labels" autocomplete="off">
               <label for="resource-filter-query" data-i18n="Passage text or ID">Passage text or ID</label>
               <div class="inline-fields"><input id="resource-filter-query" maxlength="1024"><button type="submit" data-i18n="Apply filters">Apply filters</button></div>
             </form>
+            <div id="resource-export-actions" class="actions" hidden>
+              <button id="select-shown-resources" type="button" class="secondary" data-i18n="Select shown">Select shown</button>
+              <button id="export-originals" type="button" disabled></button>
+            </div>
             <form id="entity-search-form" class="search-form" hidden>
               <label for="entity-query" data-i18n="Search entities">Search entities</label>
               <div class="inline-fields"><input id="entity-query" autocomplete="off" maxlength="200"><button type="submit" data-i18n="Search">Search</button></div>

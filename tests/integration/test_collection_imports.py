@@ -63,6 +63,16 @@ async def test_archive_receipt_runs_children_and_preserves_them_on_refresh(core_
             assert ran
         assert status.json()["status"] == "succeeded", status.text
         assert {member["outcome"] for member in status.json()["members"]} == {"indexed", "skipped"}
+        resources = await client.get("/v1/users/collection-owner/resources")
+        assert resources.status_code == 200, resources.text
+        assert [item["resource_id"] for item in resources.json()["items"]] == [
+            member["source_id"]
+            for member in status.json()["members"]
+            if member["outcome"] == "indexed"
+        ]
+        stats = await client.get("/v1/users/collection-owner/memory-stats")
+        assert stats.status_code == 200, stats.text
+        assert stats.json()["resource_count"] == 1
         app.state.runtime.models = SyntheticIndexModels()
         recalled = await client.post(
             "/v1/recall",

@@ -7,7 +7,7 @@ from oam.db.entity_eligibility import (
     ENTITY_PROJECTIONS_FROM_FILTERED_FACTS,
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
 )
-from oam.db.inspection import SourceInspector
+from oam.db.inspection import RESOURCE_ORIGINAL_VERSION, SourceInspector
 
 EDGE_LIMIT = 2000
 
@@ -78,7 +78,7 @@ def memory_stats(connection, authority, *, enable_causal: bool) -> dict:
         + f", stored_edges AS ({_STORED_EDGES})"
         # Every unit belongs to one group of identical entity memberships.
         # Count pairs of overlapping groups once, even if they share several entities.
-        + """
+        + f"""
         , entity_sets AS (
             SELECT tenant_id,user_id,generation_id,unit_id,
                    array_agg(DISTINCT entity_id ORDER BY entity_id) AS entities
@@ -101,7 +101,8 @@ def memory_stats(connection, authority, *, enable_causal: bool) -> dict:
              WHERE s.tenant_id=current_setting('oam.tenant_id',true)
                AND s.user_id=current_setting('oam.user_id',true)
                AND s.status='active' AND v.status='active'
-               AND s.input_role='evidence_resource') AS resource_count,
+               AND s.input_role='evidence_resource'
+               AND {RESOURCE_ORIGINAL_VERSION}) AS resource_count,
             (SELECT jsonb_build_object(
                 'fact',count(*) FILTER (WHERE m.category='fact'),
                 'preference',count(*) FILTER (WHERE m.category='preference'),

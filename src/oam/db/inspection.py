@@ -27,6 +27,14 @@ from oam.profiles.resources import map_profile_data, public_profile_data_support
 INSPECTION_PAGE_SIZE = 50
 RESOURCE_PASSAGE_LIMIT = 200
 
+# Collection operations keep an envelope as their source version. The imported
+# documents have their own source versions and are the Resources to browse.
+RESOURCE_ORIGINAL_VERSION = """NOT EXISTS (
+    SELECT 1 FROM operations archive
+    WHERE (archive.tenant_id,archive.user_id,archive.source_id,archive.source_version)=
+          (v.tenant_id,v.user_id,v.source_id,v.source_version)
+      AND archive.kind='import_collection')"""
+
 _MEMORY_ITEMS = """
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
        i.subtype,m.category,u.origin,u.content_text AS text,u.locator,u.created_at,
@@ -145,7 +153,7 @@ class SourceInspector:
                     "(v.tenant_id,v.user_id,v.source_id,v.source_version)="
                     "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
                     "WHERE s.tenant_id=%s AND s.user_id=%s AND s.status='active' "
-                    "AND s.input_role=%s AND v.status='active'),"
+                    f"AND s.input_role=%s AND v.status='active' AND {RESOURCE_ORIGINAL_VERSION}),"
                     "filtered AS (SELECT a.* FROM available a WHERE a.labels @> %s::text[] "
                     "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM passages p "
                     "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
