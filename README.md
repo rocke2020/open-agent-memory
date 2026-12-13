@@ -1,15 +1,16 @@
 # Open Agent Memory
-[English](README.md) | [简体中文](README_CN.md) | [日本語](README_JA.md)
+[English](README.md) | [简体中文](README_CN.md)
 
-[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
+[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [v0.3.4](docs/releases/0.3.4.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
 
-Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agents. It learns useful facts, preferences as you work with your agents, retrieve relevant information from your documents as external knowledge resources, and build insights and profiles which are easier to review and reuse.
+Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agents. It learns useful facts and preferences from your conversations, retrieves relevant information from documents in your Library, and builds insights and profiles you can review and reuse.
 
 ## What's OAM
 
-- **OAM doest not sell cloud services.** You can use at your hosts for personal agent with built-in VLM embedder and DB locally, or with external embedder and DB for the multi-node deployment for commercial usage. You own your data and models.
-- **Accurate, fast, and economical** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token context cap of retrieved context per question, with DeepSeek 4.1 Flash to extract memories and MiniMax M3.1 Flash to answer and judge the questions. OAM is practical. For example, daily use and benchmarking led me to leave causal links off by default to keep context small and retrieval fast.
-- **Multimodal.** OAM indexes documents, images, and audio recordings as searchable knowledge resources. An optional decision model can rank document pages by relevance.
+- **OAM does not sell cloud services.** For a personal agent, run OAM on your own machine with the built-in multimodal embedding model and database. For a multi-node deployment, connect an external embedding service and database. You own your data and models.
+- **Simple by design.** OAM keeps a clear boundary between the agent and its memory system. OAM retrieves relevant evidence. The agent reasons over that evidence and decides whether to search again and what to ask next.
+- **Accurate, fast, and economical.** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token cap on retrieved context per question. DeepSeek 4.1 Flash extracted memories, and MiniMax M3.1 Flash answered and judged the questions.
+- **Multimodal.** OAM indexes documents, images, and audio recordings in the Library. An optional decision model can rank document pages by relevance.
 - **Open.** Source code is MIT licensed.
 
 ## Performance & Accuracy
@@ -42,7 +43,7 @@ In March 2026, I began using OpenClaw as my personal agent. I tried its built-in
 
 In August and September 2026, I spent a month of my spare time comparing Hindsight, Mem0, and OpenViking for [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark). Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. That evaluation convinced me to build OAM. I began using it daily with OpenClaw in September and later switched to DeepSeek Harness.
 
-Sometimes, looking through OAM’s memories, entities, and insights helps me notice things about myself that I’d missed. I also found that a single extracted fact often captures both what happened and why, so I leave causal links off by default. OAM retrieves evidence and entities and generates insights and profiles. The agent decides whether to search again. If an important “why” is still missing, it can ask a more focused question in its ReAct loop.
+Sometimes, looking through OAM’s memories, entities, and insights helps me notice things about myself that I’d missed. I also found that a single extracted fact often captures both what happened and why, so I leave causal links off by default.
 
 ## Wait, what are you selling me?
 
@@ -52,7 +53,7 @@ I wanted a fully open-source memory engine that could find the right memories qu
 
 ## Quick Start
 
-Run `open-agent-memory-standalone:0.3.3` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
+Run `open-agent-memory-standalone:0.3.4` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
 
 ### 1. Prepare your settings
 
@@ -69,10 +70,10 @@ VLM_API_KEY=your-provider-api-key
 From the repository root, pull the official standalone image. If the pull fails, the commands below build the same version locally.
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.3
+image=ghcr.io/rocke2020/oam-standalone:0.3.4
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.3
-  docker build --target runtime -t open-agent-memory:0.3.3 . &&
+  image=open-agent-memory-standalone:0.3.4
+  docker build --target runtime -t open-agent-memory:0.3.4 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -84,7 +85,7 @@ When `docker ps` shows `oam` as healthy, connect DSH.
 ### 3. Install the DSH plugin
 
 1. On the machine running OAM, open **Plugins → Add plugin** in DeepSeek Harness (DSH).
-2. To install 0.3.3, enter `@rocke-dong/oam-dsh@0.3.3` and choose **Official npm registry** or **Mainland China mirror**. To install 0.3.4 in a new profile, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
+2. Enter `@rocke-dong/oam-dsh@0.3.4` and choose **Official npm registry**. If your mirror has not synced yet, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path instead. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
 3. Click **Install**, then **Enable now** in your private profile.
 
 Set these values in `~/.dsh/.env`, leave `OAM_DSH_API_KEY` unset, and restart DSH.
@@ -107,21 +108,21 @@ Tell DSH “Remember that I prefer vegetarian meals and train travel.” After t
 | `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Quick Start](#1-prepare-your-settings) |
 | `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
-## Run the 0.3.3 registry image with authentication
+## Run the 0.3.4 registry image with authentication
 
-Use a fresh volume and the settings below for an authenticated setup with the 0.3.3 registry image and DSH plugin 0.3.3. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.3` in the startup command.
+Use a fresh volume and the settings below for an authenticated setup with the 0.3.4 registry image and DSH plugin 0.3.4. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.4` in the startup command.
 
 Pull the image from GitHub Container Registry.
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.3
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.4
 ```
 
-In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.3 startup command.
+In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.4 startup command.
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.3
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.3 ghcr.io/rocke2020/oam-standalone:0.3.3
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.4
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.4 ghcr.io/rocke2020/oam-standalone:0.3.4
 ```
 
 ### Prepare settings for a keyed installation
@@ -146,18 +147,18 @@ Choose the npm registry for the DSH plugin in the same shell.
 
 ```bash
 OAM_NPM_REGISTRY=https://registry.npmjs.org
-# Mainland China: OAM_NPM_REGISTRY=https://registry.npmmirror.com
+# Once the mirror has synced 0.3.4: OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
 From the private directory containing `oam.env`, start the keyed instance.
 
 ```bash
-docker run -d --name oam-033 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-034 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-033-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.3
+  -v oam-034-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.4
 ```
 
-When `docker ps` shows `oam-033` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-033-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
+When `docker ps` shows `oam-034` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-034-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
 
 ### Create a user key
 
@@ -167,14 +168,14 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-033.env || exit 0
+  test ! -e dsh-034.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-033.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-034.env
 )
 ```
 
@@ -183,12 +184,12 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 Add the plugin to your private DeepSeek Harness (DSH) Web profile. If you need `pnpm`, run `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` first. Stop any running instance of this profile before relaunching it from this shell.
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.3 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-033.env
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.4 --registry="$OAM_NPM_REGISTRY"
+. ./dsh-034.env
 dsh web
 ```
 
-On later launches, load `dsh-033.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
+On later launches, load `dsh-034.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
 
 DSH selects its own chat model. For a mainland setup, you can use the **DeepSeek API** card in **Settings → Models** with your DeepSeek API key.
 
@@ -207,23 +208,23 @@ For a source build where DSH Web starts OAM with local embeddings, see the [DSH 
 
 ## See What Your Agent Remembers
 
-### Scheduled reports in the Knowledge Base
+### Scheduled reports in the Library
 
-I mostly use OAM’s Knowledge Base these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
+I mostly use OAM’s Library these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
 
-![My local OAM Knowledge Base showing scheduled technology digests and a generated abstract](docs/assets/inspect-resources.png)
+![OAM 0.3.4 Library showing a sample technology digest and its abstract](docs/assets/inspect-resources.png)
 
-This screenshot from my local OAM shows the generated abstract and extracted passages for a technology digest.
+The OAM 0.3.4 Inspector shows the abstract and extracted passages for a sample technology digest.
 
 ### Memories from conversations
 
 ![Memory Inspector showing recalled evidence and its original source](docs/assets/inspect-memory.png)
 
-The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources in the Knowledge Base, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
+The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources in the Library, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
 
 ## How Memory Works
 
-OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. The **Knowledge Base** stores documents, code and images as individual **Resources**. OAM keeps them as separate evidence and can retrieve them alongside learned memory.
+OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. The **Library** stores documents, code and images as individual **Resources**. OAM keeps them as separate evidence and can retrieve them alongside learned memory.
 
 Recall defaults to **Fast** and returns cited context for your agent to use. Fast, Normal and Deep have default context limits of **8,000**, **16,000** and **24,000** tokens. Set `search.default_recall_level` in YAML to `fast`, `normal` or `deep` for API requests that omit `recall_level`. An explicit request mode takes precedence.
 
@@ -239,7 +240,7 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
 | Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |
-| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.3.md) |
+| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.4.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
 Future work includes smoother onboarding, lower indexing and answer-context token usage, and shared Resource ownership. The Python SDK, hosted service, database high availability and OIDC/LDAP support remain future work. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).

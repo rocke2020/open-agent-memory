@@ -148,3 +148,9 @@ Verify source-lease exhaustion settles operations, completed extraction/vector c
 - Open the Inspector in headless Chromium. Follow Home totals and drill down by memory category and link type. Check related entities in the memory table and use the same lookup field for a source ID and an exact memory ID. Verify the new server version, successful asset loads and an error-free console.
 - Browse Resource pages in descending first-added order, including tied timestamps and a revised Resource. Continue with the returned cursor. In lexical recall, check that a supported alias can find a cited memory and that withdrawn support no longer qualifies.
 - With the independently versioned clients, exercise DSH and OpenClaw recovery of finalized outputs from failed runs and verify keyless MCP connection and cited recall. Record host and package coverage separately from mocked tests.
+
+## 17. v0.3.4 changed-surface checks
+
+- Upgrade a populated v0.3.3 database from schema 0060 through 0062. Verify that the migration refreshes affected bodies and entity names without model calls, preserves original content, embeddings and existing title, heading and caption terms, and has no pending work on a second run.
+- Search existing Chinese, Japanese and Korean text by adjacent characters, including a pair spanning a word boundary. Confirm the expected cited source and check an English query as a control.
+- In the Inspector, open **Library**, select **Add Resource** and verify that a saved document opens from the list and from a citation. On a local `dev` server with shortcuts, reload a selected collection and verify its contents. Sign out and confirm that reloading returns to the picker.

@@ -2,14 +2,14 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/dsh/README.md)
 
-Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.3 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
+Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.4 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
 
 ## 1. Install and connect
 
-Install DSH plugin 0.3.3 from npm.
+Install DSH plugin 0.3.4 from npm.
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.3
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.4
 ```
 
 Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, supply the shared bearer or user-scoped key through your secret manager.
@@ -25,7 +25,7 @@ Restart or reload an already running profile after installation or configuration
 
 ## 2. Choose when new memory becomes available
 
-With no `conversationBatching` setting, the 0.3.3 plugin uses server batching on OAM 0.3.3: the first accepted turn opens a fixed 180-second window; indexing follows window closure. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
+With no `conversationBatching` setting, the 0.3.4 plugin uses server batching on OAM 0.3.4: the first accepted turn opens a fixed 180-second window; indexing follows window closure. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
 
 For optional client-side thresholds, merge this into the existing `oam-memory` entry in `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml`, preserve its other values, and restart the profile:
 
