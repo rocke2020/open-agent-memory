@@ -72,13 +72,21 @@ openclaw config set plugins.entries.oam-openclaw.config.captureCronJobs true
 openclaw gateway restart
 ```
 
-The plugin matches the full final reply from `agent_end` with `cron_changed` for the same isolated run. In version 0.3.4, OAM can also save a completed reply when required channel delivery fails.
+The setup command enables conversation access for the plugin. With that access, the plugin matches the complete final reply from `agent_end` to the `cron_changed` outcome for the same isolated recurring run. A completed reply still qualifies if required channel delivery fails.
 
-With version 0.3.4, any eligible recurring job can mark finished local text files for recovery. Request the built-in `write` followed by `memory_present_file` with the same absolute path in one tool batch. If the file was written in an earlier step of the run, it can be marked then as well. The marker can attach to a write in progress; recovery requires that exact write to succeed. OpenClaw shows the tool’s instructions to eligible jobs. Each confirmed write has a timestamp and a SHA-256 fingerprint. If the host reports an agent error before the final reply, or its scheduler watchdog reports the execution phase where the run timed out, OAM saves each marked file whose contents still match. A rewrite requires marking the new version again. Successful runs continue to save the final reply.
+In this source build, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
 
-Drafts, skipped or cancelled jobs, silent replies and failures without a conclusive host outcome are excluded. The plugin keeps prompts, execution logs, bounded scheduler summaries and error messages in OpenClaw. Evidence Resources do not feed Learned Memory or Profiles.
+1. Files explicitly marked with `memory_present_file`.
+2. Confirmed document writes linked in the final reply using local Markdown links.
+3. A single confirmed document created in this run when there are no local document links. The supported extensions for automatic selection are `.md`, `.markdown`, `.mdx`, `.txt`, `.rst` and `.adoc`.
 
-This requires a host exposing both hooks and matching isolated cron run session identities; OpenClaw 2026.12.1 provides this path. Shared or unidentifiable sessions are skipped. Startup reconciliation cannot recover missed content. Unpaired observations expire after ten idle minutes. A marked file can remain eligible through a longer running job. The plugin retains at most 128 pending sessions and clears them on shutdown. There is no local durable queue or automatic retry. Requests use stable idempotency keys and validate acceptance; acceptance alone does not establish recall readiness. Capture does not grant cron sessions personal recall or removal access and leaves previously stored data unchanged.
+The plugin saves each selected file with its write time only if the bytes still match the recorded SHA-256 fingerprint. It skips missing or changed files and leaves the receipt in OpenClaw. If no file is selected, it saves the final reply. It never scans directories or discovers files from shell commands. If a job also writes drafts, mark the deliverables explicitly to distinguish them.
+
+To mark a file, request `write` followed by `memory_present_file` with the same absolute path, either in one tool batch or in successive steps. A rewrite needs a new marker. If the host reports an agent error before the final reply or a scheduler timeout with the execution phase, only successfully written, marked files can be recovered.
+
+Skipped or cancelled jobs, silent replies and failures without a conclusive host outcome are excluded. Prompts, execution logs, bounded scheduler summaries and error messages stay in OpenClaw. Evidence Resources do not feed Learned Memory or Profiles.
+
+The host must expose both hooks and matching isolated session identities. Automatic document selection also requires write results and the agent workspace, as verified with OpenClaw 2026.12.10. The plugin skips shared or unidentifiable sessions. Unpaired observations expire after ten idle minutes. A marked file can remain eligible through a longer running job. The plugin tracks up to 128 sessions and clears them on shutdown. Startup reconciliation cannot recover missed content. Requests use stable idempotency keys without a durable queue or automatic retry. Acceptance does not establish recall readiness. Capture grants no personal recall or removal access and leaves previously stored data unchanged.
 
 ## Recall and context limits
 

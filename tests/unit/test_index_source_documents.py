@@ -167,7 +167,15 @@ def reject_inline_linking(monkeypatch):
 
 
 class LocalModels:
-    def __init__(self, *, vision_blocks=None, fail_abstract=False, fail_vision=False):
+    def __init__(
+        self,
+        *,
+        vision_blocks=None,
+        fail_abstract=False,
+        fail_vision=False,
+        abstract="A document summary.",
+    ):
+        self.abstract = abstract
         self.embedded = []
         self.embedding_batches = []
         self.generated_roles = []
@@ -191,7 +199,7 @@ class LocalModels:
         if role == "abstract" and self.fail_abstract:
             raise RuntimeError("abstract model unavailable")
         content = (
-            {"abstract": "A document summary."}
+            {"abstract": self.abstract}
             if role == "abstract"
             else {"outcome": "no_facts", "facts": []}
         )
@@ -498,7 +506,7 @@ def test_partial_text_resource_preserves_published_chunks_after_limit_change():
         update={"chunk": store.config.chunk.model_copy(update={"ingestion": limits})}
     )
     store.resource_passages = lambda: {"text:0": "甲乙", "text:1": "丙丁戊己"}
-    index_source._resource(store, LocalModels())
+    index_source._resource(store, LocalModels(abstract=content))
     assert [item["text"] for item in store.units[:2]] == ["甲乙", "丙丁戊己"]
     assert "".join(item["text"] for item in store.units) == content
 
@@ -1181,7 +1189,7 @@ def test_partial_native_pdf_preserves_published_spans_after_limit_change(monkeyp
         "inspect_pdf",
         lambda *_, **kwargs: (InspectedPdfPage("pdf:page:0001", 1, text, False),),
     )
-    index_source._resource(store, LocalModels())
+    index_source._resource(store, LocalModels(abstract=text))
     assert store.units[0]["locator"]["block"] == "pdf:page:0001:span:0:2"
     assert "".join(item["text"] for item in store.units) == text
 
@@ -1586,6 +1594,115 @@ def test_long_allergy_pdf_batches_native_passages_with_page_citations(language):
 
     assert resumed.embedding_batches == []
     assert [unit["vector"] for unit in store.units] == [[1, 0], [1, 0], [0, 1]]
+
+
+@pytest.mark.parametrize(
+    ("source", "language", "abstract", "wrong"),
+    [
+        (
+            "这家图书馆用马车把图书送到乡村，让孩子们在家门口就能借到书。",
+            "zh-Hans",
+            "图书馆把书送到偏远地区，让孩子们在家门口读书。",
+            "A rural library started delivering books to families in remote villages.",
+        ),
+        (
+            "這家圖書館用馬車把圖書送到鄉村，讓孩子們在家門口就能借到書。",
+            "zh-Hant",
+            "圖書館把書送到偏遠地區，讓孩子們在家門口讀書。",
+            "图书馆把书送到偏远地区，让孩子们在家门口读书。",
+        ),
+        (
+            "La bibliothèque apporte des livres aux enfants des villages éloignés.",
+            "fr",
+            "Les enfants des villages peuvent emprunter des livres près de chez eux.",
+            "A rural library started delivering books to families in remote villages.",
+        ),
+        (
+            "The library sent a wagon full of books to children in remote villages.",
+            "en",
+            "The library delivered books to families living far from town.",
+            "図書館は遠くの村の子供たちに本を届けました。",
+        ),
+    ],
+    ids=["simplified", "traditional", "french", "english"],
+)
+def test_abstract_language_follows_document_prose_before_checkpoint(
+    source, language, abstract, wrong
+):
+    from oam.indexing.extraction import ExtractionError
+
+    links = "https://example.com/the-english-name-of-a-very-long-article " * 8
+    store = MemoryStore(content=(links + "\n" + source * 3).encode())
+    usage = Usage(input_tokens=125, output_tokens=30, total_tokens=155)
+
+    class Summarizer(LocalModels):
+        def generate(self, role, **kwargs):
+            assert links.strip() in kwargs["user"]
+            self.system = kwargs["system"]
+            return ModelResult(content=json.dumps({"abstract": self.answer}), usage=usage)
+
+    models = Summarizer()
+    models.answer = wrong
+    with pytest.raises(ExtractionError, match="language") as exc:
+        index_source._resource(store, models)
+    assert exc.value.retryable and exc.value.usage == usage
+    assert "abstract" not in store.completed_stages
+    assert store.stages["abstract_state"] == "failed"
+    assert "abstract" not in store.stages
+    assert store.stages["source_searchable"]
+
+    models.answer = abstract
+    index_source._resource(store, models)
+    assert language in models.system
+    assert store.stages["abstract"] == abstract
+
+
+def test_abstract_language_keeps_prose_touching_a_markdown_link():
+    source = "Photo provided by the local library.\n[Photo](https://example.org/photo)"
+    source += "这家图书馆用马车把图书送到乡村，让孩子们在家门口就能借到书。" * 4
+    assert index_source._abstract_language(source) == "zh-Hans"
+
+
+@pytest.mark.parametrize(
+    "abstract",
+    [
+        "孩子在山上看日出，老人坐在石上，天空一片金色。",
+        "今天下雨了。",
+        "大山里的孩子们，在山上看日出。",
+    ],
+)
+def test_chinese_abstract_accepts_shared_han_and_simplified_prose(abstract):
+    source = "大山里的孩子们，在山上看日出。🌄"
+    store = MemoryStore(content=source.encode())
+    assert index_source._abstract_language(source) == "zh-Hans"
+    index_source._resource(store, LocalModels(abstract=abstract))
+    assert store.stages["abstract"] == abstract
+
+
+@pytest.mark.parametrize(
+    "abstract",
+    [
+        "圖書館把書送到偏遠地區，讓孩子們在家門口讀書。",
+        "図書館は遠くの村の子供たちに本を届けました。",
+    ],
+)
+def test_simplified_chinese_resource_rejects_distinct_script_or_language(abstract):
+    from oam.indexing.extraction import ExtractionError
+
+    store = MemoryStore(content="图书馆把书送到偏远地区，让孩子们在家门口读书。".encode())
+    with pytest.raises(ExtractionError, match="language"):
+        index_source._resource(store, LocalModels(abstract=abstract))
+    assert "abstract" not in store.completed_stages
+
+
+def test_shared_han_source_does_not_force_a_japanese_summary():
+    source = "今天下雨了。"
+    store = MemoryStore(content=source.encode())
+    models = LocalModels(abstract="今天下起了小雨，孩子们在家里看书。")
+    index_source._resource(store, models)
+    assert store.stages["abstract"] == models.abstract
+    assert index_source._abstract_language(source) is None
+    assert index_source._abstract_language("図書館は遠くの村の子供たちに本を届けました。") == "ja"
 
 
 def test_abstract_failure_keeps_passages_searchable_with_failed_abstract_state():

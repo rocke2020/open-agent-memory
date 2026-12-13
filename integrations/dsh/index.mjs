@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.mjs';
-import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduledFile, unchangedScheduledText } from './scheduled-file.mjs';
+import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduledFile, scheduledDocuments } from './scheduled-file.mjs';
 import { publishScheduledResource } from './scheduled-resource.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -105,18 +105,22 @@ function startMemory(ctx, input, observe = undefined) {
     const receipt = await publishScheduledResource({ request, userId, key, text: content, createdAt: new Date(time).toISOString() });
     log('info', `scheduled output accepted operation=${receipt.operation_id} source=${receipt.source_id}`);
   }
-  async function publishScheduledFiles(files, session) {
-    for (const [path, write] of files.confirmed) {
-      const configured = path === files.configuredPath;
-      if (!configured && !write.presented) continue;
+  async function publishScheduledOutput(current, session, reason) {
+    const { scheduledFiles: files, assistant } = current;
+    const outputs = files ? await scheduledDocuments(files, assistant, reason) : [];
+    if (!outputs.length && reason.kind === 'completed' && assistant) {
+      return sendScheduledOutput(session, current.scheduledMessageId, assistant.content, assistant.time);
+    }
+    for (const output of outputs) {
       try {
-        const content = await unchangedScheduledText(path, write);
+        const content = await output.read();
         if (content === undefined) {
-          log('warn', 'scheduled output skipped: file no longer matches confirmed write');
+          log('warn', 'scheduled output skipped: could not verify local document');
           continue;
         }
-        // Preserve the identity used by earlier versions for a configured destination.
-        await sendScheduledOutput(session, files.messageId, content, write.time, configured ? undefined : path);
+        // Preserve the identity of a single completed reply and of legacy configured recovery.
+        const includePath = reason.kind === 'completed' ? outputs.length > 1 : output.path !== files.configuredPath;
+        await sendScheduledOutput(session, files.messageId, content, output.time, includePath ? output.path : undefined);
       } catch (error) {
         log('warn', `schedule capture failed: ${safeError(error)}`);
       }
@@ -143,8 +147,8 @@ function startMemory(ctx, input, observe = undefined) {
     } catch (error) { log('warn', `recall failed: ${safeError(error)}`); return decision; }
   }, {prepend:true});
   ctx.on('tools/result', exec => {
-    if (exec.name === 'write' && exec.environment !== undefined) {
-      turns.get(exec.agent?.session)?.scheduledFiles?.pendingWrites.delete(exec.callId);
+    if (exec.host !== undefined || exec.environment !== undefined) {
+      turns.get(exec.agent?.session)?.scheduledFiles?.pending.delete(exec.callId);
     }
   });
   ctx.on('session/event', (session, event) => {
@@ -208,15 +212,11 @@ function startMemory(ctx, input, observe = undefined) {
     if (current.scheduled) {
       const reason = event.data?.reason?.kind;
       if (current.human) return;
-      let publication;
-      if (reason === 'completed' && current.assistant) {
-        publication = sendScheduledOutput(session, current.scheduledMessageId, current.assistant.content, current.assistant.time);
-      } else if (reason === 'error' && current.scheduledFiles && !current.sawFinalReply &&
-          Number.isSafeInteger(current.turn) && event.data.turn === current.turn) {
-        publication = publishScheduledFiles(current.scheduledFiles, session);
-      }
-      if (publication) {
-        const task = publication.catch(error => log('warn', `schedule capture failed: ${safeError(error)}`)).finally(() => pending.delete(task));
+      if (current.scheduledFiles && (!Number.isSafeInteger(current.turn) || event.data.turn !== current.turn ||
+          (current.assistant && current.assistant.turn !== current.turn))) return;
+      if (reason === 'completed' || (reason === 'error' && current.scheduledFiles && !current.sawFinalReply)) {
+        const task = publishScheduledOutput(current, session, event.data.reason)
+          .catch(error => log('warn', `schedule capture failed: ${safeError(error)}`)).finally(() => pending.delete(task));
         pending.add(task);
       }
       return;

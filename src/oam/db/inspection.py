@@ -276,6 +276,8 @@ class SourceInspector:
                     "CASE WHEN page_number IS NOT NULL THEN p.locator->'block_ordinal' END, "
                     "CASE WHEN page_number IS NOT NULL THEN p.locator->'start' END, "
                     "CASE WHEN page_number IS NOT NULL THEN p.locator->'image' END, "
+                    "CASE WHEN page_number IS NULL THEN "
+                    "substring(p.locator->>'block' FROM '^text:([0-9]+)$')::numeric END, "
                     "p.passage_id LIMIT %s",
                     (
                         authority.tenant_id,

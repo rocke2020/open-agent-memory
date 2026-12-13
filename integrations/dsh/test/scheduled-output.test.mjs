@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { apply } from '../index.mjs';
 
 async function fixture(t, config = {}) {
@@ -23,6 +23,10 @@ async function fixture(t, config = {}) {
     }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => {
+    await dispose?.();
+    await new Promise(resolve => server.close(resolve));
+  });
   apply({
     on(name, handler) { hooks[name] = handler; },
     inject() {},
@@ -34,10 +38,6 @@ async function fixture(t, config = {}) {
     apiKey: 'key',
     conversationBatching: { mode: 'immediate' },
     ...config,
-  });
-  t.after(async () => {
-    await dispose();
-    await new Promise(resolve => server.close(resolve));
   });
   const session = { header: { id: 'scheduled-session' } };
   return {
@@ -131,7 +131,7 @@ test('mixed schedule and human turn cannot publish or retain', async t => {
 });
 
 async function scheduledFile(t, options = {}) {
-  const dir = await mkdtemp(join(tmpdir(), 'oam-scheduled-'));
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'oam-scheduled-')));
   t.after(() => rm(dir, { recursive: true, force: true }));
   const path = join(dir, 'report-2026-12-10.md');
   const rule = { path: join(dir, 'report-{date}.md'), timeZone: 'Asia/Shanghai' };
@@ -295,20 +295,43 @@ for (const [name, arrange, options] of [
   });
 }
 
-test('native presentation preserves the successful final reply as the sole Resource', async t => {
+test('a native presentation saves the document once and leaves the receipt in DSH', async t => {
   const run = await scheduledFile(t, { native: true });
   run.write();
   run.confirm();
   run.present();
   run.emit('assistant/message', { ...reply('Final reply'), turn: 6 }, 2750);
   await run.end('completed');
-  assert.deepEqual(run.requests.map(request => request.body.text), ['Final reply']);
+  assert.deepEqual(run.requests.map(request => request.body.text), [run.content]);
 });
+
+for (const mode of ['plain', 'linked', 'read then plain', 'read then linked']) {
+  test('a presented reference cannot hide the output: ' + mode, async t => {
+    const run = await scheduledFile(t, { native: true });
+    const reference = run.path + '.txt';
+    await writeFile(reference, 'Previously saved notes');
+    confirmWrite(run);
+    const time = Date.now() + 100;
+    if (mode.startsWith('read')) {
+      run.emit('tool/call', { turn: 6, step: 3, name: 'bash', callId: 'ref',
+        arguments: JSON.stringify({ command: 'cat "' + reference + '"' }) }, time);
+      run.emit('tool/result', { turn: 6, step: 3, message: { role: 'tool', isError: false,
+        toolCallId: 'ref', source: { kind: 'tool', callId: 'ref' } } }, time + 1);
+    }
+    run.emit('deliverables/presented', { turn: 6, files: [{ path: reference }] }, time + 2);
+    const linked = mode.endsWith('linked');
+    const content = linked ? '[Report](' + run.path + ')' : 'Complete story in this reply.';
+    run.emit('assistant/message', { ...reply(content), turn: 6 }, time + 3);
+    run.emit('turn/end', { turn: 6, reason: { kind: 'completed' } }, time + 4);
+    await run.dispose();
+    assert.deepEqual(run.requests.map(r => r.body.text), [linked ? run.content : content]);
+  });
+}
 
 // The event types, order and retry count reproduce the morning news failure.
 // The schedule ID, document, filesystem root and HTTP receiver are test-owned.
 test('December 10 failure: a confirmed write survives a link check and five model retries ending in HTTP 429', async t => {
-  const run = await scheduledFile(t);
+  const run = await scheduledFile(t, { native: true });
   run.emit('user/message', { role: 'user', source: { kind: 'runtime-context' }, content: [] });
   const toolStep = name => ({
     turn: 6, message: { role: 'assistant', content: [{ type: 'reasoning', text: 'private' }, { type: 'tool-call', name }] },
@@ -324,11 +347,11 @@ test('December 10 failure: a confirmed write survives a link check and five mode
   }, meta: { cwd: '/' } });
   for (let retry = 1; retry <= 5; retry++) {
     run.emit('assistant/attempt', { turn: 6, step: 8 });
-    run.emit('llm/retry', { turn: 6, step: 8, provider: 'tencent-maas', retry, maxRetries: 5 });
+    run.emit('llm/retry', { turn: 6, step: 8, retry, maxRetries: 5, failure: { code: 'RATE_LIMIT' } });
     run.emit('llm/retry-started', { turn: 6, step: 8, retry });
   }
   run.emit('assistant/attempt', { turn: 6, step: 8 });
-  run.emit('turn/end', { turn: 6, reason: { kind: 'error', error: { message: '429: rate_limit_error 429003' } } });
+  run.emit('turn/end', { turn: 6, reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } });
   await run.dispose();
   assert.deepEqual(run.requests, [{ path: '/v1/users/u/resources', body: {
     input_type: 'document', update_mode: 'replace', text: run.content, source_created_at: '1970-01-01T00:00:02.000Z',
@@ -347,14 +370,152 @@ for (const single of [false, true]) {
   });
 }
 
-test('a successful scheduled run still publishes only its final reply', async t => {
-  const run = await scheduledFile(t);
-  run.write();
-  run.confirm();
-  run.emit('assistant/message', { ...reply('Final reply'), turn: 6 }, 2500);
+test('an unmarked new document is the output of a successful job without any path rule', async t => {
+  const run = await scheduledFile(t, { native: true });
+  confirmWrite(run);
+  run.emit('assistant/message', { ...reply('Published.'), turn: 6 }, 2500);
   await run.end('completed');
-  assert.deepEqual(run.requests.map(r => r.body.text), ['Final reply']);
+  assert.deepEqual(run.requests.map(r => r.body.text), [run.content]);
 });
+
+test('an automatic document selection keeps the final full rewrite in the creating turn', async t => {
+  const run = await scheduledFile(t, { native: true });
+  run.write('first', 'Earlier text');
+  run.confirm('first');
+  run.write('second');
+  run.confirm('second', { meta: { operation: 'update' } });
+  run.emit('assistant/message', { ...reply('Published.'), turn: 6 }, 2500);
+  await run.end('completed');
+  assert.deepEqual(run.requests.map(r => r.body.text), [run.content]);
+});
+
+test('a separate patched document prevents guessing a sole native write', async t => {
+  const run = await scheduledFile(t, { native: true });
+  confirmWrite(run);
+  run.emit('tool/call', { turn: 6, step: 3, callId: 'patch', name: 'apply_patch', arguments: '{}' }, 2100);
+  run.emit('tool/result', { turn: 6, step: 3, message: { role: 'tool', isError: false,
+    toolCallId: 'patch', source: { kind: 'tool', callId: 'patch' } },
+    meta: { stopped: false, diffs: [{ path: run.path + '.txt' }] } }, 2200);
+  run.emit('assistant/message', { ...reply('Final report'), turn: 6 }, 2500);
+  await run.end('completed');
+  assert.deepEqual(run.requests.map(r => r.body.text), ['Final report']);
+});
+
+const exhausted = { turn: 6, step: 3, retry: 3, maxRetries: 3, failure: { code: 'RATE_LIMIT' } };
+
+test('an interrupted model can leave a single verified new document after exhausting retries', async t => {
+  const run = await scheduledFile(t, { native: true });
+  confirmWrite(run);
+  run.emit('llm/retry', exhausted, 2200);
+  run.emit('turn/end', { turn: 6, reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } }, 3000);
+  await run.dispose();
+  assert.deepEqual(run.requests.map(r => [r.body.text, r.body.source_created_at]),
+    [[run.content, '1970-01-01T00:00:02.000Z']]);
+});
+
+for (const [name, act, retry = exhausted] of [
+  ['older file update', r => { r.write(); r.confirm('write-1', { meta: { operation: 'update' } }); }],
+  ['a rewrite after presentation without re-presenting', r => {
+    r.write('earlier', 'Previous finished version');
+    r.confirm('earlier');
+    r.present();
+    r.write('rewrite');
+    r.confirm('rewrite', { meta: { operation: 'update' } });
+  }],
+  ['ambiguous documents', r => {
+    confirmWrite(r);
+    r.write('second', 'Other', r.path + '.txt');
+    r.confirm('second', { meta: { path: r.path + '.txt' } });
+  }],
+  ['incomplete retries', confirmWrite, { ...exhausted, retry: 1 }],
+  ['another provider failure', confirmWrite, { ...exhausted, failure: { code: 'INVALID_REQUEST' } }],
+  ['retries before a successful step', confirmWrite, { ...exhausted, step: 2 }],
+]) {
+  test('rate limit skips ' + name, async t => {
+    const run = await scheduledFile(t, { native: true });
+    act(run);
+    run.emit('llm/retry', retry, 2200);
+    run.emit('step/end', { turn: 6, step: 3 }, 2500);
+    run.emit('turn/end', { turn: 6, reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } }, 3000);
+    await run.dispose();
+    assert.deepEqual(run.requests, []);
+  });
+}
+
+async function shellDocument(t, options = {}) {
+  const run = await scheduledFile(t, { native: true, single: true });
+  const path = join(dirname(run.path), 'New report.md');
+  const start = Date.now() - 100;
+  const command = options.command ?? (options.variable
+    ? 'cd "' + dirname(dirname(path)) + '" && stem="New report" && generate "' + basename(dirname(path)) + '/$stem.md"'
+    : 'generate "' + path + '"');
+  run.emit('tool/call', { turn: 6, step: 3, name: 'bash', callId: 'local', arguments: JSON.stringify({ command }) }, start);
+  await writeFile(path, run.content);
+  if (options.remote) run.toolResult({ name: 'bash', callId: 'local', host: { id: 'remote' } });
+  const time = Date.now() + 100;
+  const message = { role: 'tool', isError: !!options.failed, toolCallId: 'local', source: { kind: 'tool', callId: 'local' } };
+  run.emit('tool/result', { turn: 6, step: 3, message, meta: { cwd: dirname(path) } }, time);
+  if (options.variable) {
+    run.emit('tool/call', { turn: 6, step: 4, name: 'bash', callId: 'verify',
+      arguments: JSON.stringify({ command: 'check "' + path + '"' }) }, time + 1);
+    run.emit('tool/result', { turn: 6, step: 4, message: { role: 'tool', isError: false,
+      toolCallId: 'verify', source: { kind: 'tool', callId: 'verify' } }, meta: { cwd: dirname(path) } }, time + 1);
+  }
+  async function finish({ present = true, text = 'Done.' } = {}) {
+    if (present) run.emit('deliverables/presented', { turn: 6, files: [{ path }, { path: path + '.jpg' }, { path }] }, time + 1);
+    run.emit('assistant/message', { ...reply(text), turn: 6 }, time + 2);
+    run.emit('turn/end', { turn: 6, reason: { kind: 'completed' } }, time + 3);
+    await run.dispose();
+    return run.requests.map(r => r.body.text);
+  }
+  return { ...run, path, finish };
+}
+
+test('a presented shell document wins over its receipt and excludes an illustration', async t => {
+  const run = await shellDocument(t);
+  assert.deepEqual(await run.finish(), [run.content]);
+});
+
+test('a final link can identify a document independently confirmed by a local call', async t => {
+  const run = await shellDocument(t);
+  assert.deepEqual(await run.finish({ present: false, text: '[Read this](<' + run.path + '>)' }), [run.content]);
+});
+
+test('a shell can build a nested filename from a variable and later verify the exact path', async t => {
+  const run = await shellDocument(t, { variable: true });
+  assert.deepEqual(await run.finish({ present: false, text: '[Read](<' + run.path + '>)' }), [run.content]);
+});
+
+for (const [name, options] of [
+  ['remote command', { remote: true }],
+  ['failed command', { failed: true }],
+  ['unrelated command', { command: 'generate "/another/folder/New report.md"' }],
+]) {
+  test(name + ' cannot authorize a local file or promote an unrelated write', async t => {
+    const run = await shellDocument(t, options);
+    confirmWrite(run);
+    const text = '[Reference](<' + run.path + '>)';
+    assert.deepEqual(await run.finish({ present: false, text }), [text]);
+  });
+}
+
+for (const [name, change] of [
+  ['hardlink', path => link(path, path + '.alias')],
+  ['symlink', async path => {
+    await writeFile(path + '.source', 'private');
+    await rm(path);
+    await symlink(path + '.source', path);
+  }],
+  ['non-text file', path => writeFile(path, Buffer.from([255]))],
+  ['blank file', path => writeFile(path, ' ')],
+]) {
+  test('a presented ' + name + ' cannot promote a different scratch document', async t => {
+    const run = await shellDocument(t);
+    confirmWrite(run);
+    await change(run.path);
+    assert.deepEqual(await run.finish(), []);
+  });
+}
 
 for (const [name, options, act, reason] of [
   ['wrong job', { job: 'other' }],

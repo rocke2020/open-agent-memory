@@ -28,6 +28,7 @@ from oam.governance.cleanup import cleanup_claim, cleanup_removal_claim
 from oam.indexing.budget import GenerationBudgetRejection
 from oam.indexing.chunker import resume_chunks
 from oam.indexing.extraction import (
+    ExtractionError,
     FactExtraction,
     extract_facts,
     extraction_envelope,
@@ -48,6 +49,7 @@ from oam.indexing.identity import (
     index_generation,
     pdf_layout_enabled,
 )
+from oam.indexing.language import LANGUAGE_SAMPLE_CHARS, detect_source_language
 from oam.indexing.references import eligible_reference_ids, freeze_extraction_references
 from oam.indexing.store import (
     IndexStore,
@@ -1454,37 +1456,47 @@ def _resource(store, models):
                 connection, abstract_state="current", abstract=source_text, abstract_coverage="full"
             )
             return
+    language = _abstract_language(source_text)
+    system = ABSTRACT_SYSTEM
+    if language:
+        system += f"\nOutput language: {language}."
     texts = _select_abstract_passages(
         [{"locator": block.locator, "text": block.text} for block in blocks],
         store.config.extraction.max_input_tokens,
         system_for_generation_input(
             store.config.models,
             "abstract",
-            ABSTRACT_SYSTEM,
+            system,
             store.config.resource.max_output_tokens,
         ),
     )
     try:
         if not texts:
             raise ValueError("abstract input has no passages within the complete prompt bound")
-        generated = store.checkpoint(
-            "abstract",
-            texts,
-            lambda: models.generate(
+
+        def generate_abstract():
+            generated = models.generate(
                 "abstract",
-                system=ABSTRACT_SYSTEM,
+                system=system,
                 user=json.dumps({"passages": texts}, ensure_ascii=False, separators=(",", ":")),
                 max_output_tokens=store.config.resource.max_output_tokens,
                 timeout_seconds=store.config.model.attempt_timeout_seconds,
-            ),
-        )
+            )
+            try:
+                result = json.loads(generated.content)
+                abstract = result.get("abstract") if isinstance(result, dict) else None
+                if not isinstance(abstract, str) or not abstract.strip():
+                    raise ValueError("Resource abstract is not valid nonempty text")
+                actual = _abstract_language(abstract, source_language=language)
+                shared_script = {language, actual} in ({"zh", "zh-Hans"}, {"zh", "zh-Hant"})
+                if language and actual and language != actual and not shared_script:
+                    raise ValueError(f"Resource abstract language {actual} differs from {language}")
+            except ValueError as error:
+                raise ExtractionError(str(error), usage=generated.usage, retryable=True) from error
+            return generated
+
+        generated = store.checkpoint("abstract", (system, texts), generate_abstract)
         value = json.loads(generated["content"])
-        if (
-            not isinstance(value, dict)
-            or not isinstance(value.get("abstract"), str)
-            or not value["abstract"].strip()
-        ):
-            raise ValueError("Resource abstract is not valid nonempty text")
     except Exception:
         with store.transaction() as connection:
             store.guard(connection)
@@ -1518,6 +1530,36 @@ def _resource(store, models):
             abstract=value["abstract"],
             abstract_coverage="full" if len(texts) == len(blocks) else "partial",
         )
+
+
+def _abstract_language(text: str, *, source_language: str | None = None) -> str | None:
+    if len(text) > LANGUAGE_SAMPLE_CHARS:
+        part = (LANGUAGE_SAMPLE_CHARS - 2) // 3
+        middle = (len(text) - part) // 2
+        text = " ".join((text[:part], text[middle : middle + part], text[-part:]))
+    prose = re.sub(r"https?://[^\s)\]>，。；！？]+", " ", text, flags=re.I)
+    language = detect_source_language(prose)
+    # Short Han-only text can be either Japanese or Chinese. Avoid forcing a
+    # Japanese prompt, and use a known Chinese source to interpret a summary.
+    if (
+        language == "ja"
+        and re.search(r"[\u3400-\u9fff]", prose)
+        and not re.search(r"[\u3040-\u30ff\uff66-\uff9f]", prose)
+    ):
+        if not source_language:
+            return None
+        if source_language.startswith("zh"):
+            language = "zh"
+    if language not in {"zh", "zh-Hant"}:
+        return language
+    # Compare only Han characters. Shared characters contribute equally to both
+    # repertoires and cannot by themselves establish a script mismatch.
+    han = re.sub(r"[^\u3400-\u9fff]", "", prose)
+    simplified = len(han.encode("gb2312", errors="ignore"))
+    traditional = len(han.encode("big5", errors="ignore"))
+    if simplified == traditional:
+        return "zh"
+    return "zh-Hans" if simplified > traditional else "zh-Hant"
 
 
 def _text_fits_reused_abstract(text: str) -> bool:

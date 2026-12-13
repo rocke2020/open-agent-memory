@@ -436,6 +436,23 @@ def document_command(version=1, **changes):
     )
 
 
+def test_resource_detail_orders_text_blocks_numerically_before_limit(source_database, monkeypatch):
+    connection, authority = source_database
+    SourceRepository().accept(connection, authority, document_command())
+    for passage_id, block in (("a", "text:10"), ("b", "text:2"), ("c", "text:0")):
+        connection.execute(
+            "INSERT INTO passages(tenant_id,user_id,passage_id,evidence_id,parse_revision,"
+            "locator,normalized_text,generation_id,visible_from) "
+            "VALUES (%s,%s,%s,'evidence1',1,jsonb_build_object('block',%s::text),"
+            "%s,'generation',1)",
+            (authority.tenant_id, authority.user_id, passage_id, block, block),
+        )
+    monkeypatch.setattr("oam.db.inspection.RESOURCE_PASSAGE_LIMIT", 2)
+    detail = SourceInspector().get_resource(connection, authority, "source")
+    assert [row["text"] for row in detail["passages"]] == ["text:0", "text:2"]
+    assert detail["passages_truncated"]
+
+
 def test_inspector_lists_resources_by_first_added_time_across_pages(source_database, monkeypatch):
     connection, authority = source_database
     repository = SourceRepository()

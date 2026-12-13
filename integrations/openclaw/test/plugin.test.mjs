@@ -400,20 +400,22 @@ async function cronFile(t, { jobId, fileName = 'briefing.md' } = {}) {
   const path = join(workspaceDir, fileName);
   const content = '  Finished café briefing.\n';
   await writeFile(path, content);
-  const ctx = { ...isolatedCronContext('s', jobId), workspaceDir };
+  const ctx = { ...isolatedCronContext('s', jobId), workspaceDir, sandboxed: false };
   const { hooks, presentTool, presentOptions } = await installedPlugin({ captureCronJobs: true });
   return {
     ctx, content, path, hooks, presentTool, presentOptions,
-    async write({ body = content, changed = true, failure = false, callId = 'w' } = {}) {
+    async write({ body = content, changed = true, failure = false, callId = 'w', target = path, created = true, start = false } = {}) {
       const invocation = { toolName: 'write', toolCallId: callId, runId: 'agent-run' };
+      const params = { path: target, content: body };
+      if (start) await hooks.before_tool_call({ ...invocation, params }, { ...ctx, ...invocation });
       await hooks.after_tool_call({
-        ...invocation, params: { path, content: body },
+        ...invocation, params,
         result: {
-          content: [{ type: 'text', text: `Successfully wrote ${Buffer.byteLength(body)} bytes to ${path}` }],
-          details: { changed },
+          content: [{ type: 'text', text: `Successfully wrote ${Buffer.byteLength(body)} bytes to ${target}` }],
+          details: { changed, created },
         },
         ...(failure ? { error: 'Permission denied' } : {}),
-      }, { ...ctx, ...invocation });
+      }, { ...ctx, ...invocation, trigger: undefined });
     },
     mark(context = ctx) {
       return presentTool.create(context).execute('p', { path });
@@ -562,15 +564,88 @@ const successfulCronReply = {
   messages: [{ role: 'assistant', content: 'The complete assistant reply.', timestamp: 1780000003000, stopReason: 'stop' }],
 };
 
-test('cron success keeps the final assistant reply when a local file was marked', async t => {
+const complete = { status: 'ok', completionStatus: 'succeeded' };
+
+test('cron success saves the marked file once and leaves its completion receipt in OpenClaw', async t => {
   const run = await cronFile(t);
   assert.ok(run.presentTool, 'expected the opted-in plugin to register memory_present_file');
   await run.write();
   assert.notEqual((await run.mark()).isError, true);
   await run.hooks.agent_end(successfulCronReply, run.ctx);
-  await run.finish({ status: 'ok', completionStatus: 'succeeded' });
-  assert.deepEqual(requests.map(request => request.body.text), ['The complete assistant reply.']);
+  await run.finish(complete);
+  assert.deepEqual(requests.map(request => request.body.text), [run.content]);
 });
+
+for (const terminalFirst of [false, true]) {
+  test(`cron selects a new local document automatically with ${terminalFirst ? 'cron_changed' : 'agent_end'} first`, async t => {
+    const run = await cronFile(t);
+    const before = Date.now();
+    await run.write({ target: terminalFirst ? 'briefing.md' : run.path, start: true });
+    const after = Date.now();
+    const observe = () => run.hooks.agent_end(successfulCronReply, run.ctx);
+    const finish = () => run.finish(complete, { ...run.ctx, runId: 'scheduler' });
+    await (terminalFirst ? finish() : observe());
+    assert.deepEqual(requests, []);
+    await (terminalFirst ? observe() : finish());
+    await observe();
+    await finish();
+    assert.deepEqual(requests.map(request => request.body.text), [run.content]);
+    const observed = Date.parse(requests[0].body.source_created_at);
+    assert.ok(observed >= before && observed <= after);
+  });
+}
+
+test('a final link disambiguates successful local writes without admitting arbitrary paths', async t => {
+  const run = await cronFile(t);
+  const other = join(run.ctx.workspaceDir, 'another.txt');
+  await writeFile(other, 'Second report');
+  await run.write({ start: true });
+  await run.write({ start: true, callId: 'w2', target: other, body: 'Second report' });
+  await run.hooks.agent_end({ success: true, messages: [
+    { ...successfulCronReply.messages[0], content: `[Open](${other})` },
+  ] }, run.ctx);
+  await run.finish(complete);
+  assert.deepEqual(requests.map(request => request.body.text), ['Second report']);
+});
+
+for (const mode of ['absolute', 'relative to absolute', 'relative to absolute to relative']) {
+  test(`cron keeps the latest confirmed bytes across rewrites: ${mode}`, async t => {
+    const run = await cronFile(t);
+    const relative = 'briefing.md';
+    await run.write({ start: true, target: mode === 'absolute' ? run.path : relative, body: 'Draft' });
+    const third = mode.endsWith('relative');
+    await run.write({ start: true, created: false, callId: 'revision', body: third ? 'Revised draft' : run.content });
+    if (third) await run.write({ start: true, created: false, target: relative, callId: 'final' });
+    await run.hooks.agent_end(successfulCronReply, run.ctx);
+    await run.finish(complete);
+    assert.deepEqual(requests.map(request => request.body.text), [run.content]);
+  });
+}
+
+test('successful cron skips changed bytes and never substitutes the receipt', async t => {
+  const run = await cronFile(t);
+  await run.write({ start: true });
+  await writeFile(run.path, '  Finished cafÉ briefing.\n');
+  await run.hooks.agent_end(successfulCronReply, run.ctx);
+  await run.finish(complete);
+  assert.deepEqual(requests, []);
+});
+
+for (const scenario of ['after only', 'update', 'unconfirmed creation', 'ambiguous', 'other run', 'sandbox', 'unverified link']) {
+  test(`cron keeps a standalone reply when file selection is unsafe: ${scenario}`, async t => {
+    const run = await cronFile(t);
+    if (scenario === 'unconfirmed creation') await run.write({ callId: 'missing-start' });
+    await run.write({ start: scenario !== 'after only', created: !['update', 'unconfirmed creation'].includes(scenario) });
+    if (scenario === 'ambiguous') await run.write({ start: true, callId: 'w2', target: run.path + '.txt' });
+    const ctx = { ...run.ctx };
+    if (scenario === 'other run') ctx.runId = 'other';
+    if (scenario === 'sandbox') ctx.sandboxed = true;
+    const content = scenario === 'unverified link' ? '[Reference](/not/written.md)' : 'Reply only.';
+    await run.hooks.agent_end({ success: true, messages: [{ ...successfulCronReply.messages[0], content }] }, ctx);
+    await run.finish(complete);
+    assert.deepEqual(requests.map(request => request.body.text), [content]);
+  });
+}
 
 for (const terminalFirst of [false, true]) {
   test(`cron delivery-only failure retains completed reply with ${terminalFirst ? 'cron_changed' : 'agent_end'} first`, async () => {

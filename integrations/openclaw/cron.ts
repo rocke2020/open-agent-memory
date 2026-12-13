@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { cronFileTool, readConfirmedText, settleWrite, writeInvocation } from './cron-files.ts';
+import { completedCronFiles, cronFileTool, readConfirmedText, settleWrite, writeInvocation } from './cron-files.ts';
 import { publishScheduledResource } from './scheduled-resource.mjs';
 
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -27,7 +27,8 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
         !ctx.sessionKey.endsWith(`:run:${ctx.sessionId}`)) return;
     const pathJobId = ctx.sessionKey.slice(`agent:${config.targetAgentId}:cron:`.length, -`:run:${ctx.sessionId}`.length);
     if (!pathJobId || (ctx.jobId !== undefined && ctx.jobId !== pathJobId)) return;
-    return JSON.stringify([ctx.sessionKey, ctx.sessionId]);
+    const key = JSON.stringify([ctx.sessionKey, ctx.sessionId]);
+    if (!pending.get(key)?.consumed) return key;
   }
   function remove(key) {
     clearTimeout(pending.get(key)?.timer);
@@ -65,9 +66,28 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
       api.logger.warn(`oam-openclaw: cron report job=${jobId} ${safeError(error)}`);
     }
   }
+  async function publishFiles(jobId, key, files, abortSignal) {
+    const signal = lifecycle.signal;
+    for (const write of files) {
+      const content = await readConfirmedText(write);
+      if (signal.aborted || abortSignal?.aborted) return;
+      if (content === undefined) {
+        api.logger.warn(`oam-openclaw: cron report job=${jobId} skipped: file no longer matches confirmed write`);
+        continue;
+      }
+      await publish(jobId, key, content, new Date(write.time).toISOString(), signal, ['file', write.runId, write.callId, write.path]);
+    }
+  }
   async function flush(key, item) {
     if (!item.output || !item.finished) return;
     remove(key);
+    if (item.abortSignal?.aborted) return;
+    const files = completedCronFiles(item.writes, item.output);
+    if (files.length) {
+      // A repeated callback pair must not turn the same run's receipt into a second Resource.
+      entry(key).consumed = true;
+      return publishFiles(item.finished, key, files, item.abortSignal);
+    }
     await publish(item.finished, key, item.output.content, item.output.event_time, lifecycle.signal);
   }
   api.on('before_tool_call', (event, ctx) => {
@@ -97,23 +117,13 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
       const item = pending.get(key);
       remove(key);
       if (!recoverableFileFailure(event)) return;
-      const signal = lifecycle.signal;
-      for (const write of item?.writes?.values() ?? []) {
-        if (!write.presented || !write.sha256) continue;
-        const content = await readConfirmedText(write);
-        if (signal.aborted || ctx?.abortSignal?.aborted) return;
-        if (content === undefined) {
-          api.logger.warn(`oam-openclaw: cron report job=${job.id} skipped: file no longer matches confirmed write`);
-          continue;
-        }
-        await publish(job.id, key, content, new Date(write.time).toISOString(), signal, ['file', write.runId, write.callId, write.path]);
-      }
-      return;
+      const files = [...(item?.writes?.values() ?? [])].filter(write => write.presented && write.sha256);
+      return publishFiles(job.id, key, files, ctx?.abortSignal);
     }
     const item = entry(key);
     delete item.inFlight;
-    delete item.writes;
     item.finished = job.id;
+    item.abortSignal = ctx?.abortSignal;
     await flush(key, item);
   });
   return {
@@ -134,7 +144,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
           return;
         }
         const item = entry(key);
-        item.output = output;
+        item.output = { ...output, runId: ctx.runId, workspaceDir: ctx.workspaceDir, sandboxed: ctx.sandboxed };
         await flush(key, item);
       } catch (error) {
         api.logger.warn(`oam-openclaw: cron output ${safeError(error)}`);

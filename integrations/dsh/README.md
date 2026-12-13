@@ -8,26 +8,21 @@ This personal memory plugin uses the OAM HTTP API to recall cited context for hu
 
 For a completed human turn with an eligible final reply, OAM retains one tool-role message with the first 20 calls in order, including repeat calls. Each tool name comes from DSH and uses up to 128 ASCII letters, digits, underscores or hyphens. Each line records an attempt and can include shortened arguments, for example `Tool called: shipment_lookup {"tracking_id":"ZX-001"}`. OAM omits recognized credential fields such as `api_key`, `password`, and `authorization` by field name. Values are capped at 120 characters and each line carries up to eight fields and 2 KiB. Secrets embedded in ordinary fields such as `query` may still be captured. Tool results and execution status stay in DSH. The message uses the first captured call’s timestamp and appears before the final reply. If the user sends another message before the turn ends, only calls after that input are included. Scheduled turns and turns without an eligible final reply omit the tool message.
 
-On successful scheduled turns, the plugin saves the final assistant reply verbatim and its output time as an Evidence Resource. The task should return the finished document in its reply. A user-scoped OAM key needs `resource:write`. The plugin logs capture failures.
+### Scheduled documents
 
-### Recover finished files after a scheduled run errors
+A single scheduled job can save a finished local document to the Library without a job ID or filename rule. The plugin sends the original UTF-8 text to OAM as an Evidence Resource for indexing and summarization. A user-scoped key needs `resource:write`. Scheduling instructions, tool logs and the accompanying completion message stay in DSH.
 
-In version 0.3.4, any single scheduled job can recover finished local text files without a profile rule. When a task already needs to save a file, the plugin asks the agent to call DSH’s `present` tool once the file is final. It can call `write` and `present` in order in the same tool batch. A successful run still saves the final assistant reply.
+1. Use DSH’s `present` tool after the last edit to identify the finished documents, especially if you produce several files. The plugin requests this automatically. Each verified document becomes one Resource.
+2. Without a verified presentation, a Markdown link to an absolute local document in the final reply can identify the result. The plugin checks for a successful local tool operation on the same file during this turn. A link alone cannot authorize reading a file.
+3. When the job neither presents nor links a document, the plugin can use a single newly created document from a successful local `write`. It recognizes `.md`, `.markdown`, `.mdx`, `.txt`, `.rst` and `.adoc`. If several files could be the output, it leaves the choice to the final reply. Jobs that only reply still save that text.
 
-If the agent encounters an error before its final reply, the plugin saves each presented file whose bytes still match a successful local `write` in that turn. Each Resource gets the time of its own write. Writing a new version requires presenting it again. A draft, a pre-existing file presented without a same-turn write, or a file created solely by a shell command cannot qualify through presentation. Aborted turns, mixed human input and deliveries containing multiple jobs skip file recovery.
+The plugin checks the bytes against the write. For a file created or revised by shell or patch tools, it needs corroborating path and time evidence from the local calls. A shell-only job should present its result or link it explicitly. A presented reference without a matching local operation still allows a linked report or the final reply. If a selected file has changed outside the verified operations, the plugin skips it. It rejects binary files, links, unstable reads and files above 16 MiB. It does not scan the workspace.
 
-For a job that writes its finished file without calling `present`, you can designate one output path in the profile. Add its schedule ID under `scheduledOutputFiles` in your profile’s `cordis.patch.yml`. Keep the other settings in the existing `oam-memory` entry when applying the example. Use the file’s canonical absolute path. For dated filenames, `{date}` expands to the scheduled occurrence’s calendar date in `timeZone`.
+### Interrupted jobs
 
-```yaml
-- id: oam-memory
-  config:
-    scheduledOutputFiles:
-      schedule-example:
-        path: "/srv/briefings/daily-{date}.md"
-        timeZone: "Asia/Shanghai"
-```
+If an error prevents a final reply, a presented file can be recovered when its bytes still match a successful local `write`. A full rewrite requires a fresh presentation. If the job never presented a document and the model exhausts its rate-limit retries, a single new document with a verified unchanged write can also qualify automatically. This inference can include a draft if it is the only document. Keep scratch work separate and present the final version. Aborted turns, mixed human input and multi-job deliveries are excluded from file capture.
 
-The configured path follows the same write and byte checks. A file that is both configured and presented produces one Resource. Scheduling prompts and tool logs stay in DSH.
+Existing `scheduledOutputFiles` rules with an absolute `path` remain optional for error recovery. A dated path such as `/srv/reports/report-{date}.md` uses the scheduled occurrence in the rule’s `timeZone`. A configured path takes precedence over inference on error.
 
 ## Connect to an existing OAM server
 
