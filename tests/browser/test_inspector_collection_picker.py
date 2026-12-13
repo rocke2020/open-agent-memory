@@ -1,8 +1,6 @@
 """Exercise the same-origin collection picker without a database or a managed service."""
 
-import json
 from functools import partial
-from html import escape
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from urllib.parse import parse_qs, urlparse
@@ -34,6 +32,7 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     page, url = inspector
     expected_key = "Bearer root-fixture" if mode == "shared_key" else None
     requests = []
+    asserted_identities = []
     errors = []
     pending_details = []
     page.on("pageerror", lambda error: errors.append(str(error)))
@@ -42,12 +41,13 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
         parsed = urlparse(route.request.url)
         credential = route.request.headers.get("authorization")
         requests.append((parsed.path, credential))
+        asserted_identities.extend(
+            {"x-oam-user", "x-oam-tenant"}.intersection(route.request.headers)
+        )
         if parsed.path == "/v1/capabilities":
             route.fulfill(json={"auth_mode": mode, "features": {}})
             return
-        # The installation behind the shared key owns a tenant distinct from "default".
-        # Supplying a guessed tenant must not be necessary for either directory mode.
-        if credential != expected_key or route.request.headers.get("x-oam-tenant") is not None:
+        if credential != expected_key:
             route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
             return
         if parsed.path == "/v1/users":
@@ -84,7 +84,7 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
         route.fulfill(json=data)
 
     page.route("**/v1/**", respond)
-    page.goto(url)
+    page.goto(f"{url}?tenant=ignored")
     if mode == "shared_key":
         assert not any(path == "/v1/users" for path, _ in requests)
         page.get_by_label("Shared API key", exact=True).fill("root-fixture")
@@ -103,6 +103,11 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     search = page.get_by_role("searchbox", name="Search collections", exact=True)
     assert search.evaluate("element => element === document.activeElement")
+    search.press("Escape")
+    playwright.expect(page.get_by_role("button", name="Switch collection")).to_be_focused()
+    page.get_by_role("button", name="Switch collection").click()
+    search.fill("not-found")
+    page.get_by_text("No matching collections.", exact=True).wait_for()
     search.fill("bo")
     page.get_by_role("button", name="bob", exact=True).click()
     page.get_by_text("Evidence owned by bob", exact=True).wait_for()
@@ -123,6 +128,7 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     assert page.get_by_text("Evidence owned by alice", exact=True).count() == 0
     assert page.get_by_text("Late private detail from alice", exact=True).count() == 0
     assert not errors
+    assert not asserted_identities
 
     if mode == "shared_key":
         page.get_by_role("button", name="Sign out", exact=True).click()
@@ -190,41 +196,30 @@ def test_pending_directory_page_remains_available_after_switching_in_same_direct
     playwright.expect(toggle).to_have_text("charlie▾")
 
 
-@pytest.mark.parametrize(
-    ("mode", "link_tenant", "expected_tenant"),
-    [
-        ("api_key", "ignored", None),
-        ("dev", None, "default"),
-        ("trusted", "selected-tenant", "selected-tenant"),
-        ("shared_key", "ignored", None),
-    ],
-)
-def test_personal_sign_in_keeps_existing_scoped_access(
-    inspector, mode, link_tenant, expected_tenant
-):
+@pytest.mark.parametrize("mode", ["api_key", "shared_key", None])
+def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspector, mode):
     page, url = inspector
     paths = []
-    credential = "Bearer alice-fixture" if mode in {"api_key", "shared_key"} else None
+    asserted_identities = []
 
     def respond(route):
         path = urlparse(route.request.url).path
         paths.append(path)
         if path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": mode})
+            route.fulfill(json={"auth_mode": mode} if mode else {}, status=200 if mode else 503)
             return
         headers = route.request.headers
+        asserted_identities.extend({"x-oam-user", "x-oam-tenant"}.intersection(headers))
         if (
             not path.startswith("/v1/users/alice/")
-            or headers.get("authorization") != credential
-            or headers.get("x-oam-tenant") != expected_tenant
-            or headers.get("x-oam-user") != "alice"
+            or headers.get("authorization") != "Bearer alice-fixture"
         ):
             route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
             return
         route.fulfill(json={"items": [], "next_after": None})
 
     page.route("**/v1/**", respond)
-    page.goto(f"{url}?tenant={link_tenant}" if link_tenant else url)
+    page.goto(f"{url}?tenant=ignored")
     if mode == "shared_key":
         page.get_by_label("Shared API key", exact=True).fill("wrong-key")
         page.get_by_role("button", name="Unlock collections", exact=True).click()
@@ -232,111 +227,16 @@ def test_personal_sign_in_keeps_existing_scoped_access(
         page.get_by_role("button", name="Personal memory sign-in", exact=True).click()
     assert page.get_by_label("Tenant", exact=True).count() == 0
     page.get_by_label("User ID", exact=True).fill("alice")
-    if credential:
-        page.get_by_label("API credential", exact=True).fill("alice-fixture")
+    page.get_by_label("API credential", exact=True).fill("alice-fixture")
     page.get_by_role("button", name="Connect", exact=True).click()
     playwright.expect(page.locator("#scope-label")).to_have_text("alice")
+    assert not asserted_identities
     assert paths.count("/v1/users") == int(mode == "shared_key")
     assert page.get_by_role("button", name="Switch collection", exact=True).is_hidden()
     page.get_by_role("button", name="Switch user", exact=True).click()
     assert page.locator("#workspace").is_hidden()
     assert page.get_by_label("API credential", exact=True).input_value() == ""
     assert page.get_by_label("User ID", exact=True).evaluate("el => el === document.activeElement")
-
-
-def test_dev_switcher_searches_exact_shortcuts_without_admin_access(inspector):
-    page, url = inspector
-    entries = [
-        {"user_id": "dsh", "tenant_id": "default", "label": "DSH"},
-        {"user_id": "openclaw", "tenant_id": "other"},
-        {"user_id": "dsh", "tenant_id": "sandbox", "label": "Sandbox DSH"},
-    ]
-    page.route(
-        lambda request_url: request_url.split("?", 1)[0] == url,
-        lambda route: route.fulfill(
-            content_type="text/html",
-            body=(WEB / "index.html")
-            .read_text()
-            .replace("__OAM_DEV_COLLECTIONS__", escape(json.dumps(entries), quote=True)),
-        ),
-    )
-    observed = []
-
-    def respond(route):
-        path = urlparse(route.request.url).path
-        if path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": "dev"})
-            return
-        headers = route.request.headers
-        tenant, user = headers.get("x-oam-tenant"), headers.get("x-oam-user")
-        observed.append((path, tenant, user, headers.get("authorization")))
-        if user is None or not path.startswith(f"/v1/users/{user}/"):
-            route.fulfill(status=401)
-            return
-        items = []
-        if path.endswith("/memories"):
-            items.append(
-                {
-                    "memory_id": "test-memory",
-                    "unit_id": "test-unit",
-                    "kind": "fact",
-                    "text": f"Evidence for {tenant}/{user}",
-                    "citations": [],
-                }
-            )
-        route.fulfill(json={"items": items, "next_after": None})
-
-    page.route("**/v1/**", respond)
-    page.goto(url)
-    page.get_by_role("button", name="DSH", exact=True).click()
-    page.get_by_text("Evidence for default/dsh", exact=True).wait_for()
-    toggle = page.get_by_role("button", name="Switch collection", exact=True)
-    toggle.click()
-    search = page.get_by_role("searchbox", name="Search collections")
-    playwright.expect(page.get_by_role("button", name="DSH", exact=True)).to_have_attribute(
-        "aria-current", "true"
-    )
-    search.press("Escape")
-    playwright.expect(toggle).to_be_focused()
-    assert page.get_by_text("Evidence for default/dsh", exact=True).is_visible()
-    toggle.click()
-    toggle.click()
-    playwright.expect(search).to_be_hidden()
-    toggle.click()
-    search.fill("not-found")
-    page.get_by_text("No matching collections.", exact=True).wait_for()
-    search.fill("openclaw")
-    page.get_by_role("button", name="openclaw", exact=True).click()
-    page.get_by_text("Evidence for other/openclaw", exact=True).wait_for()
-    toggle.click()
-    search.fill("sandbox")
-    page.get_by_role("button", name="Sandbox DSH", exact=True).click()
-    page.get_by_text("Evidence for sandbox/dsh", exact=True).wait_for()
-    assert not page.get_by_text("Evidence for other/openclaw", exact=True).is_visible()
-    assert all(path != "/v1/users" and key is None for path, _, _, key in observed)
-    assert {pair[1:3] for pair in observed} == {
-        ("default", "dsh"),
-        ("other", "openclaw"),
-        ("sandbox", "dsh"),
-    }
-
-    page.get_by_role("button", name="Home", exact=True).click()
-    home = page.locator("#inspector-home")
-    recent = home.locator(".home-record")
-    playwright.expect(recent).to_have_text("Evidence for sandbox/dsh")
-    page.reload()
-    playwright.expect(recent).to_have_text("Evidence for sandbox/dsh")
-    assert urlparse(page.url).query == "view=home"
-
-    entries.pop()
-    page.reload()
-    page.get_by_role("heading", name="Memory collections", exact=True).wait_for()
-    page.get_by_role("button", name="DSH", exact=True).click()
-    playwright.expect(recent).to_have_text("Evidence for default/dsh")
-    page.get_by_role("button", name="Sign out", exact=True).click()
-    page.reload()
-    playwright.expect(page.get_by_role("button", name="DSH", exact=True)).to_be_visible()
-    playwright.expect(home).to_be_hidden()
 
 
 @pytest.mark.parametrize("mode", ["none", "shared_key"])

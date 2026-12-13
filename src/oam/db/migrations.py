@@ -180,9 +180,6 @@ def migrate_from_environment(config_path: str | Path) -> int:
     if configured_root == "":
         print(f"{resolved.config.auth.root_key_env} cannot be empty", file=sys.stderr)
         return 2
-    if resolved.config.auth.mode == "dev" and configured_root is not None:
-        print("dev authentication cannot use a configured root key", file=sys.stderr)
-        return 2
     if configured_root is not None and os.environ.get("OAM_BOOTSTRAP_OUTPUT"):
         print("choose a supplied root key or an output destination", file=sys.stderr)
         return 2
@@ -197,12 +194,10 @@ def migrate_from_environment(config_path: str | Path) -> int:
         return 1
     from oam.auth.bootstrap import bootstrap_from_environment
 
-    if configured_root is None and (
-        resolved.config.auth.mode == "dev"
-        or (
-            resolved.config.auth.mode in (None, "standalone", "trusted")
-            and not os.environ.get("OAM_BOOTSTRAP_OUTPUT")
-        )
+    if (
+        configured_root is None
+        and resolved.config.auth.mode in (None, "standalone")
+        and not os.environ.get("OAM_BOOTSTRAP_OUTPUT")
     ):
         with psycopg.connect(dsn) as connection:
             phase = connection.execute(
@@ -211,9 +206,7 @@ def migrate_from_environment(config_path: str | Path) -> int:
             has_credentials = connection.execute(
                 "SELECT EXISTS(SELECT 1 FROM credentials)"
             ).fetchone()[0]
-            if phase == "uninitialized" and (
-                resolved.config.auth.mode == "dev" or not has_credentials
-            ):
+            if phase == "uninitialized" and not has_credentials:
                 connection.execute(
                     "INSERT INTO tenants(tenant_id,state) VALUES ('default','active') "
                     "ON CONFLICT (tenant_id) DO NOTHING"

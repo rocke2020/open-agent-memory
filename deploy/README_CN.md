@@ -120,7 +120,7 @@ docker run -d --name oam-standalone --stop-timeout 120 \
 
 若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。使用内置或外部向量端点时，独立镜像都采用相同的默认认证方式。若要在新的独立数据库上使用用户级密钥，请在自定义运维配置文件中设置 `auth.mode: api_key`，并按[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)一节操作。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
 
-## 可信网关边界
+## 发布验证配置
 
 运行 `tests/release/verify_candidate.py` 时，使用单独的演示部署并应用下列显式运维覆盖。常规洞察延迟为 24 小时，与四分钟探测的时间范围不同。覆盖将演示任务的输出预留限制在 300,000 生成 tokens 预算内。这些限制仅针对演示任务；生产环境的调优需要单独考虑。保存演示数据前，把合并后的同一运维文件挂载到 API 和工作进程。将 `OAM_RELEASE_BASE_URL`、`OAM_RELEASE_ROOT_KEY` 和 `OAM_RELEASE_OUTPUT` 指向该隔离部署及私有产物目录，然后运行 `uv run python tests/release/verify_candidate.py`。只有演示输入字节和索引代次相同时才复用产物目录。
 
@@ -137,5 +137,3 @@ index:
     input_max_tokens: 32768
     target_max: 64
 ```
-
-内置网关负责转发用户 API 密钥。使用 `auth.mode: trusted` 时，在网关认证调用方，并将 API 监听隔离于仅后端可访问的网络。根据已认证身份重写 `X-OAM-Tenant`、`X-OAM-User` 和 `X-OAM-Role`，丢弃调用方自行提供的断言。非本地可信调用还需要仅由网关添加的管理员 bearer 授权。在个人网关上，转发该授权前拦截 `/v1/users`、`/v1/credentials` 及其子路由和 `/v1/users/{user_id}/grants/{principal_id}`。管理员使用独立的授权路径，调用方只能经由网关访问后端。本地发布模拟用构造的 Basic 认证验证这些控制。外部身份提供商或生产网关需要单独验证。

@@ -33,7 +33,9 @@ OAM_DSH_URL=http://127.0.0.1:17333
 OAM_DSH_USER_ID=dsh-personal
 ```
 
-For keyless OAM in `auth.mode: dev`, use a loopback address and set `OAM_DSH_TENANT_ID` to the existing tenant ID (for example, `default` where that tenant exists). The plugin sends that tenant and `OAM_DSH_USER_ID` as identity headers. Use a user ID that fits one URL path segment and leave `OAM_DSH_API_KEY` unset. For an authenticated server, leave the tenant setting unset and set `OAM_DSH_API_KEY` to its shared bearer or your user-scoped key. Use an HTTPS origin or a loopback HTTP origin. The model can call `memory_remove` for explicit user removal requests.
+Use a user ID that fits in one URL path segment and an HTTPS origin or a loopback HTTP origin. For an authenticated server, set `OAM_DSH_API_KEY` to the shared key or your user-scoped key. The model can call `memory_remove` for explicit user removal requests.
+
+If you used `OAM_DSH_TENANT_ID` or `tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
 
 ## Personal setup in DSH Web
 

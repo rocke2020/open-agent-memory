@@ -117,7 +117,7 @@ def test_entities_and_request_overview(tmp_path):
                 else [log],
                 "next_after": None,
                 "summary": {"total_calls": 16, "success_rate": 75},
-                "scope": {"tenant_id": "default", "user_id": "alice"},
+                "scope": {"tenant_id": "team-a", "user_id": "alice"},
                 "total": 1 if failed else 80,
                 "limit": 10,
                 "offset": int(q.get("offset", ["0"])[0]),
@@ -239,6 +239,10 @@ def test_entities_and_request_overview(tmp_path):
                 page.get_by_role("button", name="Request Logs", exact=True).click()
                 page.get_by_text("75%", exact=True).wait_for()
                 assert page.locator("#log-total-calls").inner_text() == "16"
+                assert (
+                    page.locator("#request-scope").inner_text() == "Current scope: team-a / alice"
+                )
+                assert page.get_by_role("cell", name="team-a", exact=True).is_visible()
                 assert page.locator(".detail-panel").is_hidden()
                 assert page.get_by_role("columnheader", name="Method", exact=True).is_visible()
                 assert page.get_by_role("columnheader", name="Path", exact=True).is_visible()

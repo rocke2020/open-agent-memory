@@ -366,7 +366,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `auth` | object | mapping | Nested settings. Child fields follow. |
-| `auth.mode` | "standalone", "dev", "api_key", "trusted" or null | `null` | The standalone image selects keyless or shared-key access from the database state. The standard image selects per-user `api_key`. Null resolves `dev` or `api_key` from bootstrap state. |
+| `auth.mode` | "standalone", "api_key" or null | `null` | Standalone resolves to `none` or `shared_key`. Standard deployments use `api_key`. Omitted or null selects loopback-only `none` on a fresh database and `api_key` with an active root. |
 | `auth.root_key_env` | string length ≥ 1 | `"OAM_ROOT_API_KEY"` | Environment variable holding the root API credential for bootstrap and administration. |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` or null | `null` | Grants one active administrator credential access to the deployment-wide recall settings editor. Set both IDs on each API replica. |
 | `auth.cache_ttl_seconds` | integer > 0 | `30` | Process-local credential-cache lifetime. Bounds cached revocation delay. |
@@ -483,7 +483,7 @@ Configure `models.embedding.capabilities` for the embedding formats your provide
 
 Bounded generation budgeting requires an enforceable output ceiling and rejects Responses generation, whose current wire path omits that ceiling. The source operation pins its limit. Changing YAML does not redefine existing source-operation budgets. Budget refusals preserve completed checkpoints.
 
-Authentication dev mode is for loopback-only development. Api_key validates database-backed credentials. Trusted accepts gateway identity headers. Null chooses from root-key/bootstrap/database state and does not silently downgrade an existing keyed database. Rootless trusted mode is local. Nonlocal trusted startup requires an active root key. See [bootstrap and authentication](../docs/operations.md#3-bootstrap-and-credentials) for administrative setup.
+The API reports `none`, `shared_key` or `api_key` in `GET /v1/capabilities`. Keep keyless access private. Shared root credentials authorize access within their tenant. Personal keys bind a single user. See [bootstrap and authentication](../docs/operations.md#3-bootstrap-and-credentials).
 
 A zero Profile refresh interval removes the interval without disabling automatic refresh. Effective global/user/Profile policy owns triggers. retry.max_attempts counts durable attempts including the first, rather than per-call HTTP retries. Source-batch overrides require all three child fields when non-null and apply only to source-policy L2 packing, preserving L1 limits. Disabling Insights preserves L1 evidence.
 

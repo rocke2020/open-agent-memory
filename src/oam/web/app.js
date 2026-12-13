@@ -2,7 +2,6 @@
   "use strict";
 
   const LANGUAGE_STORAGE_KEY = "oam-inspector-language";
-  const DEV_COLLECTION_STORAGE_KEY = "oam-inspector-dev-collection";
   const bindings = new WeakMap();
   const msg = (key, params = {}) => ({ uiMessage: true, key, params });
   let language = "en";
@@ -142,9 +141,6 @@
   }
 
   const byId = (id) => document.getElementById(id);
-  const devCollections = (() => {
-    try { return JSON.parse(byId("inspector-main").dataset.devCollections); } catch (_) { return []; }
-  })();
   const current = (generation) => generation === state.generation;
   const currentDetail = (generation, view, requestId) => current(generation) && view === state.view && requestId === state.detailRequest;
   const pendingResourceTitles = new Map();
@@ -158,7 +154,6 @@
     operatorResets: new Set(),
     operatorConflict: false,
     operatorMonitoringPending: false,
-    tenant: "",
     user: "",
     view: "memories",
     items: [],
@@ -308,8 +303,6 @@
   function request(path, options = {}) {
     const headers = new Headers(options.headers || {});
     if (state.credential) headers.set("Authorization", `Bearer ${state.credential}`);
-    if (state.tenant) headers.set("X-OAM-Tenant", state.tenant);
-    headers.set("X-OAM-User", state.user);
     return apiRequest(path, { ...options, headers });
   }
 
@@ -409,7 +402,6 @@
     closeCollectionSwitcher();
     resetContent();
     state.credential = "";
-    state.tenant = "";
     state.user = "";
     state.directory = null;
     state.operatorCredential = "";
@@ -441,7 +433,7 @@
     byId("operator-connection").hidden = !operator;
     if (operator) {
       byId("operator-credential").focus();
-    } else if (state.authMode === "none" || (state.authMode === "dev" && devCollections.length && !linkedTenant())) {
+    } else if (state.authMode === "none") {
       state.directory = { credential: "", nextOffset: null };
       renderConnection();
       loadDirectory(state.directory);
@@ -462,28 +454,24 @@
   function filterCollections() {
     const search = collectionSearch();
     const rows = Array.from(byId("collection-picker-items").children);
-    for (const row of rows) row.hidden = !row.dataset.search.includes(search);
+    for (const row of rows) row.hidden = !row.dataset.user.toLowerCase().includes(search);
     byId("collection-search-empty").hidden = !search || state.directory?.nextOffset !== null || rows.some(row => !row.hidden);
   }
 
   function updateCurrentCollection() {
     for (const row of byId("collection-picker-items").children) {
-      const selected = row.dataset.tenant === state.tenant && row.dataset.user === state.user;
+      const selected = row.dataset.user === state.user;
       row.querySelector("button").setAttribute("aria-current", String(selected));
     }
   }
 
   function collectionRow(item, directory) {
-    const tenant = item.tenant_id || "";
-    const label = item.label || item.user_id;
     const row = element("li");
-    row.dataset.tenant = tenant;
     row.dataset.user = item.user_id;
-    row.dataset.search = `${label}\n${item.user_id}`.toLowerCase();
-    row.append(button(label, () => {
+    row.append(button(item.user_id, () => {
       closeCollectionSwitcher();
-      if (tenant === state.tenant && item.user_id === state.user && !byId("workspace").hidden) return;
-      openCollection(tenant, item.user_id, directory.credential, label);
+      if (item.user_id === state.user && !byId("workspace").hidden) return;
+      openCollection(item.user_id, directory.credential);
     }));
     if (item.last_write_at) {
       const time = element("time", () => displayTime(item.last_write_at));
@@ -505,8 +493,7 @@
     try {
       const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
       do {
-        const page = state.authMode === "dev" ? { items: devCollections, offset: 0, total: devCollections.length }
-          : await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers })).json();
+        const page = await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers })).json();
         if (!current(generation) && state.directory !== directory) return;
         state.directory = directory;
         const nextOffset = page.offset + page.items.length;
@@ -813,12 +800,12 @@
   }
 
   async function loadSavedRetrieval() {
-    // Only loopback Inspector connections persist evidence. The entered scope
-    // may be rewritten by a gateway on other origins.
-    if (state.directory || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
+    // Only personal sign-ins on loopback persist retrieval results.
+    if (state.directory || !state.credential || !["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname)) return {};
     let key;
     try {
-      const scope = new TextEncoder().encode(JSON.stringify([state.tenant || "default", state.user, state.credential]));
+      // Keep the existing local storage key for personal API credentials.
+      const scope = new TextEncoder().encode(JSON.stringify(["default", state.user, state.credential]));
       const digest = await crypto.subtle.digest("SHA-256", scope);
       key = `oam-inspector-retrieval:${Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("")}`;
       const saved = JSON.parse(localStorage.getItem(key));
@@ -829,35 +816,16 @@
     return { key };
   }
 
-  function linkedTenant() {
-    return new URLSearchParams(window.location.search).get("tenant")?.trim();
-  }
-
-  function restoreDevCollection() {
-    if (state.authMode !== "dev" || !state.directory) return;
-    let saved;
-    try { saved = JSON.parse(sessionStorage.getItem(DEV_COLLECTION_STORAGE_KEY)); }
-    catch (_) { return; }
-    if (!saved) return;
-    const shortcut = devCollections.find(item => (item.tenant_id || "") === saved.tenant && item.user_id === saved.user);
-    if (!shortcut) return;
-    byId("connection").hidden = true;
-    openCollection(saved.tenant, saved.user, "", shortcut.label || shortcut.user_id);
-  }
-
   async function connect(event) {
     event.preventDefault();
     const credential = byId("credential").value;
     byId("credential").value = "";
     setCredentialVisibility(byId("show-credential"), false);
-    const assertsTenant = !state.authMode || state.authMode === "dev" || state.authMode === "trusted";
-    const tenant = assertsTenant ? linkedTenant() || "default" : "";
-    await openCollection(tenant, byId("user").value.trim(), credential);
+    await openCollection(byId("user").value.trim(), credential);
   }
 
-  async function openCollection(tenant, user, credential, label = user) {
+  async function openCollection(user, credential) {
     resetContent();
-    state.tenant = tenant;
     state.user = user;
     state.credential = credential;
     const generation = state.generation;
@@ -870,16 +838,12 @@
       if (generation !== state.generation) return;
       const { key = null, saved = null } = await loadSavedRetrieval();
       if (generation !== state.generation) return;
-      if (state.authMode === "dev" && state.directory) {
-        try { sessionStorage.setItem(DEV_COLLECTION_STORAGE_KEY, JSON.stringify({ tenant, user })); }
-        catch (_) { /* The shortcut still works when storage is unavailable. */ }
-      }
       state.retrievalStorageKey = key;
       state.latestRetrieval = saved;
-      setText(byId("scope-label"), label);
-      setAttribute(byId("scope-label"), "title", label);
+      setText(byId("scope-label"), user);
+      setAttribute(byId("scope-label"), "title", user);
       byId("scope-label").hidden = Boolean(state.directory);
-      setText(byId("switch-collection-label"), state.directory ? label : msg("Switch user"));
+      setText(byId("switch-collection-label"), state.directory ? user : msg("Switch user"));
       setAttribute(byId("switch-collection"), "aria-label", msg(state.directory ? "Switch collection" : "Switch user"));
       const toggle = byId("switch-collection");
       if (state.directory) {
@@ -912,7 +876,6 @@
   }
 
   function signOut() {
-    try { sessionStorage.removeItem(DEV_COLLECTION_STORAGE_KEY); } catch (_) { /* Storage may be unavailable. */ }
     showConnection();
     status(msg("Signed out. Page-held content and credential were cleared."));
   }
@@ -1990,7 +1953,7 @@
     setText(byId("log-total-calls"), summary.total_calls == null ? "—" : String(summary.total_calls));
     setText(byId("log-success-rate"), summary.success_rate == null ? "—" : `${Number(summary.success_rate).toFixed(0)}%`);
     const scope = data.scope || {};
-    setText(byId("request-scope"), msg("Current scope: {tenant} / {user}", { tenant: scope.tenant_id || state.tenant, user: scope.user_id || state.user }));
+    setText(byId("request-scope"), msg("Current scope: {tenant} / {user}", { tenant: scope.tenant_id || "—", user: scope.user_id || state.user }));
     const limit = data.limit || Number(byId("log-page-size").value), offset = data.offset || 0;
     const page = Math.floor(offset / limit) + 1, pages = Math.max(1, Math.ceil(data.total / limit));
     setText(byId("log-page-summary"), msg("{total} requests · Page {page} / {pages}", { total: data.total, page, pages }));
@@ -2044,7 +2007,7 @@
         setAttribute(copy, "title", msg("Copy Request ID"));
         id.append(copy);
         const parts = requestParts(item.operation);
-        tr.append(element("td", () => displayTime(item.time)), element("td", parts.type, "request-api"), element("td", parts.method, "request-method"), element("td", parts.path, "request-operation"), statusCell, element("td", `${Number(item.duration_ms).toFixed(1)} ms`), id, element("td", state.requestScope?.tenant_id || state.tenant), element("td", state.requestScope?.user_id || state.user));
+        tr.append(element("td", () => displayTime(item.time)), element("td", parts.type, "request-api"), element("td", parts.method, "request-method"), element("td", parts.path, "request-operation"), statusCell, element("td", `${Number(item.duration_ms).toFixed(1)} ms`), id, element("td", state.requestScope?.tenant_id || "—"), element("td", state.requestScope?.user_id || state.user));
       }
       body.append(tr);
     }
@@ -4230,7 +4193,6 @@
     signIn.hidden = features?.operator_memory_settings !== true;
     state.authMode = auth_mode;
     showConnection();
-    restoreDevCollection();
   }).catch(() => { showConnection(); });
 
   byId("connect-form").addEventListener("submit", connect);

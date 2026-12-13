@@ -366,7 +366,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `auth.mode` | "standalone", "dev", "api_key", "trusted" 或 null | `null` | 独立镜像使用 `standalone`，由数据库状态选择无密钥或共享密钥。标准镜像使用每用户 `api_key`。null 根据引导状态选择 `dev` 或 `api_key`。 |
+| `auth.mode` | "standalone"、"api_key" 或 null | `null` | 独立部署解析为 `none` 或 `shared_key`。标准部署采用 `api_key`。省略或设为 null 时，全新数据库使用仅限环回地址的 `none`，已有活跃根密钥时使用 `api_key`。 |
 | `auth.root_key_env` | 字符串长度 ≥ 1 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` 或 null | `null` | 授权一把有效的管理员密钥编辑整个部署的召回设置。每个 API 副本均需设置这两个 ID。 |
 | `auth.cache_ttl_seconds` | 整数 > 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |
@@ -483,7 +483,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 启用生成预算时，协议必须能限制输出上限。Responses 当前请求格式省略该上限，因此无法用于受预算限制的生成。来源操作会固定自身额度，修改 YAML 不会重新定义现有来源操作的预算。预算不足而拒绝生成时，已完成的检查点会保留。
 
-认证模式 `dev` 仅用于回环地址上的开发。`api_key` 验证数据库中的凭据。`trusted` 接受网关注入的身份请求头。`null` 根据根密钥、初始化和数据库状态选择模式，并保留现有已启用密钥的数据库所需的认证。未配置根密钥的 `trusted` 模式仅供本地使用。以非本地方式启动 `trusted` 模式需要有效的根密钥。管理配置见[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)。
+从 `GET /v1/capabilities` 可查看生效模式 `none`、`shared_key` 或 `api_key`。无密钥服务仅限私有环境访问。共享根密钥可访问所属租户内的用户，个人密钥仅绑定一个用户。详见[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)。
 
 Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触发时机由全局、用户及画像层级的生效策略决定。`retry.max_attempts` 统计持久化任务的尝试次数，包含首次尝试。每次 HTTP 调用内部的重试单独计算。来源批次覆盖设为非 `null` 时，必须提供全部三个子字段，仅影响按来源策略组装的 L2 批次，并保留 L1 上限。关闭 Insights 会保留 L1 证据。
 

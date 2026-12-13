@@ -275,7 +275,7 @@ async def test_embedded_runner_does_not_block_http_and_stopped_runner_is_visible
             closed.set()
 
         def choose_auto_auth_mode(self):
-            return "dev"
+            return "none"
 
     monkeypatch.setattr(app_module.DatabaseRuntime, "from_dsn", lambda *args: Runtime())
     monkeypatch.setenv("OAM_API_DSN", "synthetic-api")
@@ -338,7 +338,7 @@ async def test_api_missing_worker_credentials_closes_opened_api_runtime(monkeypa
             closed.set()
 
         def choose_auto_auth_mode(self):
-            return "dev"
+            return "none"
 
     monkeypatch.setattr(app_module.DatabaseRuntime, "from_dsn", lambda *args: Runtime())
     monkeypatch.setenv("OAM_API_DSN", "synthetic-api")

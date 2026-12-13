@@ -16,19 +16,8 @@ test('schedule catalog never becomes retained memory', async () => {
   assert.equal(scheduleInjected, false);
 });
 
-for (const [mode, apiKey, tenantId] of [
-  ['standalone'], ['keyed', 'test-key'], ['dev', undefined, 'test-tenant'], ['dev environment', undefined, 'env-tenant'],
-]) {
-  test(`recalls human input and retains it after successful completion (${mode})`, async t => {
-    const tenantFromEnv = mode === 'dev environment';
-    if (tenantFromEnv) {
-      const previousTenant = process.env.OAM_DSH_TENANT_ID;
-      process.env.OAM_DSH_TENANT_ID = tenantId;
-      t.after(() => {
-        if (previousTenant === undefined) delete process.env.OAM_DSH_TENANT_ID;
-        else process.env.OAM_DSH_TENANT_ID = previousTenant;
-      });
-    }
+for (const [mode, apiKey] of [['standalone'], ['keyed', 'test-key']]) {
+  test(`recalls human input and retains it after successful completion (${mode})`, async () => {
     const requests = [];
     const server = createServer(async (req, res) => {
       let data = ''; for await (const chunk of req) data += chunk;
@@ -41,7 +30,7 @@ for (const [mode, apiKey, tenantId] of [
     try {
       const hooks = {}; const tools = []; const effects = [];
       const ctx = { on(name, fn) { hooks[name] = fn; }, inject(_, fn) { fn({ tools: { register(tool) { tools.push(tool); } } }); }, effect(fn) { effects.push(fn()); }, logger: { info() {}, warn() {} } };
-      apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey, tenantId: tenantFromEnv ? undefined : tenantId });
+      apply(ctx, { baseUrl:`http://127.0.0.1:${server.address().port}`, userId:'u1', apiKey });
       const session = { header: { id:'s1' } };
       const human = { id:'m1', role:'user', source:{kind:'user'}, content:[{type:'text',text:'I like tea.'}] };
       const decision = await hooks['agent/pre-step']({ agent:{session}, signal:new AbortController().signal }, async () => ({kind:'enter', messages:[human], marker: true}));
@@ -59,34 +48,25 @@ for (const [mode, apiKey, tenantId] of [
       assert.ok(requests[1].key);
       for (const {headers} of requests) {
         assert.equal(headers.authorization, apiKey ? 'Bearer test-key' : undefined);
-        assert.equal(headers['x-oam-tenant'], tenantId);
-        assert.equal(headers['x-oam-user'], tenantId === undefined ? undefined : 'u1');
+        assert.equal(headers['x-oam-tenant'], undefined);
+        assert.equal(headers['x-oam-user'], undefined);
       }
       assert.equal(tools[0].name, 'memory_search');
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
 }
 
-test('rejects a tenant assertion on a remote origin or with a bearer key', () => {
+test('rejects stale tenant settings before falling back to another collection', t => {
   const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
-  assert.throws(() => apply(ctx, {baseUrl:'https://example.test', userId:'u1', tenantId:'tenant-a'}), /tenantId.*loopback/);
-  assert.throws(() => apply(ctx, {baseUrl:'http://127.0.0.1:1', userId:'u1', tenantId:'tenant-a', apiKey:'test-key'}), /tenantId.*API key/);
-});
-
-test('rejects invalid tenant and user header values', () => {
-  const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
-  const config = {baseUrl:'http://127.0.0.1:1', userId:'u1', tenantId:'tenant-a'};
-  for (const tenantId of ['', ' ', 'tenant\nother', 42]) {
-    assert.throws(() => apply(ctx, {...config, tenantId}), /tenantId/);
-  }
-  assert.throws(() => apply(ctx, {...config, userId:' u1 '}), /userId/);
-});
-
-test('rejects an asserted user ID that cannot address a user route', () => {
-  const ctx = {on(){}, inject(){}, effect(){}, logger:{}};
-  for (const userId of ['a/b', '.', '..']) {
-    assert.throws(() => apply(ctx, {baseUrl:'http://127.0.0.1:1', tenantId:'tenant-a', userId}), /one URL path segment/);
-  }
+  const config = {baseUrl:'http://127.0.0.1:1', userId:'u1'};
+  assert.throws(() => apply(ctx, {...config, tenantId:'tenant-a'}), /tenantId/);
+  const previous = process.env.OAM_DSH_TENANT_ID;
+  t.after(() => {
+    if (previous === undefined) delete process.env.OAM_DSH_TENANT_ID;
+    else process.env.OAM_DSH_TENANT_ID = previous;
+  });
+  process.env.OAM_DSH_TENANT_ID = 'tenant-a';
+  assert.throws(() => apply(ctx, config), /OAM_DSH_TENANT_ID/);
 });
 
 test('excludes synthetic input, subagents and failed turns without contacting OAM', async () => {

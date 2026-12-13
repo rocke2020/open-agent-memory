@@ -71,7 +71,7 @@ def runtime_config(tmp_path: Path, *, embedded: bool = False) -> Path:
     path.write_text(
         yaml.safe_dump(
             {
-                "auth": {"mode": "dev"},
+                "auth": {"mode": "standalone"},
                 "worker": {"embedded_enabled": embedded},
                 "models": {
                     "reasoning_effort": {

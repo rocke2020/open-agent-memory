@@ -59,16 +59,19 @@ async def test_route_forwards_actor_and_rejects_large_body(tmp_path):
 
     config = tmp_path / "api.yaml"
     config.write_text(
-        "auth:\n  mode: dev\nworker:\n  embedded_enabled: false\napi:\n  max_request_bytes: 1024\n"
+        "auth:\n  mode: api_key\n"
+        "worker:\n  embedded_enabled: false\napi:\n  max_request_bytes: 1024\n"
     )
     app = create_app(config, runtime=SimpleNamespace(memory_links=links))
     async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app), base_url="http://test"
+        transport=httpx.ASGITransport(app),
+        base_url="http://test",
+        headers={"Authorization": "Bearer synthetic-user-key"},
     ) as client:
         response = await client.post("/v1/users/alice/memory-links", json={"unit_ids": ["u1"]})
         assert response.status_code == 200
         assert calls[0][1:] == ("alice", {"unit_ids": ["u1"]})
-        assert calls[0][0] is not None
+        assert calls[0][0] == "synthetic-user-key"
         response = await client.post("/v1/users/alice/memory-links", content=b"x" * 2048)
         assert response.status_code == 413
         assert len(calls) == 1

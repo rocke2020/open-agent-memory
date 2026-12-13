@@ -120,7 +120,7 @@ When replacing an installation that uses external embeddings, keep its `OAM_EMBE
 
 For a volume initialized with the earlier standalone 384-dimensional E5 build, keep that image or run its E5 encoder as an external endpoint with the original index settings. Keep DSH personal volumes with their Compose deployment. To switch to the built-in Gemma model, initialize a fresh volume and re-index the originals. For custom `OAM_CONFIG` with bundled embeddings, start with the [standalone embedding configuration](standalone/embedding.yaml) and keep the bundled embedding binding and dimensions. The standalone image supplies its authentication default to both bundled and external embedding paths. To use user-scoped keys on a fresh standalone database, select `auth.mode: api_key` in the custom operator file and follow [bootstrap and credentials](../docs/operations.md#3-bootstrap-and-credentials). The binding uses `OAM_EMBEDDING_URL` and `OAM_EMBEDDING_MODEL`, which the entrypoint sets for the bundled service.
 
-## Trusted gateway boundary
+## Release verification overlay
 
 For `tests/release/verify_candidate.py`, use a separate synthetic deployment with the following explicit operator overlay. The normal 24-hour Insight delay is unsuitable for a four-minute probe. These settings bound the fixture's output reservations within its 300,000 generation-token budget; they are not production tuning advice. Mount the merged operator file into both API and worker roles before retaining the fixture. Set `OAM_RELEASE_BASE_URL`, `OAM_RELEASE_ROOT_KEY` and `OAM_RELEASE_OUTPUT` to that isolated deployment and a private output directory, then run `uv run python tests/release/verify_candidate.py`. Reuse the output directory only with unchanged fixture bytes and index generation.
 
@@ -137,5 +137,3 @@ index:
     input_max_tokens: 32768
     target_max: 64
 ```
-
-The bundled gateway forwards user API keys. To use `auth.mode: trusted`, isolate the API listener on a backend-only network and authenticate callers at your gateway. Replace `X-OAM-Tenant`, `X-OAM-User` and `X-OAM-Role` from authenticated identity; never forward caller-supplied assertions. Nonlocal trusted calls also need the root bearer proof, supplied only by the gateway. Deny `/v1/users`, `/v1/credentials` and its children, and `/v1/users/{user_id}/grants/{principal_id}` on that personal gateway before forwarding root proof. Keep administrative access on a separately authorized path. A caller must not reach the backend directly. The local release simulation verifies these controls with synthetic Basic authentication; it does not certify an external identity provider or production gateway.

@@ -34,6 +34,12 @@ def isolated_auth_database(synthetic_model_environment):
 def auth_database(isolated_auth_database, monkeypatch):
     dsn = isolated_auth_database
     monkeypatch.delenv("OAM_ROOT_API_KEY", raising=False)
+    tenant, root_secret = _create_tenant(dsn)
+    monkeypatch.setenv("OAM_API_DSN", make_conninfo(dsn, options="-c role=oam_api"))
+    return dsn, tenant, root_secret
+
+
+def _create_tenant(dsn):
     tenant = f"auth-modes-{uuid4().hex}"
     root_secret = f"synthetic-root-{uuid4().hex}"
     with psycopg.connect(dsn) as connection:
@@ -48,24 +54,56 @@ def auth_database(isolated_auth_database, monkeypatch):
             "VALUES (%s,'root','root',%s,'active')",
             (tenant, digest_secret(root_secret)),
         )
-    monkeypatch.setenv("OAM_API_DSN", make_conninfo(dsn, options="-c role=oam_api"))
-    return dsn, tenant, root_secret
+    return tenant, root_secret
 
 
-@pytest.mark.parametrize("mode", ["dev", "trusted"])
-async def test_asserted_user_can_manage_profile_resource(auth_database, tmp_path: Path, mode):
-    _, tenant, _ = auth_database
+async def test_shared_keys_isolate_same_user_across_tenants_despite_identity_headers(
+    auth_database, tmp_path
+):
+    dsn, tenant_a, key_a = auth_database
+    tenant_b, key_b = _create_tenant(dsn)
+    config = tmp_path / "auth.yaml"
+    config.write_text("auth:\n  mode: standalone\n")
+    app = create_app(config, bind_host="0.0.0.0")
+    route = "/v1/users/1001/resources"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        for key, title in [(key_a, "Alice A"), (key_b, "Carol B")]:
+            response = await client.post(
+                route,
+                headers={"Authorization": f"Bearer {key}", "Idempotency-Key": "same-id"},
+                json={
+                    "input_type": "document",
+                    "title": title,
+                    "text": title,
+                    "update_mode": "replace",
+                },
+            )
+            assert response.status_code == 202, response.text
+        for key, other, title in [(key_a, tenant_b, "Alice A"), (key_b, tenant_a, "Carol B")]:
+            headers = {"X-OAM-Tenant": other, "X-OAM-User": "1002", "X-OAM-Role": "admin"}
+            assert (await client.get(route, headers=headers)).status_code == 401
+            response = await client.get(
+                route, headers={**headers, "Authorization": f"Bearer {key}"}
+            )
+            assert response.status_code == 200
+            assert [item["title"] for item in response.json()["items"]] == [title]
+
+
+async def test_standalone_user_can_manage_profile_resource(fresh_rootless_database, tmp_path):
     selected = tmp_path / "auth.yaml"
-    selected.write_text(f"auth:\n  mode: {mode}\n", encoding="utf-8")
+    selected.write_text("auth:\n  mode: standalone\n", encoding="utf-8")
+    assert migrate_from_environment(selected) == 0
     app = create_app(selected)
-    headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
         created = await client.post(
             "/v1/users/alice/profile-data",
-            headers={**headers, "Idempotency-Key": "asserted-profile"},
+            headers={"Idempotency-Key": "standalone-profile"},
             json={
                 "profile_data_id": "basic",
                 "subtype": "basic-profile/v1",
@@ -73,10 +111,8 @@ async def test_asserted_user_can_manage_profile_resource(auth_database, tmp_path
             },
         )
         assert created.status_code == 202, created.text
-        assert (
-            await client.get("/v1/users/alice/profile-data/basic", headers=headers)
-        ).status_code == 200
-        deleted = await client.delete("/v1/users/alice/profile-data/basic", headers=headers)
+        assert (await client.get("/v1/users/alice/profile-data/basic")).status_code == 200
+        deleted = await client.delete("/v1/users/alice/profile-data/basic")
         assert deleted.status_code == 202, deleted.text
 
 
@@ -111,164 +147,7 @@ def fresh_rootless_database(isolated_auth_database, monkeypatch):
     return rootless_dsn
 
 
-async def test_local_trusted_identity_registers_user_without_key_and_cannot_switch_user(
-    auth_database, tmp_path: Path
-) -> None:
-    _, tenant, root_secret = auth_database
-    config = tmp_path / "trusted.yaml"
-    config.write_text("auth:\n  mode: trusted\n", encoding="utf-8")
-    app = create_app(config)
-    alice_headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        retained = await client.post(
-            "/v1/users/alice/resources",
-            headers={**alice_headers, "Idempotency-Key": "trusted-alice"},
-            json={
-                "input_type": "document",
-                "title": "private",
-                "update_mode": "replace",
-                "text": "Alice's private content",
-            },
-        )
-        assert retained.status_code == 202, retained.text
-        route = f"/v1/users/alice/operations/{retained.json()['operation_id']}"
-        assert (await client.get(route, headers=alice_headers)).status_code == 200
-        assert (
-            await client.get(route, headers={"X-OAM-Tenant": tenant, "X-OAM-User": "bob"})
-        ).status_code == 404
-        assert (
-            await client.post(
-                "/v1/users/bob/resources",
-                headers={**alice_headers, "Idempotency-Key": "user-mismatch"},
-                json={
-                    "input_type": "document",
-                    "title": "wrong-user",
-                    "update_mode": "replace",
-                    "text": "must not be accepted",
-                },
-            )
-        ).status_code == 404
-        assert (
-            await client.get(
-                route,
-                headers={"X-OAM-Tenant": "unknown-tenant", "X-OAM-User": "alice"},
-            )
-        ).status_code == 404
-        assert (await client.get(route, headers={"X-OAM-Tenant": tenant})).status_code == 401
-        assert (await client.post("/v1/users", json={"user_id": "bob"})).status_code == 401
-        assert (
-            await client.put(
-                "/v1/users/alice/grants/other",
-                headers=alice_headers,
-                json={"capabilities": ["memory:read"]},
-            )
-        ).status_code == 401
-        assert (
-            await client.post(
-                "/v1/users",
-                headers={"Authorization": f"Bearer {root_secret}"},
-                json={"user_id": "bob"},
-            )
-        ).status_code == 201
-
-
-async def test_rootless_trusted_local_uses_default_tenant_after_migration(
-    fresh_rootless_database, tmp_path: Path
-) -> None:
-    config = tmp_path / "trusted.yaml"
-    config.write_text("auth:\n  mode: trusted\n", encoding="utf-8")
-    assert migrate_from_environment(config) == 0
-    app = create_app(config)
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        response = await client.get(
-            "/v1/users/alice/operations/missing",
-            headers={"X-OAM-Tenant": "default", "X-OAM-User": "alice"},
-        )
-        assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "OperationNotFound"
-
-
-async def test_trusted_role_header_requires_root_and_cannot_assert_root(
-    auth_database, tmp_path: Path
-) -> None:
-    _, tenant, root_secret = auth_database
-    config = tmp_path / "trusted.yaml"
-    config.write_text("auth:\n  mode: trusted\n", encoding="utf-8")
-    app = create_app(config)
-    route = "/v1/users/alice/operations/missing"
-    headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        assert (
-            await client.get(route, headers={**headers, "X-OAM-Role": "admin"})
-        ).status_code == 401
-        assert (
-            await client.get(
-                route,
-                headers={
-                    **headers,
-                    "X-OAM-Role": "root",
-                    "Authorization": f"Bearer {root_secret}",
-                },
-            )
-        ).status_code == 400
-        assert (
-            await client.get(
-                route,
-                headers={
-                    **headers,
-                    "X-OAM-Role": "admin",
-                    "Authorization": f"Bearer {root_secret}",
-                },
-            )
-        ).status_code == 404
-
-
-async def test_dev_mode_accepts_local_identity_without_key_and_disables_admin(
-    auth_database, tmp_path: Path
-) -> None:
-    _, tenant, _ = auth_database
-    config = tmp_path / "dev.yaml"
-    config.write_text("auth:\n  mode: dev\n", encoding="utf-8")
-    app = create_app(config)
-    headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        assert (await client.post("/v1/users", json={"user_id": "bob"})).status_code == 503
-        retained = await client.post(
-            "/v1/users/alice/resources",
-            headers={**headers, "Idempotency-Key": "dev-alice"},
-            json={
-                "input_type": "document",
-                "title": "private",
-                "update_mode": "replace",
-                "text": "development content",
-            },
-        )
-        assert retained.status_code == 202, retained.text
-        route = f"/v1/users/alice/operations/{retained.json()['operation_id']}"
-        assert (await client.get(route, headers=headers)).status_code == 200
-
-
-def test_dev_mode_refuses_nonlocal_bind(tmp_path: Path) -> None:
-    config = tmp_path / "dev.yaml"
-    config.write_text("auth:\n  mode: dev\n", encoding="utf-8")
-
-    with pytest.raises(ConfigurationError, match="loopback"):
-        create_app(config, bind_host="0.0.0.0")
-
-
-async def test_automatic_rootless_dev_refuses_nonlocal_bind(fresh_rootless_database) -> None:
+async def test_automatic_keyless_access_refuses_nonlocal_bind(fresh_rootless_database) -> None:
     assert migrate_from_environment(ROOT / "configs/oam.yaml") == 0
     app = create_app(ROOT / "configs/oam.yaml", bind_host="0.0.0.0")
 
@@ -277,123 +156,55 @@ async def test_automatic_rootless_dev_refuses_nonlocal_bind(fresh_rootless_datab
             pass
 
 
-def test_nonlocal_trusted_refuses_startup_without_database_authority(
-    tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.delenv("OAM_API_DSN", raising=False)
-    config = tmp_path / "trusted.yaml"
-    config.write_text("auth:\n  mode: trusted\n", encoding="utf-8")
-
-    with pytest.raises(ConfigurationError, match="root key"):
-        create_app(config, bind_host="0.0.0.0")
-
-
-async def test_nonlocal_trusted_data_requires_root_key_for_asserted_tenant(
-    auth_database, tmp_path: Path
-) -> None:
-    dsn, tenant, root_secret = auth_database
-    foreign_tenant = "other-" + uuid4().hex
-    with psycopg.connect(dsn) as connection:
-        connection.execute(
-            "INSERT INTO tenants(tenant_id,state) VALUES (%s,'active')", (foreign_tenant,)
-        )
-    config = tmp_path / "trusted.yaml"
-    config.write_text("auth:\n  mode: trusted\n", encoding="utf-8")
-    app = create_app(config, bind_host="0.0.0.0")
-    headers = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice"}
-    body = {
-        "input_type": "document",
-        "title": "private",
-        "update_mode": "replace",
-        "text": "nonlocal trusted content",
-    }
-    async with (
-        app.router.lifespan_context(app),
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
-    ):
-        assert (
-            await client.post(
-                "/v1/users/alice/resources",
-                headers={**headers, "Idempotency-Key": "missing"},
-                json=body,
-            )
-        ).status_code == 401
-        assert (
-            await client.post(
-                "/v1/users/alice/resources",
-                headers={
-                    **headers,
-                    "Authorization": "Bearer invalid",
-                    "Idempotency-Key": "invalid",
-                },
-                json=body,
-            )
-        ).status_code == 401
-        retained = await client.post(
-            "/v1/users/alice/resources",
-            headers={
-                **headers,
-                "Authorization": f"Bearer {root_secret}",
-                "Idempotency-Key": "valid",
-            },
-            json=body,
-        )
-        assert retained.status_code == 202, retained.text
-        assert (
-            await client.post(
-                "/v1/users/alice/resources",
-                headers={
-                    **headers,
-                    "X-OAM-Tenant": foreign_tenant,
-                    "Authorization": f"Bearer {root_secret}",
-                    "Idempotency-Key": "foreign-root",
-                },
-                json=body,
-            )
-        ).status_code == 404
-
-
-async def test_omitted_mode_selects_dev_only_for_fresh_rootless_database(
-    fresh_rootless_database,
-) -> None:
+async def test_omitted_mode_is_keyless_on_fresh_database_and_restart(fresh_rootless_database):
     assert migrate_from_environment(ROOT / "configs/oam.yaml") == 0
-    with psycopg.connect(fresh_rootless_database) as connection:
-        assert connection.execute(
-            "SELECT state FROM tenants WHERE tenant_id='default'"
-        ).fetchone() == ("active",)
-        assert connection.execute("SELECT count(*) FROM credentials").fetchone()[0] == 0
+    for _ in range(2):
+        app = create_app(ROOT / "configs/oam.yaml")
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            assert (await client.get("/v1/capabilities")).json()["auth_mode"] == "none"
+            unknown = await client.get("/v1/users/default/operations/missing")
+            assert unknown.status_code == 404
+            assert unknown.json()["detail"]["code"] == "OperationNotFound"
+            assert (await client.get("/v1/users")).json()["items"] == []
+
+
+async def test_existing_keyed_database_keeps_per_user_access_when_mode_omitted(auth_database):
+    _, tenant, root = auth_database
     app = create_app(ROOT / "configs/oam.yaml")
+    admin = {"Authorization": f"Bearer {root}"}
+    identity = {"X-OAM-Tenant": tenant, "X-OAM-User": "alice", "X-OAM-Role": "admin"}
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
-        response = await client.get("/v1/users/default/operations/missing")
-        assert response.status_code == 404
-        assert response.json()["detail"]["code"] == "OperationNotFound"
-    restarted = create_app(ROOT / "configs/oam.yaml")
-    async with (
-        restarted.router.lifespan_context(restarted),
-        httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=restarted), base_url="http://test"
-        ) as client,
-    ):
-        assert (await client.get("/v1/users/default/operations/missing")).status_code == 404
+        assert (await client.get("/v1/capabilities")).json()["auth_mode"] == "api_key"
+        created = await client.post("/v1/users", headers=admin, json={"user_id": "alice"})
+        assert created.status_code == 201
+        user = {"Authorization": f"Bearer {created.json()['secret']}"}
+        route = "/v1/users/alice/resources"
+        assert (await client.get(route, headers=identity)).status_code == 401
+        assert (await client.get(route, headers={**admin, **identity})).status_code == 404
+        assert (await client.get(route, headers=user)).status_code == 200
+        spoofed = {**user, **identity, "X-OAM-User": "bob"}
+        assert (await client.get("/v1/users/bob/resources", headers=spoofed)).status_code == 404
+        assert (await client.get("/v1/users", headers=spoofed)).status_code == 403
 
 
-@pytest.mark.parametrize(("mode", "bind_host"), [("api_key", "127.0.0.1"), ("trusted", "0.0.0.0")])
-async def test_modes_requiring_root_key_fail_startup_without_one(
-    fresh_rootless_database, tmp_path: Path, mode: str, bind_host: str
-) -> None:
+async def test_api_key_requires_active_root(fresh_rootless_database, tmp_path: Path) -> None:
     config = tmp_path / "auth.yaml"
-    config.write_text(f"auth:\n  mode: {mode}\n", encoding="utf-8")
-    app = create_app(config, bind_host=bind_host)
-
+    config.write_text("auth:\n  mode: api_key\n", encoding="utf-8")
+    app = create_app(config)
     with pytest.raises(ConfigurationError, match="root key"):
         async with app.router.lifespan_context(app):
             pass
 
 
-async def test_incomplete_key_bootstrap_cannot_become_rootless_dev(
+async def test_incomplete_key_bootstrap_cannot_become_keyless(
     fresh_rootless_database, tmp_path: Path
 ) -> None:
     with psycopg.connect(fresh_rootless_database) as connection:
@@ -501,27 +312,6 @@ async def test_configured_root_secret_must_match_active_database_key(
     with pytest.raises(ConfigurationError, match="configured root key"):
         async with app.router.lifespan_context(app):
             pass
-
-
-def test_dev_mode_rejects_configured_root_secret(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setenv("OAM_ROOT_API_KEY", "synthetic-root")
-    config = tmp_path / "dev.yaml"
-    config.write_text("auth:\n  mode: dev\n", encoding="utf-8")
-
-    with pytest.raises(ConfigurationError, match="root key"):
-        create_app(config)
-
-
-def test_dev_migration_rejects_configured_root_secret(
-    fresh_rootless_database, tmp_path: Path, monkeypatch
-) -> None:
-    monkeypatch.setenv("OAM_ROOT_API_KEY", "synthetic-root")
-    config = tmp_path / "dev.yaml"
-    config.write_text("auth:\n  mode: dev\n", encoding="utf-8")
-
-    assert migrate_from_environment(config) == 2
-    with psycopg.connect(fresh_rootless_database) as connection:
-        assert connection.execute("SELECT count(*) FROM credentials").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("keyed", [False, True], ids=["no-key", "one-key"])

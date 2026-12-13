@@ -11,7 +11,6 @@ export const inject = ['sessions'];
 const TIMEOUT_MS = 10000;
 const MAX_CONTEXT_TOKENS = 18000;
 const REMOVAL_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const IDENTITY_HEADER_VALUE = /^[\x20-\x7e\xa0-\xff]+$/;
 const MAX_CAPTURED_TOOL_CALLS = 20;
 const MAX_TOOL_NAME_LENGTH = 128;
 const UNSAFE_TOOL_NAME_CHAR = /[^A-Za-z0-9_-]/;
@@ -20,35 +19,24 @@ export function apply(ctx, input = {}) {
   const baseUrl = input.baseUrl ?? process.env.OAM_DSH_URL;
   const userId = input.userId ?? process.env.OAM_DSH_USER_ID;
   const apiKey = input.apiKey ?? process.env.OAM_DSH_API_KEY;
-  const tenantId = input.tenantId ?? process.env.OAM_DSH_TENANT_ID;
-  if (![baseUrl, userId, apiKey, tenantId].some(value => value !== undefined)) {
+  if (input.tenantId !== undefined || process.env.OAM_DSH_TENANT_ID !== undefined) {
+    throw new Error('oam-memory no longer supports tenantId or OAM_DSH_TENANT_ID. Verify the target collection before removing the setting.');
+  }
+  if (![baseUrl, userId, apiKey].some(value => value !== undefined)) {
     return ctx.inject(['profileContext'], scope => setupPersonalMemory(scope, input, startMemory));
   }
   if (ctx.get?.('profileContext')) registerConfiguredStatus(ctx);
-  return startMemory(ctx, {...input, baseUrl, userId, apiKey, tenantId});
+  return startMemory(ctx, {...input, baseUrl, userId, apiKey});
 }
 
 function startMemory(ctx, input, observe = undefined) {
-  const {baseUrl, userId, apiKey, tenantId} = input;
+  const {baseUrl, userId, apiKey} = input;
   if (!baseUrl || !userId) throw new Error('oam-memory requires OAM_DSH_URL and OAM_DSH_USER_ID');
   if (apiKey !== undefined && (typeof apiKey !== 'string' || !apiKey.trim())) throw new Error('OAM_DSH_API_KEY must be nonempty when supplied');
   const url = new URL(baseUrl);
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
   if (url.username || url.password || url.search || url.hash || url.pathname !== '/' || (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))) throw new Error('oam-memory requires a secure origin or loopback HTTP');
-  if (tenantId !== undefined) {
-    if (!loopback) throw new Error('oam-memory tenantId requires a loopback origin');
-    if (apiKey !== undefined) throw new Error('oam-memory tenantId requires an unset API key');
-    for (const [field, value] of [['tenantId', tenantId], ['userId', userId]]) {
-      if (typeof value !== 'string' || value !== value.trim() || !IDENTITY_HEADER_VALUE.test(value)) {
-        throw new Error(`oam-memory ${field} requires a nonempty HTTP header value without surrounding whitespace`);
-      }
-    }
-    if (userId.includes('/') || userId === '.' || userId === '..') {
-      throw new Error('oam-memory userId must fit in one URL path segment');
-    }
-  }
-  const authHeaders = tenantId !== undefined ? {'X-OAM-Tenant': tenantId, 'X-OAM-User': userId}
-    : apiKey ? {authorization: `Bearer ${apiKey}`} : {};
+  const authHeaders = apiKey ? {authorization: `Bearer ${apiKey}`} : {};
   const contextLimit = input.maxContextTokens ?? MAX_CONTEXT_TOKENS;
   if (!Number.isSafeInteger(contextLimit) || contextLimit <= 0) throw new Error('invalid context limit');
   const fileRules = scheduledFileRules(input.scheduledOutputFiles);
@@ -74,9 +62,7 @@ function startMemory(ctx, input, observe = undefined) {
   }
   const batching = parseConversationBatching(input.conversationBatching);
   const batchDirectory = join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'oam-conversations');
-  const scopeParts = [url.origin, userId, apiKey === undefined ? null : createHash('sha256').update(apiKey).digest('hex')];
-  if (tenantId !== undefined) scopeParts.push(tenantId);
-  const scope = JSON.stringify(scopeParts);
+  const scope = JSON.stringify([url.origin, userId, apiKey === undefined ? null : createHash('sha256').update(apiKey).digest('hex')]);
   const batcher = createConversationBatcher({ options: batching, directory: batchDirectory, identity: scope, userId,
     request, warn: message => log('warn', message), info: message => log('info', message) });
   async function recall(query, level, signal, includeRemovalIds = false) {

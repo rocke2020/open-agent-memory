@@ -16,7 +16,7 @@ uv run oam migrate --config configs/oam.yaml
 uv run oam api --config configs/oam.yaml --host 127.0.0.1
 ```
 
-Keep the API command running and open `http://127.0.0.1:17333/ui/`. For a new local `dev` database, leave both `OAM_ROOT_API_KEY` and `OAM_BOOTSTRAP_OUTPUT` unset, including in `./.env`, before migration. An existing keyed database remains keyed; removing a shell variable does not switch its authentication mode. If port 17333 is occupied, choose another `--port` and use that port in the browser URL.
+Keep the API command running and open `http://127.0.0.1:17333/ui/`. For a new keyless local database, leave both `OAM_ROOT_API_KEY` and `OAM_BOOTSTRAP_OUTPUT` unset, including in `./.env`, before migration. An existing keyed database remains keyed; removing a shell variable does not switch its authentication mode. If port 17333 is occupied, choose another `--port` and use that port in the browser URL.
 
 ## 2. Connect to your memory
 
@@ -25,23 +25,7 @@ The sign-in form has no Tenant field. How you choose a collection depends on the
 | Authentication mode | Open a collection | Switch collections |
 | --- | --- | --- |
 | Standalone, keyless or shared key | Select a user from the directory. If prompted, enter the shared key to unlock that tenant's directory. A user appears after OAM accepts their first conversation or Resource. | Select the current collection in the header to choose another user from the same authorized directory. |
-| Local `dev` | Choose a configured shortcut or enter a user ID without a credential. | Select the current collection in the header to choose another shortcut. For manual entry, use **Switch user**. |
 | Personal `api_key` | Enter the user ID and its **user key**. The key identifies the tenant. A root administrator key cannot open personal memory. | Choose **Switch user** and sign in with the other user's ID and key. |
-| Local `trusted` | Enter the user ID without a credential. Inspector sends local identity headers. | Sign in again with the other identity. |
-| Gateway `trusted` | Open Inspector through the authenticated gateway, which must replace identity headers and supply root-key proof on the server. | Change identity through the gateway. Keep the root key out of the browser. |
-
-For manual entry on local `dev` and `trusted` servers, the tenant defaults to `default`. For a different active tenant, open a scoped link such as `/ui/?tenant=team`. With shortcuts configured, use a scoped link to open the manual form directly, including `/ui/?tenant=default` for the default tenant. Never put credentials in a URL.
-
-To offer shortcuts on a loopback `dev` server, add `dev_inspector_collections` under `auth` in the server configuration and restart the API. The list defaults to empty. Anyone who can open this local page can read the shortcuts. They grant no permissions and must contain no secrets. Reloading the browser tab reopens its last successfully opened shortcut if it is still configured and accessible. **Sign out** clears the tab's selection.
-
-```yaml
-auth:
-  dev_inspector_collections:
-    - {tenant_id: default, user_id: alex, label: Personal}
-    - {tenant_id: team, user_id: alex, label: Work}
-```
-
-List each tenant and user pair once. Use printable ASCII IDs without surrounding spaces. Each user ID must fit in one URL path segment. Give each occurrence of a repeated user ID a distinct `label`. Other labels are optional.
 
 In `api_key` mode, a tenant administrator creates a user with `POST /v1/users` and receives that user's first key once. Ask the operator for the user key if you do not have it. Use **Show API credential** to check the entered key before pressing **Connect**. Submitting clears and masks the field. A successful connection loads the user's current Memories and Resources, and keeps the key in page memory until sign-out or reload. [HTTP API administration](api.md#2-administration)
 
@@ -71,7 +55,7 @@ On wide screens, Memories opens with three columns for navigation, filters and t
 
 **Cited evidence** shows the indexed passages that support a memory or Insight. A stored quote is highlighted when it appears unambiguously in the passage. If the source response omits the passage because its preview was truncated, Inspector displays the available stored quote. **Source provenance** shows the Passage ID and source version. Use **Inspect source** to open the original conversation.
 
-**OAM Configs** shows the server's current default recall mode and rendered-context token budget for each mode. **Retrieve** uses the server default until you select Fast, Normal or Deep. The list shows the first 10 results and the elapsed time beside the result count. Select **Load more** to display the rest of the results already returned by the server. The search context shows the mode used. Open a Resource result to see the cited image or passage and its ID. Returning to Retrieve in the same tab restores the latest successful search for the open collection. When you connect directly on a loopback address, the browser saves the result if storage is available and restores it when you reconnect with the same tenant, user and credential. Collections opened from the standalone directory or local shortcuts keep their result only while that collection is open in the current page. Each successful search replaces the previous result, including searches with zero results.
+**OAM Configs** shows the server's current default recall mode and rendered-context token budget for each mode. **Retrieve** uses the server default until you select Fast, Normal or Deep. The list shows the first 10 results and the elapsed time beside the result count. Select **Load more** to display the rest of the results already returned by the server. The search context shows the mode used. Open a Resource result to see the cited image or passage and its ID. Returning to Retrieve in the same tab restores the latest successful search for the open collection. When you connect directly on a loopback address, the browser saves the result if storage is available and restores it when you reconnect with the same user and credential. Collections opened from the standalone directory keep their result only while that collection is open in the current page. Each successful search replaces the previous result, including searches with zero results.
 
 **Reflect** generates a response from the connected user's currently eligible memories and Profile Data. Enter a question or describe the perspective you want, then choose **Reflect**. Reflect can answer while other inputs are still being indexed. The result shows supporting references and counts of memories selected, left unexamined, or omitted by the budget. The result is transient: it does not create a named Profile or replace a stored Profile. Signing out clears the draft and result. Reflect requires eligible evidence and configured model roles. [Custom Profile generation API](profiles.md)
 
@@ -89,7 +73,7 @@ The site header shows the connected scope and the active collection's latest rec
 
 ## 4. Manage retrieval defaults
 
-Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in** below the sign-in card, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a trusted gateway that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
+Apply the database migrations and upgrade all API replicas. To let an existing administrator edit deployment settings, set `auth.memory_settings_administrator` on each replica to a mapping containing that administrator credential's `tenant_id` and `credential_id`. Open the Inspector over HTTPS or loopback, choose **Administrator sign-in** below the sign-in card, and enter the matching API key. For independent operator access, generate a dedicated key with `openssl rand -hex 32` and provide it as `OAM_OPERATOR_API_KEY` to each replica. The entry is labeled **Operator sign-in** when only that path is configured. For a proxy that replaces `Authorization`, use a restricted route that forwards the bearer or connect through loopback.
 
 Choose **Configuration** to change the default recall mode, the Fast, Normal and Deep context token budgets, or the indexing chunk limits and generation budget. Recall edits apply to new recall requests. Indexing edits apply to source versions accepted after the save. Previously queued jobs and retries keep their original settings, and completed indexes remain searchable. Reset a field to inherit its YAML value. If another operator saved first, reload the current settings before editing. [Operator API](api.md#deployment-memory-settings)
 

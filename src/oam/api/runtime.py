@@ -30,7 +30,7 @@ from oam.auth.credentials import (
     digest_secret,
     issue_credential,
 )
-from oam.auth.modes import AssertedIdentity, RequestActor, StandaloneAccess
+from oam.auth.modes import RequestActor, StandaloneAccess
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
 from oam.config import ConfigurationError, MemorySettingsAdministrator, OAMConfig
@@ -476,7 +476,8 @@ class DatabaseRuntime:
             raise ConfigurationError(
                 "automatic authentication mode is unavailable for this database"
             )
-        return row[0]
+        # Migration 0006 names the rootless bootstrap state "dev".
+        return "none" if row[0] == "dev" else "api_key"
 
     def has_active_root(self) -> bool:
         with self.pool.connection() as connection:
@@ -1890,16 +1891,6 @@ class DatabaseRuntime:
             if principal is None:
                 raise AuthenticationFailed
             return principal
-        if isinstance(actor, AssertedIdentity):
-            if actor.root_secret is not None:
-                principal = self._auth.lookup_credential(
-                    connection, digest_secret(actor.root_secret)
-                )
-                if principal is None:
-                    raise AuthenticationFailed
-                if principal.role != "administrator" or principal.tenant_id != actor.tenant_id:
-                    raise AuthorizationFailed
-            return actor
         digest = digest_secret(actor)
         principal = self._credential_cache.get(digest)
         if principal is None:
@@ -1931,17 +1922,7 @@ class DatabaseRuntime:
         create_user: bool = False,
     ):
         principal = self._authenticate(connection, actor)
-        if isinstance(principal, AssertedIdentity):
-            if principal.user_id != user_id:
-                raise AuthorizationFailed
-            principal = self._collection_principal(
-                connection,
-                principal.tenant_id,
-                user_id,
-                f"{principal.mode}-asserted",
-                create_user=True,
-            )
-        elif isinstance(principal, StandaloneAccess):
+        if isinstance(principal, StandaloneAccess):
             principal = self._collection_principal(
                 connection, "default", user_id, "standalone-local", create_user=create_user
             )

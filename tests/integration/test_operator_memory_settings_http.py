@@ -207,12 +207,13 @@ async def test_operator_settings_require_explicit_provisioning(
         assert capabilities["features"]["operator_memory_settings"] is False
 
 
-@pytest.mark.parametrize("mode", ["dev", "trusted"])
 async def test_rootless_operator_settings_require_their_own_credential(
-    fresh_rootless_database, operator_settings, monkeypatch, mode
+    fresh_rootless_database, operator_settings, monkeypatch
 ):
     operator, config_path = operator_settings
-    config_path.write_text(config_path.read_text() + f"auth:\n  mode: {mode}\n", encoding="utf-8")
+    config_path.write_text(
+        config_path.read_text() + "auth:\n  mode: standalone\n", encoding="utf-8"
+    )
     assert migrate_from_environment(config_path) == 0
     identity = {"X-OAM-Tenant": "default", "X-OAM-User": "local-user"}
     with monkeypatch.context() as without_operator_key:
@@ -236,7 +237,9 @@ async def test_rootless_operator_settings_require_their_own_credential(
         assert updated["effective"]["default_recall_level"] == "normal"
         assert _ok(await client.get(SETTINGS, headers=operator)) == updated
         memories = "/v1/users/local-user/memories"
-        assert _ok(await client.get(memories, headers=identity))["items"] == []
+        unknown = await client.get(memories, headers=identity)
+        assert unknown.status_code == 404
+        assert unknown.json()["detail"]["code"] == "UserUnavailable"
         denied = await client.get(memories, headers={**identity, **operator})
         assert denied.status_code == 401, denied.text
 
