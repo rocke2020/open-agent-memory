@@ -124,9 +124,9 @@ class DatedService(RecallService):
     "configured,explicit,expected,budget",
     [
         ("fast", None, "fast", 8000),
-        ("deep", None, "deep", 24000),
+        ("deep", None, "deep", 16000),
         ("normal", "fast", "fast", 8000),
-        ("fast", "normal", "normal", 16000),
+        ("fast", "normal", "normal", 12000),
     ],
 )
 def test_direct_recall_uses_resolved_mode_for_retrieval_and_context(

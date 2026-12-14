@@ -407,7 +407,7 @@ def test_database_runtime_authorizes_batch_once_before_search(monkeypatch) -> No
 
 
 @pytest.mark.parametrize(
-    "mode,expected_shares", [("normal", (5334, 5333, 5333)), ("deep", (8000, 8000, 8000))]
+    "mode,expected_shares", [("normal", (4000, 4000, 4000)), ("deep", (5334, 5333, 5333))]
 )
 def test_delegated_search_uses_one_valid_plan_and_exposes_usage(
     tmp_path: Path, mode: str, expected_shares: tuple[int, int, int]

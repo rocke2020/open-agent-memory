@@ -226,7 +226,7 @@ The Inspector lets you browse retained sources, inspect recalled memories and ci
 
 OAM preserves original conversations (**L0**), extracts source-backed facts (**L1**), and builds supported Insights across related facts (**L2**). Saved **Profiles (L3)** capture durable personal context and keep answers to specific questions current. The **Library** stores documents, code and images as individual **Resources**. OAM keeps them as separate evidence and can retrieve them alongside learned memory.
 
-Recall defaults to **Fast** and returns cited context for your agent to use. Fast, Normal and Deep have default context limits of **8,000**, **16,000** and **24,000** tokens. Set `search.default_recall_level` in YAML to `fast`, `normal` or `deep` for API requests that omit `recall_level`. An explicit request mode takes precedence.
+Recall defaults to **Fast** and returns cited context for your agent to use. In this source tree, Fast, Normal and Deep have default context limits of **8,000**, **12,000** and **16,000** tokens. Set `search.default_recall_level` in YAML to `fast`, `normal` or `deep` for API requests that omit `recall_level`. An explicit request mode takes precedence.
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
 

@@ -44,7 +44,7 @@ openclaw gateway restart --safe
 
 达到任一阈值即发送；每个新完成轮次重置空闲计时。私有发件箱跨重启保存待发送内容，发送完毕前保持目标地址、用户、密钥和代理不变。`mode: server` 要求服务端批处理接口，`mode: immediate` 直接提交保留请求。参见[批处理和恢复](../../docs/zh/conversation-batch-indexing.md)。
 
-自动召回以及未指定 `recall_level` 的显式 `memory_search` 均使用 Fast。工具接受 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。上述配置允许在宿主容量足够时接收默认 24,000-token Deep 上下文；插件未配置时的默认上限仅为 1,024 tokens。超过上限的上下文会在自动召回中被省略，在显式搜索中报错，不会被截断。
+自动召回以及未指定 `recall_level` 的显式 `memory_search` 均使用 Fast。工具接受 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。上述配置允许接收 OAM 0.3.4 发布版默认的 24,000 token Deep 上下文。使用当前服务端源码时，默认 Deep 上限为 16,000 token。请确保宿主容量足够。插件未配置时的默认上限为 1,024 token。超过上限的上下文会在自动召回中被省略，在显式搜索中报错，不会被截断。
 
 ## 3. 验证真实所有者路径
 

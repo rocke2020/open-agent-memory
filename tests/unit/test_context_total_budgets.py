@@ -217,7 +217,7 @@ def test_zero_internal_share_returns_empty_context(evidence_rows):
     assert result["items"] == []
 
 
-@pytest.mark.parametrize("mode,expected_count", [("fast", 2), ("normal", 4), ("deep", 6)])
+@pytest.mark.parametrize("mode,expected_count", [("fast", 2), ("normal", 3), ("deep", 4)])
 def test_native_mode_ceiling_controls_actual_original_admission(
     evidence_rows, mode, expected_count
 ):

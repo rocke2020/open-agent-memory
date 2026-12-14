@@ -20,7 +20,7 @@ export function createOamMcpServer(client: OamClient): McpServer {
         recall_level: z
           .enum(['fast', 'normal', 'deep'])
           .default('fast')
-          .describe('Default context caps are 8k for fast, 16k for normal, and 24k for deep.'),
+          .describe('Choose a recall mode. The OAM server sets the context limit for each mode.'),
         include_chunks: z
           .boolean()
           .default(true)

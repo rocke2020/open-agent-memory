@@ -357,8 +357,8 @@ def test_canonical_config_freezes_every_shared_runtime_limit() -> None:
         for tier in (config.search.fast, config.search.normal, config.search.deep)
     ] == [
         (8000, 64, 128, 64, 36, 88),
-        (16000, 64, 128, 200, 36, 128),
-        (24000, 64, 154, 300, 36, 154),
+        (12000, 64, 128, 200, 36, 128),
+        (16000, 64, 154, 300, 36, 154),
     ]
     assert "context" not in type(config).model_fields
     assert "recall" not in type(config.chunk).model_fields
@@ -450,7 +450,7 @@ def test_partial_config_inherits_canonical_yaml_in_a_fresh_process(tmp_path: Pat
         text=True,
     )
 
-    assert output.strip() == "12345 128 19 37 101 203 48.0 24000"
+    assert output.strip() == "12345 128 19 37 101 203 48.0 16000"
 
 
 def test_missing_canonical_numeric_limit_is_not_filled_by_python(

@@ -226,7 +226,7 @@ Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、�
 
 OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**），再根据相关事实构建有证据支持的洞察（**L2**）。已保存的 **画像（L3）** 记录长期个人信息，并持续更新特定问题的答案。**资料库** 中的文档、代码和图片等 **资料（Resource）** 作为独立证据保留，可与学习记忆一起检索。
 
-召回默认使用 **Fast**，并将带引用的上下文返回给 Agent。Fast、Normal 和 Deep 的默认上下文上限分别为 **8,000**、**16,000** 和 **24,000** 个 token。可在 YAML 中将 `search.default_recall_level` 设为 `fast`、`normal` 或 `deep`，用于未指定 `recall_level` 的 API 请求。显式指定的模式优先。
+召回默认使用 **Fast**，并将带引用的上下文返回给 Agent。当前源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 **8,000**、**12,000** 和 **16,000** 个 token。可在 YAML 中将 `search.default_recall_level` 设为 `fast`、`normal` 或 `deep`，用于未指定 `recall_level` 的 API 请求。显式指定的模式优先。
 
 [记忆与检索设计](docs/zh/indexing-retrieval.md) · [架构](docs/zh/architecture.md) · [配置](configs/README_CN.md)
 

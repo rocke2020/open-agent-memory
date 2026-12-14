@@ -104,7 +104,7 @@ def test_search_defaults_to_fast_without_profile_selection() -> None:
     assert "include_profile" not in SearchManyRequest.model_json_schema()["properties"]
 
 
-@pytest.mark.parametrize("mode,budget", [("normal", 16000), ("deep", 24000)])
+@pytest.mark.parametrize("mode,budget", [("normal", 12000), ("deep", 16000)])
 def test_omitted_mode_uses_operator_default_but_explicit_mode_wins(tmp_path, mode, budget):
     path = tmp_path / "default-mode.yaml"
     path.write_text(f"search:\n  default_recall_level: {mode}\n")

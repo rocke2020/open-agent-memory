@@ -48,7 +48,7 @@ dsh --profile headless
 3. 在相同配置中开启新的所有者会话，不携带原会话历史，询问：“我的 Copper Finch 项目何时评审？请引用保存的证据。”
 4. 检查召回上下文，并沿引用核对原始人类消息。只有正确的周四、15:20 及其来源进入新会话才算通过；无证据的猜对不算通过。
 
-自动召回和 `memory_search` 默认使用 Fast。显式调用 `memory_search` 时，可传入 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。插件默认上下文上限为 18,000 tokens；仅当宿主能容纳默认 Deep 上下文时，在同一插件条目设置 `maxContextTokens: 24000`。超过上限的响应会被拒绝，不会被截断。
+自动召回和 `memory_search` 默认使用 Fast。显式调用 `memory_search` 时，可传入 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。插件默认的 18,000 token 上限足以接收当前服务端源码中默认的 16,000 token Deep 上下文。若使用本示例中的 OAM 0.3.4 发布版，且宿主容量足够，请在同一插件条目中设置 `maxContextTokens: 24000`，以接收完整的 Deep 上下文。超过上限的响应会被拒绝，不会被截断。
 
 上述验收会写入真实测试记忆，并可能按服务配置触发付费索引。这是供用户执行的验收步骤，不代表这里已完成真实宿主验证。清理测试数据必须获得针对准确目标的明确授权。
 

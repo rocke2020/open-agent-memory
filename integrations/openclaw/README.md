@@ -92,9 +92,9 @@ The host must expose both hooks and matching isolated session identities. Automa
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. OAM 0.3.0 defaults to 8,000 context tokens for Fast, 16,000 for Normal, and 24,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. The server in this source tree defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The OAM 0.3.4 release uses 8,000, 16,000 and 24,000 respectively.
 
-Set `maxContextTokens` to at least 24,000 to consume complete Deep results at the default service limit when the agent can accommodate them. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
+If the host has room for full Deep results, set `maxContextTokens` to at least 16,000 for this source tree or 24,000 for the OAM 0.3.4 release. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
 
 ## Response and evidence boundaries
 

@@ -92,9 +92,9 @@ openclaw gateway restart
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。OAM 0.3.0 的 Fast、Normal 和 Deep 默认上下文上限分别为 8,000、16,000 和 24,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。当前服务端源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。OAM 0.3.4 发布版的上限分别为 8,000、16,000 和 24,000 token。
 
-若 Agent 可以容纳默认 Deep 上限下的完整结果，将 `maxContextTokens` 设为至少 24,000。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
+若宿主容量足够，请将 `maxContextTokens` 设为至少 16,000，以接收当前源码中默认的 Deep 完整响应。使用 OAM 0.3.4 发布版时，请设为至少 24,000。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
 
 ## 响应与证据边界
 

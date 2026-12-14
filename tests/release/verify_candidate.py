@@ -162,8 +162,8 @@ def main() -> None:
                 recalled["diagnostics"]["context_budget"]["limit"]
                 == {
                     "fast": 8000,
-                    "normal": 16000,
-                    "deep": 24000,
+                    "normal": 12000,
+                    "deep": 16000,
                 }[selected]
             )
             save(out / f"recall-{mode or 'default'}.json", recalled)

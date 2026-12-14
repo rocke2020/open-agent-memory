@@ -215,7 +215,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.fast.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
 | `search.fast.max_results` | integer > 0 | `88` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.normal` | object | mapping | Nested settings. Child fields follow. |
-| `search.normal.context_max_tokens` | integer > 0 | `16000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
+| `search.normal.context_max_tokens` | integer > 0 | `12000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.normal.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.normal.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
@@ -225,7 +225,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.normal.max_results` | integer > 0 | `128` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.normal.rerank_candidates` | integer > 0 or null | `48` | Optional model input cap. Null sends full bounded fused list. Must not exceed fused_candidates. |
 | `search.deep` | object | mapping | Nested settings. Child fields follow. |
-| `search.deep.context_max_tokens` | integer > 0 | `24000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
+| `search.deep.context_max_tokens` | integer > 0 | `16000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.deep.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.deep.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
@@ -605,8 +605,8 @@ Fast, Normal and Deep use the following numeric presets. If a request omits `rec
 | Mode | Context tokens | Channel candidates | Fused candidates | Temporal nodes | Source seeds | Results per pool |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
-| Normal | 16,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 24,000 | 64 | 154 | 300 | 36 | 154 |
+| Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
+| Deep | 16,000 | 64 | 154 | 300 | 36 | 154 |
 
 The canonical direct-recall deadlines are 3 seconds for Fast and 5 seconds for Normal and Deep. Batch and planned recall split one selected context total across their child searches. Valid numeric preset overrides in operator YAML take precedence over the defaults. Recall-only preset changes preserve the indexed generation. [Operator configuration](../docs/operations.md#1-configuration)
 

@@ -89,7 +89,7 @@ claude mcp add oam \
 
 ## 工具
 
-`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。OAM 0.3.2 的 Fast、Normal 和 Deep 三档默认上下文上限分别为 8,000、16,000 和 24,000 token。
+`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。当前服务端源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。OAM 0.3.4 发布版的上限分别为 8,000、16,000 和 24,000 token。
 
 | 工具 | OAM 请求 | 输入 | 返回 |
 |---|---|---|---|

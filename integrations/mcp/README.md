@@ -89,7 +89,7 @@ For authenticated deployments, also set `OAM_USER_API_KEY` in the client's envir
 
 ## Tools
 
-`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. OAM 0.3.2 presets Fast, Normal and Deep default to 8,000, 16,000 and 24,000 context tokens respectively.
+`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. The server in this source tree defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The OAM 0.3.4 release uses 8,000, 16,000 and 24,000 respectively.
 
 | Tool | OAM call | Input | Returns |
 |---|---|---|---|

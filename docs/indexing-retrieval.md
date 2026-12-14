@@ -167,7 +167,7 @@ Rank roots by relevance before recency and admit complete groups in relevance or
 
 Repeated identical complete temporal metadata may share context-local `Time Tn: ...` definitions and `Time: Tn` references. Source-time inheritance is applied first. Text bodies, citations, temporal roles, event ranges, precision and timezone information remain intact; structured items retain their original metadata. Sharing is used only when the complete rendered string, including definitions, costs fewer context tokens than the existing rendering. The definitions count toward the same context budget.
 
-Canonical Fast, Normal and Deep totals are 8,000, 16,000 and 24,000 tokens. `context_tokens` counts the complete returned rendering with local `o200k_base`. Hosts budget their complete model input separately using their answer model's tokenizer. Plugins reject or omit a response whose complete context exceeds their host cap rather than clipping it.
+In this source tree, Fast, Normal and Deep default to 8,000, 12,000 and 16,000 tokens. The v0.3.4 release defaults to 8,000, 16,000 and 24,000 tokens respectively. `context_tokens` counts the complete returned rendering with local `o200k_base`. Hosts budget their complete model input separately using their answer model's tokenizer. Plugins reject or omit a response whose complete context exceeds their host cap rather than clipping it.
 
 `include.chunks: false` omits full original bodies while retaining eligible learned content and genuine citations. With chunks enabled, required owner support precedes optional neighboring originals. A bounded supplemental excerpt preserves source identity and does not authorize further expansion. A later complete original replaces an excerpt only when its complete rendering fits.
 

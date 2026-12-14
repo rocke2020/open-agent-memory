@@ -48,7 +48,7 @@ The first threshold sends the batch; each completed turn resets the idle timer. 
 3. Start a new owner session in the same profile, without the first session's history. Ask: “When is my Copper Finch project review? Cite the saved evidence.”
 4. Inspect the recalled context and follow its citation to the original human message. Pass only if the correct Thursday/15:20 detail and its source reach this fresh session. An unsupported correct guess is not a pass.
 
-Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default host context ceiling is 18,000 tokens; use `maxContextTokens: 24000` in the same plugin entry only when your host can consume default Deep contexts. Oversized responses are rejected, never truncated.
+Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default 18,000-token host limit covers the 16,000-token Deep preset in the server source tree. For the OAM 0.3.4 release used here, set `maxContextTokens: 24000` in the same plugin entry if the host can accept full Deep responses. Oversized responses are rejected, never truncated.
 
 These steps perform real capture and may trigger paid indexing under your server configuration. They are a user-run acceptance recipe, not a claim of a live-host test here. Remove test data only through an explicitly authorized exact-target removal.
 

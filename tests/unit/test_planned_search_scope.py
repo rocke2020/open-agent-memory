@@ -54,9 +54,9 @@ def empty_result(request, deadline):
     "configured,explicit,expected,budget",
     [
         ("fast", None, "fast", 8000),
-        ("deep", None, "deep", 24000),
+        ("deep", None, "deep", 16000),
         ("normal", "fast", "fast", 8000),
-        ("fast", "normal", "normal", 16000),
+        ("fast", "normal", "normal", 12000),
     ],
 )
 def test_search_resolves_mode_before_allocating_child_context(

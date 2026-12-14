@@ -303,9 +303,9 @@ async def test_openapi_search_contracts_exclude_profile_selection(client) -> Non
     "configured,explicit,expected,budget",
     [
         (None, None, "fast", 8000),
-        ("deep", None, "deep", 24000),
+        ("deep", None, "deep", 16000),
         ("normal", "fast", "fast", 8000),
-        ("fast", "normal", "normal", 16000),
+        ("fast", "normal", "normal", 12000),
     ],
 )
 @pytest.mark.parametrize(
@@ -404,8 +404,8 @@ async def test_capabilities_publish_limits_without_secrets(client) -> None:
     assert search["fact_source_bodies"] == "required"
     for mode, budget, graph in (
         ("fast", 8000, "off"),
-        ("normal", 16000, "light"),
-        ("deep", 24000, "light"),
+        ("normal", 12000, "light"),
+        ("deep", 16000, "light"),
     ):
         assert {"causal_graph", "fact_source_bodies"}.isdisjoint(search[mode])
         assert search[mode]["context_max_tokens"] == budget

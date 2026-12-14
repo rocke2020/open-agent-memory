@@ -166,7 +166,7 @@ Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，�
 
 实验性的 `ranked_deduplicated` 在 ranked 基础上，只有来源和唯一引文校验通过、完整时间证据相同、且事实无检索路径时，用已选择的精确完整原文替换普通事实。原文保留其来源组排序位置及完整文字。不匹配、节选或截断的原文不替换，具有不同时间证据或检索路径的事实及必需洞察支持均保留。槽位在替换前计数，token 计数和最终重建使用投影结果。`diagnostics.context_budget.source_deduplicated_fact_ids` 列出被替换事实。任一模式在包含正文时均可使用此策略。
 
-最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用服务端默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、16,000 和 24,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
+最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用服务端默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、12,000 和 16,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
 
 可用顶层字段 `query_prefix` 覆盖本次请求的查询嵌入前缀，批量或规划检索的各个子请求也沿用该设置。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会直接对原始查询生成嵌入。词法检索、时间推断和查询规划使用原始查询文本。如果格式化后的完整查询超出嵌入模型的输入上限，检索会跳过稠密向量检索，并报告嵌入降级。[嵌入格式指南（英文）](../embedding-format-tips.md)
 
@@ -196,7 +196,7 @@ Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列�
 
 时间窗口没有直接命中和合格时间种子时，可先在窗口内寻找有相关性的合格事实，再跟随时间关联，保留时间依据和现有候选、截止和预算限制。
 
-直接、批量、规划召回接受 `fast`、`normal`、`deep`。显式 `recall_level` 优先，其次是已保存的运维覆盖，最后是 YAML 的 `search.default_recall_level`。打包 YAML 默认使用 Fast，上下文上限 8,000 token，关闭图扩展。Normal 和 Deep 的 YAML 上限分别为 16,000 和 24,000 token，实体扩展均为 `light`。上下文预算优先使用显式请求覆盖，其次使用所选模式的已保存运维覆盖，最后使用其 YAML 值。Deep 与 Normal 共享词法归一化、图权重和可选重排路径，保留独立的候选与上下文上限。直接请求默认期限为 Fast 3 秒、Normal 和 Deep 5 秒，调用方设定更早的期限时仍以该期限为准。未知值（包括 `mid`）返回 `422`。三档复用现有索引代次，并可召回有支撑的 L2 洞察。
+直接、批量、规划召回接受 `fast`、`normal`、`deep`。显式 `recall_level` 优先，其次是已保存的运维覆盖，最后是 YAML 的 `search.default_recall_level`。打包 YAML 默认使用 Fast，上下文上限 8,000 token，关闭图扩展。Normal 和 Deep 的 YAML 上限分别为 12,000 和 16,000 token，实体扩展均为 `light`。上下文预算优先使用显式请求覆盖，其次使用所选模式的已保存运维覆盖，最后使用其 YAML 值。Deep 与 Normal 共享词法归一化、图权重和可选重排路径，保留独立的候选与上下文上限。直接请求默认期限为 Fast 3 秒、Normal 和 Deep 5 秒，调用方设定更早的期限时仍以该期限为准。未知值（包括 `mid`）返回 `422`。三档复用现有索引代次，并可召回有支撑的 L2 洞察。
 
 每种模式独立选择 `entity_semantic_graph`。Fast 默认为 `"off"`，跳过实体与语义图扩展。Normal 和 Deep 默认 `light`，沿共享实体 ID 扩展，包括有支撑的别名。任何模式均可选择 `full`，进一步沿已存语义链接扩展。共享 `search.causal_graph` 默认为 `false`。启用时，普通与时间检索增加有界的出向结果到原因遍历。关闭时，日期过滤和时间关联仍可用。将 `entity_semantic_graph: "off"` 和 `causal_graph: false` 同时设置可禁用全部普通图扩展。三种模式仍保留直接向量与词法检索、时间检索，以及原有上限、期限和上下文预算。在 YAML 中给 "off" 加引号。[配置模型](../../src/oam/config.py)拒绝非法图值及已移除的全局 `search.fast_graph` 键。Fast 专用的严格布尔请求字段 `fast_graph` 为 `true` 时选择 `light`，为 `false` 时选择 `off`，省略或为 `null` 时继承模式配置。使用 `overrides.causal_graph` 可独立选择任何模式的因果遍历。[直接、批量和规划搜索处理器](../../src/oam/api/search.py)遵守此行为。Normal 或 Deep 带 `true` 返回 422，带 `false` 保持原模式不变。诊断和相关日志将选择的 `entity_semantic_graph` 显示为 `graph`，并记录 `causal_graph`、执行通道和降级。关闭因果遍历时会省略对应的 SQL 扩展分支。实体、语义与因果结果共用一个图融合通道，不重复投票。查询措辞不改变图选项。
 
@@ -214,7 +214,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 配对的可选 `time_basis` 与 `time_window` 显式覆盖查询日期解析。`time_basis` 支持 `event`、`referenced`、`mentioned`、`created`、`updated`，窗口 `start` 与 `end` 必须有时区且开始早于结束。半开窗口只改变时间排序，其他通道和最终接收可使用窗口外证据。若没有显式窗口，使用本次捕获的 UTC 参考时刻，或提供带时区的 `reference_time` 和 IANA `reference_timezone`。受支持的英语、中文和部分日语日期可在任一模式启用时间传播。两个绝对日历端点经 `to`、`from … till/until …`、`between … and`、范围标点、到、至或 から … まで 连接时，半开区间包含最后的日、月或年，本地边界遵循夏令时。独立日期、反转端点、紧邻的 `compare`、`compared` 或 `comparing A to B` 及钟点或相对时间范围视为有歧义。裸 `A to B` 可作为范围，解析器不分类更广的自然语言比较意图。歧义、无效和不支持的隐式日期保留普通召回并报告诊断，非法显式窗口拒绝。权限来自用户绑定，无独立租户或集合选择器。召回的生成模型调用次数为零。
 
-批量将同一模式和时间选项用于每条调用方查询，无显式窗口时按共享冻结时刻分别解析。开始前校验 `search.max_queries` 和每条查询 token 上限。一个模式总额平均分配，余数分给前几条，未用预算不再分配。两条查询时 Fast、Normal、Deep 每条分别获得 4,000、8,000、12,000 tokens。每条继承 `include.chunks`，独立保留 `items`、完整 `context`、诊断和完整计数，只入选可放入份额的组。结果报告 `ok` 或 `partial`、按序索引、合计 `context_tokens` 以及各失败码。全部失败则请求不可用。期限到后运行中的子查询标为超时，排队查询取消，已运行的只读查询可在自身超时内完成。能力接口提供并发和共享期限。批量编排用 `request.batch_deadline_seconds`。
+批量将同一模式和时间选项用于每条调用方查询，无显式窗口时按共享冻结时刻分别解析。开始前校验 `search.max_queries` 和每条查询 token 上限。一个模式总额平均分配，余数分给前几条，未用预算不再分配。按默认配置，批量请求包含两条查询时，Fast、Normal、Deep 模式下每条查询分别获得 4,000、6,000、8,000 token。每条继承 `include.chunks`，独立保留 `items`、完整 `context`、诊断和完整计数，只入选可放入份额的组。结果报告 `ok` 或 `partial`、按序索引、合计 `context_tokens` 以及各失败码。全部失败则请求不可用。期限到后运行中的子查询标为超时，排队查询取消，已运行的只读查询可在自身超时内完成。能力接口提供并发和共享期限。批量编排用 `request.batch_deadline_seconds`。
 
 规划搜索要求可选规划模型已启用。保留完整原始查询为首项，通过至少 1,024 输出 tokens 生成互补证据查询。原始与去重后的扩展共用 `search.max_queries`。只允许一项时直接搜索原始查询，规划状态 `skipped`，调用为零。统一参考时刻及原查询显式或可无歧义推断的窗口适用于所有子项。原查询日期有歧义时，不会生成共享窗口。响应报告已执行计划、实际调用数、模型用量及回退原因。价格无权威绑定，`cost` 为 null，服务商未报的用量为未知。模型失败或计划无效时，在剩余时间内使用原查询，不重试规划。规划与所有子查询共享 `request.delegated_deadline_seconds`，子项保留所选模式自身期限。批量搜索同样通过 `request.batch_deadline_seconds` 限制编排时间，更短的调用方期限优先。未完成规划请求可能在超时返回后继续排空，期限后不会派发子查询。规划角色未配置时能力显示禁用，路由返回能力不可用。子查询仍执行普通召回。
 

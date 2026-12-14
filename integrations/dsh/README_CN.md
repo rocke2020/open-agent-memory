@@ -85,9 +85,9 @@ DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。O
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。OAM 0.3.0 的 Fast、Normal 和 Deep 默认上下文上限分别为 8,000、16,000 和 24,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。当前服务端源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。OAM 0.3.4 发布版的上限分别为 8,000、16,000 和 24,000 token。
 
-若宿主可以容纳默认 Deep 上限下的完整响应，将 `maxContextTokens` 设为至少 24,000。服务端返回的完整上下文必须在插件的 `maxContextTokens`（默认 18,000）范围内。超限时，自动召回会记录警告并省略结果，显式搜索会返回错误。插件不会截断上下文。
+插件的 `maxContextTokens` 默认为 18,000，足以接收当前源码中默认的 Deep 完整响应。若使用 OAM 0.3.4 发布版的默认 Deep 配置，且宿主容量足够，请将该值设为至少 24,000。超限时，自动召回会记录警告并省略结果，显式搜索会返回错误。插件不会截断上下文。
 
 ## 验证
 

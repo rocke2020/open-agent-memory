@@ -192,7 +192,7 @@ search:
     source_seed_results: 36
     max_results: 88
   normal:
-    context_max_tokens: 16000
+    context_max_tokens: 12000
     entity_semantic_graph: light
     channel_candidates: 64
     fused_candidates: 128
@@ -202,7 +202,7 @@ search:
     source_seed_results: 36
     max_results: 128
   deep:
-    context_max_tokens: 24000
+    context_max_tokens: 16000
     entity_semantic_graph: light
     channel_candidates: 64
     fused_candidates: 154

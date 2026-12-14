@@ -44,7 +44,7 @@ openclaw gateway restart --safe
 
 The first threshold sends the batch; each new completed turn resets the idle timer. The private outbox survives restart. Keep the same destination, user, key and agent until pending delivery completes. Use `mode: server` to require the server endpoint or `mode: immediate` for direct retain. See [batching and recovery](../../docs/conversation-batch-indexing.md).
 
-Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The configuration above allows the service's default 24,000-token Deep context when the host can accommodate it; the plugin's unconfigured default is only 1,024 tokens. Oversized context is omitted during automatic recall and errors during explicit search; it is never truncated.
+Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The example allows the OAM 0.3.4 release’s full 24,000-token Deep context. For a server built from this source tree, 16,000 covers the default Deep context. Check that the host has enough room. The plugin defaults to 1,024 tokens when unconfigured. Oversized context is omitted during automatic recall and errors during explicit search; it is never truncated.
 
 ## 3. Verify the real owner path
 

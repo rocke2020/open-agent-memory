@@ -215,7 +215,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.fast.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
 | `search.fast.max_results` | 整数 > 0 | `88` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.normal` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `search.normal.context_max_tokens` | 整数 > 0 | `16000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
+| `search.normal.context_max_tokens` | 整数 > 0 | `12000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
 | `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.normal.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.normal.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
@@ -225,7 +225,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.normal.max_results` | 整数 > 0 | `128` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.normal.rerank_candidates` | 整数 > 0 或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
 | `search.deep` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `search.deep.context_max_tokens` | 整数 > 0 | `24000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
+| `search.deep.context_max_tokens` | 整数 > 0 | `16000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
 | `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.deep.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
@@ -605,8 +605,8 @@ Fast、Normal 和 Deep 使用下表中的数值预设。请求省略 `recall_lev
 | 模式 | 上下文 tokens | 通道候选 | 融合候选 | 时间节点 | 来源种子 | 每个结果池上限 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
-| Normal | 16,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 24,000 | 64 | 154 | 300 | 36 | 154 |
+| Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
+| Deep | 16,000 | 64 | 154 | 300 | 36 | 154 |
 
 单次直接召回的默认截止时间为 Fast 3 秒、Normal 和 Deep 5 秒。批量和规划召回将所选模式的一份上下文预算分给各个子查询。运维 YAML 中通过校验的预设数值优先于默认值。仅修改召回预设不会改变索引代次。[运维配置](../docs/zh/operations.md#1-配置)
 
