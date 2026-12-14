@@ -47,7 +47,7 @@ from oam.contracts.credentials import (
 )
 from oam.contracts.debug import ReplayRequest
 from oam.contracts.memory import MemoryCategory, MemoryKind, MemorySourceRole, MemoryType
-from oam.contracts.memory_settings import MemorySettingsPatch
+from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
 from oam.contracts.resources import ResourceMediaType
@@ -64,7 +64,12 @@ from oam.db.context import bind_user
 from oam.db.conversation_batching import append_turn, turn_status
 from oam.db.inspection import MemoryNotFound, SourceInspector
 from oam.db.interaction_admission import interaction_command
-from oam.db.memory_settings import patch_memory_settings, read_memory_settings
+from oam.db.memory_settings import (
+    patch_memory_settings,
+    patch_retrieval_settings,
+    read_memory_settings,
+    read_retrieval_settings,
+)
 from oam.db.migrations import load_migrations
 from oam.db.readiness import DATABASE_READINESS_TIMEOUT_SECONDS
 from oam.db.sources import AcceptanceReceipt, AcceptSource, SourceNotFound, SourceRepository
@@ -317,6 +322,10 @@ class APIRuntime(Protocol):
         profile_id: str = "user",
     ) -> dict: ...
 
+    def retrieval_settings(
+        self, actor: RequestActor, user_id: str, patch: RetrievalSettingsPatch | None = None
+    ) -> dict: ...
+
     def search_many(
         self, actor: RequestActor, user_id: str, request: SearchManyRequest
     ) -> dict: ...
@@ -535,13 +544,25 @@ class DatabaseRuntime:
     ) -> tuple[AuthorizedUser, T, OAMConfig]:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
-            config = read_memory_settings(connection).apply(self.config)
+            config = read_retrieval_settings(connection, authority, self.config).apply()
         request = request.resolve_defaults(config)
         try:
             request.validate_limits(config)
         except ValueError as exc:
             raise RecallInputLimitExceeded from exc
         return authority, request, config
+
+    def retrieval_settings(
+        self, actor: RequestActor, user_id: str, patch: RetrievalSettingsPatch | None = None
+    ) -> dict:
+        with self.pool.connection() as connection, connection.transaction():
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            if patch is not None:
+                self._authorize(connection, actor, user_id, "memory:append")
+            current = read_retrieval_settings(connection, authority, self.config)
+            if patch is not None:
+                current = patch_retrieval_settings(connection, authority, current, patch)
+            return current.response()
 
     def effective_capability_config(self) -> OAMConfig:
         with self.pool.connection() as connection:

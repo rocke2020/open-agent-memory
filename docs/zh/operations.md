@@ -39,7 +39,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 ## 1. 配置
 
-在运维 YAML 中设置 `search.default_recall_level` 及三种模式的 `search.<mode>.context_max_tokens`，作为启动默认值。**OAM 配置**可覆盖这四个字段，对所有 API 副本的新直接、批量和规划召回请求生效。显式请求选项优先。YAML 变更需重启 API。界面保存的覆盖即时生效并复用现有索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
+在 YAML 中设置 `search.default_recall_level` 和三种模式的 `search.<mode>.context_max_tokens`，重启 API 后生效。管理员可在 **Configuration（配置）** 中覆盖这四个部署默认值。`GET /v1/capabilities` 报告部署级设置。开发版中，用户可在 **OAM 配置** 中单独覆盖当前集合的检索设置。排查差异时，先查请求中的显式值，再查[集合设置](api.md#集合检索设置开发中)中的 `overrides` 和 `baseline`。保存的更改对各 API 副本的新召回请求生效，无需重建索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ### 可选决策模型
 

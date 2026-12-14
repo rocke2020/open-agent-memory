@@ -24,3 +24,12 @@ class MemorySettingsPatch(BaseModel):
     conversation_batching_max_turns: SafePositiveInt | None = None
     conversation_batching_idle_seconds: SafePositiveInt | None = None
     conversation_batching_max_estimated_tokens: SafePositiveInt | None = None
+
+
+class RetrievalSettingsPatch(BaseModel):
+    """Changed search fields for this collection. A null value restores inheritance."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    expected_revision: int = Field(ge=0)
+    overrides: dict[str, bool | int | float | str | list[float] | None] = Field(min_length=1)

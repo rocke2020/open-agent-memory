@@ -356,27 +356,187 @@
 
   async function loadUserConfigs() {
     const generation = state.generation;
-    const requestId = state.detailRequest;
+    const requestId = ++state.detailRequest;
+    const active = () => currentDetail(generation, "configs", requestId);
     const detail = byId("detail");
+    detail.replaceChildren(element("p", msg("Loading settings…")));
     try {
-      const { limits } = await capabilities();
-      if (!currentDetail(generation, "configs", requestId)) return;
-      const search = limits?.search;
-      const values = {
-        default_recall_level: search?.default_recall_level,
-        fast_context_max_tokens: search?.fast?.context_max_tokens,
-        normal_context_max_tokens: search?.normal?.context_max_tokens,
-        deep_context_max_tokens: search?.deep?.context_max_tokens,
-      };
-      detail.replaceChildren(element("h3", msg("Server defaults")), ...Object.entries(configFields).map(
-        ([key, label]) => labelValue(msg(label), configValue(key, values[key])),
-      ));
+      const settings = await json(route("retrieval-settings"));
+      if (!active()) return;
+      renderUserConfigs(settings, active);
       status(msg("Settings loaded."));
     } catch (error) {
-      if (!currentDetail(generation, "configs", requestId)) return;
-      detail.replaceChildren(element("p", msg("Server settings are unavailable.")));
+      if (!active()) return;
+      detail.replaceChildren(element("p", msg("Server settings are unavailable.")), button(msg("Reload settings"), loadUserConfigs));
       showError(error);
     }
+  }
+
+  function renderUserConfigs(settings, active) {
+    const { baseline, effective, overrides } = settings;
+    const form = element("form", undefined, "retrieval-settings");
+    const fields = element("fieldset");
+    const actions = element("div", undefined, "retrieval-actions");
+    const save = element("button", msg("Save changes"));
+    save.type = "submit";
+    const resetAll = button(msg("Reset all"), () => {
+      for (const reset of resets) reset();
+    });
+    actions.append(save, resetAll, button(msg("Reload settings"), loadUserConfigs));
+    const note = element("p", msg("Only {user} uses these settings. Reset a field to follow the server default.", { user: state.user }), "form-note");
+    const basics = element("div", undefined, "retrieval-fields");
+    fields.append(note, actions, basics);
+    form.append(fields);
+    const groups = new Map();
+    const changes = new Map();
+    let conflict = false;
+    const resets = [];
+    const choices = {
+      default_recall_level: Object.keys(recallLabels),
+      lexical_ranking: ["whole_query", "per_term"],
+      partial_match_gate: ["off", "user_fact_exchange"],
+      fact_source_bodies: ["required", "ranked", "ranked_deduplicated", "assistant_deduplicated"],
+      lexical_ranker: ["bm25", "fts"],
+      entity_semantic_graph: ["off", "light", "full"],
+    };
+    function groupFor(key) {
+      const group = key.split(".")[0];
+      const name = recallLabels[group] || (group === "normal_arm_weights" ? "Ranking weights" : "Shared retrieval settings");
+      if (!groups.has(name)) {
+        const section = element("details");
+        const grid = element("div", undefined, "retrieval-fields");
+        section.append(element("summary", msg(name)), grid);
+        fields.append(section);
+        groups.set(name, grid);
+      }
+      return groups.get(name);
+    }
+
+    // Edit the saved preference even when a smaller server pool limits current recall.
+    for (const [key, value] of Object.entries({ ...baseline, ...overrides })) {
+      const field = key.split(".").at(-1);
+      const basic = configFields[key.replace(".", "_")];
+      const title = basic ? msg(basic) : field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
+        .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)");
+      const boolean = typeof value === "boolean";
+      const weights = key === "fts_rank_weights";
+      const options = boolean ? [true, false] : choices[field];
+      const control = element(options ? "select" : "input");
+      control.id = "personal-" + key;
+      control.name = key;
+      const display = (v) => boolean ? msg(v ? "Enabled" : "Disabled") : configValue(key, v);
+      if (options) {
+        for (const choice of options) {
+          const option = element("option", display(choice));
+          option.value = choice;
+          control.append(option);
+        }
+      } else if (weights) {
+        control.type = "text";
+      } else {
+        control.type = "number";
+        control.required = baseline[key] !== null;
+        if (key.startsWith("normal_arm_weights.")) {
+          control.step = "any";
+          control.min = String(Number.MIN_VALUE);
+        } else if (["query_entity_boost", "graph_seed_min_similarity", "temporal_semantic_floor"].includes(key)) {
+          control.min = "0";
+          control.max = "1";
+          control.step = "any";
+        } else {
+          control.min = field === "personal_evidence_candidates" ? "0" : "1";
+          control.max = Number.MAX_SAFE_INTEGER;
+        }
+      }
+      const label = element("label", title);
+      label.htmlFor = control.id;
+      label.title = key;
+      const input = element("div", undefined, "config-input");
+      input.append(label, control);
+      const row = element("div", undefined, "config-setting");
+      const source = element("p", undefined, "form-note");
+      const saved = Object.hasOwn(overrides, key);
+      function update(next) {
+        const custom = next !== null;
+        if ((custom && saved && JSON.stringify(next) === JSON.stringify(value)) || (!custom && !saved)) changes.delete(key);
+        else changes.set(key, next);
+        reset.disabled = !custom && control.validity.valid;
+        save.disabled = conflict || !changes.size;
+        row.classList.toggle("custom", custom);
+        setText(source, msg(custom ? "Custom · Server default · {value}" : "Server default · {value}", { value: display(baseline[key]) }));
+      }
+      const inherit = () => {
+        control.value = baseline[key] ?? "";
+        control.setCustomValidity("");
+        update(null);
+      };
+      resets.push(inherit);
+      const reset = button(msg("Reset"), inherit);
+      setAttribute(reset, "aria-label", msg("Reset {setting} to server default", { setting: basic ? title : key }));
+      control.value = value ?? "";
+      if (baseline[key] === null) setAttribute(control, "placeholder", msg("No limit"));
+      update(saved ? value : null);
+      control.addEventListener("input", () => {
+        control.setCustomValidity("");
+        let next = control.value;
+        if (weights) {
+          const parts = next.split(",");
+          next = parts.map(Number);
+          if (parts.length !== 4 || parts.some(part => !part.trim()) || next.some(n => !Number.isFinite(n) || n < 0 || n > 1)) {
+            control.setCustomValidity(translate(msg("Use four weights between 0 and 1, separated by commas.")));
+          }
+        } else if (boolean) next = next === "true";
+        else if (control.type === "number") next = next ? control.valueAsNumber : null;
+        update(!saved && JSON.stringify(next) === JSON.stringify(baseline[key]) ? null : next);
+      });
+      row.append(input, reset, source);
+      if (effective[key] !== value && typeof value === "number") {
+        row.append(element("p", msg("Effective limit · {value}", { value: effective[key] }), "form-note"));
+      }
+      (basic ? basics : groupFor(key)).append(row);
+    }
+    form.addEventListener("invalid", event => {
+      const section = event.target.closest("details");
+      if (section) section.open = true;
+      status(msg("Check the highlighted settings before saving."), true);
+    }, true);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!active() || fields.disabled || conflict || !changes.size) return;
+      for (const mode of Object.keys(recallLabels)) {
+        const fused = form.elements.namedItem(mode + ".fused_candidates");
+        for (const field of ["max_results", "rerank_candidates"]) {
+          const limit = form.elements.namedItem(mode + "." + field);
+          if (!fused || !limit || (!changes.has(fused.name) && !changes.has(limit.name))) continue;
+          if (limit.valueAsNumber > fused.valueAsNumber) {
+            limit.closest("details").open = true;
+            limit.focus();
+            status(msg("Maximum results and rerank candidates cannot exceed fused candidates."), true);
+            return;
+          }
+        }
+      }
+      fields.disabled = true;
+      status(msg("Saving settings…"));
+      try {
+        const result = await json(route("retrieval-settings"), {
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: settings.revision, overrides: Object.fromEntries(changes) }),
+        });
+        if (!active()) return;
+        renderUserConfigs(result, active);
+        status(msg("Settings saved."));
+      } catch (error) {
+        if (!active()) return;
+        fields.disabled = false;
+        if (error.message === "MemorySettingsConflict") {
+          conflict = true;
+          save.disabled = true;
+          status(msg("Settings changed on the server. Reload settings before saving again."), true);
+        } else showError(error);
+      }
+    });
+    byId("detail").replaceChildren(form);
   }
 
   function setCredentialVisibility(toggle, visible) {
