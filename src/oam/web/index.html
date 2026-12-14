@@ -223,7 +223,7 @@
               <div id="retrieval-mode-field" hidden>
                 <label for="recall-level" data-i18n="Retrieval mode">Retrieval mode</label>
                 <select id="recall-level">
-                  <option value="" data-i18n="Use server default">Use server default</option>
+                  <option value="" data-i18n="Use collection default">Use collection default</option>
                   <option value="fast" data-i18n="Fast">Fast</option>
                   <option value="normal" data-i18n="Normal">Normal</option>
                   <option value="deep" data-i18n="Deep">Deep</option>
@@ -292,6 +292,11 @@
           <section class="card detail-panel" aria-labelledby="detail-title">
             <div class="panel-heading">
               <h2 id="detail-title" data-i18n="Details">Details</h2>
+              <div id="retrieval-views" class="log-scope" role="group" aria-label="Retrieved evidence" data-i18n-aria-label="Retrieved evidence" hidden>
+                <button class="secondary" type="button" data-retrieval="context" data-i18n="Context">Context</button>
+                <button class="secondary" type="button" data-retrieval="trace" data-i18n="Trace">Trace</button>
+                <button class="secondary" type="button" data-retrieval="json">JSON</button>
+              </div>
               <button id="close-memory" type="button" class="secondary" aria-label="Close details" data-i18n-aria-label="Close details" hidden>×</button>
               <div id="profile-refresh-controls" class="actions" hidden>
                 <select id="profile-refresh-mode" aria-label="Profile refresh mode" data-i18n-aria-label="Profile refresh mode">

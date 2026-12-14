@@ -1,6 +1,7 @@
 """Recorded output cannot outlive the source policy that supports it."""
 
 import time
+from dataclasses import replace
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -83,6 +84,27 @@ def test_recorded_trace_redacts_content_after_source_deletion(source_database):
     )
     debug = TraceRepository()
 
+    assert recall.record_trace(
+        "omitted",
+        0,
+        {"arms": {"dense": ["passage"]}},
+        {**result, "items": [], "context": "", "context_tokens": 0},
+    )
+    assert recall.record_trace(
+        "guided",
+        0,
+        {"arms": {}, "resource_rerank_ids": ["passage"], "rerank_scores": {"passage": 0.3}},
+        {**result, "items": [], "context": "", "context_tokens": 0},
+    )
+    reader = replace(debug_authority, capabilities=frozenset({"debug:read", "memory:read"}))
+    assert "candidate_previews" not in debug.get(connection, debug_authority, "omitted")
+    assert debug.get(connection, reader, "omitted")["candidate_previews"] == {
+        "passage": "Private text"
+    }
+    assert not debug.get(connection, reader, "trace").get("candidate_previews")
+    assert debug.get(connection, reader, "guided")["candidate_previews"] == {
+        "passage": "Private text"
+    }
     before = debug.get(connection, debug_authority, "trace")
     assert before["status"] == "recorded"
     assert before["result"]["context"] == result["context"]
@@ -104,3 +126,7 @@ def test_recorded_trace_redacts_content_after_source_deletion(source_database):
     after = debug.get(connection, debug_authority, "trace")
     assert after["status"] == "policy_redacted"
     assert "result" not in after
+    assert debug.get(connection, reader, "omitted") == {
+        "status": "policy_redacted",
+        "trace_id": "omitted",
+    }

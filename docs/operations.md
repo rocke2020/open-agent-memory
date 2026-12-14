@@ -39,7 +39,7 @@ Each mode selects `entity_semantic_graph` independently. Fast defaults to `"off"
 
 ## 1. Configuration
 
-Set `search.default_recall_level` and the three `search.<mode>.context_max_tokens` values in operator YAML for startup defaults. **OAM Configs** can override those fields across API replicas for new direct, batch and planned recall requests. Explicit request options take precedence. YAML changes require an API restart. Live overrides take effect on save and reuse the existing index. [Inspector setup](memory-web-ui.md#4-manage-retrieval-defaults)
+Set `search.default_recall_level` and the three `search.<mode>.context_max_tokens` values in operator YAML for startup defaults. Operator settings override these values across API replicas. A collection can override them in **OAM Configs** for new direct, batch and planned recall requests. Explicit request options take precedence. YAML changes require an API restart. Live overrides take effect on save and reuse the existing index. [Inspector setup](memory-web-ui.md#4-manage-retrieval-defaults)
 
 ### Optional decision model
 

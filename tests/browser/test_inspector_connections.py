@@ -295,7 +295,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 assert re.fullmatch(r"2 shown · \d+\.\d{2}s", retrieved_summary)
                 pause_trace = True
                 with page.expect_request("**/debug/traces/trace-one"):
-                    page.get_by_role("button", name="Explain this search", exact=True).click()
+                    page.get_by_role("button", name="Trace", exact=True).click()
                 page.locator("#item-list .list-item").first.click()
                 entities.get_by_role("button", name="Atlas", exact=True).wait_for()
                 with page.expect_response("**/debug/traces/trace-one") as traced:

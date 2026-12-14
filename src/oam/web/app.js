@@ -33,6 +33,10 @@
   const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
+  const retrievalMethods = {
+    dense: "Semantic", lexical: "Lexical", graph: "Graph", temporal: "Temporal",
+    resource_page_dense: "Resource Semantic", resource_page_lexical: "Resource Lexical",
+  };
   const configFields = {
     default_recall_level: "Default recall mode",
     fast_context_max_tokens: "Fast context budget (tokens)",
@@ -211,6 +215,7 @@
     closeEntity();
     state.generation += 1;
     state.latestRetrieval = null;
+    byId("retrieval-views").hidden = true;
     state.retrievalStorageKey = null;
     state.items = [];
     state.selectedItemKey = null;
@@ -356,27 +361,190 @@
 
   async function loadUserConfigs() {
     const generation = state.generation;
-    const requestId = state.detailRequest;
+    const requestId = ++state.detailRequest;
+    const active = () => currentDetail(generation, "configs", requestId);
     const detail = byId("detail");
+    detail.replaceChildren(element("p", msg("Loading settings…")));
     try {
-      const { limits } = await capabilities();
-      if (!currentDetail(generation, "configs", requestId)) return;
-      const search = limits?.search;
-      const values = {
-        default_recall_level: search?.default_recall_level,
-        fast_context_max_tokens: search?.fast?.context_max_tokens,
-        normal_context_max_tokens: search?.normal?.context_max_tokens,
-        deep_context_max_tokens: search?.deep?.context_max_tokens,
-      };
-      detail.replaceChildren(element("h3", msg("Server defaults")), ...Object.entries(configFields).map(
-        ([key, label]) => labelValue(msg(label), configValue(key, values[key])),
-      ));
+      const settings = await json(route("retrieval-settings"), { shouldHandleUnauthorized: active });
+      if (!active()) return;
+      renderUserConfigs(settings, active);
       status(msg("Settings loaded."));
     } catch (error) {
-      if (!currentDetail(generation, "configs", requestId)) return;
-      detail.replaceChildren(element("p", msg("Server settings are unavailable.")));
+      if (!active()) return;
+      detail.replaceChildren(element("p", msg("Server settings are unavailable.")), button(msg("Reload settings"), loadUserConfigs));
       showError(error);
     }
+  }
+
+  function renderUserConfigs(settings, active) {
+    const { baseline, effective, overrides } = settings;
+    const form = element("form", undefined, "retrieval-settings");
+    const fields = element("fieldset");
+    const actions = element("div", undefined, "retrieval-actions");
+    const save = element("button", msg("Save changes"));
+    save.type = "submit";
+    const resetAll = button(msg("Reset all"), () => {
+      for (const reset of resets) reset();
+    });
+    actions.append(save, resetAll, button(msg("Reload settings"), loadUserConfigs));
+    const note = element("p", msg("Only {user} uses these settings. Reset a field to follow the server default.", { user: state.user }), "form-note");
+    const basics = element("div", undefined, "retrieval-fields");
+    fields.append(note, actions, basics);
+    form.append(fields);
+    const groups = new Map();
+    const changes = new Map();
+    let conflict = false;
+    const resets = [];
+    const choices = {
+      default_recall_level: Object.keys(recallLabels),
+      lexical_ranking: ["whole_query", "per_term"],
+      partial_match_gate: ["off", "user_fact_exchange"],
+      fact_source_bodies: ["required", "ranked", "ranked_deduplicated", "assistant_deduplicated"],
+      lexical_ranker: ["bm25", "fts"],
+      entity_semantic_graph: ["off", "light", "full", "corroborated"],
+    };
+    function groupFor(key) {
+      const group = key.split(".")[0];
+      const name = recallLabels[group] || (group === "normal_arm_weights" ? "Ranking weights" : "Shared retrieval settings");
+      if (!groups.has(name)) {
+        const section = element("details");
+        const grid = element("div", undefined, "retrieval-fields");
+        section.append(element("summary", msg(name)), grid);
+        fields.append(section);
+        groups.set(name, grid);
+      }
+      return groups.get(name);
+    }
+
+    // Edit the saved preference even when a smaller server pool limits current recall.
+    for (const [key, value] of Object.entries({ ...baseline, ...overrides })) {
+      const field = key.split(".").at(-1);
+      if (field === "personal_evidence_candidates" || field === "personal_evidence") continue;
+      const basic = configFields[key.replace(".", "_")];
+      const labelKey = key.startsWith("normal_arm_weights.") ? retrievalMethods[field] : basic;
+      const title = labelKey ? msg(labelKey) : field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
+        .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)");
+      const boolean = typeof value === "boolean";
+      const weights = key === "fts_rank_weights";
+      const options = boolean ? [true, false] : choices[field];
+      const control = element(options ? "select" : "input");
+      control.id = "personal-" + key;
+      control.name = key;
+      const display = (v) => boolean ? msg(v ? "Enabled" : "Disabled") : configValue(key, v);
+      if (options) {
+        for (const choice of options) {
+          const option = element("option", display(choice));
+          option.value = choice;
+          control.append(option);
+        }
+      } else if (weights) {
+        control.type = "text";
+      } else {
+        control.type = "number";
+        control.required = baseline[key] !== null;
+        if (key.startsWith("normal_arm_weights.")) {
+          control.step = "any";
+          control.min = String(Number.MIN_VALUE);
+        } else if (["query_entity_boost", "graph_seed_min_similarity", "temporal_semantic_floor"].includes(key)) {
+          control.min = "0";
+          control.max = "1";
+          control.step = "any";
+        } else {
+          control.min = "1";
+          control.max = Number.MAX_SAFE_INTEGER;
+        }
+      }
+      const label = element("label", title);
+      label.htmlFor = control.id;
+      label.title = key;
+      const input = element("div", undefined, "config-input");
+      input.append(label, control);
+      const row = element("div", undefined, "config-setting");
+      const source = element("p", undefined, "form-note");
+      const saved = Object.hasOwn(overrides, key);
+      function update(next) {
+        const custom = next !== null;
+        if ((custom && saved && JSON.stringify(next) === JSON.stringify(value)) || (!custom && !saved)) changes.delete(key);
+        else changes.set(key, next);
+        reset.disabled = !custom && control.validity.valid;
+        save.disabled = conflict || !changes.size;
+        row.classList.toggle("custom", custom);
+        setText(source, msg(custom ? "Custom · Server default · {value}" : "Server default · {value}", { value: display(baseline[key]) }));
+      }
+      const inherit = () => {
+        control.value = baseline[key] ?? "";
+        control.setCustomValidity("");
+        update(null);
+      };
+      resets.push(inherit);
+      const reset = button(msg("Reset"), inherit);
+      setAttribute(reset, "aria-label", msg("Reset {setting} to server default", { setting: labelKey ? title : key }));
+      control.value = value ?? "";
+      if (baseline[key] === null) setAttribute(control, "placeholder", msg("No limit"));
+      update(saved ? value : null);
+      control.addEventListener("input", () => {
+        control.setCustomValidity("");
+        let next = control.value;
+        if (weights) {
+          const parts = next.split(",");
+          next = parts.map(Number);
+          if (parts.length !== 4 || parts.some(part => !part.trim()) || next.some(n => !Number.isFinite(n) || n < 0 || n > 1)) {
+            control.setCustomValidity(translate(msg("Use four weights between 0 and 1, separated by commas.")));
+          }
+        } else if (boolean) next = next === "true";
+        else if (control.type === "number") next = next ? control.valueAsNumber : null;
+        update(!saved && JSON.stringify(next) === JSON.stringify(baseline[key]) ? null : next);
+      });
+      row.append(input, reset, source);
+      if (effective[key] !== value && typeof value === "number") {
+        row.append(element("p", msg("Effective limit · {value}", { value: effective[key] }), "form-note"));
+      }
+      (basic ? basics : groupFor(key)).append(row);
+    }
+    form.addEventListener("invalid", event => {
+      const section = event.target.closest("details");
+      if (section) section.open = true;
+      status(msg("Check the highlighted settings before saving."), true);
+    }, true);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!active() || fields.disabled || conflict || !changes.size) return;
+      for (const mode of Object.keys(recallLabels)) {
+        const fused = form.elements.namedItem(mode + ".fused_candidates");
+        for (const field of ["max_results", "rerank_candidates"]) {
+          const limit = form.elements.namedItem(mode + "." + field);
+          if (!fused || !limit || (changes.get(fused.name) == null && changes.get(limit.name) == null)) continue;
+          if (limit.valueAsNumber > fused.valueAsNumber) {
+            limit.closest("details").open = true;
+            limit.focus();
+            status(msg("Maximum results and rerank candidates cannot exceed fused candidates."), true);
+            return;
+          }
+        }
+      }
+      fields.disabled = true;
+      status(msg("Saving settings…"));
+      try {
+        const result = await json(route("retrieval-settings"), {
+          shouldHandleUnauthorized: active,
+          method: "PATCH", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: settings.revision, overrides: Object.fromEntries(changes) }),
+        });
+        if (!active()) return;
+        renderUserConfigs(result, active);
+        status(msg("Settings saved."));
+      } catch (error) {
+        if (!active()) return;
+        fields.disabled = false;
+        if (error.message === "MemorySettingsConflict") {
+          conflict = true;
+          save.disabled = true;
+          status(msg("Settings changed on the server. Reload settings before saving again."), true);
+        } else showError(error);
+      }
+    });
+    byId("detail").replaceChildren(form);
   }
 
   function setCredentialVisibility(toggle, visible) {
@@ -950,6 +1118,7 @@
     state.logOffset = 0;
     if (view === "reflect" || state.view === "reflect" || (state.view === "retrieve" && view !== "retrieve")) status("");
     state.view = view;
+    byId("retrieval-views").hidden = true;
     renderCollectionUpdated();
     state.detailRequest += 1;
     state.listRequest += 1;
@@ -2172,6 +2341,7 @@
   async function openItem(item) {
     clearSourceMessages();
     openCollectionReader();
+    if (state.view === "retrieve") selectRetrievalView(null);
     state.selectedItemKey = itemKey(item);
     updateGraphSelection(byId("item-list"));
     for (const [index, control] of [...byId("item-list").querySelectorAll(".list-item")].entries()) {
@@ -3969,7 +4139,8 @@
     const view = state.view;
     const query = byId("query").value.trim();
     if (!query) return;
-    const requestId = ++state.detailRequest;
+    // Keep the last successful search inspectable until a new result replaces it.
+    const requestId = view === "retrieve" ? null : ++state.detailRequest;
     const listRequest = ++state.listRequest;
     const retrievalRequest = view === "retrieve" ? ++state.retrievalRequest : null;
     const isLatestRequest = () => retrievalRequest === null
@@ -4111,25 +4282,195 @@
       element("pre", result.context || msg("No matching current evidence."), "source-text"),
     );
     if (result.diagnostics?.partial) detail.append(element("p", msg("Some indexing or retrieval stages are incomplete."), "form-note"));
-    if (result.trace_id) detail.append(button(msg("Explain this search"), () => explain(result.trace_id)));
+    byId("retrieval-views").hidden = state.view !== "retrieve" || !result.trace_id;
+    selectRetrievalView("context");
+    if (isMemoryCollection() && result.trace_id) {
+      detail.append(button(msg("Explain this search"), () => showRecording({ result, query }, "json")));
+    }
   }
 
-  async function explain(traceId) {
+  function selectRetrievalView(view) {
+    for (const control of byId("retrieval-views").children) {
+      control.setAttribute("aria-pressed", String(control.dataset.retrieval === view));
+    }
+  }
+
+  byId("retrieval-views").addEventListener("click", event => {
+    const view = event.target.dataset.retrieval;
+    const retrieval = state.latestRetrieval;
+    if (!view || !retrieval || state.view !== "retrieve") return;
+    selectRetrievalView(view);
+    clearSourceMessages();
+    state.selectedItemKey = null;
+    for (const item of byId("item-list").querySelectorAll('[aria-current="true"]')) item.setAttribute("aria-current", "false");
+    if (view === "context") {
+      state.detailRequest += 1;
+      showRetrieval(retrieval);
+      return;
+    }
+    showRecording(retrieval, view);
+  });
+
+  async function showRecording(retrieval, view) {
+    const detail = byId("detail");
+    const owner = state.view;
+    // Keep the two representations together only while inspecting this recording.
+    const existing = detail.querySelector(".trace-record");
+    if (existing) {
+      existing.dataset.view = view;
+      return;
+    }
     const generation = state.generation;
-    const view = state.view;
     const requestId = ++state.detailRequest;
+    const active = () => currentDetail(generation, owner, requestId);
+    const traceId = retrieval.result.trace_id;
+    const record = element("section", undefined, "trace-record");
+    record.dataset.view = view;
+    record.append(element("p", msg("Loading details…")));
+    detail.replaceChildren(record);
     try {
-      const trace = await json(route(`debug/traces/${encodeURIComponent(traceId)}`));
-      if (!currentDetail(generation, view, requestId)) return;
-      clearSourceMessages();
-      byId("detail").replaceChildren(
-        element("h3", msg("Trace {id}", { id: traceId })),
-        labelValue(msg("Recorded status"), enumLabel(trace.status)),
-        element("pre", JSON.stringify(trace.decisions || {}, null, 2), "source-text"),
+      const trace = await json(route(`debug/traces/${encodeURIComponent(traceId)}`), { shouldHandleUnauthorized: active });
+      if (!active()) return;
+      if (trace.status !== "recorded" || !trace.decisions) {
+        const reason = trace.status === "policy_redacted" ? msg("Hidden by current policy")
+          : trace.status === "artifacts_expired" ? msg("Trace expired") : msg("Unavailable");
+        detail.replaceChildren(labelValue(msg("Recorded status"), reason));
+        return;
+      }
+      record.replaceChildren(
+        element("h3", retrieval.query),
+        ...(owner === "retrieve" ? [renderTrace(retrieval, trace)] : []),
+        element("pre", JSON.stringify(owner === "retrieve" ? trace : trace.decisions, null, 2), "source-text"),
+        element("small", msg("Trace {id}", { id: traceId }), "form-note"),
       );
-      status(msg("Trace {status}.", { status: enumLabel(trace.status) }));
-      openCollectionReader();
-    } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+    } catch (error) {
+      if (active()) detail.replaceChildren(element("p", errorMessage(error), "form-note"));
+    }
+  }
+
+  function renderTrace({ result, mode }, { decisions, candidate_previews: previews = {} }) {
+    const diagnostic = decisions.diagnostics || result.diagnostics || {};
+    const timing = diagnostic.timing_ms || {};
+    const budget = decisions.packing?.context_budget || diagnostic.context_budget || {};
+    const recorded = decisions.arms || {};
+    const arms = Object.keys(retrievalMethods).filter(name => Object.hasOwn(recorded, name))
+      .map(name => [name, recorded[name]]);
+    // An experimental pass can run without adding any new candidates.
+    if (recorded.personal_evidence || timing.personal_evidence != null) {
+      arms.push(["personal_evidence", recorded.personal_evidence || []]);
+    }
+    const hits = arms.flatMap(([, ids]) => ids);
+    const selected = new Map(result.items.map((item, index) => [item.unit_id, { item, rank: index + 1 }]));
+    const fusion = new Map((decisions.fusion || []).map(row => [row.unit_id, row]));
+    const reasons = {
+      context_or_result_limit: "Context or result limit",
+      missing_or_invalid_source_support: "Missing source support",
+      missing_or_ineligible_support: "Missing source support",
+      complete_group_exceeds_hard_limit: "Context or result limit",
+      partial_match_without_local_witness: "Insufficient local evidence",
+      insight_not_primary_seed: "Secondary insight",
+    };
+    const method = name => msg(retrievalMethods[name] || name);
+    const score = value => Number(value.toPrecision(5));
+    const ms = value => `${Number(value.toFixed(1))} ms`;
+    const flow = element("div", undefined, "trace-flow");
+    const stats = element("div", undefined, "trace-stats");
+    if (mode) stats.append(element("strong", enumLabel(mode)));
+    if (timing.total != null) stats.append(element("span", msg("Server time {time}", { time: ms(timing.total) })));
+    stats.append(element("span", msg("{count} unique candidates", { count: new Set(hits).size })));
+    if (diagnostic.partial) stats.append(element("strong", msg("Partial"), "trace-warning"));
+    flow.append(stats);
+    if (diagnostic.search_config?.personal_evidence_candidates > 0 && !recorded.personal_evidence && timing.personal_evidence == null) {
+      flow.append(labelValue("personal_evidence", msg("Not run")));
+    }
+    if (diagnostic.degraded?.length) flow.append(labelValue(msg("Degraded"), diagnostic.degraded.join(", ")));
+    const filter = element("input");
+    filter.type = "search";
+    setAttribute(filter, "placeholder", msg("Find by text or unit ID"));
+    setAttribute(filter, "aria-label", msg("Find by text or unit ID"));
+    flow.append(filter);
+
+    function stage(parent, title, count, subtitle, expanded = false) {
+      const section = element("details");
+      section.open = expanded;
+      const summary = element("summary");
+      const heading = element("span");
+      heading.append(element("strong", title));
+      if (subtitle != null) heading.append(element("small", subtitle));
+      summary.append(heading, element("strong", count, "trace-count"));
+      section.append(summary);
+      parent.append(section);
+      return section;
+    }
+
+    const lists = [];
+    function candidates(parent, ids, metric, ranked = true) {
+      const list = element("div", undefined, "trace-candidates");
+      parent.append(list);
+      const rows = ids.map((id, i) => {
+        const hit = selected.get(id);
+        const text = hit?.item.text || previews[id] || id;
+        const row = hit ? button("", () => openItem(hit.item), "trace-row") : element("div", undefined, "trace-row");
+        row.title = id;
+        if (ranked) row.append(element("span", i + 1, "trace-rank"));
+        const body = element("span");
+        body.append(element("span", text, "trace-preview"));
+        const detail = metric?.(id);
+        if (detail != null) body.append(element("small", detail));
+        const reason = budget.omission_reasons?.[id];
+        if (hit) body.append(element("small", msg("Result #{rank}", { rank: hit.rank }), "trace-selected"));
+        else if (reason) body.append(element("small", msg(reasons[reason] || reason), "trace-warning"));
+        row.append(body);
+        list.append(row);
+        return { row, search: `${id} ${text}`.toLowerCase() };
+      });
+      const empty = element("p", msg("No matching items."), "form-note");
+      empty.hidden = rows.length > 0;
+      list.append(empty);
+      lists.push(term => {
+        for (const entry of rows) entry.row.hidden = !entry.search.includes(term);
+        empty.hidden = rows.some(entry => !entry.row.hidden);
+      });
+    }
+
+    const search = stage(flow, msg("Retrieval methods"), hits.length, msg("Hits across methods, including duplicates"), true);
+    const methods = element("div", undefined, "trace-methods");
+    search.append(methods);
+    for (const [name, ids] of arms) {
+      const duration = timing[name] != null ? ms(timing[name])
+        : name === "lexical" && timing.fts != null ? `FTS ${ms(timing.fts)}` : null;
+      const lane = stage(methods, method(name), ids.length, duration, true);
+      candidates(lane, ids, id => {
+        const contribution = fusion.get(id)?.contributions?.find(vote => vote.arm === name);
+        return contribution?.score == null ? null : `RRF +${score(contribution.score)}`;
+      });
+    }
+    if (decisions.fusion) {
+      const merged = stage(flow, msg("Rank fusion (RRF)"), fusion.size, msg("Combines ranks across methods"));
+      candidates(merged, [...fusion.keys()], id => () => {
+        const row = fusion.get(id);
+        const votes = (row.contributions || []).map(vote => `${translate(method(vote.arm))} #${vote.rank}`);
+        return [`RRF ${score(row.score)}`, ...votes].join(" · ");
+      });
+    }
+    if (decisions.rerank_scores) {
+      const scores = decisions.rerank_scores;
+      const ids = Object.keys(scores).sort((a, b) => scores[b] - scores[a]);
+      const rerank = stage(flow, msg("Reranker scores"), ids.length, timing.rerank == null ? null : ms(timing.rerank));
+      candidates(rerank, ids, id => score(scores[id]), false);
+    }
+    // A rejected root can still reach context as support for an Insight.
+    const exclusions = new Set([...(budget.omitted_ids || []), ...Object.keys(budget.omission_reasons || {})]);
+    const omitted = [...exclusions].filter(id => !selected.has(id));
+    if (omitted.length) candidates(stage(flow, msg("Omitted candidates"), omitted.length), omitted, null, false);
+    const tokens = budget.limit == null ? result.context_tokens : `${budget.used} / ${budget.limit}`;
+    const output = stage(flow, msg("Final results"), result.items.length, msg("{count} context tokens", { count: tokens }));
+    candidates(output, result.items.map(item => item.unit_id), null, false);
+    filter.addEventListener("input", () => {
+      const term = filter.value.trim().toLowerCase();
+      for (const apply of lists) apply(term);
+    });
+    return flow;
   }
 
   byId("query").addEventListener("keydown", event => {

@@ -559,3 +559,72 @@ async def test_operator_updates_reach_another_api_and_preserve_inflight_recall(
         assert _ok(await reopened.get(SETTINGS, headers=operator)) == updated
         after_restart = _ok(await reopened.post("/v1/recall", headers=user, json=recall))
         _assert_recall(after_restart, mode="deep", limit=1100, contains_claim=True)
+
+
+async def test_collection_overrides_reset_and_reach_recall(removal_database, operator_settings):
+    operator, config_path = operator_settings
+    path = f"/v1/users/{USER}/retrieval-settings"
+    user = removal_database.headers
+    saved = {
+        "fast.fused_candidates": 64,
+        "fast.max_results": 60,
+        "fast.personal_evidence_candidates": 3,
+        "fast.context_max_tokens": 700,
+    }
+    async with _client(config_path) as client:
+        baseline = _ok(await client.get(path, headers=user))
+        assert baseline["effective"]["fast.max_results"] == 88
+        body = {"expected_revision": 0, "overrides": saved}
+        for denied in (removal_database.other_headers, removal_database.root_headers):
+            assert (await client.get(path, headers=denied)).status_code == 404
+            assert (await client.patch(path, headers=denied, json=body)).status_code == 404
+        for bad in ({"fast.fused_candidates": 64}, {"fast.max_results": True}, {"max_queries": 1}):
+            rejected = await client.patch(path, headers=user, json={**body, "overrides": bad})
+            assert rejected.status_code == 422, rejected.text
+        assert _ok(await client.get(path, headers=user)) == baseline
+        assert _ok(await client.patch(path, headers=user, json=body))["overrides"] == saved
+        assert (await client.patch(path, headers=user, json=body)).status_code == 409
+        reset = _ok(
+            await client.patch(
+                path,
+                headers=user,
+                json={"expected_revision": 1, "overrides": {"fast.max_results": None}},
+            )
+        )
+        assert "fast.max_results" not in reset["overrides"]
+        assert reset["effective"]["fast.max_results"] == 64
+        assert reset["effective"]["fast.personal_evidence_candidates"] == 3
+        _ok(
+            await client.patch(
+                SETTINGS,
+                headers=operator,
+                json={"expected_revision": 0, "fast_context_max_tokens": 500},
+            )
+        )
+
+    async with _client(config_path) as client:
+        restored = _ok(await client.get(path, headers=user))
+        assert restored["baseline"]["fast.context_max_tokens"] == 500
+        assert restored["effective"]["fast.context_max_tokens"] == 700
+        for overrides, limit, candidates in [
+            ({}, 700, 3),
+            ({"context_max_tokens": 600, "personal_evidence_candidates": 0}, 600, 0),
+        ]:
+            response = _ok(
+                await client.post(
+                    "/v1/recall",
+                    headers=user,
+                    json={"user_id": USER, "query": QUERY, "overrides": overrides},
+                )
+            )
+            _assert_recall(response, mode="fast", limit=limit, contains_claim=True)
+            trace = _ok(
+                await client.get(
+                    f"/v1/users/{USER}/debug/traces/{response['trace_id']}", headers=user
+                )
+            )
+            diagnostic = trace["decisions"]["diagnostics"]
+            assert diagnostic["search_config"]["max_results"] == 64
+            assert diagnostic["search_config"]["personal_evidence_candidates"] == candidates
+            assert ("personal_evidence" in diagnostic["timing_ms"]) == bool(candidates)
+        assert _ok(await client.get(path, headers=user)) == restored

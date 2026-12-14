@@ -203,18 +203,19 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
     def respond(route):
         path = urlparse(route.request.url).path
         if path == "/v1/capabilities":
+            route.fulfill(json={"features": {"operator_memory_settings": False}})
+        elif path == "/v1/users/alice/retrieval-settings":
+            defaults = {
+                "default_recall_level": "normal",
+                "normal.entity_semantic_graph": "corroborated",
+                "deep.entity_semantic_graph": "corroborated",
+                "fast.context_max_tokens": 1800,
+                "normal.context_max_tokens": 2700,
+                "deep.context_max_tokens": 3600,
+                "fast.personal_evidence_candidates": 0,
+            }
             route.fulfill(
-                json={
-                    "features": {"operator_memory_settings": False},
-                    "limits": {
-                        "search": {
-                            "default_recall_level": "normal",
-                            "fast": {"context_max_tokens": 1800},
-                            "normal": {"context_max_tokens": 2700},
-                            "deep": {"context_max_tokens": 3600},
-                        }
-                    },
-                }
+                json={"baseline": defaults, "effective": defaults, "overrides": {}, "revision": 0}
             )
         elif path == "/v1/recall":
             payload = route.request.post_data_json
@@ -248,16 +249,19 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         page.get_by_role("button", name="Connect", exact=True).click()
         page.get_by_role("button", name="OAM Configs", exact=True).click()
         settings = page.get_by_role("region", name="OAM Configs")
-        settings.get_by_text("2700", exact=True).wait_for()
-        assert settings.get_by_text("Normal", exact=True).is_visible()
-        assert settings.get_by_text("1800", exact=True).is_visible()
-        assert settings.get_by_text("3600", exact=True).is_visible()
-        assert not settings.get_by_role("spinbutton").count()
+        assert settings.get_by_label("Default recall mode", exact=True).input_value() == "normal"
+        for mode, tokens in (("Fast", "1800"), ("Normal", "2700"), ("Deep", "3600")):
+            control = settings.get_by_label(f"{mode} context budget (tokens)", exact=True)
+            assert control.input_value() == tokens
+        assert not settings.locator('[name*="personal_evidence"]').count()
+        for tier in ("normal", "deep"):
+            graph = settings.locator(f'[name="{tier}.entity_semantic_graph"]')
+            assert graph.input_value() == "corroborated"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
 
         page.get_by_role("button", name="Retrieve", exact=True).click()
         mode = page.get_by_label("Retrieval mode", exact=True)
-        assert mode.locator("option:checked").inner_text() == "Use server default"
+        assert mode.locator("option:checked").inner_text() == "Use collection default"
         page.locator("#query").fill("Find a supported item")
         page.get_by_role("button", name="Retrieve evidence", exact=True).click()
         detail = page.locator("#detail")

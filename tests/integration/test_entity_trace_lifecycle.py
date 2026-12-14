@@ -9,6 +9,7 @@ from typing import cast
 
 import pytest
 from psycopg_pool import ConnectionPool
+from test_core_http import core_database as core_database
 from test_recall_repository import add_fact
 from test_recall_repository import recall_database as recall_database
 

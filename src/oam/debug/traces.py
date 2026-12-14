@@ -11,6 +11,8 @@ from oam.db.entity_eligibility import ELIGIBLE_ENTITY_NAME_SUPPORT
 from oam.retrieval.context import context_token_count, render_context, report_calendar
 from oam.tokens import ESTIMATOR, estimate_units, estimated_tokens
 
+CANDIDATE_PREVIEW_CHARS = 160
+
 
 class TraceNotFound(LookupError):
     """No retained trace is available to this user."""
@@ -73,18 +75,23 @@ class TraceRepository:
             candidate_ids = {
                 item_id for ids in decisions.get("arms", {}).values() for item_id in ids
             }
-            candidate_ids.update(item["unit_id"] for item in result.get("items", []))
             candidate_ids.update(decisions.get("resource_rerank_ids", ()))
+            result_ids = {item["unit_id"] for item in result.get("items", [])}
+            preview_ids = candidate_ids - result_ids if authority.allows("memory:read") else set()
+            previews = {}
+            candidate_ids.update(result_ids)
             candidate_ids.update(decisions.get("ranked_page_unit_ids", ()))
             candidate_ids.update(recorded_path_nodes(result))
             if candidate_ids:
                 rows = connection.execute(
                     f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
-                    "SELECT unit_id FROM eligible WHERE unit_id=ANY(%s)",
-                    (list(candidate_ids),),
+                    "SELECT unit_id,CASE WHEN unit_id=ANY(%s) THEN left(content_text,%s) END "
+                    "FROM eligible WHERE unit_id=ANY(%s)",
+                    (list(preview_ids), CANDIDATE_PREVIEW_CHARS, list(candidate_ids)),
                 ).fetchall()
                 if {item[0] for item in rows} != candidate_ids:
                     return {"trace_id": trace_id, "status": "policy_redacted"}
+                previews = {unit: text for unit, text in rows if text is not None}
             witnesses = recorded_alias_witnesses(result)
             if witnesses:
                 rows = connection.execute(
@@ -112,6 +119,7 @@ class TraceRepository:
                 "read_seq": read_seq,
                 "generation_id": generation_id,
                 "decisions": decisions,
+                **({"candidate_previews": previews} if previews else {}),
                 "result": result,
             }
 
