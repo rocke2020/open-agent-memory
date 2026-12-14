@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用服务器的生效默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.4.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述当前代码中的 API。HTTP 请求省略 `recall_level` 时采用集合的生效默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.4.md)。
 
 ## 1. 全局路由
 
@@ -12,7 +12,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 - `GET /health/live` 报告 API 进程存活。
 - `GET /health/ready` 执行有界的数据库和模式检查、已启用角色的模型配置检查、模型容量接收检查以及适用的内嵌工作进程检查。通过返回 `200`，失败返回 `503` 及脱敏原因。该检查不调用模型。
-- `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看生效设置。`features.deep_recall` 标明支持 Deep。实际访问能力通过授权的数据操作验证。
+- `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看部署级设置，不含集合覆盖。`features.deep_recall` 标明支持 Deep。实际访问能力通过授权的数据操作验证。
 - `GET /ui/` 提供同源 Inspector 客户端。网页资源没有内嵌用户内容或持久化凭据。
 
 ## 2. 管理
@@ -163,19 +163,31 @@ PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 
 
 保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，请求体中 `user_id` 必须匹配，`document_id` 可省略（由路径标识资源）或提供匹配值，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试复用回执。文档始终属于证据资源。
 
+### 集合检索设置（开发中）
+
+`GET /v1/users/{user_id}/retrieval-settings` 需要该集合的 `memory:read` 权限。响应包含集合修订号 `revision`、部署默认值 `baseline`、集合已保存的覆盖值 `overrides` 和合并后的 `effective`。三个映射都使用 `search` 下的扁平键名，嵌套字段用点分隔。可调整各模式预设、候选与结果数量、图扩展和融合权重等。比如 `normal_arm_weights.graph` 同时影响 Normal 和 Deep。集合不能更改 `max_query_tokens`、`max_queries`、`query_concurrency`、固定常量或近似最近邻（ANN）扫描参数。
+
+`PATCH /v1/users/{user_id}/retrieval-settings` 还需要 `memory:append` 权限。将最近读取的 `revision` 作为 `expected_revision` 发送。以下示例在修订号为 0 时将默认模式改为 Normal，并将该模式的上下文上限设为 5,000 token。
+
+```json
+{"expected_revision":0,"overrides":{"default_recall_level":"normal","normal.context_max_tokens":5000}}
+```
+
+保存后返回更新后的四个字段。省略的键保留原值，传入 `null` 则删除该项覆盖，恢复继承当前部署默认值。修订冲突返回 `409`，请重新读取并核对变更后再提交。无效键、值或合并后不合法的组合返回 `422`。如果后续 YAML 变更使结果数或重排候选数上限超过融合候选数，`effective` 和实际召回会将该上限限制在融合候选数以内。`overrides` 中保存的偏好保持不变。
+
 ### 召回
 
 Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，在包含正文时纳入每条已入选事实的支持原文。实验性的 `ranked` 保留完整事实、真实引文、来源及时间，而在恢复和本地筛选后，让符合条件的完整原文作为独立候选参与竞争。引用来源扩展、仅用于来源详情和附属可选邻居不强制带入全文，因此可能省略有用的未引用文字。洞察引用与证据资源独立执行资格校验。设置 `include.chunks: false` 可省略原文全文。两种策略均验证来源、按支持证据去重，并遵守完整上下文预算。`diagnostics.context_budget.fact_source_bodies` 报告生效的排名策略。
 
 实验性的 `ranked_deduplicated` 在 ranked 基础上，只有来源和唯一引文校验通过、完整时间证据相同、且事实无检索路径时，用已选择的精确完整原文替换普通事实。原文保留其来源组排序位置及完整文字。不匹配、节选或截断的原文不替换，具有不同时间证据或检索路径的事实及必需洞察支持均保留。槽位在替换前计数，token 计数和最终重建使用投影结果。`diagnostics.context_budget.source_deduplicated_fact_ids` 列出被替换事实。任一模式在包含正文时均可使用此策略。
 
-最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用服务端默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、12,000 和 16,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
+最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用集合默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、12,000 和 16,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
 
 可用顶层字段 `query_prefix` 覆盖本次请求的查询嵌入前缀，批量或规划检索的各个子请求也沿用该设置。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会直接对原始查询生成嵌入。词法检索、时间推断和查询规划使用原始查询文本。如果格式化后的完整查询超出嵌入模型的输入上限，检索会跳过稠密向量检索，并报告嵌入降级。[嵌入格式指南（英文）](../embedding-format-tips.md)
 
 省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格的学习条目及其引用。Fast 和 Normal 可返回洞察、完整的结构化支持列表及预算内的支持事实。Deep 要求纳入全部支持事实。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。直接、批量和规划召回均遵循此契约。召回不会读取或注入已保存的画像。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。
 
-Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列的证据资源引用。文本资源在 `ranked_pages` 中按不同的 `source_id` 和 `source_version` 对列出；PDF 还包含从 1 开始的物理 `page`。数组受现有 `max_results` 限制。证据正文放不下时仍可返回引用。启用此选项后，渲染证据默认上限为 8,000 tokens。设置 `overrides.context_max_tokens: 16000` 可保留 8,000-token 基础证据，并追加能够放入预算的合格资源段落。预算在排序后应用。用 `include.chunks: false` 可只接收引用而不接收完整段落正文。
+Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列的证据资源引用。文本资源在 `ranked_pages` 中按不同的 `source_id` 和 `source_version` 对列出；PDF 还包含从 1 开始的物理 `page`。数组受现有 `max_results` 限制。证据正文放不下时仍可返回引用。启用此选项后，即使集合设置了 Normal 预算，渲染证据仍默认使用 8,000 token 上限。设置 `overrides.context_max_tokens: 16000` 可保留 8,000-token 基础证据，并追加能够放入预算的合格资源段落。预算在排序后应用。用 `include.chunks: false` 可只接收引用而不接收完整段落正文。
 
 ```json
 {
@@ -205,7 +217,7 @@ Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列�
 
 开发版的三种模式均支持 `"overrides":{"entity_semantic_graph":"corroborated"}`。直接检索与排序后，系统可在原有预算内补入一处有独立依据的后续用户原文或别名关联原文。该选项不参与图通道投票。生效条件见[索引与检索](indexing-retrieval.md)。
 
-Fast、Normal 和 Deep 均提供可配置预设。可选 `overrides` 仅在本次请求中覆盖所选预设（`search.fast`、`search.normal` 或 `search.deep`）的指定字段和共享的 `lexical_ranking`、`partial_match_gate`、`adjacent_user_context`、`adjacent_user_context_max_chars`、`causal_graph`、`fact_source_bodies`。省略字段继承配置，支持可空的字段可显式清空。例如 `{"user_id":"alice","query":"What happened last month?","recall_level":"fast","overrides":{"temporal_nodes":300}}` 将 Fast 遍历调至 300 节点并沿用 `max_results: 88`。直接和批量及规划的各子查询继承覆盖，覆盖后的上下文总额在子查询间分配。未知字段、非法值和合并后的非法组合在检索前返回 422。模型、凭据、超时及其他共享设置由运维控制。Fast 的非 null `fast_graph` 优先于 `overrides.entity_semantic_graph`。`diagnostics.search_config` 记录有效预设和共享覆盖，子查询最终上限取其预算份额。[配置参考](../../configs/README_CN.md#7-时间遍历预算与请求覆盖)
+Fast、Normal 和 Deep 均提供可配置预设。可选 `overrides` 仅在本次请求中覆盖所选预设（`search.fast`、`search.normal` 或 `search.deep`）的指定字段和共享的 `lexical_ranking`、`partial_match_gate`、`adjacent_user_context`、`adjacent_user_context_max_chars`、`causal_graph`、`fact_source_bodies`。省略字段继承配置，支持可空的字段可显式清空。例如 `{"user_id":"alice","query":"What happened last month?","recall_level":"fast","overrides":{"temporal_nodes":300}}` 将 Fast 遍历调至 300 节点并沿用 `max_results: 88`。直接和批量及规划的各子查询继承覆盖，覆盖后的上下文总额在子查询间分配。未知字段、非法值和合并后的非法组合在检索前返回 422。模型绑定、凭据和服务端时限由运维控制。Fast 的非 null `fast_graph` 优先于 `overrides.entity_semantic_graph`。`diagnostics.search_config` 记录有效预设和共享覆盖，子查询最终上限取其预算份额。[配置参考](../../configs/README_CN.md#7-时间遍历预算与请求覆盖)
 
 Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的候选评分。各自 `rerank_candidates` 默认为 48，可单次覆盖，null 选择完整的有界融合列表。通过 `allow_partial` 允许评分失败降级时，保留融合相关性，并在 `diagnostics.degraded` 标记 `rerank`。[重排设置](../../configs/README_CN.md#6-来源正文与重排)
 
@@ -305,7 +317,7 @@ L1 移除立即排除选中条目及受影响洞察。已存画像在手动或�
 
 内置 `/ui/` Inspector 使用公开路由查看 L1 和 L2 的来源、读取和刷新默认画像及额外的具名画像、管理资源，以及查看任务就绪状态和直接召回的跟踪记录。用户凭据仅保存在当前页面内存中。来源和生成内容按纯文本显示，页面使用同源资源和内容安全策略（CSP）。[持久化画像路由](profiles.md)
 
-记忆视图使用类型化记忆列表，包含 **来自消息** 和 **洞察** 两个标签页。不带参数的 UI URL 打开记忆视图，`?view=memories` 打开 **来自消息**，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。快速筛选在已加载记录中查找文字和来源 ID。来源 ID 由服务端在分页前精确筛选。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择 **使用服务器默认设置** 时省略模式。视图显示覆盖、耗时、上下文 token 数及前 10 条结果。选择加载更多可查看同一响应中的其余结果。打开结果可查看引用证据及其标识。回答由调用方生成。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
+记忆视图使用类型化记忆列表，包含 **来自消息** 和 **洞察** 两个标签页。不带参数的 UI URL 打开记忆视图，`?view=memories` 打开 **来自消息**，`?view=memories&type=insight` 打开“洞察”，`?view=insights` 仍可作为别名。首页（`?view=home`）显示用户范围内的总数和最近学习的记录，个人侧栏各视图也有各自的 `view` URL。表格、时间线和来源图展示已加载记录，时间线按索引创建日期分组，来源图将记忆连接到实际引用的来源 ID。快速筛选在已加载记录中查找文字和来源 ID。来源 ID 由服务端在分页前精确筛选。选择记录会重新读取类型化详情，打开详情及原始来源消息。记忆详情显示实体标签和可筛选的因果、时间、共享实体、更新及相似关系。聚焦关系图每页展示所选记忆和最多六条相邻记忆，有向链接以箭头表示，选择节点会重新读取对应的类型化详情。列表视图保留准确的关系和时间信息。检索视图向 `/v1/recall` 提交原始查询、`allow_partial: true` 及所选的 `fast`、`normal` 或 `deep` 模式。选择 **使用记忆集合默认值** 时省略模式。视图显示覆盖、耗时、上下文 token 数及前 10 条结果。选择加载更多可查看同一响应中的其余结果。打开结果可查看引用证据及其标识。回答由调用方生成。请求失败时会显示错误，并保留上次成功的结果。查询成功时，即使返回空结果，也会替换旧结果。通过环回地址访问时，Inspector 可以在本地浏览器中保存最近一次成功查询时返回的证据快照。其中可能包含后来已修改或排除的来源摘录。打开引用的记忆、洞察或资源时，仍会向服务器请求符合当前来源资格的详情。类别筛选在服务端分页前执行。星图显示前 200 条已加载且匹配的记录之间最多 2,000 条关联，提供语义、时间、实体和因果开关。
 
 画像资料通过 `/profile-data` API 管理，无独立的 Inspector 视图。API 接受按子类型定义的 JSON 值、可选的来源修订及截至时间元数据，保留原始信封，并要求修订时提供预期的活跃版本。手动或配置的自动用户画像刷新可纳入资料变更。生成的正文为只读。
 

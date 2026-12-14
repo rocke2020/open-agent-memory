@@ -113,9 +113,9 @@ v0.3.0 支持 `resource.pdf_parser: mineru`。API 为每个接收的 PDF 版本�
 
 ## 6. 候选检索与排序
 
-API 在校验所选模式的覆盖设置、选择预算、分解计划请求和发起检索前，先确定生效模式。显式指定的 `recall_level` 优先。请求省略该字段时，API 使用配置的默认模式，标准 YAML 设为 Fast。直接、批量和规划召回使用相同优先级。Inspector 在用户选择模式前使用服务器默认值；MCP、OpenClaw 和 DSH 接入默认显式发送 Fast。
+API 在校验所选模式的覆盖设置、选择预算、分解计划请求和发起检索前，先确定生效模式。直接、批量和规划召回按字段依次采用显式请求值、集合覆盖、运维覆盖和 YAML 默认值。标准 YAML 选择 Fast。Normal 直接召回开启 `include.ranked_pages` 时，未显式传入 `overrides.context_max_tokens` 的请求仍使用 8,000 token 上限。
 
-v0.3.0 提供[部署级记忆设置](api.md#部署级记忆设置)。专用运维密钥或明确指定的管理员密钥可以保存默认召回模式和三种模式的渲染上下文预算。每个新召回请求从 PostgreSQL 读取同一份已保存的覆盖设置并应用到 YAML 值，再解析请求选项。显式请求选项优先。内置 Inspector 初始选择**使用服务器默认设置**，仅在用户选定模式后才发送该字段。[召回运行时](../../src/oam/api/runtime.py) · [请求契约](../../src/oam/contracts/search.py) · [默认配置](../../configs/defaults.yaml)
+[部署级记忆设置](api.md#部署级记忆设置)控制默认模式和各模式的渲染上下文预算。开发中的[集合检索设置](api.md#集合检索设置开发中)允许用户为当前集合调整预设、图扩展和权重，无需重建索引。Inspector 选择**使用记忆集合默认值**时省略 `recall_level`。MCP、OpenClaw 和 DSH 默认显式发送 Fast。[召回运行时](../../src/oam/api/runtime.py) · [请求契约](../../src/oam/contracts/search.py) · [默认配置](../../configs/defaults.yaml)
 
 召回采用一份绝对截止时间，并用完整原始查询计算语义向量。显式日期窗口优先于确定性的查询时间解释。窗口影响时间排序，其他检索通道找到的合格证据仍可来自窗口外。当前来源策略和租户、用户权限严格限制资格。
 

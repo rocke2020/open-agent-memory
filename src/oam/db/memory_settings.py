@@ -1,13 +1,17 @@
-"""Deployment overrides for recall and newly accepted indexing sources."""
+"""Deployment and personal retrieval settings and deployment indexing policy."""
 
+import math
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
 from psycopg import Connection
 from psycopg.types.json import Jsonb
 
+from oam.auth.credentials import AuthorizedUser
 from oam.config import ConversationBatchingConfig, IngestionChunkConfig, OAMConfig, SearchConfig
-from oam.contracts.memory_settings import MemorySettingsPatch
+from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
+from oam.db.context import bind_user
 
 RECALL_MODES = ("fast", "normal", "deep")
 INDEXING_FIELDS = (
@@ -156,3 +160,143 @@ def patch_memory_settings(
     if row is None:
         raise MemorySettingsConflict
     return MemorySettings(*row)
+
+
+# Only search behavior is personal. Admission, pool and ANN limits stay global.
+_TIER_FIELDS = (
+    "context_max_tokens",
+    "entity_semantic_graph",
+    "channel_candidates",
+    "personal_evidence_candidates",
+    "fused_candidates",
+    "temporal_nodes",
+    "source_seed_results",
+    "max_results",
+)
+_RETRIEVAL_FIELDS = (
+    "default_recall_level",
+    "rrf_k",
+    "lexical_ranking",
+    "resource_document_guidance",
+    "partial_match_gate",
+    "adjacent_user_context",
+    "adjacent_user_context_max_chars",
+    "causal_graph",
+    "fact_source_bodies",
+    "lexical_ranker",
+    "fts_rank_weights",
+    "query_entity_boost",
+    "graph_seed_min_similarity",
+    "graph_seed_max",
+    "relation_candidates",
+    "entity_candidates_per_entity",
+    "entities_per_seed",
+    "links_per_seed",
+    "temporal_seed_max",
+    "temporal_coverage_buckets",
+    "temporal_neighbors",
+    "temporal_semantic_floor",
+    *(f"normal_arm_weights.{arm}" for arm in ("lexical", "dense", "graph", "temporal")),
+    *(f"{mode}.{field}" for mode in RECALL_MODES for field in _TIER_FIELDS),
+    "normal.rerank_candidates",
+    "deep.rerank_candidates",
+)
+
+
+def _retrieval_values(config: OAMConfig) -> dict:
+    search = config.search.model_dump(mode="json")
+    values = {}
+    for key in _RETRIEVAL_FIELDS:
+        group, _, field = key.partition(".")
+        values[key] = search[group][field] if field else search[group]
+    return values
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalSettings:
+    baseline: OAMConfig
+    revision: int
+    overrides: dict[str, Any]
+
+    def apply(self, *, changed: Collection[str] = ()) -> OAMConfig:
+        if not self.overrides:
+            return self.baseline
+        search = self.baseline.search.model_dump()
+        for key, value in self.overrides.items():
+            group, _, field = key.partition(".")
+            if field:
+                search[group][field] = value
+            else:
+                search[key] = (
+                    tuple(value) if key == "fts_rank_weights" and isinstance(value, list) else value
+                )
+        # A later YAML change can leave previously valid limits above the fused pool.
+        # Preserve saved preferences, but validate newly edited limits without clipping.
+        for mode in RECALL_MODES:
+            if f"{mode}.fused_candidates" in changed:
+                continue
+            tier = search[mode]
+            for field in ("max_results", "rerank_candidates"):
+                if tier.get(field) is not None and f"{mode}.{field}" not in changed:
+                    tier[field] = min(tier[field], tier["fused_candidates"])
+        return self.baseline.model_copy(
+            update={"search": SearchConfig.model_validate(search, strict=True)}
+        )
+
+    def response(self) -> dict:
+        baseline = _retrieval_values(self.baseline)
+        return {
+            "revision": self.revision,
+            "baseline": baseline,
+            "overrides": self.overrides,
+            "effective": _retrieval_values(self.apply()),
+        }
+
+
+def read_retrieval_settings(
+    connection: Connection, authority: AuthorizedUser, config: OAMConfig
+) -> RetrievalSettings:
+    bind_user(connection.cursor(), authority)
+    row = connection.execute(
+        "SELECT m.revision, m.overrides, u.retrieval_revision, u.retrieval_overrides "
+        "FROM users u CROSS JOIN memory_settings m "
+        "WHERE m.singleton AND u.tenant_id=%s AND u.user_id=%s AND u.state='active'",
+        (authority.tenant_id, authority.user_id),
+    ).fetchone()
+    if row is None:
+        raise PermissionError("User unavailable")
+    baseline = MemorySettings(row[0], row[1]).apply(config)
+    return RetrievalSettings(baseline, row[2], row[3])
+
+
+def patch_retrieval_settings(
+    connection: Connection,
+    authority: AuthorizedUser,
+    current: RetrievalSettings,
+    patch: RetrievalSettingsPatch,
+) -> RetrievalSettings:
+    if current.revision != patch.expected_revision:
+        raise MemorySettingsConflict
+    for key, value in patch.overrides.items():
+        if key not in _RETRIEVAL_FIELDS:
+            raise MemorySettingsInvalid("Unknown retrieval setting")
+        if isinstance(value, float) and not math.isfinite(value):
+            raise MemorySettingsInvalid("Weights and thresholds must be finite")
+        if isinstance(value, int) and value > 2**53 - 1:
+            raise MemorySettingsInvalid("Integer exceeds the supported range")
+    proposed = {
+        key: value
+        for key, value in (current.overrides | patch.overrides).items()
+        if value is not None
+    }
+    updated = RetrievalSettings(current.baseline, current.revision + 1, proposed)
+    updated.apply(changed=patch.overrides.keys())
+    row = connection.execute(
+        "UPDATE users SET retrieval_revision=retrieval_revision+1, retrieval_overrides=%s "
+        "WHERE tenant_id=%s AND user_id=%s AND state='active' AND retrieval_revision=%s "
+        "RETURNING retrieval_revision",
+        (Jsonb(proposed), authority.tenant_id, authority.user_id, current.revision),
+    ).fetchone()
+    if row is None:
+        raise MemorySettingsConflict
+    return updated

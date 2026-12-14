@@ -70,7 +70,7 @@ from oam.contracts.memory import (
     MemorySourceRole,
     MemoryType,
 )
-from oam.contracts.memory_settings import MemorySettingsPatch
+from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
 from oam.contracts.operations import (
     OperationError,
     OperationReadiness,
@@ -192,7 +192,7 @@ PUBLIC_LIMIT_SECTIONS = (
 )
 
 
-ResourceBody = TypeVar("ResourceBody", bound=BaseModel)
+JSONBody = TypeVar("JSONBody", bound=BaseModel)
 
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
 OPERATOR_MONITORING = "/v1/operator/monitoring"
@@ -740,6 +740,7 @@ def create_app(
     )
     schemas.update(conversation_schema.pop("$defs"))
     schemas["ConversationTurnAppend"] = conversation_schema
+    schemas["RetrievalSettingsPatch"] = RetrievalSettingsPatch.model_json_schema()
     schemas["EvidenceTextResourceRequest"] = _resource_evidence_schema(RetainTextDocument)
     schemas["EvidenceURLResourceRequest"] = _resource_evidence_schema(RetainURLDocument)
     return app
@@ -966,7 +967,7 @@ def _register_reserved_routes(
             )
         )
 
-    async def bounded_resource_body(request: Request, model: type[ResourceBody]) -> ResourceBody:
+    async def bounded_json_body(request: Request, model: type[JSONBody]) -> JSONBody:
         await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).authenticate(request.state.actor)
@@ -1002,7 +1003,7 @@ def _register_reserved_routes(
         user_id: str,
         idempotency_key: str = Header(alias="Idempotency-Key", min_length=1),
     ) -> dict:
-        body = await bounded_resource_body(request, ProfileDataRequest)
+        body = await bounded_json_body(request, ProfileDataRequest)
         if "if-match" in request.headers:
             raise HTTPException(422, detail={"code": "InvalidProfileDataRequest"})
         return await run_in_threadpool(
@@ -1079,7 +1080,7 @@ def _register_reserved_routes(
                 )
             )
         )
-        body = await bounded_resource_body(request, ProfileDataRequest)
+        body = await bounded_json_body(request, ProfileDataRequest)
         if body.profile_data_id != profile_data_id:
             raise HTTPException(422, detail={"code": "InvalidProfileDataRevision"})
         return await run_in_threadpool(
@@ -1232,7 +1233,7 @@ def _register_reserved_routes(
     async def set_resource_labels(
         request: Request, user_id: str, resource_id: str
     ) -> ResourceLabelsRequest:
-        body = await bounded_resource_body(request, ResourceLabelsRequest)
+        body = await bounded_json_body(request, ResourceLabelsRequest)
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).set_resource_labels(
@@ -1258,7 +1259,7 @@ def _register_reserved_routes(
     async def set_resource_title(
         request: Request, user_id: str, resource_id: str
     ) -> ResourceTitleRequest:
-        body = await bounded_resource_body(request, ResourceTitleRequest)
+        body = await bounded_json_body(request, ResourceTitleRequest)
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).set_resource_title(
@@ -1536,6 +1537,36 @@ def _register_reserved_routes(
         body = body.resolve_defaults(config)
         _validate_limits(body, config)
         return body
+
+    @app.get("/v1/users/{user_id}/retrieval-settings", tags=["Recall"])
+    def get_retrieval_settings(request: Request, user_id: str) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).retrieval_settings(request.state.actor, user_id)
+        )
+
+    @app.patch(
+        "/v1/users/{user_id}/retrieval-settings",
+        tags=["Recall"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/RetrievalSettingsPatch"}
+                    }
+                },
+            }
+        },
+    )
+    async def update_retrieval_settings(request: Request, user_id: str) -> dict:
+        body = await bounded_json_body(request, RetrievalSettingsPatch)
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).retrieval_settings(
+                    request.state.actor, user_id, body
+                )
+            )
+        )
 
     @app.post("/v1/recall", tags=["Recall"])
     def search(request: Request, body: RecallRequest) -> dict:
@@ -2068,7 +2099,7 @@ def _content_call_inner(call):
         raise HTTPException(409, detail={"code": "ConversationTurnTransferred"}) from exc
     except ConversationMessageTooLarge as exc:
         raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
-    except (IdempotencyConflict, SourceVersionConflict) as exc:
+    except (IdempotencyConflict, SourceVersionConflict, MemorySettingsConflict) as exc:
         raise HTTPException(409, detail={"code": type(exc).__name__}) from exc
     except (PdfPageOutOfRange, PdfFigureOutOfRange) as exc:
         raise HTTPException(422, detail={"code": type(exc).__name__}) from exc

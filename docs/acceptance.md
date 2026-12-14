@@ -102,7 +102,7 @@ Verify migration 0040 from populated migration 0039 data and confirm append, lex
 
 ### Three-tier recall
 
-For v0.2.1 release artifacts, verify that the Inspector and each MCP, OpenClaw and DSH archive send Fast explicitly by default and preserve supported explicit modes. Verify each archive by its own package version. For the Inspector with live operator settings, verify that **Use server default** omits `recall_level`, that it displays the mode returned by the server, and that explicit user selections take precedence.
+For v0.2.1 release artifacts, verify that the Inspector and each MCP, OpenClaw and DSH archive send Fast explicitly by default and preserve supported explicit modes. Verify each archive by its own package version.
 
 Verify Fast, Normal and Deep through direct, batch and planned recall, preserving the requested spelling through each public client. For v0.2.1 artifacts, confirm context defaults of 8k, 16k and 24k. For current builds, use the limits in section 2. For current builds, confirm graph defaults of `off`, `corroborated` and `corroborated`, Fast as the canonical omitted-mode default, alternate YAML defaults of Normal and Deep, explicit request modes taking precedence, and rejection of unknown modes. Test operator overlays that omit Deep, request overrides, legacy Fast graph precedence and per-child context allocations. Confirm Normal and Deep share lexical normalization, fusion weights and optional reranking while using their own numeric limits and deadlines. Recompute each complete returned context and verify that the packer omits a sole oversized L1 fact and returns an empty context for zero child allocations. Inspect exact source bodies and citations in the consumed result.
 
@@ -154,3 +154,8 @@ Verify source-lease exhaustion settles operations, completed extraction/vector c
 - Upgrade a populated v0.3.3 database from schema 0060 through 0062. Verify that the migration refreshes affected bodies and entity names without model calls, preserves original content, embeddings and existing title, heading and caption terms, and has no pending work on a second run.
 - Search existing Chinese, Japanese and Korean text by adjacent characters, including a pair spanning a word boundary. Confirm the expected cited source and check an English query as a control.
 - In the Inspector, open **Library**, select **Add Resource** and verify that a saved document opens from the list and from a citation. Switch collections through the standalone directory and confirm that the prior user's content is cleared.
+
+## 18. Collection retrieval settings (in development)
+
+1. Run the same query in two collections. Save a mode, context budget and graph weight for one collection. Check effective values, returned mode and cited evidence on another API replica. Verify the other collection and deployment capabilities are unchanged. Reject writes with read-only credentials, stale revisions (`409`) and invalid combinations (`422`).
+2. Verify explicit requests take precedence, batch and planned recall split the effective budget, and ranked pages retain their separate default. In the Inspector, check that **Use collection default** omits `recall_level`. Save edits and repeat the same query. Test **Reset** and **Reset all** separately, saving each time to verify inheritance of current deployment values.

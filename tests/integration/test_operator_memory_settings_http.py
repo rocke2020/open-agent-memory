@@ -559,3 +559,248 @@ async def test_operator_updates_reach_another_api_and_preserve_inflight_recall(
         assert _ok(await reopened.get(SETTINGS, headers=operator)) == updated
         after_restart = _ok(await reopened.post("/v1/recall", headers=user, json=recall))
         _assert_recall(after_restart, mode="deep", limit=1100, contains_claim=True)
+
+
+async def test_personal_retrieval_inherits_and_overrides_only_for_its_owner(
+    removal_database, operator_settings
+):
+    operator, config_path = operator_settings
+    user = removal_database.headers
+    other = removal_database.other_headers
+    path = f"/v1/users/{USER}/retrieval-settings"
+    changes = {
+        "default_recall_level": "normal",
+        "normal.context_max_tokens": 2,
+        "normal.entity_semantic_graph": "off",
+        "normal_arm_weights.graph": 0.25,
+        "query_entity_boost": 0,
+        "adjacent_user_context": False,
+        "fts_rank_weights": [0.1, 0.3, 0.5, 1],
+    }
+    patch = {"expected_revision": 0, "overrides": changes}
+    planner = BlockingPlanner()
+    planner.release.set()
+    async with _client(config_path) as writer, _client(config_path, models=planner) as reader:
+        initial = _ok(await reader.get(path, headers=user))
+        assert initial["revision"] == 0 and initial["overrides"] == {}
+        assert initial["baseline"] == initial["effective"]
+        assert initial["baseline"]["normal.context_max_tokens"] == 1000
+        for headers in (other, removal_database.root_headers):
+            assert (await reader.get(path, headers=headers)).status_code == 404
+            assert (await writer.patch(path, headers=headers, json=patch)).status_code == 404
+        for invalid in (
+            {"max_queries": 99},
+            {"index_generation_token_budget": 1},
+            {"normal": {"max_results": 5}},
+            {"normal.fused_candidates": 1},
+            {"fast.context_max_tokens": True},
+            {"query_entity_boost": 1.5},
+            {"fts_rank_weights": [0.1]},
+        ):
+            response = await writer.patch(path, headers=user, json={**patch, "overrides": invalid})
+            assert response.status_code == 422, response.text
+        overflow = await writer.patch(
+            path,
+            headers={**user, "Content-Type": "application/json"},
+            content='{"expected_revision":0,"overrides":{"normal_arm_weights.graph":1e400}}',
+        )
+        assert overflow.status_code == 422
+        saved = _ok(await writer.patch(path, headers=user, json=patch))
+        assert saved["revision"] == 1 and saved["overrides"] == changes
+        assert saved["effective"] == initial["baseline"] | changes
+        assert (await reader.patch(path, headers=user, json=patch)).status_code == 409
+        assert _ok(await reader.get(path, headers=user)) == saved
+        assert (
+            _ok(await reader.get("/v1/capabilities"))["limits"]["search"]["default_recall_level"]
+            == "fast"
+        )
+
+        async def recall(headers, owner, **options):
+            return _ok(
+                await reader.post(
+                    "/v1/recall",
+                    headers=headers,
+                    json={"user_id": owner, "query": QUERY, **options},
+                )
+            )
+
+        personal = await recall(user, USER)
+        _assert_recall(personal, mode="normal", limit=2)
+        assert personal["diagnostics"]["search_config"]["entity_semantic_graph"] == "off"
+        assert personal["diagnostics"]["local_context"]["query_entity_boost"] == 0
+        independent = await recall(other, "other")
+        assert independent["diagnostics"]["recall_level"] == "fast"
+        assert independent["diagnostics"]["context_budget"]["limit"] == 512
+        assert (
+            "other-synthetic-chat" in independent["context"] and QUERY not in independent["context"]
+        )
+        _assert_recall(
+            await recall(user, USER, overrides={"context_max_tokens": 600}),
+            mode="normal",
+            limit=600,
+            contains_claim=True,
+        )
+        batch = _ok(
+            await reader.post(
+                f"/v1/users/{USER}/search-many", headers=user, json={"queries": [QUERY, "Other"]}
+            )
+        )
+        planned = _ok(
+            await reader.post(
+                f"/v1/users/{USER}/decompose-and-search", headers=user, json={"query": QUERY}
+            )
+        )
+        assert planned["planner"]["status"] == "used"
+        assert len(batch["results"]) == len(planned["results"]) == 2
+        for row in batch["results"] + planned["results"]:
+            _assert_recall(row["result"], mode="normal", limit=1)
+        _ok(
+            await writer.patch(
+                SETTINGS,
+                headers=operator,
+                json={
+                    "expected_revision": 0,
+                    "normal_context_max_tokens": 800,
+                    "fast_context_max_tokens": 700,
+                },
+            )
+        )
+        _assert_recall(
+            await recall(user, USER, recall_level="fast"),
+            mode="fast",
+            limit=700,
+            contains_claim=True,
+        )
+        changed = _ok(await reader.get(path, headers=user))
+        assert changed["baseline"]["normal.context_max_tokens"] == 800
+        assert changed["effective"]["normal.context_max_tokens"] == 2
+        reset = _ok(
+            await writer.patch(
+                path,
+                headers=user,
+                json={
+                    "expected_revision": 1,
+                    "overrides": {"normal.context_max_tokens": None},
+                },
+            )
+        )
+        assert "normal.context_max_tokens" not in reset["overrides"]
+        _assert_recall(await recall(user, USER), mode="normal", limit=800, contains_claim=True)
+
+
+async def test_read_only_user_cannot_change_collection_settings(
+    removal_database, operator_settings
+):
+    with psycopg.connect(removal_database.dsn) as connection:
+        connection.execute(
+            "UPDATE grants SET capabilities=ARRAY['memory:read'] WHERE tenant_id=%s AND user_id=%s",
+            (removal_database.tenant, USER),
+        )
+    path = f"/v1/users/{USER}/retrieval-settings"
+    async with _client(operator_settings[1]) as client:
+        response = await client.patch(
+            path,
+            headers=removal_database.headers,
+            json={"expected_revision": 0, "overrides": {"normal.max_results": 1}},
+        )
+        assert response.status_code == 404
+        assert _ok(await client.get(path, headers=removal_database.headers))["overrides"] == {}
+
+
+async def test_changed_server_candidate_limits_preserve_saved_preferences_and_recall(
+    removal_database, operator_settings
+):
+    _, config_path = operator_settings
+    user = removal_database.headers
+    path = f"/v1/users/{USER}/retrieval-settings"
+    saved = {"fast.max_results": 120, "normal.rerank_candidates": 100}
+    async with _client(config_path) as client:
+        _ok(
+            await client.patch(
+                path, headers=user, json={"expected_revision": 0, "overrides": saved}
+            )
+        )
+
+    original = config_path.read_text()
+    config_path.write_text(
+        original.replace(
+            "fast: {context_max_tokens: 512}",
+            "fast: {context_max_tokens: 512, fused_candidates: 100}",
+        ).replace(
+            "normal: {context_max_tokens: 1000}",
+            "normal: {context_max_tokens: 1000, fused_candidates: 80, max_results: 80}",
+        )
+    )
+    async with _client(config_path) as client:
+        for mode, key, limit in (
+            ("deep", "context_max_tokens", 1500),
+            ("fast", "max_results", 100),
+            ("normal", "rerank_candidates", 80),
+        ):
+            result = _ok(
+                await client.post(
+                    "/v1/recall",
+                    headers=user,
+                    json={"user_id": USER, "query": QUERY, "recall_level": mode},
+                )
+            )
+            assert result["diagnostics"]["search_config"][key] == limit
+            assert QUERY in result["context"]
+        settings = _ok(await client.get(path, headers=user))
+        assert settings["overrides"] == saved
+        assert settings["effective"]["fast.max_results"] == 100
+        assert settings["effective"]["normal.rerank_candidates"] == 80
+        invalid = await client.patch(
+            path,
+            headers=user,
+            json={
+                "expected_revision": 1,
+                "overrides": {"fast.max_results": 101},
+            },
+        )
+        assert invalid.status_code == 422
+        _ok(
+            await client.patch(
+                path,
+                headers=user,
+                json={
+                    "expected_revision": 1,
+                    "overrides": {"normal.rerank_candidates": None},
+                },
+            )
+        )
+    config_path.write_text(original)
+    async with _client(config_path) as client:
+        restored = _ok(await client.get(path, headers=user))
+        assert restored["effective"]["fast.max_results"] == 120
+        assert restored["overrides"] == {"fast.max_results": 120}
+
+
+async def test_collection_patch_authenticates_and_bounds_json_before_saving(
+    removal_database, operator_settings
+):
+    _, config_path = operator_settings
+    config_path.write_text(config_path.read_text() + "api:\n  max_request_bytes: 128\n")
+    path = f"/v1/users/{USER}/retrieval-settings"
+    body = b'{"expected_revision":0,"overrides":{"default_recall_level":"normal"}}'.ljust(128)
+    headers = {**removal_database.headers, "Content-Type": "application/json"}
+
+    async def oversized():
+        yield body
+        yield b" "
+
+    async with _client(config_path) as client:
+        invalid = await client.patch(
+            path, headers={**headers, "Authorization": "Bearer invalid"}, content=b"{"
+        )
+        declared = await client.patch(path, headers=headers, content=body + b" ")
+        streamed = await client.patch(path, headers=headers, content=oversized())
+        assert [r.status_code for r in (invalid, declared, streamed)] == [401, 413, 413]
+        assert _ok(await client.get(path, headers=headers))["revision"] == 0
+        saved = _ok(await client.patch(path, headers=headers, content=body))
+        assert saved["effective"]["default_recall_level"] == "normal"
+        spec = _ok(await client.get("/openapi.json"))
+        route = spec["paths"]["/v1/users/{user_id}/retrieval-settings"]["patch"]
+        schema = route["requestBody"]["content"]["application/json"]["schema"]
+        assert schema["$ref"] == "#/components/schemas/RetrievalSettingsPatch"
+        assert "overrides" in spec["components"]["schemas"]["RetrievalSettingsPatch"]["required"]

@@ -199,21 +199,41 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
 def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspector_browser):
     browser, url = inspector_browser
     recall_requests = []
+    patches = []
+    baseline = {
+        "default_recall_level": "normal",
+        "fast.context_max_tokens": 1800,
+        "normal.context_max_tokens": 2700,
+        "deep.context_max_tokens": 3600,
+        "query_entity_boost": 0.5,
+        "normal.entity_semantic_graph": "light",
+        "normal.rerank_candidates": None,
+        "normal_arm_weights.graph": 0.1,
+    }
+    overrides = {"normal.rerank_candidates": 10}
 
     def respond(route):
         path = urlparse(route.request.url).path
         if path == "/v1/capabilities":
+            route.fulfill(json={"features": {"operator_memory_settings": False}})
+        elif path == "/v1/users/alice/retrieval-settings":
+            if route.request.method == "PATCH":
+                if len(patches) == 2:
+                    route.fulfill(status=409, json={"detail": {"code": "MemorySettingsConflict"}})
+                    return
+                patch = route.request.post_data_json
+                patches.append(patch)
+                for key, value in patch["overrides"].items():
+                    if value is None:
+                        overrides.pop(key)
+                    else:
+                        overrides[key] = value
             route.fulfill(
                 json={
-                    "features": {"operator_memory_settings": False},
-                    "limits": {
-                        "search": {
-                            "default_recall_level": "normal",
-                            "fast": {"context_max_tokens": 1800},
-                            "normal": {"context_max_tokens": 2700},
-                            "deep": {"context_max_tokens": 3600},
-                        }
-                    },
+                    "revision": len(patches),
+                    "baseline": baseline,
+                    "overrides": overrides,
+                    "effective": baseline | overrides,
                 }
             )
         elif path == "/v1/recall":
@@ -248,16 +268,70 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         page.get_by_role("button", name="Connect", exact=True).click()
         page.get_by_role("button", name="OAM Configs", exact=True).click()
         settings = page.get_by_role("region", name="OAM Configs")
-        settings.get_by_text("2700", exact=True).wait_for()
-        assert settings.get_by_text("Normal", exact=True).is_visible()
-        assert settings.get_by_text("1800", exact=True).is_visible()
-        assert settings.get_by_text("3600", exact=True).is_visible()
-        assert not settings.get_by_role("spinbutton").count()
+        budget = settings.get_by_label("Normal context budget (tokens)", exact=True)
+        assert budget.input_value() == "2700"
+        budget.fill("")
+        reset = settings.get_by_role(
+            "button", name="Reset Normal context budget (tokens) to server default"
+        )
+        assert reset.is_enabled()
+        reset.click()
+        assert budget.input_value() == "2700"
+        budget.fill("3200")
+        mode = settings.get_by_label("Default recall mode", exact=True)
+        mode.select_option("deep")
+        settings.get_by_text("Ranking weights", exact=True).click()
+        weight = settings.locator('[name="normal_arm_weights.graph"]')
+        weight.fill("0")
+        assert not weight.evaluate("field => field.checkValidity()")
+        weight.fill("0.1")
+        settings.get_by_text("Shared retrieval settings", exact=True).click()
+        settings.locator('[name="query_entity_boost"]').fill("0")
+        settings.get_by_role("button", name="Save changes").click()
+        page.get_by_text("Settings saved.", exact=True).wait_for()
+        assert patches == [
+            {
+                "expected_revision": 0,
+                "overrides": {
+                    "normal.context_max_tokens": 3200,
+                    "default_recall_level": "deep",
+                    "query_entity_boost": 0,
+                },
+            }
+        ]
+        assert budget.input_value() == "3200"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        settings.get_by_role("button", name="Reset all").click()
+        assert budget.input_value() == "2700"
+        assert mode.input_value() == "normal"
+        with page.expect_response("**/retrieval-settings"):
+            settings.get_by_role("button", name="Save changes").click()
+        assert patches[-1] == {
+            "expected_revision": 1,
+            "overrides": {
+                "normal.context_max_tokens": None,
+                "default_recall_level": None,
+                "query_entity_boost": None,
+                "normal.rerank_candidates": None,
+            },
+        }
+
+        budget.fill("4500")
+        save = settings.get_by_role("button", name="Save changes")
+        save.click()
+        page.get_by_text(
+            "Settings changed on the server. Reload settings before saving again."
+        ).wait_for()
+        budget.fill("4100")
+        assert save.is_disabled()
+        settings.get_by_role("button", name="Reload settings").click()
+        assert budget.input_value() == "2700"
+        budget.fill("3200")
+        assert save.is_enabled()
 
         page.get_by_role("button", name="Retrieve", exact=True).click()
         mode = page.get_by_label("Retrieval mode", exact=True)
-        assert mode.locator("option:checked").inner_text() == "Use server default"
+        assert mode.locator("option:checked").inner_text() == "Use collection default"
         page.locator("#query").fill("Find a supported item")
         page.get_by_role("button", name="Retrieve evidence", exact=True).click()
         detail = page.locator("#detail")
@@ -395,3 +469,67 @@ def test_operator_saves_and_resets_settings_with_an_independent_credential(inspe
         assert not errors
     finally:
         context.close()
+
+
+def test_collection_editor_distinguishes_saved_limits_from_effective_limits(inspector_browser):
+    browser, url = inspector_browser
+    baseline = {"fast.max_results": 88, "fast.fused_candidates": 100, "rrf_k": 60}
+    overrides = {"fast.max_results": 120}
+    patches = []
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(json={"features": {}})
+        elif path == "/v1/users/alice/retrieval-settings":
+            if route.request.method == "PATCH":
+                changes = route.request.post_data_json["overrides"]
+                patches.append(changes)
+                overrides.update(changes)
+            effective = baseline | overrides
+            effective["fast.max_results"] = min(
+                effective["fast.max_results"], effective["fast.fused_candidates"]
+            )
+            route.fulfill(
+                json={
+                    "revision": len(patches),
+                    "baseline": baseline,
+                    "overrides": overrides,
+                    "effective": effective,
+                }
+            )
+        elif path == "/v1/users/alice/profile":
+            route.fulfill(json={"profile_revision": None, "updated_at": None})
+        else:
+            route.fulfill(json={"items": [], "next_after": None})
+
+    page = browser.new_page(locale="en-US")
+    try:
+        page.set_default_timeout(4000)
+        page.route("**/v1/**", respond)
+        page.goto(url + "?view=configs")
+        page.locator("#user").fill("alice")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.locator("summary", has_text="Fast").click()
+        limit = page.locator('[name="fast.max_results"]')
+        assert limit.input_value() == "120"
+        assert page.get_by_text("Effective limit · 100", exact=True).is_visible()
+        page.locator("summary", has_text="Shared retrieval settings").click()
+        page.locator('[name="rrf_k"]').fill("70")
+        save = page.locator(".retrieval-actions button[type=submit]")
+        with page.expect_response("**/retrieval-settings"):
+            save.click()
+        page.get_by_text("Settings saved.", exact=True).wait_for()
+        assert patches == [{"rrf_k": 70}]
+        page.locator("summary", has_text="Fast").click()
+        page.locator('[name="fast.fused_candidates"]').fill("110")
+        save.click()
+        page.get_by_text(
+            "Maximum results and rerank candidates cannot exceed fused candidates."
+        ).wait_for()
+        limit.fill("100")
+        with page.expect_response("**/retrieval-settings"):
+            save.click()
+        assert patches[-1] == {"fast.fused_candidates": 110, "fast.max_results": 100}
+    finally:
+        page.close()
