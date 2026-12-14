@@ -604,7 +604,7 @@ LME-500 的 8k Fast FTS+BM25 和 18k Normal FTS 评测均关闭图扩展。11 �
 
 ## 5. 默认值与示例
 
-Fast、Normal 和 Deep 使用下表中的数值预设。请求省略 `recall_level` 时，API 优先采用已保存的运维默认模式，其次采用 YAML 中的 `search.default_recall_level`。标准 YAML 设为 `fast`。请求显式指定的 `recall_level` 优先。上下文预算依次采用显式请求值、已保存的运维覆盖值或 YAML 值。上下文上限统计完整渲染后的证据。完整证据组超出剩余预算时会被跳过，后续较小的组仍可进入上下文。
+Fast、Normal 和 Deep 使用下表中的数值预设。OAM 按显式请求参数、集合设置、运维设置、YAML 的优先顺序确定 `recall_level` 和上下文预算。内置 YAML 的 `search.default_recall_level` 为 `fast`。上下文上限统计完整渲染后的证据。完整证据组超出剩余预算时会被跳过，后续较小的组仍可进入上下文。
 
 | 模式 | 上下文 tokens | 通道候选 | 融合候选 | 时间节点 | 来源种子 | 每个结果池上限 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |

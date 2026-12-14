@@ -343,3 +343,49 @@ def test_rejected_shared_credential_locks_the_directory(inspector, action):
     playwright.expect(page.get_by_label("Shared API key", exact=True)).to_be_visible()
     assert page.locator("#collection-picker-items").inner_text() == ""
     assert page.get_by_label("Shared API key", exact=True).input_value() == ""
+
+
+@pytest.mark.parametrize("method", ["GET", "PATCH"])
+def test_late_settings_denial_does_not_close_new_collection(inspector, method):
+    page, url = inspector
+    pending = []
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": "shared_key"})
+        elif path == "/v1/users":
+            route.fulfill(
+                json={"items": [{"user_id": "alice"}, {"user_id": "bob"}], "total": 2, "offset": 0}
+            )
+        elif path == "/v1/users/alice/retrieval-settings":
+            if route.request.method == method:
+                pending.append(route)
+                return
+            values = {"fast.context_max_tokens": 500}
+            route.fulfill(
+                json={"revision": 0, "baseline": values, "effective": values, "overrides": {}}
+            )
+        else:
+            route.fulfill(json={"items": []})
+
+    page.route("**/v1/**", respond)
+    page.goto(url)
+    page.get_by_label("Shared API key", exact=True).fill("root-fixture")
+    page.get_by_role("button", name="Unlock collections").click()
+    page.get_by_role("button", name="alice", exact=True).click()
+    with page.expect_request(lambda r: r.url.endswith("retrieval-settings") and r.method == method):
+        page.locator('[data-view="configs"]').click()
+        if method == "PATCH":
+            page.locator('[name="fast.context_max_tokens"]').fill("600")
+            page.locator(".retrieval-settings").get_by_role("button", name="Save changes").click()
+    page.locator('[data-view="retrieve"]').click()
+    page.get_by_role("button", name="Switch collection").click()
+    page.get_by_role("button", name="bob", exact=True).click()
+    page.locator("#switch-collection-label").get_by_text("bob", exact=True).wait_for()
+    with page.expect_response("**/retrieval-settings") as response:
+        pending[0].fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
+    response.value.finished()
+    page.evaluate("() => new Promise(requestAnimationFrame)")
+    assert page.locator("#workspace").is_visible()
+    assert page.locator("#switch-collection-label").inner_text() == "bob"

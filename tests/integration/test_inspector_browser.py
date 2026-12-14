@@ -320,6 +320,17 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     assert detail.locator("pre").inner_text() == result["context"]
                     assert sources.is_hidden()
                     assert (query,) in models.embedding_batches
+                    with page.expect_response(f"**/debug/traces/{result['trace_id']}") as opened:
+                        page.get_by_role("button", name="Trace", exact=True).click()
+                    recording = opened.value.json()
+                    assert recording["status"] == "recorded"
+                    methods = detail.locator(".trace-methods > details")
+                    methods.first.wait_for()
+                    assert methods.count() == len(recording["decisions"]["arms"])
+                    assert any(SURVIVING_MEMORY in row for row in methods.all_text_contents())
+                    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                    page.set_viewport_size({"width": 1440, "height": 1000})
+                    page.screenshot(path=str(tmp_path / "trace.png"), full_page=True)
                     page.locator("#item-list .list-item").filter(
                         has_text=f"Synthetic claim {SURVIVING_MEMORY}."
                     ).click()
@@ -351,8 +362,22 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     )
                     page.locator("#connect-form button").click()
                     page.get_by_role("button", name="OAM Configs", exact=True).click()
-                    settings.get_by_text("4000", exact=True).wait_for()
-                    assert settings.get_by_role("spinbutton").count() == 0
+                    normal = settings.get_by_label("Normal context budget (tokens)", exact=True)
+                    assert normal.input_value() == "4000"
+                    assert not settings.locator('[name*="personal_evidence"]').count()
+                    settings.locator("summary").get_by_text("Fast", exact=True).click()
+                    settings.locator('[name="fast.fused_candidates"]').fill("64")
+                    settings.locator('[name="fast.max_results"]').fill("60")
+                    save = settings.get_by_role("button", name="Save changes", exact=True)
+                    save.click()
+                    page.get_by_text("Settings saved.", exact=True).wait_for()
+                    settings.locator("summary").get_by_text("Fast", exact=True).click()
+                    settings.get_by_role(
+                        "button", name="Reset fast.max_results to server default"
+                    ).click()
+                    with page.expect_response("**/retrieval-settings") as reset:
+                        save.click()
+                    assert reset.value.json()["effective"]["fast.max_results"] == 64
                     page.get_by_role("button", name="Retrieve", exact=True).click()
                     page.locator("#query").fill(query)
                     with page.expect_response("**/v1/recall") as recalled:

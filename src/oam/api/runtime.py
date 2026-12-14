@@ -1220,6 +1220,14 @@ class DatabaseRuntime:
     def get_trace(self, actor: RequestActor, user_id: str, trace_id: str) -> dict:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "debug:read")
+            try:
+                reader = self._authorize(connection, actor, user_id, "memory:read")
+            except AuthorizationFailed:
+                pass  # Debug-only grants can still inspect the original recording.
+            else:
+                authority = replace(
+                    authority, capabilities=authority.capabilities | reader.capabilities
+                )
             return TraceRepository(
                 content_retention_days=self.config.trace.content_retention_days
             ).get(connection, authority, trace_id)

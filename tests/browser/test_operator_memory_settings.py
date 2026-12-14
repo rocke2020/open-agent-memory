@@ -207,6 +207,8 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         "deep.context_max_tokens": 3600,
         "query_entity_boost": 0.5,
         "normal.entity_semantic_graph": "corroborated",
+        "deep.entity_semantic_graph": "corroborated",
+        "fast.personal_evidence_candidates": 0,
         "normal.rerank_candidates": None,
         "normal_arm_weights.graph": 0.1,
     }
@@ -268,6 +270,14 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         page.get_by_role("button", name="Connect", exact=True).click()
         page.get_by_role("button", name="OAM Configs", exact=True).click()
         settings = page.get_by_role("region", name="OAM Configs")
+        assert settings.get_by_label("Default recall mode", exact=True).input_value() == "normal"
+        for mode, tokens in (("Fast", "1800"), ("Normal", "2700"), ("Deep", "3600")):
+            control = settings.get_by_label(f"{mode} context budget (tokens)", exact=True)
+            assert control.input_value() == tokens
+        assert not settings.locator('[name*="personal_evidence"]').count()
+        for tier in ("normal", "deep"):
+            graph = settings.locator(f'[name="{tier}.entity_semantic_graph"]')
+            assert graph.input_value() == "corroborated"
         budget = settings.get_by_label("Normal context budget (tokens)", exact=True)
         assert budget.input_value() == "2700"
         graph = settings.locator('[name="normal.entity_semantic_graph"]')

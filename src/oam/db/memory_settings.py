@@ -230,8 +230,8 @@ class RetrievalSettings:
                 search[key] = (
                     tuple(value) if key == "fts_rank_weights" and isinstance(value, list) else value
                 )
-        # A later YAML change can leave previously valid limits above the fused pool.
-        # Preserve saved preferences, but validate newly edited limits without clipping.
+        # Inherited or previously saved limits can exceed the current fused pool.
+        # Preserve preferences but reject incompatible explicit edits.
         for mode in RECALL_MODES:
             if f"{mode}.fused_candidates" in changed:
                 continue
@@ -290,7 +290,7 @@ def patch_retrieval_settings(
         if value is not None
     }
     updated = RetrievalSettings(current.baseline, current.revision + 1, proposed)
-    updated.apply(changed=patch.overrides.keys())
+    updated.apply(changed=patch.overrides.keys() & proposed.keys())
     row = connection.execute(
         "UPDATE users SET retrieval_revision=retrieval_revision+1, retrieval_overrides=%s "
         "WHERE tenant_id=%s AND user_id=%s AND state='active' AND retrieval_revision=%s "

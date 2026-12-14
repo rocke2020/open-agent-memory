@@ -604,7 +604,7 @@ The intended benefits are less irrelevant context and fewer unnecessary context 
 
 ## 5. Defaults and example
 
-Fast, Normal and Deep use the following numeric presets. If a request omits `recall_level`, the API uses the saved operator override for the default mode when present and otherwise uses `search.default_recall_level` from YAML. The canonical YAML sets it to `fast`. An explicit `recall_level` takes precedence. Saved operator budgets likewise override the YAML context ceilings unless the request provides its own budget. Each context ceiling counts the complete rendered evidence. A complete group that exceeds the remaining budget is skipped, and smaller later groups can still fit.
+Fast, Normal and Deep use the following numeric presets. OAM resolves `recall_level` and context budgets in order of priority from explicit request options, collection settings, operator settings and YAML. The packaged `search.default_recall_level` is `fast`. Each context ceiling counts the complete rendered evidence. A complete group that exceeds the remaining budget is skipped, and smaller later groups can still fit.
 
 | Mode | Context tokens | Channel candidates | Fused candidates | Temporal nodes | Source seeds | Results per pool |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
