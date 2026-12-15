@@ -218,7 +218,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.normal.context_max_tokens` | 整数 > 0 | `12000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
 | `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.normal.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
-| `search.normal.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
+| `search.normal.personal_evidence_candidates` | 整数 ≥ 0 | `16` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.normal.fused_candidates` | 整数 > 0 | `128` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.normal.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.normal.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
@@ -228,7 +228,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.deep.context_max_tokens` | 整数 > 0 | `16000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
 | `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
 | `search.deep.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
-| `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
+| `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `16` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.deep.fused_candidates` | 整数 > 0 | `154` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.deep.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.deep.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
@@ -737,6 +737,6 @@ search:
 
 ## 8. 个人证据候选
 
-在 `search.fast`、`search.normal` 或 `search.deep` 中，将 `personal_evidence_candidates` 设为正数，可检索当前有效 L1 偏好或经历所引用的用户原始段落。默认值是 0，候选数受 `channel_candidates` 上限约束。启用 `include.chunks` 且存在查询向量时才执行额外通道。返回段落与其他证据在所选模式的普通上下文预算下竞争。
+当前源码中，`search.fast.personal_evidence_candidates` 默认为 `0`，`search.normal.personal_evidence_candidates` 和 `search.deep.personal_evidence_candidates` 均默认为 `16`。设为 `0` 可关闭该模式的额外检索。启用 `include.chunks` 且存在查询向量时，该通道检索支持当前 L1 偏好或经历的用户原文。候选数不超过 `channel_candidates`，返回的段落与其他证据共用上下文预算。
 
-单次请求可使用 `"include": {"chunks": true}, "overrides": {"personal_evidence_candidates": 16}`。当新段落进入融合时，召回跟踪会显示 `personal_evidence` 通道。该选项复用既有查询向量、存储支持和搜索索引。[API 参考](../docs/zh/api.md#3-保存与召回)
+单次 Fast 请求可用 `"include": {"chunks": true}, "overrides": {"personal_evidence_candidates": 16}` 启用该通道。单次 Normal 或 Deep 请求可用 `"overrides": {"personal_evidence_candidates": 0}` 关闭。当新段落进入融合时，召回跟踪会显示 `personal_evidence` 通道。该选项复用既有查询向量、存储支持和搜索索引。[API 参考](../docs/zh/api.md#3-保存与召回)

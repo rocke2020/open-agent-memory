@@ -72,6 +72,9 @@ class DatedRepository:
             for name in tuple(self.rows)[:limit]
         ]
 
+    def personal_evidence(self, vector, limit):
+        return []
+
     def related_user_fact(self, unit_ids):
         return None
 
@@ -1009,9 +1012,11 @@ def test_normal_context_respects_fused_relevance_under_item_cap():
     assert result["diagnostics"]["executed_arms"] == ["lexical", "dense", "graph"]
 
 
-@pytest.mark.parametrize("mode", ["fast", "normal"])
-@pytest.mark.parametrize("count,chunks", [(0, True), (2, False), (2, True), (128, True)])
-def test_personal_evidence_reaches_context_when_requested(mode, count, chunks):
+@pytest.mark.parametrize("mode,default_count", [("fast", 0), ("normal", 16), ("deep", 16)])
+@pytest.mark.parametrize(
+    "count,chunks", [(None, True), (None, False), (0, True), (2, False), (2, True), (128, True)]
+)
+def test_personal_evidence_context_by_preset_and_override(mode, default_count, count, chunks):
     query = "How should I organize my reading?"
     calls, traces = [], []
 
@@ -1050,11 +1055,12 @@ def test_personal_evidence_reaches_context_when_requested(mode, count, chunks):
             query=query,
             recall_level=mode,
             include={"chunks": chunks},
-            overrides={"personal_evidence_candidates": count},
+            overrides={} if count is None else {"personal_evidence_candidates": count},
         ),
     )
-    enabled = count > 0 and chunks
-    limit = min(count, getattr(config.search, mode).channel_candidates)
+    requested = default_count if count is None else count
+    enabled = requested > 0 and chunks
+    limit = min(requested, getattr(config.search, mode).channel_candidates)
     assert calls == ([((0.1,), limit)] if enabled else [])
     assert ("I prefer wide margins" in result["context"]) == enabled
     assert ("personal_evidence" in result["diagnostics"]["executed_arms"]) == enabled

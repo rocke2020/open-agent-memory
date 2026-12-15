@@ -172,6 +172,8 @@ search:
   # pgvector HNSW iterative-scan setting hnsw.max_scan_tuples for recall.
   ann_scan_max_tuples: 20000
   # Per mode: channel_candidates caps each arm; fused_candidates caps rank fusion.
+  # personal_evidence_candidates limits extra user passages supporting L1 preferences or experiences.
+  # Zero disables this search. It requires chunks and a query embedding and is capped by channel_candidates.
   # temporal_nodes caps temporal traversal, including seeds, independently of max_results.
   # Set each preset independently. context_max_tokens caps the complete rendered context.
   # source_seed_results caps fact/original seeds and recovered user originals.
@@ -187,6 +189,7 @@ search:
     context_max_tokens: 8000
     entity_semantic_graph: "off"
     channel_candidates: 64
+    personal_evidence_candidates: 0
     fused_candidates: 128
     temporal_nodes: 64
     source_seed_results: 36
@@ -195,6 +198,7 @@ search:
     context_max_tokens: 12000
     entity_semantic_graph: light
     channel_candidates: 64
+    personal_evidence_candidates: 16
     fused_candidates: 128
     temporal_nodes: 200
     # Caps candidates sent to the optional model reranker.
@@ -205,6 +209,7 @@ search:
     context_max_tokens: 16000
     entity_semantic_graph: light
     channel_candidates: 64
+    personal_evidence_candidates: 16
     fused_candidates: 154
     temporal_nodes: 200
     # Caps candidates sent to the optional model reranker.

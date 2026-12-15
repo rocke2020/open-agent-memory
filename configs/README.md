@@ -218,7 +218,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.normal.context_max_tokens` | integer > 0 | `12000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.normal.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
-| `search.normal.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
+| `search.normal.personal_evidence_candidates` | integer ≥ 0 | `16` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.normal.fused_candidates` | integer > 0 | `128` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.normal.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.normal.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
@@ -228,7 +228,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.deep.context_max_tokens` | integer > 0 | `16000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
 | `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
 | `search.deep.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
-| `search.deep.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
+| `search.deep.personal_evidence_candidates` | integer ≥ 0 | `16` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.deep.fused_candidates` | integer > 0 | `154` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.deep.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.deep.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
@@ -737,6 +737,6 @@ Changing these recall limits preserves existing indexed content.
 
 ## 8. Personal evidence candidates
 
-Set `personal_evidence_candidates` in `search.fast`, `search.normal` or `search.deep` to a positive count to search user passages backed by active L1 preferences and experiences. The default is zero. The count is capped by `channel_candidates`, and search runs the additional channel when `include.chunks` is true and the query embedding is available. The returned passages compete under the selected mode's ordinary context budget.
+In this source tree, `personal_evidence_candidates` defaults to `0` in `search.fast` and `16` in `search.normal` and `search.deep`. Set it to `0` to disable this additional search for a mode. With `include.chunks` enabled and a query embedding available, the channel retrieves original user passages that support current L1 preferences or experiences. The count is capped by `channel_candidates`, and the passages share the context budget with other evidence.
 
-For one recall request, set `"include": {"chunks": true}, "overrides": {"personal_evidence_candidates": 16}`. When novel passages enter fusion, the recall trace shows a `personal_evidence` arm. This option reuses the existing embedding, stored support and search indexes. [API reference](../docs/api.md#3-retain-and-recall)
+For one Fast request, enable the channel with `"include": {"chunks": true}, "overrides": {"personal_evidence_candidates": 16}`. For one Normal or Deep request, disable it with `"overrides": {"personal_evidence_candidates": 0}`. When novel passages enter fusion, the recall trace shows a `personal_evidence` arm. This option reuses the existing embedding, stored support and search indexes. [API reference](../docs/api.md#3-retain-and-recall)

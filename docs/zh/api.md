@@ -192,7 +192,7 @@ Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列�
 
 三档复用在完整查询中出现且有当前来源支持的实体名和别名，包括普通 64 词项截断后的名称。完整规范化名称匹配提供候选提示，仍保留同名歧义。名称词项在有限词项列表内获得位置，匹配事实使用 `search.query_entity_boost` 取得有限加分，默认 0.5（50%），范围 0%–100%。严格全文与主词项优先，名称不能单独压过正相关词法命中。`per_term` 同时调整词项列表顺序和既有融合分，无额外通道票。实体提示选中的事实可独立通过部分匹配筛选，保留严格匹配状态和必需引用。编号和引号查询沿用字面路径。诊断 `diagnostics.local_context.query_entity_boost` 和 `query_entity_matches` 报告值及词法命中事实数。设为 0 跳过实体查找。配置仅影响召回，不需再索引或生成。
 
-个人偏好和经历可用 `"include": {"chunks": true}` 与正数 `overrides.personal_evidence_candidates` 启用，检索引用于当前 L1 偏好或经历的合格用户原文。默认 0，受所选模式的 `channel_candidates`、召回期限和上下文预算限制。[个人证据设置和示例](../../configs/README_CN.md#8-个人证据候选)
+当 `include.chunks=true` 且存在查询向量时，个人证据通道对支持当前 L1 偏好或经历的用户原文进行排名。当前源码中，`personal_evidence_candidates` 在 Normal 和 Deep 下默认为 16，在 Fast 下默认为 0。v0.3.4 的三种模式均默认为 0。单次请求可将 `overrides.personal_evidence_candidates` 设为 0 关闭该通道，或设为正数指定候选数。实际数量受 `channel_candidates` 限制，与其他通道共用召回期限和上下文预算。[个人证据设置和示例](../../configs/README_CN.md#8-个人证据候选)
 
 时间窗口没有直接命中和合格时间种子时，可先在窗口内寻找有相关性的合格事实，再跟随时间关联，保留时间依据和现有候选、截止和预算限制。
 
