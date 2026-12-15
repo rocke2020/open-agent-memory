@@ -230,7 +230,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.deep.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.deep.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.deep.fused_candidates` | integer > 0 | `154` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
-| `search.deep.temporal_nodes` | integer > 0 | `300` | Traversal budget including seeds, independently of result-pool caps. |
+| `search.deep.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
 | `search.deep.source_seed_results` | integer > 0 | `36` | Cap on fact/original seeds, recovered user originals and bounded dense exchange witnesses. |
 | `search.deep.max_results` | integer > 0 | `154` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.deep.rerank_candidates` | integer > 0 or null | `48` | Optional model input cap. Null sends full bounded fused list. Must not exceed fused_candidates. |
@@ -606,7 +606,7 @@ Fast, Normal and Deep use the following numeric presets. If a request omits `rec
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
 | Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 16,000 | 64 | 154 | 300 | 36 | 154 |
+| Deep | 16,000 | 64 | 154 | 200 | 36 | 154 |
 
 The canonical direct-recall deadlines are 3 seconds for Fast and 5 seconds for Normal and Deep. Batch and planned recall split one selected context total across their child searches. Valid numeric preset overrides in operator YAML take precedence over the defaults. Recall-only preset changes preserve the indexed generation. [Operator configuration](../docs/operations.md#1-configuration)
 
@@ -713,9 +713,17 @@ The independent `resource.plain_text_embedding_opening` setting defaults to `fal
 
 ## 7. Temporal traversal budgets and request overrides
 
-Fast, Normal and Deep are configurable presets. `search.fast.temporal_nodes`, `search.normal.temporal_nodes` and `search.deep.temporal_nodes` default to 64, 200 and 300. Each positive traversal budget counts seeds and subsequently visited nodes. Direct temporal matches and final result pools have separate admission. `max_results` does not clamp this budget.
+OAM skips temporal traversal unless the request supplies a time window or OAM infers one from the query. For a search such as “What changed last year?”, `temporal_nodes` caps the number of distinct nodes visited, including the starting facts (seeds). OAM stops early when it runs out of eligible neighbors. Raising an unused limit adds no traversal work.
 
-To give fast the same traversal budget as the normal default, use this operator override:
+| Preset | Default | Why we chose it |
+| --- | ---: | --- |
+| `search.fast.temporal_nodes` | 64 | Fast limits work on routine queries. In an LME-500 replay, all 14 searches that used temporal traversal finished below 64 nodes. Reducing the node limit from 96 to 64 and the result limit per pool from 96 to 88 preserved all 500 answer contexts byte for byte. |
+| `search.normal.temporal_nodes` | 200 | Long time windows can connect many facts. In the November 27 BEAM-10M run, 40 of 200 questions used temporal traversal. One reached 200 nodes, so a 100-node limit would have stopped that search earlier. |
+| `search.deep.temporal_nodes` | 200 | Deep shares Normal’s traversal limit. In an earlier BEAM-10M comparison, the three searches that reached 200 nodes returned the same answer contexts with the wider 300-node preset. Deep can still retain more evidence through its larger fusion limit (154 vs. 128 candidates) and context budget (16,000 vs. 12,000 tokens). |
+
+Check `diagnostics.temporal_stop` before tuning. `frontier_exhausted` means there was nothing left to expand. `node_budget` means the search reached its limit. In that case, a higher limit can add database reads and change which evidence ranks high enough to enter the answer context. Compare the returned evidence and latency on the same queries. Direct time matches, `max_results` and `context_max_tokens` remain independent of the traversal limit.
+
+This operator override gives Fast the same traversal budget as Normal.
 
 ```yaml
 search:
@@ -725,7 +733,7 @@ search:
 
 For one recall request, use `"recall_level": "fast", "overrides": {"temporal_nodes": 200}`. The same object accepts other selected-preset fields and shared settings such as `causal_graph` and `fact_source_bodies`. Unspecified fields inherit configuration. Existing validation applies to the merged values, including candidate-cap relationships. Explicit supported nulls clear optional fields. Unknown fields and invalid combinations fail before retrieval I/O. In Fast, the legacy non-null `fast_graph` option takes precedence over `overrides.entity_semantic_graph`. Direct, batch and planned recall preserve overrides; the response reports the effective preset and shared recall settings in `diagnostics.search_config`.
 
-Each preset owns its temporal traversal budget independently of its result limits. Changing these recall limits preserves existing indexed content.
+Changing these recall limits preserves existing indexed content.
 
 ## 8. Personal evidence candidates
 

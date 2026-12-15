@@ -206,7 +206,7 @@ search:
     entity_semantic_graph: light
     channel_candidates: 64
     fused_candidates: 154
-    temporal_nodes: 300
+    temporal_nodes: 200
     # Caps candidates sent to the optional model reranker.
     rerank_candidates: 48
     source_seed_results: 36

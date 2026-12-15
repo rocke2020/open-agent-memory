@@ -230,7 +230,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.deep.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.deep.fused_candidates` | 整数 > 0 | `154` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
-| `search.deep.temporal_nodes` | 整数 > 0 | `300` | 时间遍历种子及访问节点总预算，独立于结果数。 |
+| `search.deep.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
 | `search.deep.source_seed_results` | 整数 > 0 | `36` | 限制事实或原文种子数、找回的用户原文数，以及用于确认同一轮对话匹配的向量命中范围。 |
 | `search.deep.max_results` | 整数 > 0 | `154` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.deep.rerank_candidates` | 整数 > 0 或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
@@ -606,7 +606,7 @@ Fast、Normal 和 Deep 使用下表中的数值预设。请求省略 `recall_lev
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
 | Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 16,000 | 64 | 154 | 300 | 36 | 154 |
+| Deep | 16,000 | 64 | 154 | 200 | 36 | 154 |
 
 单次直接召回的默认截止时间为 Fast 3 秒、Normal 和 Deep 5 秒。批量和规划召回将所选模式的一份上下文预算分给各个子查询。运维 YAML 中通过校验的预设数值优先于默认值。仅修改召回预设不会改变索引代次。[运维配置](../docs/zh/operations.md#1-配置)
 
@@ -713,9 +713,17 @@ models:
 
 ## 7. 时间遍历预算与请求覆盖
 
-Fast、Normal 和 Deep 是可自定义的配置预设。`search.fast.temporal_nodes`、`search.normal.temporal_nodes` 和 `search.deep.temporal_nodes` 分别默认为 64、200 和 300。该正整数预算统计时间遍历的种子节点和后续访问节点；直接时间匹配与最终结果池分别控制。`max_results` 不会限制此遍历预算。
+只有在请求指定时间窗口，或 OAM 从问题中推断出时间窗口时，才会执行时间遍历。以“去年有哪些变化？”为例，`temporal_nodes` 限制遍历过程中访问的不同节点总数，包括作为起点的事实（种子）。没有可继续扩展的邻居时，遍历就会结束。提高未触及的上限不会增加遍历工作量。
 
-要让 fast 使用与 normal 默认值相同的遍历预算，可使用以下配置覆盖：
+| 预设 | 默认值 | 选择依据 |
+| --- | ---: | --- |
+| `search.fast.temporal_nodes` | 64 | Fast 控制日常查询的遍历开销。在一次 LME-500 回放中，触发时间遍历的 14 个问题都在访问满 64 个节点前结束。将节点上限从 96 降至 64，同时将每个结果池的上限从 96 降至 88，全部 500 个问题的回答上下文均逐字节一致。 |
+| `search.normal.temporal_nodes` | 200 | 较长的时间窗口可能关联大量事实。11 月 27 日的 BEAM-10M 评测中，200 个问题有 40 个触发了时间遍历，其中一个访问了 200 个节点。若将上限设为 100，该次遍历就会提前结束。 |
+| `search.deep.temporal_nodes` | 200 | Deep 与 Normal 使用相同的遍历上限。在较早的一次 BEAM-10M 对比中，触及 200 个节点上限的三个问题使用更宽的 300 节点预设后，回答上下文均保持不变。Deep 仍可通过更高的融合候选上限（154 对 128）和更大的上下文预算（16,000 对 12,000 个词元）保留更多证据。 |
+
+调参前先查看 `diagnostics.temporal_stop`。`frontier_exhausted` 表示已无可继续扩展的节点。`node_budget` 表示已达到节点上限。此时提高上限可能增加数据库读取次数，也可能改变证据排名，进而影响哪些证据进入回答上下文。请用相同的问题比较返回的证据和检索延迟。直接时间匹配、`max_results` 和 `context_max_tokens` 均独立于遍历上限。
+
+以下运维配置将 Fast 的遍历预算设为与 Normal 相同。
 
 ```yaml
 search:
@@ -725,7 +733,7 @@ search:
 
 单次召回可传入 `"recall_level": "fast", "overrides": {"temporal_nodes": 200}`。同一对象也可覆盖所选预设的其他字段及 `causal_graph`、`fact_source_bodies` 等共用设置。未指定字段继承配置。合并后的值复用现有校验，包括候选上限关系；支持 null 的字段可显式清空。未知字段或无效组合会在检索 I/O 前被拒绝。在 Fast 中，旧的非 null `fast_graph` 选项优先于 `overrides.entity_semantic_graph`。直接、批量和规划召回均保留覆盖值。响应的 `diagnostics.search_config` 记录生效预设和共享召回设置。
 
-每种预设的时间遍历预算与其结果数量限制相互独立。修改这些召回限制后，既有索引内容继续可用。
+修改这些召回限制后，既有索引内容继续可用。
 
 ## 8. 个人证据候选
 

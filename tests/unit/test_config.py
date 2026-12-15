@@ -51,7 +51,7 @@ def test_invalid_default_recall_level_is_rejected(tmp_path, invalid):
 
 @pytest.mark.parametrize(
     "mode,other,unchanged",
-    [("fast", "normal", 200), ("normal", "deep", 300), ("deep", "fast", 64)],
+    [("fast", "normal", 200), ("normal", "deep", 200), ("deep", "fast", 64)],
 )
 def test_temporal_traversal_budget_override_is_independent_per_mode(
     tmp_path, mode, other, unchanged
@@ -358,7 +358,7 @@ def test_canonical_config_freezes_every_shared_runtime_limit() -> None:
     ] == [
         (8000, 64, 128, 64, 36, 88),
         (12000, 64, 128, 200, 36, 128),
-        (16000, 64, 154, 300, 36, 154),
+        (16000, 64, 154, 200, 36, 154),
     ]
     assert "context" not in type(config).model_fields
     assert "recall" not in type(config.chunk).model_fields
