@@ -447,7 +447,7 @@ def test_supported_fact_ids_selects_next_eligible_user_fact(recall_database):
     repository = RecallRepository(connection, authority, config, deadline=time.monotonic() + 5)
 
     assert repository.supported_fact_ids(("source_passage",), vector, 1, ("source",)) == [
-        {"passage_id": "source_passage", "unit_id": "eligible"}
+        {"passage_id": "source_passage", "unit_id": "eligible", "score": pytest.approx(0.9)}
     ]
 
 

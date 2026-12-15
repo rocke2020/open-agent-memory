@@ -40,14 +40,20 @@ from oam.retrieval.algorithms import (
 from oam.retrieval.context import (
     CONTEXT_TOKENIZER,
     ORIGINAL_KINDS,
+    adjacent_graph_evidence,
     assemble_context,
     bundle_items,
     context_token_count,
+    corroborated_pair,
+    corroboration_anchor,
     extend_resource_evidence,
+    mentioned_time,
     render_context,
+    report_calendar,
     source_diverse_seed_order,
     source_window_excerpts,
     source_window_ids,
+    supported_user_original,
 )
 from oam.retrieval.local_context import local_evidence_ids
 from oam.retrieval.pdf_companion import PdfCompanionWork
@@ -158,6 +164,135 @@ def _resource_rerank_slate(read, query, generation, arms, global_ids, limit):
         f"Source opening: {openings[row['unit_id']][1].strip()}\nPassage: {row['text']}"
         for row in rows
     )
+
+
+def _corroborated_candidate(read, passage_id, since, seeds, vector, minimum, excluded):
+    """Look up one sibling topic only after the direct results have been packed."""
+    extra = read("supported_fact_ids", (passage_id,), vector, 1, seeds)
+    if not (extra and extra[0]["score"] >= minimum):
+        return None
+    seed = extra[0]["unit_id"]
+    ranked, evidence = read(
+        "ordinary",
+        (seed,),
+        vector,
+        include_semantic=True,
+        include_entities=True,
+        include_causal=False,
+    )
+
+    def both_relations(paths):
+        return {"entity", "semantic"} <= {path["relation"] for path in paths}
+
+    candidates = {}
+    for node in ranked:
+        if node in excluded:
+            continue
+        paths = [
+            path
+            for path in evidence.get(node, ())
+            if path["arm"] == "graph" and path["nodes"] == [seed, node]
+        ]
+        if both_relations(paths):
+            candidates[node] = paths
+    if not candidates:
+        return None
+    valid = read("valid_paths", candidates, vector)
+    targets = tuple(node for node in candidates if both_relations(valid.get(node, ())))
+    return _user_pair(read, passage_id, seed, valid, targets, excluded, since=since)
+
+
+def _user_pair(read, passage_id, seed, valid, targets, excluded, *, since=None):
+    if not targets:
+        return None
+    for row in read("hydrate", targets):
+        if (
+            row["kind"] != "fact"
+            or row["origin"] != "memory"
+            or row.get("truncated")
+            or len(row["citations"]) != 1
+            or not isinstance(span := row["citations"][0].get("span"), dict)
+            or span.get("role") != "user"
+            or not isinstance(source := row["citations"][0].get("passage_id"), str)
+            or not source
+            or source in excluded
+            or (when := mentioned_time(row)) is None
+            or (since is not None and when <= since)
+        ):
+            continue
+        originals = read("hydrate", (source,))
+        if not originals or originals[0]["origin"] != "memory":
+            return None
+        fact = {k: v for k, v in row.items() if k != "locator"}
+        fact["paths"] = valid[row["unit_id"]]
+        original = {k: v for k, v in originals[0].items() if k != "locator"}
+        original["paths"] = []
+        return passage_id, seed, fact, original
+    return None
+
+
+def _alias_pair(read, items, lexical, arms, limit, vector, excluded):
+    """An explicit alias connects two names without implying a later update."""
+    selected = {row["unit_id"]: row for row in items}
+    dense = set(arms["dense"][:limit])
+    prefix = set(arms["lexical"][:limit])
+    for hit in lexical:
+        seed = hit["unit_id"]
+        hint = hit.get("alias_target")
+        if not hint or not hit.get("entity_match") or seed not in prefix or seed not in selected:
+            continue
+        target = hint["target"]
+        if target in excluded:
+            continue
+        original = supported_user_original(selected[seed], selected)
+        if not original or (seed not in dense and original["unit_id"] not in dense):
+            continue
+        path = {
+            "arm": "graph",
+            "relation": "entity",
+            "nodes": [seed, target],
+            "entity": hint["entity"],
+            "name_ids": hint["name_ids"],
+        }
+        valid = read("valid_paths", {target: [path]}, vector)
+        # All hits share the same single binding. Stop if its proof has changed.
+        if not any(p.get("alias_witnesses") for p in valid.get(target, ())):
+            return None
+        return _user_pair(read, original["unit_id"], seed, valid, (target,), excluded)
+    return None
+
+
+def _related_original(read, query, generation, items, arms, limit, gated):
+    """Find one later source for a retained user fact strong in both channels."""
+    selected = {row["unit_id"]: row for row in items}
+    lexical = set(arms["lexical"][:limit])
+    for node in arms["dense"][:limit]:
+        if node in lexical and node in selected:
+            anchor = selected[node]
+            source = supported_user_original(anchor, selected)
+            if source:
+                break
+    else:
+        return None
+    candidates, originals = {}, {}
+    for fact, original in gated:
+        if (
+            original["unit_id"] not in selected
+            and supported_user_original(fact, {original["unit_id"]: original})
+            and original["citations"][0]["source_id"] != source["citations"][0]["source_id"]
+            and mentioned_time(fact) > mentioned_time(anchor)
+        ):
+            candidates[fact["unit_id"]] = fact
+            originals[original["unit_id"]] = original
+    if not candidates:
+        return None
+    matches = read("related_user_facts", query, generation, anchor, candidates)
+    sources = {candidates[node]["citations"][0]["passage_id"] for node in matches}
+    if len(sources) == 1:
+        # A gated source may carry hydration paths from a discarded insight.
+        original = originals[sources.pop()]
+        return source["unit_id"], None, None, {**original, "paths": []}
+    return None
 
 
 class RecallService:
@@ -509,6 +644,7 @@ class RecallService:
         tier = request.search_tier(self.config)
         settings = request.search_settings(self.config)
         graph = tier.entity_semantic_graph
+        voting_graph = graph in ("light", "full")
         causal_graph = settings.causal_graph
         deadline = started + getattr(self.config.recall, f"{mode}_deadline_seconds")
         if deadline_at is not None:
@@ -517,6 +653,7 @@ class RecallService:
             deadline = min(deadline, started + (deadline_at - datetime.now(UTC)).total_seconds())
         executed, degraded, timing = [], [], {}
         usage, paths, arms = {}, {}, {}
+        passage_seed = None
         temporal_stop = None
         time_started = time.monotonic()
         if request.time_window is not None:
@@ -723,7 +860,7 @@ class RecallService:
             usage["embedding"] = embedding.usage.model_dump(mode="json")
             pool_limit = (
                 tier.channel_candidates
-                if graph == "off" and not causal_graph
+                if not voting_graph and not causal_graph
                 else max(tier.channel_candidates, self.config.search.graph_seed_max)
             )
             dense_pool = stage("dense", lambda: read("dense", vector, pool_limit)) or []
@@ -782,7 +919,7 @@ class RecallService:
                 if row["kind"] == "fact"
                 and row["score"] >= self.config.search.graph_seed_min_similarity
             )[: self.config.search.graph_seed_max]
-            graph_enabled = (graph != "off" or causal_graph) and (seeds or mode != "fast")
+            graph_enabled = (voting_graph or causal_graph) and (seeds or mode != "fast")
             time_window = request.time_window
             direct_arms = arms["dense"], arms["lexical"]
 
@@ -864,28 +1001,45 @@ class RecallService:
                     temporal_future = executor.submit(timed_temporal, cancelled)
                     expansion_reads.callback(temporal_future.cancel)
                     expansion_reads.callback(cancelled.set)
-                if graph_enabled:
-                    expansion = stage(
-                        "graph",
-                        lambda: (
-                            read(
-                                "fast_graph",
-                                seeds,
-                                vector,
-                                include_entities=graph != "off",
-                                include_causal=causal_graph,
-                            )
-                            if mode == "fast" and graph != "full"
-                            else read(
-                                "ordinary",
-                                seeds,
-                                vector,
-                                include_semantic=graph == "full",
-                                include_entities=graph != "off",
-                                include_causal=causal_graph,
-                            )
-                        ),
+                graph_seeds = seeds
+
+                def expand_graph():
+                    nonlocal graph_seeds, passage_seed
+                    # A passage can support a second topic or status absent from
+                    # the dense fact pool. Keep temporal and causal roots intact.
+                    search = self.config.search
+                    if (
+                        graph == "full"
+                        and not causal_graph
+                        and seeds
+                        and search.graph_seed_max > 1
+                        and dense_pool[0]["kind"] == "passage"
+                    ):
+                        extra = read(
+                            "supported_fact_ids", (dense_pool[0]["unit_id"],), vector, 1, seeds
+                        )
+                        if extra and extra[0]["score"] >= search.graph_seed_min_similarity:
+                            graph_seeds = (*seeds[: search.graph_seed_max - 1], extra[0]["unit_id"])
+                            passage_seed = dense_pool[0]["unit_id"], extra[0]["unit_id"]
+                    if mode == "fast" and graph != "full":
+                        return read(
+                            "fast_graph",
+                            graph_seeds,
+                            vector,
+                            include_entities=voting_graph,
+                            include_causal=causal_graph,
+                        )
+                    return read(
+                        "ordinary",
+                        graph_seeds,
+                        vector,
+                        include_semantic=graph == "full",
+                        include_entities=voting_graph,
+                        include_causal=causal_graph,
                     )
+
+                if graph_enabled:
+                    expansion = stage("graph", expand_graph)
                     if expansion is not None:
                         ranks, evidence = expansion
                         arms["graph"] = ranks
@@ -961,7 +1115,7 @@ class RecallService:
                 for node in arms.get("graph", ())
             }
             activation = ordinary_graph_activation(
-                seeds,
+                graph_seeds,
                 entity_matches={
                     node: {path["entity"] for path in group if path["relation"] == "entity"}
                     for node, group in groups.items()
@@ -2118,11 +2272,13 @@ class RecallService:
             if item["kind"] in ORIGINAL_KINDS
         }
         gate_omissions = []
+        gated_user_pairs = []
         if gate_active:
             allowed_ids = local_evidence_ids(
                 [*packing_candidates, *source_passages],
                 dense_facts,
                 independent_ids,
+                lexical_seed_ids=frozenset(arms.get("lexical", ())[:seed_limit]),
                 reply_fact_ids={
                     row["unit_id"]
                     for row in dense_pool[: min(seed_limit, tier.channel_candidates)]
@@ -2175,6 +2331,15 @@ class RecallService:
                 item for item in packing_candidates if item["unit_id"] in allowed_ids
             ]
             source_passages = [item for item in source_passages if item["unit_id"] in allowed_ids]
+            if graph == "corroborated":
+                lexical_only = set(arms["lexical"]).difference(
+                    allowed_ids, arms.get("personal_evidence", ())
+                )
+                gated_user_pairs = [
+                    group
+                    for group in evidence_groups
+                    if len(group) == 2 and group[0]["unit_id"] in lexical_only
+                ]
             evidence_groups = [
                 group for group in evidence_groups if group[0]["unit_id"] in allowed_ids
             ]
@@ -2654,11 +2819,120 @@ class RecallService:
                 items, context, context_tokens = extend_resource_evidence(
                     items, ranked_candidates, context_limit, tier.max_results
                 )
-                attached = {item["unit_id"] for item in items}
-                budget_omissions = [node for node in budget_omissions if node not in attached]
         else:
             items, context, context_tokens = finalize_page_order(items, context, context_tokens)
+        supplemental = set()
+        if (
+            recovered_user_ids
+            and fact_source_bodies == "required"
+            and not rank_pages
+            and all(item["origin"] == "memory" for item in items)
+        ):
+            # Admission prioritizes recovery from eligible sources under tight budgets.
+            # A recovered passage alone does not inherit its anchor's display rank.
+            supplemental = recovered_user_ids.difference(
+                independent_ids, final_ids, window_original_ids, *arms.values()
+            )
+            for group in admitted_roots:
+                if len(group) > 1:
+                    supplemental.difference_update(row["unit_id"] for row in group)
+            if supplemental:
+                ordered = sorted(items, key=lambda item: item["unit_id"] in supplemental)
+                if ordered != items:
+                    rendered = render_context(ordered)
+                    size = context_token_count(rendered)
+                    if size <= context_limit:
+                        items, context, context_tokens = ordered, rendered, size
+        if passage_seed and chunks and fact_source_bodies == "required" and not rank_pages:
+            ordered = adjacent_graph_evidence(items, *passage_seed)
+            if ordered is not items:
+                rendered = render_context(ordered)
+                size = context_token_count(rendered)
+                if size <= context_limit:
+                    items, context, context_tokens = ordered, rendered, size
+        if (
+            graph == "corroborated"
+            and not causal_graph
+            and request.time_window is None
+            and chunks
+            and fact_source_bodies == "required"
+            and not rank_pages
+            and vector is not None
+            and dense_pool
+            and all(
+                row["origin"] == "memory" and row["kind"] in ("fact", "passage") for row in items
+            )
+        ):
+
+            def try_supplement(candidate, *, exchange=True):
+                if candidate is None:
+                    return None
+                packing_started = time.monotonic()
+                addition = corroborated_pair(
+                    items,
+                    *candidate,
+                    budget=context_limit,
+                    limit=tier.max_results,
+                    supplemental=supplemental if exchange else set(),
+                    deadline=deadline,
+                )
+                timing["context_packing"] += (time.monotonic() - packing_started) * 1000
+                return addition
+
+            def corroborate():
+                lead = dense_pool[0]
+                excluded = {item["unit_id"] for item in items}.union(
+                    final_ids, *arms.values(), budget_omissions, source_omissions, gate_omissions
+                )
+                if (
+                    seeds
+                    and lead["kind"] == "passage"
+                    and (since := corroboration_anchor(items, lead["unit_id"], tier.max_results))
+                ):
+                    pair = _corroborated_candidate(
+                        read,
+                        lead["unit_id"],
+                        since,
+                        seeds,
+                        vector,
+                        self.config.search.graph_seed_min_similarity,
+                        excluded,
+                    )
+                    if addition := try_supplement(pair):
+                        return addition
+                # An ineligible or oversized pair leaves the original budget intact.
+                if gated_user_pairs and time.monotonic() < deadline:
+                    original = _related_original(
+                        read,
+                        request.query,
+                        generation_id,
+                        items,
+                        arms,
+                        seed_limit,
+                        gated_user_pairs,
+                    )
+                    if addition := try_supplement(original):
+                        return addition
+                if (
+                    any(hit.get("alias_target") for hit in lexical)
+                    and time.monotonic() < deadline
+                    and sum(i["kind"] == "fact" for i in items) < tier.max_results
+                    and sum(i["kind"] == "passage" for i in items) < tier.max_results
+                ):
+                    pair = _alias_pair(read, items, lexical, arms, seed_limit, vector, excluded)
+                    return try_supplement(pair, exchange=False)
+                return None
+
+            prior_packing = timing["context_packing"]
+            addition = stage("graph", corroborate)
+            timing["graph"] -= timing["context_packing"] - prior_packing
+            if addition is not None:
+                items, context, context_tokens, displaced = addition
+                budget_omissions.extend(displaced)
         selected_ids = {item["unit_id"] for item in items}
+        context, context_tokens = report_calendar(items, context, context_tokens)
+        # A rejected full passage may still appear as a selected adjacent excerpt.
+        budget_omissions = [node for node in budget_omissions if node not in selected_ids]
         passed_to_packing = selected_ids.union(budget_omissions)
         omitted_by_gate = [node for node in gate_omissions if node not in passed_to_packing]
         for diagnostic in l2_diagnostics:

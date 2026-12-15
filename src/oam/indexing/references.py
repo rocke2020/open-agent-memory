@@ -73,6 +73,60 @@ def eligible_reference_ids(connection, generation_id: str, ids: list[str]) -> se
     }
 
 
+def _restore_reference_order(reference: dict) -> dict:
+    """JSONB reorders object keys. Keep an unchanged retry's model input byte-stable."""
+    fields = ("id", "text", "role", "mentioned_at", "time_qualifiers")
+    ordered = {key: reference[key] for key in fields if key in reference}
+    ordered.update(reference)
+    if ordered.get("time_qualifiers"):
+        ordered["time_qualifiers"] = [
+            {**{k: item[k] for k in TemporalAnnotation.model_fields if k in item}, **item}
+            for item in ordered["time_qualifiers"]
+        ]
+    return ordered
+
+
+def _prioritize_name_coverage(
+    references: list[dict], whole_ids: set[str], limit: int
+) -> list[dict]:
+    """Prefer a new eligible name binding over redundant evidence at the cut."""
+    if len(references) <= limit or not limit:
+        return references[:limit]
+    remaining = whole_ids.copy()
+    first: list[dict] = []
+    repeated: list[dict] = []
+    gained = False
+    for rank, reference in enumerate(references):
+        hits = remaining.intersection(n["name_id"] for n in reference.get("entities", ()))
+        if hits:
+            remaining.difference_update(hits)
+            first.append(reference)
+            gained |= rank >= limit
+            if len(first) == limit:
+                break
+        else:
+            repeated.append(reference)
+    ranked = (first + repeated)[:limit] if gained else references[:limit]
+    if not remaining or len(first) < limit:
+        return ranked
+
+    # A later fact can cover multiple earlier names in one slot. Only swap
+    # supports for a strict gain, never to trade one namesake for another.
+    available = {
+        i: whole_ids.intersection(n["name_id"] for n in ref.get("entities", ()))
+        for i, ref in enumerate(references)
+    }
+    uncovered = whole_ids.copy()
+    selected: list[int] = []
+    for _ in range(limit):
+        best = max(available, key=lambda i: len(available[i] & uncovered))
+        uncovered.difference_update(available.pop(best))
+        selected.append(best)
+    if uncovered < remaining:
+        return [references[i] for i in sorted(selected)]
+    return ranked
+
+
 def freeze_extraction_references(
     store: IndexStore,
     passage_id: str,
@@ -95,6 +149,8 @@ def freeze_extraction_references(
     stage = "references:" + passage_id
     digest = input_digest(inputs)
     preferred_name_ids = []
+    whole_ids: set[str] = set()
+    limit = store.config.extraction.reference_max_facts
     with store.transaction() as connection:
         store.guard(connection)
         frozen = connection.execute(
@@ -125,7 +181,9 @@ def freeze_extraction_references(
             eligible = eligible_reference_ids(
                 connection, store.generation_id, [ref["id"] for ref in references]
             )
-            references = [ref for ref in references if ref["id"] in eligible]
+            references = [
+                _restore_reference_order(ref) for ref in references if ref["id"] in eligible
+            ]
         else:
             queries = vectors if vectors is not None else (vector,)
             dense = reference_candidate_ids(connection, store.authority, store.config, queries)
@@ -136,11 +194,15 @@ def freeze_extraction_references(
                 text=source_query_text(inputs),
                 excluded_source_id=store.source["source_id"],
             )
-            selected_ids = merge_reference_ids(
-                name_candidates,
-                dense,
-                store.config.extraction.reference_max_facts,
-            )
+            # A single fact can support several names. Inspect the already
+            # bounded whole-name pool before cutting it to the reference limit.
+            whole = [c["names"][0] for c in name_candidates if c["names"][0].get("whole_han")]
+            supports = list(dict.fromkeys(n["memory_id"] for n in whole))
+            if limit and len(supports) > limit:
+                selected_ids = supports
+                whole_ids = {n["name_id"] for n in whole}
+            else:
+                selected_ids = merge_reference_ids(name_candidates, dense, limit)
             preferred_name_ids = [
                 name["name_id"]
                 for candidate in name_candidates
@@ -192,6 +254,8 @@ def freeze_extraction_references(
             }
             for reference in references
         ]
+        if whole_ids:
+            references = _prioritize_name_coverage(references, whole_ids, limit)
         connection.execute(
             "INSERT INTO index_stage_results(tenant_id,user_id,source_id,source_version,"
             "generation_id,stage_key,input_digest,output,work_unit_id,attempt_id) "

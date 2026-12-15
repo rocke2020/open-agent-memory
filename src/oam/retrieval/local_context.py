@@ -30,6 +30,7 @@ def local_evidence_ids(
     *,
     reply_fact_ids: set[str],
     reply_parent_keys: set[tuple[str, int, str]],
+    lexical_seed_ids: frozenset[str] = frozenset(),
 ) -> set[str]:
     """Filter already-eligible L0/L1 roots without changing required support."""
     witnesses, reply_witnesses, reply_original_witnesses = set(), set(), set()
@@ -47,6 +48,12 @@ def local_evidence_ids(
                 parent = (position[0], position[1], citation.get("passage_id"))
                 if parent in reply_parent_keys:
                     reply_original_witnesses.add(key)
+            elif fact["unit_id"] in lexical_seed_ids:
+                # A dense user fact and its exact cited passage both ranked
+                # lexically. Support only this exchange's assistant facts.
+                passage = citation.get("passage_id")
+                if isinstance(passage, str) and passage.strip() and passage in lexical_seed_ids:
+                    reply_witnesses.add(key)
 
     def witnessed(item: dict) -> bool:
         for citation in item.get("citations", []):

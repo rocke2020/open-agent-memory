@@ -3,8 +3,9 @@
 import json
 import time
 from collections import Counter
-from datetime import datetime
+from datetime import UTC, datetime
 from itertools import combinations
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from oam.config import TokenizerConfig
 from oam.quotes import unique_quote
@@ -43,7 +44,7 @@ class _ContextRenderer:
             self.blocks[key] = (text, estimate_units(text))
         return self.blocks[key]
 
-    def render(self, items):
+    def render(self, items, *, original_times=None):
         references = {item["unit_id"]: str(index) for index, item in enumerate(items, 1)}
         sources = {}
         for item in items:
@@ -52,6 +53,7 @@ class _ContextRenderer:
                     sources.setdefault(source, f"S{len(sources) + 1}")
         blocks, compact_blocks, compact_specs = [], [], []
         time_counts = {}
+        first_times = {}
         for group in _source_groups(items):
             passage = group[-1] if len(group) > 1 and group[-1]["kind"] == "passage" else None
             source_id = passage["unit_id"] if passage is not None else None
@@ -95,6 +97,10 @@ class _ContextRenderer:
                         ("time", id(item)),
                         lambda item=item: _render_time(item["time_evidence"], compact=True),
                     )[0]
+                    # Formatting must never turn different evidence into a shared label.
+                    evidence = (original_times or {}).get(item["unit_id"], item["time_evidence"])
+                    if first_times.setdefault(time_text, evidence) != evidence:
+                        first_times[time_text] = None
                     time_counts[time_text] = time_counts.get(time_text, 0) + 1
                 compact_specs.append((key, item, owner, time_text))
         # Preserve the formatting choice for recorded replay. These additive units
@@ -111,7 +117,7 @@ class _ContextRenderer:
         time_references = {
             text: f"T{index}"
             for index, text in enumerate(
-                (text for text, count in time_counts.items() if count > 1), 1
+                (text for text, count in time_counts.items() if count > 1 and first_times[text]), 1
             )
         }
         if not time_references:
@@ -236,6 +242,136 @@ def _render_citations(citations: list[dict], sources: dict | None = None) -> str
     )
 
 
+def _generated_bounds(entry: dict) -> tuple[datetime, datetime, ZoneInfo] | None:
+    """Separate the quoted time from the search bounds inferred by extraction."""
+    detail = entry.get("detail")
+    if (
+        set(entry) != {"role", "range", "detail"}
+        or not isinstance(detail, dict)
+        or set(detail) != {"start", "end", "role", "origin", "quote", "reference_timezone"}
+        or detail["origin"] != "generative_extraction"
+        or detail["role"] != entry["role"]
+        or entry["role"] not in ("event", "date_reference")
+        or not all(isinstance(v, str) and v for v in detail.values())
+    ):
+        return None
+
+    # Omit the duplicate UTC rendering only when both instants and bounds agree.
+    def stored_time(value: datetime) -> str:
+        stamp = value.astimezone(UTC).isoformat(" ").removesuffix("+00:00")
+        return (stamp.rstrip("0") if value.microsecond else stamp) + "+00"
+
+    try:
+        start = datetime.fromisoformat(detail["start"])
+        end = datetime.fromisoformat(detail["end"])
+        if start.tzinfo is None or end.tzinfo is None or start > end:
+            return None
+        close = "]" if start == end else ")"
+        if entry["range"] != f'["{stored_time(start)}","{stored_time(end)}"{close}':
+            return None
+        zone = ZoneInfo(detail["reference_timezone"])
+        return start, end, zone
+    except (ValueError, OverflowError, ZoneInfoNotFoundError):
+        return None
+
+
+def _generated_time(entry: dict) -> str | None:
+    bounds = _generated_bounds(entry)
+    if bounds is None:
+        return None
+    start, end, zone = bounds
+    if start != end:
+        return None
+    try:
+        local = start.astimezone(zone)
+    except (ValueError, OverflowError):
+        return None
+    if start.utcoffset() == end.utcoffset() == local.utcoffset():
+        return None
+    point = local.isoformat()
+    detail = entry["detail"]
+    return (
+        f"{entry['role']} source_quote={detail['quote']!r} "
+        f"normalized_search_interval=[{point},{point}] "
+        f"reference_timezone={_time_value(detail['reference_timezone'])} "
+        f"origin={detail['origin']}"
+    )
+
+
+def _dated_event(entry: dict, when: datetime, quote: str) -> dict:
+    bounds = _generated_bounds(entry)
+    if bounds is None or entry["role"] != "event":
+        return entry
+    detail = entry["detail"]
+    if not unique_quote(quote, detail["quote"]):
+        return entry
+    start, end, zone = bounds
+    try:
+        first = start.astimezone(zone)
+        last = end.astimezone(zone)
+        report = when.astimezone(zone).date()
+    except (ValueError, OverflowError):
+        return entry
+    # Some zones turn the clock back at midnight. Only the first midnight
+    # bounds a complete calendar day.
+    if (
+        first.fold
+        or last.fold
+        or first.time() != last.time()
+        or first.time() != datetime.min.time()
+    ):
+        return entry
+    a, b = first.date(), last.date()
+    if a <= report < b:
+        return entry
+    if (b - a).days == 1:
+        label = {"inferred_date": a.isoformat()}
+    elif a.day == b.day == 1 and 12 * (b.year - a.year) + b.month - a.month == 1:
+        label = {"inferred_month": a.isoformat()[:7]}
+    else:
+        return entry
+    return dict(
+        role="event",
+        source_quote=detail["quote"],
+        **label,
+        reported_on=report.isoformat(),
+        reference_timezone=detail["reference_timezone"],
+        origin=detail["origin"],
+    )
+
+
+def report_calendar(items: list[dict], context: str, tokens: int) -> tuple[str, int]:
+    """Disambiguate dates on leading evidence only after selection and budgeting."""
+    if not items or items[0]["kind"] not in ("fact", "passage"):
+        return context, tokens
+    group = _source_groups(items)[0]
+    source = group[-1]
+    if len(group) < 2 or not _whole_user_passage(source):
+        return context, tokens
+    when = mentioned_time(source)
+    if when is None:
+        return context, tokens
+    changed = {}
+    for fact in group[:-1]:
+        if fact["time_evidence"] == source["time_evidence"] or not supported_user_original(
+            fact, {source["unit_id"]: source}
+        ):
+            continue
+        quote = fact["citations"][0]["span"]["quote"]
+        entries = [_dated_event(t, when, quote) for t in fact["time_evidence"]]
+        if entries != fact["time_evidence"] and entries != source["time_evidence"]:
+            changed[fact["unit_id"]] = dict(fact, time_evidence=entries)
+    if changed:
+        rendered, _ = _ContextRenderer().render(
+            [changed.get(item["unit_id"], item) for item in items],
+            original_times={f["unit_id"]: f["time_evidence"] for f in group[:-1]},
+        )
+        size = context_token_count(rendered)
+        if size <= tokens:
+            return rendered, size
+    return context, tokens
+
+
 def _render_time(entries: list[dict], *, compact: bool = False) -> str:
     if any(
         not isinstance(entry, dict) or not isinstance(entry.get("role"), str) for entry in entries
@@ -247,6 +383,8 @@ def _render_time(entries: list[dict], *, compact: bool = False) -> str:
     for entry in entries:
         if compact and set(entry) == {"role", "at"}:
             parts.append(f"{entry['role']}={_time_value(entry['at'], utc=True)}")
+        elif "detail" in entry and (generated := _generated_time(entry)):
+            parts.append(generated)
         else:
             parts.append(
                 " ".join(
@@ -321,6 +459,150 @@ def _supported_passage_id(item: dict, passages: dict[str, dict]) -> str | None:
         if not unique_quote(passage["text"], span.get("quote")):
             return None
     return passage["unit_id"]
+
+
+def _whole_user_passage(item: dict) -> bool:
+    return (
+        item["kind"] == "passage"
+        and not item.get("excerpt")
+        and not item.get("truncated")
+        and len(item["citations"]) == 1
+        and item["citations"][0].get("role") == "user"
+    )
+
+
+def mentioned_time(item: dict) -> datetime | None:
+    """Use the source timestamp, independent of generated event dates."""
+    value = None
+    for entry in item["time_evidence"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("role"), str):
+            return None
+        if entry["role"] == "mentioned":
+            if value is not None or not isinstance(entry.get("at"), str):
+                return None
+            try:
+                value = datetime.fromisoformat(entry["at"])
+            except ValueError:
+                return None
+    return value if value and value.tzinfo else None
+
+
+def corroboration_anchor(items: list[dict], passage_id: str, limit: int) -> datetime | None:
+    """Require the intact leading user source and room for one learned item."""
+    if any(i["origin"] != "memory" or i["kind"] not in ("fact", "passage") for i in items):
+        return None
+    passages = sum(i["kind"] == "passage" for i in items)
+    if len(items) - passages >= limit:
+        return None
+    for item in items:
+        if item["unit_id"] == passage_id and _whole_user_passage(item):
+            return mentioned_time(item)
+    return None
+
+
+def supported_user_original(fact: dict, passages: dict[str, dict]) -> dict | None:
+    """Require a complete, uniquely supported user claim at a known mention time."""
+    if (
+        fact["origin"] != "memory"
+        or fact.get("truncated")
+        or len(fact["citations"]) != 1
+        or not (source := _supported_passage_id(fact, passages))
+        or (when := mentioned_time(fact)) is None
+    ):
+        return None
+    original = passages[source]
+    if (
+        original["origin"] == "memory"
+        and _whole_user_passage(original)
+        and mentioned_time(original) == when
+    ):
+        return original
+    return None
+
+
+def _after_source_group(items, groups, index):
+    if index + 1 == len(groups):
+        return len(items)
+    following = {row["unit_id"] for row in groups[index + 1]}
+    return next(i for i, row in enumerate(items) if row["unit_id"] in following)
+
+
+def corroborated_pair(
+    items: list[dict],
+    passage_id: str,
+    seed_id: str | None,
+    fact: dict | None,
+    original: dict,
+    *,
+    budget: int,
+    limit: int,
+    supplemental: set[str],
+    deadline: float,
+):
+    """Keep ranked results intact. Exchange at most two unranked user originals."""
+    if fact is None:
+        # A gated claim can supply its source, never a new graph path or witness.
+        groups = _source_groups(items)
+        anchor = next(i for i, group in enumerate(groups) if group[-1]["unit_id"] == passage_id)
+        position = _after_source_group(items, groups, anchor)
+        ordered = [*items[:position], original, *items[position:]]
+    else:
+        if not seed_id or not supported_user_original(fact, {original["unit_id"]: original}):
+            return None
+        ordered = adjacent_graph_evidence([*items, fact, original], passage_id, seed_id)
+    passages = sum(row["kind"] == "passage" for row in ordered)
+    latest = [
+        row["unit_id"]
+        for row in reversed(items)
+        if row["unit_id"] in supplemental and _whole_user_passage(row)
+    ][:OPTIONAL_REPLACEMENT_CHECKS]
+    renderer = _ContextRenderer()
+    for count in range(max(0, passages - limit), 3):
+        for removed in combinations(latest, count):
+            if time.monotonic() >= deadline:
+                return None
+            result = [row for row in ordered if row["unit_id"] not in removed]
+            rendered = renderer.render(result)[0]
+            tokens = context_token_count(rendered)
+            if tokens <= budget:
+                return result, rendered, tokens, removed
+    return None
+
+
+def adjacent_graph_evidence(items: list[dict], passage_id: str, seed_id: str) -> list[dict]:
+    """Keep one corroborated user pair near its source without changing admission."""
+    if any(i["origin"] != "memory" or i["kind"] not in ("fact", "passage") for i in items):
+        return items
+    groups = _source_groups(items)
+    anchor = None
+    for index, group in enumerate(groups):
+        source = group[-1]
+        if not _whole_user_passage(source):
+            continue
+        if source["unit_id"] == passage_id:
+            anchor = index
+            continue
+        # Never move a sibling claim on the strength of another fact's paths.
+        if len(group) != 2 or group[0].get("truncated"):
+            continue
+        fact = group[0]
+        relations = {
+            path["relation"]
+            for path in fact["paths"]
+            if path["arm"] == "graph" and path["nodes"] == [seed_id, fact["unit_id"]]
+        }
+        if not {"entity", "semantic"} <= relations:
+            continue
+        if anchor is None or index == anchor + 1:
+            return items
+        pair = {fact["unit_id"], source["unit_id"]}
+        start = _after_source_group(items, groups, anchor)
+        return [
+            *items[:start],
+            *(row for row in items[start:] if row["unit_id"] in pair),
+            *(row for row in items[start:] if row["unit_id"] not in pair),
+        ]
+    return items
 
 
 def source_diverse_seed_order(items: list[dict]) -> list[dict]:

@@ -53,10 +53,12 @@ independent occurrences. Do not compute totals or suppress a true measurement un
 Refer to the individual user by a neutral label in the chosen language, such as "the user" in
 English. Do not infer gender. Keep other named subjects intact.
 
-Return {"actions":[...]} only. Each action contains action and nonempty seed_ids.
-CREATE and UPDATE include title, text (complete synthesis), retrieval_text, subtype and support_ids.
-UPDATE and KEEP_TEXT name one supplied target_id. KEEP_TEXT also includes support_ids.
-NO_INSIGHT needs only action and seed_ids. Omit inapplicable fields and storage metadata.
+Return {"actions":[...]} only. Start each action with action and nonempty seed_ids.
+CREATE requires action, seed_ids, support_ids, title, text, retrieval_text and subtype.
+UPDATE requires action, seed_ids, support_ids, target_id, title, text, retrieval_text and subtype.
+KEEP_TEXT requires action, seed_ids, support_ids and target_id.
+NO_INSIGHT requires action, seed_ids only. Omit inapplicable fields and storage metadata.
+Include both ID lists even when identical. Use a supplied target_id and a complete synthesis for text.
 Use distinct supplied IDs throughout each list.
 
 Choose the subtype describing the main claim: preferences, patterns, projects, relationships,

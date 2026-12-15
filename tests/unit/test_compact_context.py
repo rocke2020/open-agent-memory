@@ -156,3 +156,77 @@ def test_fact_does_not_inherit_an_extra_source_time():
     assert "time=source" not in fact_context
     assert "mentioned=2026-08-04T00:00:00Z" in fact_context
     assert "created=" not in fact_context
+
+
+def test_related_passage_order_protects_earlier_sources_and_metadata():
+    from oam.retrieval.context import adjacent_graph_evidence
+
+    def pair(prefix):
+        fact, passage = supported_items()
+        fact["unit_id"] = prefix + "-fact"
+        passage["unit_id"] = prefix + "-body"
+        fact["citations"][0]["passage_id"] = passage["unit_id"]
+        return fact, passage
+
+    before, before_source = pair("before")
+    anchor, source = pair("topic")
+    gap, other = pair("gap")
+    linked, later = pair("linked")
+    peer, peer_source = pair("peer")
+    linked["paths"] = [
+        dict(arm="graph", relation=relation, nodes=["seed", linked["unit_id"]])
+        for relation in ("semantic", "entity")
+    ]
+    peer["paths"] = [dict(p, nodes=["seed", peer["unit_id"]]) for p in linked["paths"]]
+    items = [before, anchor, source, gap, other, later, before_source, linked, peer, peer_source]
+    saved = deepcopy(items)
+    expected = [before, anchor, source, later, linked, gap, other, before_source, peer, peer_source]
+    assert adjacent_graph_evidence(items, "topic-body", "seed") == expected
+    assert items == saved
+    assert adjacent_graph_evidence(expected, "topic-body", "seed") is expected
+    assert adjacent_graph_evidence(items, "missing", "seed") is items
+    assert adjacent_graph_evidence(expected, "gap-body", "seed") is expected
+    assert adjacent_graph_evidence(items, "topic-body", "unrelated") is items
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        "short",
+        "excerpt",
+        "wrong_owner",
+        "lost_source",
+        "non_user",
+        "mixed",
+        "sibling",
+        "removed_edge",
+    ],
+)
+def test_graph_presentation_never_supplies_missing_authority(invalid):
+    from oam.retrieval.context import adjacent_graph_evidence
+
+    fact, body = supported_items()
+    anchor = dict(deepcopy(body), unit_id="origin")
+    gap = dict(deepcopy(body), unit_id="gap")
+    fact["paths"] = [
+        dict(arm="graph", relation=k, nodes=["seed", fact["unit_id"]])
+        for k in ("entity", "semantic")
+    ]
+    items = [anchor, gap, fact, body]
+    if invalid == "short":
+        fact["truncated"] = True
+    if invalid == "excerpt":
+        anchor["excerpt"] = {"start": 0, "end": 2}
+    if invalid == "wrong_owner":
+        fact["citations"][0]["span"]["message_index"] += 1
+    if invalid == "lost_source":
+        items.pop()
+    if invalid == "non_user":
+        body["citations"][0]["role"] = fact["citations"][0]["span"]["role"] = "assistant"
+    if invalid == "mixed":
+        gap["origin"] = "evidence"
+    if invalid == "sibling":
+        items.append(dict(fact, unit_id="another", paths=[]))
+    if invalid == "removed_edge":
+        fact["paths"][1]["relation"] = "entity"
+    assert adjacent_graph_evidence(items, "origin", "seed") is items

@@ -149,9 +149,9 @@ search:
     # 0.1 is a heuristic default, not a validated optimum.
     graph: 0.1
     temporal: 1.0
-  # Only sufficiently similar dense fact hits become graph expansion seeds.
+  # Minimum query cosine similarity for graph seeds, including a fact supported by the top passage in full mode.
   graph_seed_min_similarity: 0.3
-  # Maximum sufficiently similar dense fact hits used as graph-expansion seeds.
+  # Maximum graph seed count, including any passage-supported fact.
   graph_seed_max: 12
   # Maximum graph-arm results after entity, semantic, and causal expansion.
   relation_candidates: 32
@@ -184,6 +184,7 @@ search:
   # "off": no entity or semantic graph expansion. Quote "off" in YAML.
   # light: entity graph expansion through shared entity IDs (including aliases).
   # full: entity graph expansion plus stored semantic-link expansion.
+  # corroborated: after ranking, add at most one user update or alias match within budget.
   # Direct dense semantic search and lexical entity-name matching remain independent.
   fast:
     context_max_tokens: 8000
@@ -196,8 +197,8 @@ search:
     max_results: 88
   normal:
     context_max_tokens: 12000
-    entity_semantic_graph: light
-    channel_candidates: 64
+    entity_semantic_graph: corroborated
+    channel_candidates: 96
     personal_evidence_candidates: 16
     fused_candidates: 128
     temporal_nodes: 200
@@ -207,8 +208,8 @@ search:
     max_results: 128
   deep:
     context_max_tokens: 16000
-    entity_semantic_graph: light
-    channel_candidates: 64
+    entity_semantic_graph: corroborated
+    channel_candidates: 96
     personal_evidence_candidates: 16
     fused_candidates: 154
     temporal_nodes: 200

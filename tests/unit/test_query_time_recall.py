@@ -293,7 +293,7 @@ def test_window_pool_preserves_disconnected_evidence_with_existing_time_matches(
     assert result["diagnostics"]["generative_calls"] == 0
 
 
-@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize("mode", ["fast", "normal", "deep"])
 @pytest.mark.parametrize("existing", ["none", "matched", "seed", "failed"])
 def test_temporal_window_pool_is_independent_of_direct_matches_and_roots(mode, existing):
     calls = []
@@ -320,7 +320,7 @@ def test_temporal_window_pool_is_independent_of_direct_matches_and_roots(mode, e
         def temporal_candidates(self, vector, limit):
             assert existing != "failed"
             assert self.request.query == "apple harvest in 2024"
-            assert limit == CONFIG.search.fast.channel_candidates
+            assert limit == getattr(CONFIG.search, mode).channel_candidates
             calls.append("recovery")
             return (TemporalNode("old", 0.8, datetime(2024, 9, 23, tzinfo=UTC)),)
 
@@ -516,9 +516,9 @@ def test_normal_keeps_temporal_rank_and_out_of_window_direct_evidence():
     assert result["diagnostics"]["executed_arms"] == [
         "lexical",
         "dense",
-        "graph",
         "temporal",
     ]
+    assert result["diagnostics"]["graph"] == "corroborated"
 
 
 @pytest.mark.parametrize("pool_size", [1, 2, 3])
@@ -557,7 +557,11 @@ def test_normal_schedules_graph_and_temporal_reads_within_pool_limit(pool_size):
     )
     result = service.search(
         object(),
-        SearchRequest(query="apple harvest in 2025", recall_level="normal"),
+        SearchRequest(
+            query="apple harvest in 2025",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     assert [item["unit_id"] for item in result["items"]] == ["new", "old"]
@@ -756,6 +760,7 @@ def test_normal_graph_failure_obeys_partial_policy(allow_partial, windowed):
         include={"chunks": True},
         query="apple harvest in 2025" if windowed else "apple",
         recall_level="normal",
+        overrides={"entity_semantic_graph": "light"},
         allow_partial=allow_partial,
     )
     if allow_partial:
@@ -799,7 +804,11 @@ def test_fatal_graph_error_stops_temporal_before_its_next_read(monkeypatch):
     service = InterruptedService(
         CONFIG, SimpleNamespace(max_size=3), EmbeddingOnly(), generation_id="generation"
     )
-    request = SearchRequest(query="apple harvest in 2025", recall_level="normal")
+    request = SearchRequest(
+        query="apple harvest in 2025",
+        recall_level="normal",
+        overrides={"entity_semantic_graph": "light"},
+    )
     with pytest.raises(PermissionError, match="graph authorization changed"):
         service.search(object(), request)
     assert not next_temporal_read.is_set()
@@ -875,7 +884,13 @@ def test_normal_equal_arm_weights_use_stable_id_for_dense_graph_tie():
     )
 
     result = service.search(
-        object(), SearchRequest(include={"chunks": False}, query="apple", recall_level="normal")
+        object(),
+        SearchRequest(
+            include={"chunks": False},
+            query="apple",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     assert [item["unit_id"] for item in result["items"]] == ["a_graph", "z_direct"]
@@ -911,7 +926,13 @@ def test_graph_and_dense_each_vote_for_a_shared_candidate():
     )
 
     result = service.search(
-        object(), SearchRequest(include={"chunks": False}, query="apple", recall_level="normal")
+        object(),
+        SearchRequest(
+            include={"chunks": False},
+            query="apple",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     assert [item["unit_id"] for item in result["items"]][:2] == ["z_unrelated", "a_relevant"]
@@ -1002,7 +1023,12 @@ def test_normal_context_respects_fused_relevance_under_item_cap():
 
     result = service.search(
         object(),
-        SearchRequest(include={"chunks": True}, query="recommend something", recall_level="normal"),
+        SearchRequest(
+            include={"chunks": True},
+            query="recommend something",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     assert [item["unit_id"] for item in result["items"]] == [

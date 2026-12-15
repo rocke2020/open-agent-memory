@@ -71,8 +71,8 @@ class IndependentService(RecallService):
         yield IndependentRepository(request, self.calls)
 
 
-@pytest.mark.parametrize("mode", ["fast", "normal"])
-@pytest.mark.parametrize("graph", ["off", "light", "full"])
+@pytest.mark.parametrize("mode", ["fast", "normal", "deep"])
+@pytest.mark.parametrize("graph", ["off", "light", "full", "corroborated"])
 @pytest.mark.parametrize("causal", [False, True])
 def test_independent_controls_reach_the_actual_answer_context(tmp_path, mode, graph, causal):
     config = configuration(tmp_path, mode, graph, causal)
@@ -81,7 +81,7 @@ def test_independent_controls_reach_the_actual_answer_context(tmp_path, mode, gr
         object(), SearchRequest(query="history", recall_level=mode, include={"chunks": False})
     )
     expected = {"seed"}
-    if graph != "off":
+    if graph in ("light", "full"):
         expected.add("entity")
     if graph == "full":
         expected.add("semantic")
@@ -91,7 +91,9 @@ def test_independent_controls_reach_the_actual_answer_context(tmp_path, mode, gr
     assert result["diagnostics"]["graph"] == graph
     assert result["diagnostics"]["causal_graph"] is causal
     assert result["diagnostics"]["search_config"]["causal_graph"] is causal
-    assert ("graph" in result["diagnostics"]["executed_arms"]) is (graph != "off" or causal)
+    assert ("graph" in result["diagnostics"]["executed_arms"]) is (
+        graph in ("light", "full") or causal
+    )
 
 
 @pytest.mark.parametrize("override", [False, True])
@@ -284,3 +286,74 @@ def test_revalidation_rejects_disabled_stored_causal_paths(mode, causal):
     assert repository.valid_paths({"cause": [path]}, (1.0, 0.0)) == {
         "cause": [path] if causal else []
     }
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize(
+    "graph,causal,cap,similarity,chosen",
+    [
+        ("full", False, 2, 0.3, ("seed", "sibling")),
+        ("full", False, 3, 0.5, ("seed", "tail", "sibling")),
+        ("full", False, 1, 0.9, ("seed",)),
+        ("full", False, 2, 0.299, ("seed", "tail")),
+        ("light", False, 2, 0.9, ("seed", "tail")),
+        ("full", True, 2, 0.9, ("seed", "tail")),
+        ("off", False, 2, 0.9, ()),
+    ],
+)
+def test_graph_companion_keeps_first_seed_caps_and_independent_time(
+    tmp_path, monkeypatch, mode, graph, causal, cap, similarity, chosen
+):
+    cfg = configuration(tmp_path, mode, graph, causal)
+    cfg = cfg.model_copy(update={"search": cfg.search.model_copy(update={"graph_seed_max": cap})})
+    lookups, expanded, temporal = [], [], []
+
+    def dense(repo, vector, limit):
+        return [
+            dict(
+                unit_id="body_seed",
+                kind="passage",
+                source_id="s",
+                source_version=1,
+                passage_id="body_seed",
+                score=0.9,
+            ),
+            dict(unit_id="seed", kind="fact", score=0.8),
+            dict(unit_id="tail", kind="fact", score=0.7),
+        ]
+
+    def companion(repo, ids, vector, limit, excluded):
+        lookups.append((ids, limit, excluded))
+        return [dict(unit_id="sibling", passage_id="body_seed", score=similarity)]
+
+    def ordinary(repo, seeds, vector, **opts):
+        expanded.append(tuple(seeds))
+        if "sibling" not in seeds:
+            return (), {}
+        return ("update",), {
+            "update": [
+                dict(arm="graph", relation="semantic", nodes=["sibling", "update"], score=0.8)
+            ]
+        }
+
+    def time_candidates(repo, seeds, vector):
+        temporal.append(tuple(seeds))
+        return []
+
+    monkeypatch.setattr(IndependentRepository, "dense", dense)
+    monkeypatch.setattr(IndependentRepository, "supported_fact_ids", companion, raising=False)
+    monkeypatch.setattr(IndependentRepository, "ordinary", ordinary)
+    monkeypatch.setattr(IndependentRepository, "temporal_nodes", time_candidates)
+    monkeypatch.setattr(IndependentRepository, "temporal_matches", lambda *_: ())
+    svc = IndependentService(cfg)
+    svc.pool = SimpleNamespace(max_size=3)
+    result = svc.search(
+        object(),
+        SearchRequest(query="garden project in 2024", recall_level=mode, include={"chunks": False}),
+    )
+    assert temporal == [("seed", "tail")[:cap]]
+    assert expanded == ([chosen] if chosen else [])
+    assert bool(lookups) == (graph == "full" and not causal and cap > 1)
+    if lookups:
+        assert lookups == [(("body_seed",), 1, ("seed", "tail"))]
+    assert ("update" in [item["unit_id"] for item in result["items"]]) == ("sibling" in chosen)

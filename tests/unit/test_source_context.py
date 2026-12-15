@@ -443,7 +443,13 @@ def test_unique_time_and_graph_evidence_remain_on_the_fact(evidence_rows, unique
     path = {"arm": "graph", "nodes": ["seed", "fact"]}
     paths = {"fact": [path]} if unique_evidence == "path" else {}
     result = SourceService(evidence_rows, graph_paths=paths).search(
-        object(), SearchRequest(include={"chunks": True}, query="workshops", recall_level="normal")
+        object(),
+        SearchRequest(
+            include={"chunks": True},
+            query="workshops",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
     fact = next(row for row in result["items"] if row["unit_id"] == "fact")
     original = next(row for row in result["items"] if row["unit_id"] == "original")
@@ -528,7 +534,10 @@ def test_multiple_facts_share_one_source_without_losing_metadata(evidence_rows):
     result = SourceService(evidence_rows, graph_paths={"shift": [path]}).search(
         object(),
         SearchRequest(
-            include={"chunks": True}, query="What happened at the workshop?", recall_level="normal"
+            include={"chunks": True},
+            query="What happened at the workshop?",
+            recall_level="normal",
+            overrides={"causal_graph": True},
         ),
     )
 
@@ -1300,3 +1309,81 @@ def test_recall_restores_facts_supported_by_direct_and_windowed_user_passages(ev
             result["diagnostics"]["context_budget"]["used"]
             <= getattr(CONFIG.search, mode).context_max_tokens
         )
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize("joins", ["both", "semantic", "entity", "different_seed"])
+def test_full_graph_presents_corroborated_user_evidence_next_to_its_passage(
+    evidence_rows, mode, joins
+):
+    from oam.retrieval.context import render_context
+
+    later = deepcopy(evidence_rows[0])
+    later.update(unit_id="later", text="The participant arranged a replacement workshop.")
+    citation = later["citations"][0]
+    citation.update(source_id="reply", passage_id="replacement")
+    citation["span"].update(source_id="reply", quote="I booked the replacement workshop.")
+
+    class Repo(SourceRepository):
+        def dense(self, vector, limit):
+            return [
+                dict(
+                    unit_id=uid,
+                    kind=self.rows[uid]["kind"],
+                    score=0.85,
+                    source_id="conversation",
+                    source_version=1,
+                    passage_id=uid,
+                )
+                for uid in ("original", "fact", "second_event")
+            ]
+
+        def lexical(self, query, limit):
+            return [dict(unit_id=uid) for uid in ("original", "fact", "second_event")]
+
+        def supported_fact_ids(self, passage_ids, vector, limit, excluded_ids):
+            if passage_ids == ("original",) and limit == 1:
+                return [dict(unit_id="sibling", passage_id="original", score=0.79)]
+            return []
+
+        def ordinary(self, seeds, vector, **kwargs):
+            assert "sibling" in seeds
+            paths = []
+            if joins != "semantic":
+                paths.append(
+                    dict(
+                        arm="graph",
+                        relation="entity",
+                        nodes=["sibling", "later"],
+                        entity="workshop",
+                        alias_witnesses=[],
+                    )
+                )
+            if joins != "entity":
+                seed = "fact" if joins == "different_seed" else "sibling"
+                paths.append(
+                    dict(arm="graph", relation="semantic", nodes=[seed, "later"], score=0.79)
+                )
+            return ("later",), {"later": paths}
+
+    class Service(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield Repo(request, self.rows, self.graph_paths)
+
+    result = Service([*evidence_rows, later, owning_passage(later)]).search(
+        object(),
+        SearchRequest(
+            query="workshop booking",
+            recall_level=mode,
+            include={"chunks": True},
+            overrides={"entity_semantic_graph": "full", "personal_evidence_candidates": 0},
+        ),
+    )
+    ctx = result["context"]
+    assert ctx == render_context(result["items"]) and result[
+        "context_tokens"
+    ] == context_token_count(ctx)
+    assert len(result["items"]) == 5 and result["diagnostics"]["generative_calls"] == 0
+    assert ctx.index(evidence_rows[2]["text"]) < ctx.index(later["text"])
+    assert (ctx.index(later["text"]) < ctx.index(evidence_rows[3]["text"])) == (joins == "both")

@@ -9,6 +9,13 @@ from test_query_time_recall import CONFIG
 from oam.auth.credentials import AuthorizedUser
 from oam.config import load_config
 from oam.contracts.search import SearchRequest
+from oam.db.eligibility import (
+    _ELIGIBLE_MEMORIES,
+    ELIGIBLE_PASSAGE_UNITS,
+    ELIGIBLE_SUPPORT,
+    ELIGIBLE_UNITS_CANDIDATE,
+    ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS,
+)
 from oam.retrieval.repository import RecallRepository
 
 
@@ -56,6 +63,49 @@ def test_insight_lookup_only_runs_for_candidate_queries():
     repository.lexical("workshop", 5)
     repository.lexical("workshop", 5)
     assert sum("SELECT EXISTS(SELECT 1 FROM insights" in sql for sql in connection.statements) == 1
+
+
+def test_personal_evidence_looks_up_user_support_and_passages_per_eligible_parent():
+    connection = RecordingConnection()
+    authority = AuthorizedUser("key", "tenant", "reader", "user", frozenset({"memory:read"}))
+    repository = RecallRepository(connection, authority, CONFIG, deadline=time.monotonic() + 5)
+
+    repository.personal_evidence((0.5, 1.0), 16)
+
+    sql = connection.statements[-1]
+    assert all(cte in sql for cte in (_ELIGIBLE_MEMORIES, ELIGIBLE_SUPPORT, ELIGIBLE_PASSAGE_UNITS))
+    assert "FROM eligible_memories m CROSS JOIN LATERAL" in sql
+    assert "(m.tenant_id,m.user_id,m.memory_id,m.generation_id)=" in sql
+    assert "(s.tenant_id,s.user_id,s.memory_id,s.generation_id)" in sql
+    assert "s.span->>'role'='user' OFFSET 0" in sql
+    assert "FROM supported s CROSS JOIN LATERAL" in sql
+    assert "(s.tenant_id,s.user_id,s.source_id,s.source_version)=" in sql
+    assert "(s.evidence_id,s.passage_id,s.generation_id)=" in sql
+    assert "u.locator->>'role'='user' AND u.embedding IS NOT NULL OFFSET 0" in sql
+    assert sql.endswith("ORDER BY u.embedding <=> %(vector)s::vector,u.unit_id LIMIT %(limit)s")
+    assert connection.parameters[-1]["vector"] == "[0.5, 1.0]"
+    assert connection.parameters[-1]["limit"] == 16
+
+
+@pytest.mark.parametrize("insights", [False, True])
+def test_hydration_looks_up_eligible_citations_by_the_complete_support_key(insights):
+    connection = RecordingConnection()
+    authority = AuthorizedUser("key", "tenant", "reader", "user", frozenset({"memory:read"}))
+    repository = RecallRepository(connection, authority, CONFIG, deadline=time.monotonic() + 5)
+    repository._has_insights = insights
+
+    repository.hydrate(("fact", "insight", "passage", "fact"))
+
+    sql = connection.statements[-1]
+    eligible = ELIGIBLE_UNITS_CANDIDATE if insights else ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
+    assert eligible in sql
+    assert "UNION SELECT isp.memory_id FROM insight_support" in sql
+    assert f"seed CROSS JOIN LATERAL (SELECT sp.* FROM ({ELIGIBLE_SUPPORT}) sp" in sql
+    assert (
+        "(sp.tenant_id,sp.user_id,sp.memory_id,sp.evidence_id,sp.passage_id)="
+        "(seed.tenant_id,seed.user_id,seed.memory_id,seed.evidence_id,seed.passage_id) OFFSET 0"
+    ) in sql
+    assert connection.parameters[-1]["ids"] == ["fact", "insight", "passage", "fact"]
 
 
 @pytest.mark.parametrize("mode", ["fast", "normal"])

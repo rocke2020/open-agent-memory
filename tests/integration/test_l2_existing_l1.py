@@ -18,9 +18,11 @@ from oam.workers.index_source import process_one
 pytestmark = pytest.mark.integration
 
 
-@pytest.mark.parametrize("budget_exhausted", [False, True])
+@pytest.mark.parametrize(
+    ("budget_exhausted", "retry_cancelled"), [(False, False), (True, False), (False, True)]
+)
 async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
-    core_database, tmp_path, monkeypatch, capsys, budget_exhausted
+    core_database, tmp_path, monkeypatch, capsys, budget_exhausted, retry_cancelled
 ):
     dsn, tenant, headers = core_database
     off_path = tmp_path / "off.yaml"
@@ -108,6 +110,24 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
         assert receipt["scheduled_count"] == 1
         assert main(command) == 0
         assert json.loads(capsys.readouterr().out)["scheduled_count"] == 0
+        child_id = receipt["scheduled"][0]
+        if retry_cancelled:
+            operations = "/v1/users/scope/operations/"
+            source_url = operations + accepted.json()["operation_id"]
+            child = operations + child_id
+            cancelled = await client.post(child + "/cancel")
+            assert cancelled.status_code == 200, cancelled.text
+            assert cancelled.json()["status"] == "cancelled"
+            source = (await client.get(source_url)).json()
+            assert source["stage_state"]["consolidation_status"] == "failed"
+            assert source["readiness"]["memory_ready"] and not source["readiness"]["insights_ready"]
+            headers = {"Idempotency-Key": "retry-cancelled-l2"}
+            retry = await client.post(child + "/retry", headers=headers)
+            assert retry.status_code == 201, retry.text
+            child_id = retry.json()["operation_id"]
+            pending = (await client.get(source_url)).json()["stage_state"]
+            assert pending["consolidation_operation_id"] == child_id
+            assert pending["consolidation_status"] == "pending"
         if budget_exhausted:
             with pytest.raises(ValueError, match="source generation token budget"):
                 process_one(on, queue, content, models=models, worker_id="l2-only")
@@ -135,7 +155,7 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
             operation = connection.execute(
                 "SELECT status,stage_state->>'insights_ready' FROM operations "
                 "WHERE operation_id=%s",
-                (receipt["scheduled"][0],),
+                (child_id,),
             ).fetchone()
             if budget_exhausted:
                 assert operation[0] == "partial_failed"
@@ -144,7 +164,7 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
                     connection.execute(
                         "SELECT stage_state->'l2_examined_ids' FROM operations "
                         "WHERE operation_id=%s",
-                        (receipt["scheduled"][0],),
+                        (child_id,),
                     ).fetchone()[0]
                     is None
                 )
@@ -157,6 +177,12 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
                 ).fetchone()[0]
                 assert budget["limit"] == 200000
                 assert 30 < budget["reserved_upper_tokens"] <= 200000
+        if retry_cancelled:
+            replay = await client.post(child + "/retry", headers=headers)
+            assert replay.json()["operation_id"] == child_id
+            ready = (await client.get(source_url)).json()
+            assert ready["stage_state"]["consolidation_operation_id"] == child_id
+            assert ready["readiness"]["insights_ready"]
         assert models.generation_calls.count("extraction") == extraction_calls
 
 

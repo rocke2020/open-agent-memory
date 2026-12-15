@@ -1,5 +1,6 @@
 import json
 from copy import deepcopy
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -9,6 +10,7 @@ from oam.indexing.extraction import (
     model_input_tokens,
     pack_reference_facts,
 )
+from oam.indexing.references import freeze_extraction_references
 from oam.paths import default_config_path
 from oam.tokens import estimate_units, estimated_tokens
 
@@ -17,6 +19,59 @@ def test_reference_defaults_are_ten_facts_with_a_2048_token_target():
     config = load_config(default_config_path()).config
     assert config.extraction.reference_max_facts == 10
     assert config.extraction.reference_max_input_tokens == 2048
+
+
+def test_offer_name_ids_only_for_owned_spelling_without_selecting_a_namesake():
+    config = load_config(default_config_path()).config
+    first = {"center": {"text": "张伟约在咖啡馆见 Ａｌｅｘ"}}
+    second = {"center": {"text": "Li 送来红围巾。"}}
+    names = [
+        {"name_id": str(i), "name": n, "quote": "约见 " + n}
+        for i, n in enumerate(("张伟", "张伟", "alex", "围巾", "Alex Li", "老王"))
+    ]
+    names.append({"name": "旧称"})
+    refs = (
+        {"id": "f", "text": "张伟和老王曾约见。", "entities": names},
+        {"id": "g", "text": "另一条记录。", "entities": [names[5]]},
+    )
+    original = deepcopy(refs)
+    group = {"passages": [first, second], "previous_context_only": "老王"}
+    packed = pack_reference_facts(refs, group, config)
+    assert packed[0]["entities"] == [*names[:4], names[-1]]
+    assert packed[1] == {"id": "g", "text": "另一条记录。"}
+    assert pack_reference_facts(refs, second, config)[0]["entities"] == [names[3], names[-1]]
+    assert refs == original
+
+
+def test_unfinished_reference_retry_restores_prompt_bytes_and_rechecks_names():
+    store = MagicMock(key=("tenant", "user"), source={"source_id": "s", "source_version": 1})
+    store.config = load_config(default_config_path()).config
+    query = store.transaction.return_value.__enter__.return_value.execute.return_value
+    day = "2026-02-13T00:00:00Z"
+    event = dict(end=day, role="event", quote="Friday", start=day)
+    query.fetchone.return_value = None
+    query.fetchall.return_value = [("f", "Lee came Friday.", "user", None, [event])]
+    names = {"f": [dict(name="Lee", quote="Lee came", name_id="n")]}
+
+    def select():
+        return freeze_extraction_references(
+            store, "passage", None, {"text": "Lee left."}, vectors=()
+        )
+
+    with (
+        patch("oam.indexing.references.eligible_entity_name_candidates", return_value=[]),
+        patch("oam.indexing.references.merge_reference_ids", return_value=["f"]),
+        patch(
+            "oam.indexing.entities.EntityRepository.reference_entities", return_value=names
+        ) as lookup,
+    ):
+        original = select()
+        frozen = ({"references": json.loads(json.dumps(original, sort_keys=True))},)
+        query.fetchone.side_effect = [frozen, None, frozen, None]
+        query.fetchall.return_value = [("f",)]
+        assert json.dumps(select()) == json.dumps(original)
+        lookup.return_value = {}
+        assert select() == [{k: v for k, v in original[0].items() if k != "entities"}]
 
 
 def test_reference_texts_scale_proportionally_and_keep_semantic_boundaries():

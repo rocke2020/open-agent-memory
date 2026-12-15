@@ -402,13 +402,14 @@ async def test_capabilities_publish_limits_without_secrets(client) -> None:
     assert search["partial_match_gate"] == "user_fact_exchange"
     assert search["causal_graph"] is False
     assert search["fact_source_bodies"] == "required"
-    for mode, budget, graph in (
-        ("fast", 8000, "off"),
-        ("normal", 12000, "light"),
-        ("deep", 16000, "light"),
+    for mode, budget, candidates, graph in (
+        ("fast", 8000, 64, "off"),
+        ("normal", 12000, 96, "corroborated"),
+        ("deep", 16000, 96, "corroborated"),
     ):
         assert {"causal_graph", "fact_source_bodies"}.isdisjoint(search[mode])
         assert search[mode]["context_max_tokens"] == budget
+        assert search[mode]["channel_candidates"] == candidates
         assert search[mode]["entity_semantic_graph"] == graph
         assert payload["features"][f"{mode}_recall"] is True
     assert payload["features"]["source_lifecycle"] is True

@@ -14,17 +14,21 @@ WHERE f.kind='fact' AND f.locator->>'passage_id'=ns.passage_id
   AND position(ns.quote in f.locator->>'quote')>0
 """.strip()
 
-ELIGIBLE_ENTITY_NAME_SUPPORT = f"""
+
+def _name_support(*, correlate_anchor: bool) -> str:
+    return f"""
 SELECT binding.* FROM ({_NAME_SUPPORT}) binding
 WHERE binding.support_kind='canonical' OR EXISTS (
     SELECT 1 FROM ({_NAME_SUPPORT}) anchor
     WHERE (anchor.tenant_id,anchor.user_id,anchor.entity_id,anchor.name_id,anchor.generation_id)=
           (binding.tenant_id,binding.user_id,binding.entity_id,binding.anchor_name_id,binding.generation_id)
-      AND anchor.support_kind='canonical'
+      AND anchor.support_kind='canonical'{" OFFSET 0" if correlate_anchor else ""}
 )
 """.strip()
 
-ELIGIBLE_ENTITY_MEMBERSHIPS = f"""
+
+def _memberships(name_support: str) -> str:
+    return f"""
 SELECT membership.tenant_id,membership.user_id,membership.unit_id,membership.entity_key,
        membership.entity_id,membership.name_id,membership.observed_mention,
        membership.mention_quote,membership.generation_id FROM unit_entities membership
@@ -32,11 +36,21 @@ JOIN ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) f
   ON (f.tenant_id,f.user_id,f.unit_id,f.generation_id)=
      (membership.tenant_id,membership.user_id,membership.unit_id,membership.generation_id)
 WHERE f.kind='fact' AND membership.entity_id IS NOT NULL AND EXISTS (
-    SELECT 1 FROM ({ELIGIBLE_ENTITY_NAME_SUPPORT}) binding
+    SELECT 1 FROM ({name_support}) binding
     WHERE (binding.tenant_id,binding.user_id,binding.entity_id,binding.name_id)=
           (membership.tenant_id,membership.user_id,membership.entity_id,membership.name_id)
 )
 """.strip()
+
+
+ELIGIBLE_ENTITY_NAME_SUPPORT = _name_support(correlate_anchor=False)
+ELIGIBLE_ENTITY_MEMBERSHIPS = _memberships(ELIGIBLE_ENTITY_NAME_SUPPORT)
+
+# Point lookups check one alias at a time, even when statistics are stale.
+# Keep this plan separate from the set-based projections used by recall.
+REFERENCE_NAME_SUPPORT = _name_support(correlate_anchor=True)
+REFERENCE_MEMBERSHIPS = _memberships(REFERENCE_NAME_SUPPORT)
+
 
 # Consumers already materialize scoped eligible facts as `filtered`. Share
 # that proof across name bindings and memberships instead of re-reading support.

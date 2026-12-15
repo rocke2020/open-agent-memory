@@ -318,3 +318,62 @@ def test_removal_recovery_uses_stored_namespace_after_recipe_change(current_name
         max_pending_per_user=2,
     )
     assert result.operation_id == "remove"
+
+
+def _consolidation_row(status="partial_failed", operation_id="old", retry_of=None):
+    row = list(_operation_row(status=status, operation_id=operation_id, retry_of=retry_of))
+    row[1] = "consolidate"
+    row[11] = {
+        "source_operation_id": "source-op",
+        "l2_seed_policy": "related",
+        "l2_source_batch": None,
+        "l2_examined_ids": ["completed"],
+        "last_insight_outcome": "insight",
+        "error": "ExtractionError",
+        "usage": {"total_tokens": 112},
+    }
+    return tuple(row)
+
+
+def test_consolidation_retry_keeps_progress_and_relinks_the_source():
+    failed = _consolidation_row()
+    progress = {k: v for k, v in dict(failed[11]).items() if k not in {"error", "usage"}}
+    accepted = _consolidation_row("accepted", "retry", "old")[:-1] + (progress,)
+    args = dict(
+        original_operation_id="old",
+        new_operation_id="retry",
+        idempotency_key="key",
+        request_hash=b"r" * 32,
+        attempts_remaining=1,
+    )
+    auth = _authority("memory:append")
+    repo = repository.OperationRepository()
+    rows = [(1,), failed, None, (0,), None, accepted]
+    conn = Connection([*rows, (1,)])
+    assert repo.retry(conn, auth, **args).stage_state == progress
+    calls = conn.cursor_value.calls
+    insert = next(params for sql, params in calls if "INSERT INTO operations" in sql)
+    assert any(isinstance(value, repository.Jsonb) and value.obj == progress for value in insert)
+    sql, params = calls[-1]
+    assert "consolidation_operation_id" in sql and "source_version" in sql
+    assert {"old", "source-op", "tenant-1", "scope-1", "source-1", 1} <= {
+        value for value in params if isinstance(value, (str, int))
+    }
+    assert params[0].obj == {
+        "consolidation_operation_id": "retry",
+        "consolidation_status": "pending",
+        "insights_ready": False,
+    }
+    with pytest.raises(repository.OperationNotRetryable):
+        repo.retry(Connection([*rows, None]), auth, **args)
+    existing = Connection([(1,), failed, accepted + (args["request_hash"],)])
+    assert repo.retry(existing, auth, **args).operation_id == "retry"
+    assert not any("UPDATE operations" in sql for sql, _ in existing.cursor_value.calls)
+
+
+def test_cancel_linked_consolidation_settles_only_the_current_source():
+    conn = Connection([_consolidation_row("cancelled", "retry", "old")])
+    repository.OperationRepository().cancel(conn, _authority("memory:append"), "retry")
+    sql, params = conn.cursor_value.calls[-1]
+    assert "consolidation_operation_id" in sql and "consolidation_status" in sql
+    assert params[-2:] == ("source-op", "retry")

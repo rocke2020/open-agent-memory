@@ -5,14 +5,12 @@ from __future__ import annotations
 import json
 import logging
 import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from importlib.resources import files
 from typing import Annotated, Literal
 
-import jieba
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -28,7 +26,7 @@ from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
 from oam.contracts.evidence import MessageRole, TemporalAnnotation
 from oam.contracts.memory import MAX_INSIGHT_TITLE_CHARS, insight_title
 from oam.indexing.chunker import TextChunk, split_chunk_for_output_retry
-from oam.indexing.entity_names import entity_name_key
+from oam.indexing.entity_names import entity_name_key, normalize_entity_text, whole_source_mention
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import UNDISPATCHED_USAGE, ModelOutputTooLongError, RuntimeModels, Usage
 from oam.quotes import unique_quote
@@ -639,6 +637,22 @@ def pack_reference_facts(
         ):
             break
         packed = candidate
+    # Filter only after budgeting so that previews and fact selection stay unchanged.
+    # A spelling can propose multiple identities, but cannot span passage boundaries.
+    if any(ref.get("entities") for ref in packed):
+        centers = [
+            normalize_entity_text(p["center"]["text"])
+            for p in envelope.get("passages", (envelope,))
+        ]
+        for ref in packed:
+            offered = [
+                name
+                for name in ref.pop("entities", ())
+                if not name.get("name_id")
+                or any(normalize_entity_text(name["name"]) in text for text in centers)
+            ]
+            if offered:
+                ref["entities"] = offered
     return packed
 
 
@@ -880,6 +894,9 @@ def validate_fact_output(
     accepted = []
     diagnostics = []
     accepted_indices: set[int] = set()
+    handles: set[str] = set()
+    bound_names = {}
+    conflicts = set()
     for index, record in enumerate(records):
         try:
             if not isinstance(record, dict) or "output_index" in record:
@@ -989,26 +1006,40 @@ def validate_fact_output(
                 if not isinstance(raw_mention, dict) or "span" in raw_mention:
                     raise ValueError("mention offsets are derived by the server")
                 mention = EntityMention.model_validate(raw_mention)
-                entity_name_key(mention.name, max_bytes=config.index.entity_name_max_bytes)
+                if mention.decision == "different" and any(
+                    key == mention.object or key not in handles for key in mention.different_from
+                ):
+                    raise ValueError("different_from requires earlier local object handles")
+                max_bytes = config.index.entity_name_max_bytes
+                spelling = entity_name_key(mention.name, max_bytes=max_bytes)
                 if mention.reference_id is not None and mention.reference_id not in offered_ids:
                     raise ValueError("identity reference was not offered")
-                if mention.reference_name_id is not None and not any(
-                    ref.get("id") == mention.reference_id
-                    and any(
-                        n.get("name_id") == mention.reference_name_id
-                        and entity_name_key(n["name"], max_bytes=config.index.entity_name_max_bytes)
-                        == entity_name_key(
-                            mention.name, max_bytes=config.index.entity_name_max_bytes
-                        )
-                        for n in ref.get("entities", ())
-                    )
-                    for ref in reference_facts
+                name_id = mention.reference_name_id
+                if name_id is not None or (
+                    mention.decision == "same" and mention.reference_id is not None
                 ):
-                    raise ValueError("identity name handle was not offered")
+                    matching = {
+                        n["name_id"]
+                        for ref in reference_facts
+                        if ref.get("id") == mention.reference_id
+                        for n in ref.get("entities", ())
+                        if n.get("name_id")
+                        and entity_name_key(n["name"], max_bytes=max_bytes) == spelling
+                    }
+                    if not matching or (name_id is not None and name_id not in matching):
+                        raise ValueError("identity name handle was not offered")
+                    if name_id is None and len(matching) == 1:
+                        name_id = next(iter(matching))
                 span = entity_mention_span(
                     chunk.text, fact, mention.name, mention.quote, mention.occurrence
                 )
+                if mention.decision == "same" and name_id:
+                    occurrence = fact.passage_id, span
+                    if bound_names.setdefault(occurrence, name_id) != name_id:
+                        conflicts.add(occurrence)
                 valid_mentions.append(mention.model_copy(update={"span": span}))
+                if mention.decision != "unresolved":
+                    handles.add(mention.object)
             except (ValueError, ValidationError):
                 diagnostics.append(
                     ExtractionDiagnostic(
@@ -1118,6 +1149,26 @@ def validate_fact_output(
             )
         )
         accepted_indices.add(index)
+    # An occurrence can support several facts, but different handles cannot bind it
+    # to different namesakes. Keep the span unresolved so an alias cannot take its place.
+    if conflicts:
+        unresolved = {"decision": "unresolved", "reference_id": None, "reference_name_id": None}
+        for i, fact in enumerate(accepted):
+            if not fact.entity_mentions:
+                continue
+            mentions = tuple(
+                m.model_copy(update=unresolved) if (fact.passage_id, m.span) in conflicts else m
+                for m in fact.entity_mentions
+            )
+            if mentions != fact.entity_mentions:
+                accepted[i] = fact.model_copy(update={"entity_mentions": mentions})
+                diagnostics.append(
+                    ExtractionDiagnostic(
+                        output_index=fact.output_index,
+                        field="entity_mentions",
+                        code="entity_identity_conflict",
+                    )
+                )
     return FactExtraction(
         facts=tuple(accepted),
         outcome="partial" if diagnostics else "facts",
@@ -1148,7 +1199,7 @@ def entity_mention_span(
     spans = [
         (start + match.start(), start + match.end())
         for match in re.finditer(re.escape(name), quote)
-        if _whole_source_mention(
+        if whole_source_mention(
             content, name, start + match.start(), start + match.end(), fact.entities
         )
     ]
@@ -1162,65 +1213,9 @@ def _grounded_source_names(content: str, fact: Fact, quote: str, names: tuple[st
         return False
     quote_start = content.index(fact.quote) + fact.quote.index(quote)
     return all(
-        _whole_source_mention(content, name, quote_start, quote_start + len(quote), fact.entities)
+        whole_source_mention(content, name, quote_start, quote_start + len(quote), fact.entities)
         for name in names
     )
-
-
-def _whole_source_mention(
-    content: str,
-    name: str,
-    quote_start: int,
-    quote_end: int,
-    observed_names: tuple[str, ...],
-) -> bool:
-    """Check literal mentions in original context; this does not prove identity."""
-    chinese_boundaries = None
-    for match in re.finditer(re.escape(name), content[quote_start:quote_end]):
-        start, end = quote_start + match.start(), quote_start + match.end()
-        if any(
-            longer != name
-            and name in longer
-            and any(
-                occurrence.start() <= start and end <= occurrence.end()
-                for occurrence in re.finditer(re.escape(longer), content)
-            )
-            for longer in observed_names
-        ):
-            continue
-        valid = True
-        for edge, adjacent in ((start, start - 1), (end, end)):
-            if not 0 <= adjacent < len(content):
-                continue
-            inside = content[start] if edge == start else content[end - 1]
-            outside = content[adjacent]
-            inside_han = "CJK" in unicodedata.name(inside, "")
-            outside_han = "CJK" in unicodedata.name(outside, "")
-            if inside_han and outside_han:
-                if chinese_boundaries is None:
-                    chinese_boundaries = {
-                        boundary
-                        for _, token_start, token_end in jieba.tokenize(content, HMM=False)
-                        for boundary in (token_start, token_end)
-                    }
-                if edge not in chinese_boundaries:
-                    valid = False
-                    break
-            elif (
-                not inside_han
-                and not outside_han
-                and (outside.isalnum() or outside == "_" or unicodedata.category(outside)[0] == "M")
-            ):
-                valid = False
-                break
-            if outside in "-." and not inside_han:
-                beyond = adjacent - 1 if edge == start else adjacent + 1
-                if 0 <= beyond < len(content) and content[beyond].isalnum():
-                    valid = False
-                    break
-        if valid:
-            return True
-    return False
 
 
 def validate_passage_support(

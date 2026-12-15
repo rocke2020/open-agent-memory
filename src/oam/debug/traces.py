@@ -8,7 +8,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.db.context import bind_user
 from oam.db.eligibility import ELIGIBLE_UNITS
 from oam.db.entity_eligibility import ELIGIBLE_ENTITY_NAME_SUPPORT
-from oam.retrieval.context import context_token_count, render_context
+from oam.retrieval.context import context_token_count, render_context, report_calendar
 from oam.tokens import ESTIMATOR, estimate_units, estimated_tokens
 
 
@@ -128,7 +128,9 @@ class TraceRepository:
         if result["tokenizer"] == ESTIMATOR:
             tokens = estimated_tokens(estimate_units(context))
         elif result["tokenizer"] == "o200k_base":
-            tokens = context_token_count(context)
+            context, tokens = report_calendar(
+                result["items"], context, context_token_count(context)
+            )
         else:
             tokens = None
         exact = (

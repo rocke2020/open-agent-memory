@@ -1,7 +1,5 @@
 
-Copy each fact's owning passage_id. Use that passage's language and script.
-Quote and annotate only its center.
-Use other passages to resolve references and understand the user's purpose. Support each fact
-with its own center. Preserve roles, source order and distinct occurrences among selected
-facts, including repeated occurrences across passages. Updates use zero-based indices across
-the group.
+Copy the owning passage_id as each fact's first field, e.g. "passage_id":"p0" for p0.
+Use that passage's language and script. Only its center supplies quotes, annotations and entity_mentions.
+Track subject changes within and across messages. Resolve pronouns in claims from the current exchange before older references. Leave ambiguous owners unnamed.
+Preserve roles, order and repeats. Update indices are group-wide and zero-based.

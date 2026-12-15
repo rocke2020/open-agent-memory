@@ -25,7 +25,7 @@ def test_search_overrides_customize_selected_preset_without_mutating_defaults():
 
 
 @pytest.mark.parametrize(
-    ("mode", "graph"), [("fast", "off"), ("normal", "light"), ("deep", "light")]
+    ("mode", "graph"), [("fast", "off"), ("normal", "corroborated"), ("deep", "corroborated")]
 )
 def test_recall_overrides_shared_policies_without_changing_entity_graph(mode, graph):
     config = load_config("configs/oam.yaml").config

@@ -238,7 +238,12 @@ def test_partial_revalidation_keeps_other_graph_paths_and_independent_direct_hit
 
     result = service.search(
         authority,
-        SearchRequest(query="joined", recall_level="normal", allow_partial=True),
+        SearchRequest(
+            query="joined",
+            recall_level="normal",
+            allow_partial=True,
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     by_id = {item["unit_id"]: item for item in result["items"]}
@@ -311,7 +316,12 @@ def test_replacement_witness_preserves_same_graph_path_under_strict_recall(recal
     service = recall_service(connection, repository.config, vector, ReplacedSupportRepository)
 
     result = service.search(
-        authority, SearchRequest(query="research membership", recall_level="normal")
+        authority,
+        SearchRequest(
+            query="research membership",
+            recall_level="normal",
+            overrides={"entity_semantic_graph": "light"},
+        ),
     )
 
     target = next(item for item in result["items"] if item["unit_id"] == "continuation")
@@ -353,7 +363,10 @@ def test_alias_metadata_preserves_graph_vote_under_fact_text_budget(recall_datab
     result = service.search(
         authority,
         SearchRequest(
-            query="research membership", recall_level="normal", include={"chunks": False}
+            query="research membership",
+            recall_level="normal",
+            include={"chunks": False},
+            overrides={"entity_semantic_graph": "light"},
         ),
     )
 

@@ -426,7 +426,11 @@ class SyntheticIndexModels:
                 },
             )
         else:
-            output = {"abstract": "Synthetic medical measurements."}
+            output = {
+                "abstract": "模拟医学测量结果。"
+                if "Output language: zh" in kwargs["system"]
+                else "Synthetic medical measurements."
+            }
         if role == "extraction" and self.invalid_fact:
             output["facts"].append({**output["facts"][0], "quote": "Not in the source"})
         return ModelResult(

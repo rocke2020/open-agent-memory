@@ -59,6 +59,10 @@ def test_reference_entity_projection_reuses_current_fact_support(recall_database
 
 
 class AliasModels(ReferenceModels):
+    canonical = "Nova Research"
+    alias = "NR"
+    definition = "Nova Research, also called NR"
+
     def generate(self, role, **kwargs):
         if role != "extraction":
             return super().generate(role, **kwargs)
@@ -66,23 +70,25 @@ class AliasModels(ReferenceModels):
         self.inputs.append(envelope)
         text = envelope["center"]["text"]
         fact = {"text": text, "quote": text}
-        if "also called" in text:
+        if self.definition in text:
             fact.update(
-                entities=["Nova Research", "NR"],
+                entities=[self.canonical, self.alias],
                 entity_aliases=[
                     {
-                        "canonical_name": "Nova Research",
-                        "alias": "NR",
-                        "quote": "Nova Research, also called NR",
+                        "canonical_name": self.canonical,
+                        "alias": self.alias,
+                        "quote": self.definition,
                     }
                 ],
             )
         else:
             offered = envelope["reference_facts"][0]
-            assert any(name["name"] == "NR" for name in offered["entities"])
+            assert any(name["name"] == self.alias for name in offered["entities"])
             fact.update(
-                entities=["NR"],
-                entity_references=[{"name": "NR", "reference_id": offered["id"], "quote": text}],
+                entities=[self.alias],
+                entity_references=[
+                    {"name": self.alias, "reference_id": offered["id"], "quote": text}
+                ],
             )
         if "entity_aliases" in fact:
             fact["entity_mentions"] = [
@@ -92,11 +98,11 @@ class AliasModels(ReferenceModels):
             for alias in fact["entity_aliases"]:
                 alias["object"] = "lab"
         else:
-            name = next(name for name in offered["entities"] if name["name"] == "NR")
+            name = next(name for name in offered["entities"] if name["name"] == self.alias)
             fact["entity_mentions"] = [
                 {
-                    "name": "NR",
-                    "quote": "NR",
+                    "name": self.alias,
+                    "quote": self.alias,
                     "object": "lab",
                     "decision": "same",
                     "reference_id": offered["id"],
@@ -375,7 +381,7 @@ class FocusedAliasModels(AliasModels):
             vectors=tuple(
                 (
                     (0.0, 1.0)
-                    if "I joined NR" in text
+                    if self.alias in text and self.canonical not in text
                     else ((0.8, 0.6) if "cloud" in text else (1.0, 0.0))
                 )
                 + (0.0,) * 1022
@@ -391,65 +397,153 @@ class FocusedAliasModels(AliasModels):
 
 
 @pytest.mark.asyncio
-async def test_public_normal_discovers_alias_target_absent_from_direct_arms(
-    reference_client, tmp_path
+@pytest.mark.parametrize(
+    ("canonical", "alias", "definition", "announcement", "later", "query"),
+    [
+        (
+            "Nova Research",
+            "NR",
+            "Nova Research, also called NR",
+            "Nova Research, also called NR, opened a laboratory.",
+            "I joined NR in June.",
+            "Nova Research laboratory",
+        ),
+        (
+            "星河图书馆",
+            "星图",
+            "星河图书馆又称星图",
+            "星河图书馆又称星图，已经开放。",
+            "我在星图办理了借书证。",
+            "星河图书馆已经开放了吗？",
+        ),
+    ],
+)
+async def test_public_corroboration_discovers_alias_target_absent_from_direct_arms(
+    reference_client, tmp_path, canonical, alias, definition, announcement, later, query
 ):
+    from oam.retrieval.context import context_token_count
+
     client, dsn, tenant, config, app = reference_client
-    search = config.search.model_copy(
-        update={
-            "graph_seed_max": 2,
-            "fast": config.search.fast.model_copy(update={"channel_candidates": 1}),
-            "normal": config.search.normal.model_copy(update={"channel_candidates": 1}),
-        }
-    )
-    config = config.model_copy(update={"search": search})
-    app.state.runtime.config = config
-    app.state.runtime.models = FocusedAliasModels()
-    await retain(
-        client, "discovery-definition", ["Nova Research, also called NR, opened a laboratory."]
-    )
-    assert run_source(dsn, config, app.state.runtime.models)
-    await retain(client, "discovery-continuation", ["I joined NR in June."])
-    assert run_source(dsn, config, app.state.runtime.models)
-    await retain(client, "discovery-distractor", ["I observed a cloud over the city."])
-    assert run_source(dsn, config, app.state.runtime.models)
-    observed = {}
-    for mode in ("fast", "normal"):
+    models = FocusedAliasModels()
+    models.canonical, models.alias, models.definition = canonical, alias, definition
+    app.state.runtime.models = models
+    for key, text in (
+        ("definition", announcement),
+        ("continuation", later),
+        ("distractor", "I observed a cloud over the city."),
+    ):
+        await retain(client, key, [text])
+        assert run_source(dsn, config, models)
+
+    async def recall(mode, **options):
         response = await client.post(
             "/v1/recall",
             json={
                 "user_id": "lin",
-                "query": "Nova Research laboratory",
+                "query": query,
                 "recall_level": mode,
+                "overrides": {"channel_candidates": 1, **options},
             },
         )
         assert response.status_code == 200, response.text
         result = response.json()
-        observed[mode] = result
-        if mode == "fast":
-            assert "I joined NR in June." not in result["context"]
-            continue
-        target = next(
-            item
-            for item in result["items"]
-            if item["text"] == "I joined NR in June." and item["kind"] == "fact"
-        )
-        assert any(path.get("alias_witnesses") for path in target["paths"])
-        assert "Alias: 'Nova Research, also called NR'" in result["context"]
+        assert result["context_tokens"] == context_token_count(result["context"])
+        assert not result["diagnostics"]["degraded"]
         with psycopg.connect(dsn) as connection:
             decisions = connection.execute(
                 "SELECT decisions FROM traces WHERE tenant_id=%s AND trace_id=%s",
                 (tenant, result["trace_id"]),
             ).fetchone()[0]
+        return result, decisions
+
+    direct, before = await recall("normal", entity_semantic_graph="off")
+    assert later not in direct["context"] and announcement in direct["context"]
+    observed = {"off": direct}
+    for mode, options in [
+        ("normal", {}),
+        ("fast", {"entity_semantic_graph": "corroborated"}),
+        ("deep", {"lexical_ranking": "per_term"}),
+        ("normal", {"entity_semantic_graph": "light"}),
+    ]:
+        result, decisions = await recall(mode, **options)
+        graph = result["diagnostics"]["graph"]
+        observed[mode + "-" + graph] = result
+        target = next(i for i in result["items"] if i["text"] == later and i["kind"] == "fact")
         assert target["unit_id"] not in decisions["arms"]["dense"]
         assert target["unit_id"] not in decisions["arms"]["lexical"]
-    assert len(app.state.runtime.models.inputs) == 3
+        assert any(path.get("alias_witnesses") for path in target["paths"])
+        assert f"Alias: {definition!r}" in result["context"]
+        if graph != "light":
+            assert graph == "corroborated" and "graph" not in decisions["arms"]
+            assert result["items"][:-2] == direct["items"]
+            assert result["items"][-1]["text"] == later
+            if mode == "normal":
+                assert decisions["fusion"] == before["fusion"]
+                assert decisions["arms"] == before["arms"]
+    assert len(models.inputs) == 3
+    limit = observed["normal-corroborated"]["context_tokens"]
+    for options in ({"context_max_tokens": limit - 1}, {"max_results": 1}):
+        narrow, _ = await recall("normal", **options)
+        assert narrow["items"] == direct["items"]
+    exact, _ = await recall("normal", context_max_tokens=limit)
+    assert exact["context"] == observed["normal-corroborated"]["context"]
+    wider, trace = await recall("normal", channel_candidates=2)
+    extra = next(i for i in wider["items"] if i["kind"] == "fact" and i["text"] == later)
+    assert all(extra["unit_id"] not in arm for arm in trace["arms"].values())
+    assert any(path.get("alias_witnesses") for path in extra["paths"])
+    full, _ = await recall("normal", channel_candidates=96)
+    assert sum(i["text"] == later and i["kind"] == "fact" for i in full["items"]) == 1
     (tmp_path / "public-alias-discovery.json").write_text(
         json.dumps(
             {"provider": "deterministic_fake", "modes": observed}, ensure_ascii=False, indent=2
         )
         + "\n"
     )
+
+    # Do not infer uniqueness from the single result allowed through each arm.
+    await retain(client, "other", [f"{alias} confirmed another visit."])
+    assert run_source(dsn, config, models)
+    ambiguous, _ = await recall("normal")
+    assert later not in ambiguous["context"] and "another visit" not in ambiguous["context"]
+
+
+def test_alias_hint_requires_a_unique_identity_and_current_support(recall_database):
+    from test_entity_graph import alias_history
+
+    from oam.contracts.search import SearchRequest
+
+    connection, authority = recall_database
+    repository, vector, entity = alias_history(connection, authority)
+    query = "Nova Research laboratory"
+    repository.request = SearchRequest(query=query, recall_level="normal")
+    connection.execute(
+        """UPDATE search_units SET locator=locator || '{"role":"user"}'::jsonb
+           WHERE unit_id='continuation'"""
+    )
+    hint = repository.lexical(query, 1)[0]["alias_target"]
+    assert hint["target"] == "continuation" and hint["entity"] == entity
+    path = dict(
+        arm="graph",
+        relation="entity",
+        nodes=["seed", hint["target"]],
+        entity=entity,
+        name_ids=hint["name_ids"],
+    )
+    selected = {hint["target"]: [path]}
+    assert repository.valid_paths(selected, vector)["continuation"][0]["alias_witnesses"]
+
+    other = "Nova Research publishes a journal."
+    add_fact(connection, authority, "namesake", other)
+    entities = EntityRepository(
+        connection,
+        repository.config,
+        generation_id="generation",
+        key=(authority.tenant_id, authority.user_id),
+    )
+    assert entities.publish_fact("namesake", ("Nova Research",), other)[0] != entity
+    assert not repository.lexical(query, 1)[0].get("alias_target")
+    connection.execute("UPDATE evidence SET learning_eligible=false WHERE evidence_id='definition'")
+    assert repository.valid_paths(selected, vector) == {"continuation": []}
 
 
 def test_reference_metadata_keeps_matched_name_inside_the_name_cap(recall_database):

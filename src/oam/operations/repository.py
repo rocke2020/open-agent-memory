@@ -216,6 +216,19 @@ class OperationRepository:
                     ),
                 )
                 row = cursor.fetchone()
+            elif row[1] == "consolidate" and (row[11] or {}).get("source_operation_id"):
+                cursor.execute(
+                    "UPDATE operations SET stage_state=stage_state||"
+                    '\'{"insights_ready":false,"consolidation_status":"failed"}\'::jsonb,'
+                    "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
+                    "AND operation_id=%s AND stage_state->>'consolidation_operation_id'=%s",
+                    (
+                        authority.tenant_id,
+                        authority.user_id,
+                        row[11]["source_operation_id"],
+                        operation_id,
+                    ),
+                )
             return self._record(row)
 
     def retry(
@@ -346,6 +359,22 @@ class OperationRepository:
             )
             if cursor.fetchone() is not None:
                 raise RetryRequiresReconciliation(original_operation_id)
+            # Carry only committed group progress and pinned policy. Usage and errors
+            # belong to the terminal attempt, even when its last group failed.
+            progress = {}
+            if original_row[1] == "consolidate" and not batch_id:
+                original_state = original_row[11] or {}
+                progress = {
+                    key: original_state[key]
+                    for key in (
+                        "source_operation_id",
+                        "l2_seed_policy",
+                        "l2_source_batch",
+                        "l2_examined_ids",
+                        "last_insight_outcome",
+                    )
+                    if key in original_state
+                }
             cursor.execute(
                 f"INSERT INTO operations "  # noqa: S608
                 "(tenant_id, user_id, operation_id, principal_id, source_id, source_version, "
@@ -357,6 +386,7 @@ class OperationRepository:
                 "THEN (SELECT root.stage_state FROM operations root WHERE "
                 "(root.tenant_id,root.user_id,root.operation_id)="
                 "(operations.tenant_id,operations.user_id,operations.stage_state->>'l2_batch_id')) "
+                "WHEN kind='consolidate' THEN %s::jsonb "
                 "WHEN kind='convert_pdf_page' THEN jsonb_strip_nulls(jsonb_build_object("
                 "'pdf_page',stage_state->'pdf_page','pdf_method',stage_state->'pdf_method',"
                 "'pdf_root_operation_id',stage_state->'pdf_root_operation_id',"
@@ -376,6 +406,7 @@ class OperationRepository:
                     authority.principal_id,
                     idempotency_key,
                     request_hash,
+                    Jsonb(progress),
                     authority.tenant_id,
                     authority.user_id,
                     original_operation_id,
@@ -401,6 +432,36 @@ class OperationRepository:
                     original_operation_id,
                 ),
             )
+            if source_op := progress.get("source_operation_id"):
+                cursor.execute(
+                    "UPDATE operations SET stage_state=stage_state||%s::jsonb,"
+                    "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
+                    "AND operation_id=%s AND kind='index_interaction' "
+                    "AND source_id=%s AND source_version=%s "
+                    "AND stage_state->>'consolidation_operation_id'=%s "
+                    "AND 1=(SELECT count(*) FROM work_units WHERE tenant_id=%s AND user_id=%s "
+                    "AND operation_id=%s AND stage='consolidate') RETURNING 1",
+                    (
+                        Jsonb(
+                            {
+                                "consolidation_operation_id": new_operation_id,
+                                "consolidation_status": "pending",
+                                "insights_ready": False,
+                            }
+                        ),
+                        authority.tenant_id,
+                        authority.user_id,
+                        source_op,
+                        original_row[7],
+                        original_row[8],
+                        original_operation_id,
+                        authority.tenant_id,
+                        authority.user_id,
+                        new_operation_id,
+                    ),
+                )
+                if cursor.fetchone() is None:
+                    raise OperationNotRetryable(original_operation_id)
             if pdf_retry:
                 cursor.execute(
                     "UPDATE pdf_page_renditions SET operation_id=%s "

@@ -1178,6 +1178,7 @@ class IndexStore:
                 connection.execute(
                     "UPDATE operations SET stage_state=stage_state||%s::jsonb,"
                     "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
+                    "AND stage_state->>'consolidation_operation_id'=%s "
                     "AND operation_id=(SELECT stage_state->>'source_operation_id' "
                     "FROM operations WHERE tenant_id=%s AND user_id=%s AND operation_id=%s)",
                     (
@@ -1188,6 +1189,7 @@ class IndexStore:
                             }
                         ),
                         *self.key,
+                        self.claim.operation_id,
                         *self.key,
                         self.claim.operation_id,
                     ),
@@ -1468,11 +1470,13 @@ class IndexStore:
                     connection.execute(
                         "UPDATE operations SET stage_state=stage_state||%s::jsonb,"
                         "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
+                        "AND stage_state->>'consolidation_operation_id'=%s "
                         "AND operation_id=(SELECT stage_state->>'source_operation_id' "
                         "FROM operations WHERE tenant_id=%s AND user_id=%s AND operation_id=%s)",
                         (
                             Jsonb({"consolidation_status": "pending" if retrying else "failed"}),
                             *self.key,
+                            self.claim.operation_id,
                             *self.key,
                             self.claim.operation_id,
                         ),

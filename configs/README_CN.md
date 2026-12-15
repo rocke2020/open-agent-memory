@@ -192,10 +192,10 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.normal_arm_weights` | 对象 | 映射 | Normal 和 Deep 使用此组通道权重，Fast 使用等权融合。 |
 | `search.normal_arm_weights.lexical` | 数值 > 0 | `1.0` | 词法通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
 | `search.normal_arm_weights.dense` | 数值 > 0 | `1.0` | 直接向量通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
-| `search.normal_arm_weights.graph` | 数值 > 0 | `0.1` | 已启用的 `entity_semantic_graph` 和 `causal_graph` 路径自动汇入同一个图通道，此权重只对合并后的图通道应用一次。低权重仍会提升获得其他通道印证的命中。`0.1` 是启发式默认值，最优权重尚未验证。 |
+| `search.normal_arm_weights.graph` | 数值 > 0 | `0.1` | Light、Full 与启用的因果遍历共用一个图通道，`corroborated` 补充的证据不参与投票，此权重只对合并后的图通道应用一次。低权重仍会提升获得其他通道印证的命中。`0.1` 是启发式默认值，最优权重尚未验证。 |
 | `search.normal_arm_weights.temporal` | 数值 > 0 | `1.0` | 时间通道的 Normal/Deep RRF 正权重。Fast 使用等权。 |
-| `search.graph_seed_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.3` | 直接向量事实成为图扩展种子的最低余弦相似度。 |
-| `search.graph_seed_max` | 整数 > 0 | `12` | 图扩展使用的合格向量事实种子数上限。 |
+| `search.graph_seed_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.3` | 图种子与查询的最低余弦相似度，也适用于 full 模式从排名第一的原文中选出的事实。 |
+| `search.graph_seed_max` | 整数 > 0 | `12` | 图种子数量上限，包含从原文中选出的事实。 |
 | `search.relation_candidates` | 整数 > 0 | `32` | 实体、语义、因果扩展合并后的图通道候选上限。 |
 | `search.entity_candidates_per_entity` | 整数 > 0 | `200` | 种子每有一个共享实体，检查的候选事实数上限。 |
 | `search.entities_per_seed` | 整数 > 0 | `8` | 每个图种子检查的实体键数量。 |
@@ -207,7 +207,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.ann_scan_max_tuples` | 整数 > 0 | `20000` | 召回阶段迭代 HNSW 扫描使用的 pgvector `hnsw.max_scan_tuples` 设置。 |
 | `search.fast` | 对象 | 映射 | Fast 检索预设，采用直接检索和等权融合，跳过模型重排。 |
 | `search.fast.context_max_tokens` | 整数 > 0 | `8000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
-| `search.fast.entity_semantic_graph` | "off", "light", "full" | `"off"` | `off` 关闭实体和语义扩展，`light` 扩展实体和别名，`full` 再加入语义链接。直接向量检索仍启用。 |
+| `search.fast.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"off"` | `off` 关闭实体和语义扩展，`light` 扩展实体和别名，`full` 再加入语义链接。`corroborated` 在直接排序后核实后续陈述或别名关联。直接向量检索仍启用。 |
 | `search.fast.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
 | `search.fast.personal_evidence_candidates` | 整数 ≥ 0 | `0` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.fast.fused_candidates` | 整数 > 0 | `128` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
@@ -216,8 +216,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.fast.max_results` | 整数 > 0 | `88` | 分别限制响应中的学习文本条目及原文条目。请求排序页面引用时，同一数值也单独限制该列表。 |
 | `search.normal` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `search.normal.context_max_tokens` | 整数 > 0 | `12000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
-| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
-| `search.normal.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
+| `search.normal.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"corroborated"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。`corroborated` 在排序后核实后续陈述或别名关联。直接向量检索独立于此项。 |
+| `search.normal.channel_candidates` | 整数 > 0 | `96` | 每个检索通道的候选上限。 |
 | `search.normal.personal_evidence_candidates` | 整数 ≥ 0 | `16` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.normal.fused_candidates` | 整数 > 0 | `128` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.normal.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
@@ -226,8 +226,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.normal.rerank_candidates` | 整数 > 0 或 null | `48` | 可选重排模型的候选上限，不得超过 fused_candidates。null 对有界融合列表全部评分。 |
 | `search.deep` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `search.deep.context_max_tokens` | 整数 > 0 | `16000` | 完整渲染后的证据 token 上限，固定使用本地 `o200k_base` 计数。 |
-| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。直接向量检索独立于此项。 |
-| `search.deep.channel_candidates` | 整数 > 0 | `64` | 每个检索通道的候选上限。 |
+| `search.deep.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"corroborated"` | `off` 关闭实体和语义扩展。`light` 扩展实体和别名。`full` 额外使用已存储的语义链接。`corroborated` 在排序后核实后续陈述或别名关联。直接向量检索独立于此项。 |
+| `search.deep.channel_candidates` | 整数 > 0 | `96` | 每个检索通道的候选上限。 |
 | `search.deep.personal_evidence_candidates` | 整数 ≥ 0 | `16` | 由有效的 L1 偏好或经历支持的额外用户原文证据通道。设为 0 时禁用，以 `channel_candidates` 为生效上限，且要求请求原文段落并具备查询向量。 |
 | `search.deep.fused_candidates` | 整数 > 0 | `154` | 融合输出上限，必须覆盖 `max_results` 以及非 `null` 的 `rerank_candidates`。 |
 | `search.deep.temporal_nodes` | 整数 > 0 | `200` | 时间遍历种子及访问节点总预算，独立于结果数。 |
@@ -511,6 +511,9 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 | `"off"` | 关闭 | 关闭 |
 | `light` | 启用 | 关闭 |
 | `full` | 启用 | 启用 |
+| `corroborated` | 排序后核实共同实体或唯一的别名关联 | 补入后续事实时核实同一种子事实的语义链接 |
+
+开发版中，三种模式均可通过预设或 `overrides.entity_semantic_graph` 选择 `corroborated`。该选项保留直接排序，最多补充一处有独立依据的后续用户原文或别名关联原文。需要返回原文，且 `fact_source_bodies` 为 `required`。时间窗口、因果遍历、页面排序或包含其他结果类型时跳过补充。启用 `query_entity_boost` 后，唯一且无歧义的别名命中可利用剩余预算。需要更广泛的别名扩展时可选择 `light`。[证据选择规则](../docs/zh/indexing-retrieval.md)
 
 实体图扩展查找与已召回事实共享同一已存储实体 ID 的其他事实，包括有来源支持的该实体别名。各模式的设置键为 `entity_semantic_graph`。未知键无法通过校验。
 
@@ -546,7 +549,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 
 ## 3. 图检索的融合权重
 
-`search.normal_arm_weights.graph` 控制 Normal 和 Deep 在排名融合时为合并后的图检索通道赋予的权重。已启用的实体、语义和因果邻居共同贡献给这个通道，不会分别获得三个融合票。该权重不负责启用任何扩展路径。
+`search.normal_arm_weights.graph` 控制 Normal 和 Deep 在排名融合时为合并后的图检索通道赋予的权重。已启用的实体、语义和因果邻居共同贡献给这个通道，不会分别获得三个融合票。该权重适用于 `light`、`full` 和因果遍历，不影响 `corroborated` 的排序后检查。
 
 每个已执行的通道为候选贡献 `weight / (search.rrf_k + rank)`，其中排名从 1 开始。当前 Normal 和 Deep 模式中，词法、直接向量和时间通道的权重为 `1.0`，图检索通道为 `0.1`。在排名相同时，图检索的贡献是直接向量或词法检索的十分之一。被多个通道找到的候选会累加各通道的贡献。可选的 Normal 和 Deep 模式重排在融合之后执行。
 
@@ -605,20 +608,20 @@ Fast、Normal 和 Deep 使用下表中的数值预设。请求省略 `recall_lev
 | 模式 | 上下文 tokens | 通道候选 | 融合候选 | 时间节点 | 来源种子 | 每个结果池上限 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
-| Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 16,000 | 64 | 154 | 200 | 36 | 154 |
+| Normal | 12,000 | 96 | 128 | 200 | 36 | 128 |
+| Deep | 16,000 | 96 | 154 | 200 | 36 | 154 |
 
 单次直接召回的默认截止时间为 Fast 3 秒、Normal 和 Deep 5 秒。批量和规划召回将所选模式的一份上下文预算分给各个子查询。运维 YAML 中通过校验的预设数值优先于默认值。仅修改召回预设不会改变索引代次。[运维配置](../docs/zh/operations.md#1-配置)
 
 11 月 19 日的 BEAM-10M 评测使用原 Normal 24k 配置和 FTS 排序。11 月 27 日的评测使用 12,000 tokens 上限，并在评测程序中加入实验性的原文恢复步骤。每项成绩对应各自的评测配置。[BEAM-10M 评测配置](../docs/zh/benchmarks.md#3-beam-10m)
 
-Normal 和 Deep 默认启用实体扩展。Fast 使用直接检索路径。
+当前源码中，Normal 和 Deep 默认在排序后核实补充证据。Fast 使用直接检索路径。
 
 | 模式 | `entity_semantic_graph` | `causal_graph` | 已启用的图扩展 |
 |---|---|---|---|
 | `fast` | `"off"` | `false` | 无，除非请求覆盖配置。 |
-| `normal` | `light` | `false` | 仅实体及别名扩展。 |
-| `deep` | `light` | `false` | 仅实体及别名扩展。 |
+| `normal` | `corroborated` | `false` | 排序后核实后续陈述或别名关联，不参与图投票。 |
+| `deep` | `corroborated` | `false` | 排序后核实后续陈述或别名关联，不参与图投票。 |
 
 默认配置在 `search` 下定义共用召回策略，并为每种模式分别指定实体图选项。[完整默认值](defaults.yaml)
 
@@ -635,12 +638,12 @@ search:
   fast:
     entity_semantic_graph: "off"
   normal:
-    entity_semantic_graph: light
+    entity_semantic_graph: corroborated
   deep:
-    entity_semantic_graph: light
+    entity_semantic_graph: corroborated
 ```
 
-Normal 和 Deep 召回启用实体及别名扩展，图融合权重为 `0.1`。语义链接扩展、因果遍历和因果提取默认关闭。要关闭某种模式的全部图扩展，将该模式的 `entity_semantic_graph` 设为 `"off"`，并将三种模式共用的 `search.causal_graph` 设为 `false`。
+要恢复 Normal 和 Deep 之前的行为，请分别选择 `light`。实体及别名命中以 `0.1` 的权重参与图投票。因果遍历和因果提取默认关闭。要关闭某种模式的全部图扩展，将该模式的 `entity_semantic_graph` 设为 `"off"`，并将三种模式共用的 `search.causal_graph` 设为 `false`。
 
 召回诊断将选定的 `entity_semantic_graph` 值记录为 `graph`，并同时报告 `causal_graph` 和 `executed_arms`；检查这些字段可以区分已配置的路径与实际执行的通道。实现入口：[召回服务](../src/oam/retrieval/service.py)、[图检索仓储](../src/oam/retrieval/repository.py)、[语义链接构建](../src/oam/indexing/links.py)、[提取](../src/oam/indexing/extraction.py)和[配置模型](../src/oam/config.py)。
 
@@ -650,7 +653,7 @@ Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact
 
 假设查询是“我付过研讨会的费用吗？”。一条排名靠后的助手回复讲的是如何报名，也可能因为包含“研讨会”而被召回。如果这条回复仅属于部分词项匹配，并且向量检索没有找到引用同一对话版本中紧邻其前的那条用户消息的事实，筛选就可以将它排除，为付款证据留出空间。筛除一条派生事实，还可能省下该事实所需来源原文占用的空间。
 
-筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
+筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。若向量检索命中用户事实，且词法种子前缀同时包含该事实及其引用的原文，对应的助手事实也可以通过。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
 
 此前对同一组 13 道题进行 Fast 对照测试时，开启筛选后，渲染后的上下文 token 数减少了 34.1%，保留的跟踪证据段落从 9/16 增至 12/16。平均检索延迟接近，开启时约为 410 毫秒，关闭时约为 412 毫秒。单次请求可查看 `diagnostics.local_context.gate_status` 和 `diagnostics.local_context.filtered_roots`，确认筛选是否执行以及移除了多少候选。
 

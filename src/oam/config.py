@@ -124,7 +124,7 @@ class ExtractionConfig(FrozenModel):
 
 class SearchTier(FrozenModel):
     context_max_tokens: PositiveInt
-    entity_semantic_graph: Literal["off", "light", "full"]
+    entity_semantic_graph: Literal["off", "light", "full", "corroborated"]
     channel_candidates: PositiveInt
     personal_evidence_candidates: NonNegativeInt = 0
     fused_candidates: PositiveInt

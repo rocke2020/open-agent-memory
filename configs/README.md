@@ -192,10 +192,10 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.normal_arm_weights` | object | mapping | Normal and deep use these arm weights. Fast uses equal fusion weights. |
 | `search.normal_arm_weights.lexical` | number > 0 | `1.0` | Normal/Deep lexical fusion weight. Positive only. Fast uses equal weights. |
 | `search.normal_arm_weights.dense` | number > 0 | `1.0` | Normal/Deep dense fusion weight. Positive only. Fast uses equal weights. |
-| `search.normal_arm_weights.graph` | number > 0 | `0.1` | Enabled entity_semantic_graph and causal_graph paths automatically feed one combined graph arm. Apply this weight once to the combined graph arm. A low weight still boosts hits corroborated by other arms. 0.1 is a heuristic default, not a validated optimum. |
+| `search.normal_arm_weights.graph` | number > 0 | `0.1` | Light, Full and enabled causal traversal share one graph arm. Corroborated evidence contributes no vote. Apply this weight once to the combined graph arm. A low weight still boosts hits corroborated by other arms. 0.1 is a heuristic default, not a validated optimum. |
 | `search.normal_arm_weights.temporal` | number > 0 | `1.0` | Normal/Deep temporal fusion weight. Positive only. Fast uses equal weights. |
-| `search.graph_seed_min_similarity` | number ≥ 0 ≤ 1 | `0.3` | Only sufficiently similar dense fact hits become graph expansion seeds. |
-| `search.graph_seed_max` | integer > 0 | `12` | Maximum sufficiently similar dense fact hits used as graph-expansion seeds. |
+| `search.graph_seed_min_similarity` | number ≥ 0 ≤ 1 | `0.3` | Minimum query cosine similarity for graph seeds, including a fact supported by the top passage in full mode. |
+| `search.graph_seed_max` | integer > 0 | `12` | Maximum graph seed count, including any passage-supported fact. |
 | `search.relation_candidates` | integer > 0 | `32` | Maximum graph-arm results after entity, semantic, and causal expansion. |
 | `search.entity_candidates_per_entity` | integer > 0 | `200` | Candidate facts examined for each entity shared with a seed. |
 | `search.entities_per_seed` | integer > 0 | `8` | Entity keys examined per graph seed. |
@@ -207,7 +207,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.ann_scan_max_tuples` | integer > 0 | `20000` | pgvector `hnsw.max_scan_tuples` setting for iterative HNSW scans during recall. |
 | `search.fast` | object | mapping | Fast retrieval preset. Direct retrieval, equal fusion weights and no model reranking. |
 | `search.fast.context_max_tokens` | integer > 0 | `8000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
-| `search.fast.entity_semantic_graph` | "off", "light", "full" | `"off"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Direct dense retrieval remains enabled. |
+| `search.fast.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"off"` | off disables entity/semantic expansion. Light expands entities/aliases. Full adds semantic links. Corroborated checks for a supported update or alias after direct ranking. Direct dense retrieval remains enabled. |
 | `search.fast.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
 | `search.fast.personal_evidence_candidates` | integer ≥ 0 | `0` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.fast.fused_candidates` | integer > 0 | `128` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
@@ -216,8 +216,8 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.fast.max_results` | integer > 0 | `88` | Separate caps for learned-text items and original-text items in the response. The same value separately caps the ranked-page reference list when requested. |
 | `search.normal` | object | mapping | Nested settings. Child fields follow. |
 | `search.normal.context_max_tokens` | integer > 0 | `12000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
-| `search.normal.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
-| `search.normal.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
+| `search.normal.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"corroborated"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. `corroborated` checks for a supported update or alias after ranking. Direct dense retrieval is independent. |
+| `search.normal.channel_candidates` | integer > 0 | `96` | Maximum candidates per retrieval channel. |
 | `search.normal.personal_evidence_candidates` | integer ≥ 0 | `16` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.normal.fused_candidates` | integer > 0 | `128` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.normal.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
@@ -226,8 +226,8 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.normal.rerank_candidates` | integer > 0 or null | `48` | Optional model input cap. Null sends full bounded fused list. Must not exceed fused_candidates. |
 | `search.deep` | object | mapping | Nested settings. Child fields follow. |
 | `search.deep.context_max_tokens` | integer > 0 | `16000` | Complete rendered evidence ceiling, counted with fixed local o200k_base. |
-| `search.deep.entity_semantic_graph` | "off", "light", "full" | `"light"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. Direct dense retrieval is independent. |
-| `search.deep.channel_candidates` | integer > 0 | `64` | Maximum candidates per retrieval channel. |
+| `search.deep.entity_semantic_graph` | "off", "light", "full", "corroborated" | `"corroborated"` | `off` disables entity and semantic expansion. `light` expands entities and aliases. `full` adds stored semantic links. `corroborated` checks for a supported update or alias after ranking. Direct dense retrieval is independent. |
+| `search.deep.channel_candidates` | integer > 0 | `96` | Maximum candidates per retrieval channel. |
 | `search.deep.personal_evidence_candidates` | integer ≥ 0 | `16` | Extra user-original evidence channel backed by active L1 preferences/experiences. 0 disables. Effective cap is channel_candidates. Requires chunks and query embedding. |
 | `search.deep.fused_candidates` | integer > 0 | `154` | Maximum fusion output. Must cover max_results and non-null rerank_candidates. |
 | `search.deep.temporal_nodes` | integer > 0 | `200` | Traversal budget including seeds, independently of result-pool caps. |
@@ -511,6 +511,9 @@ All three recall modes use direct dense search when query embedding succeeds, in
 | `"off"` | Disabled | Disabled |
 | `light` | Enabled | Disabled |
 | `full` | Enabled | Enabled |
+| `corroborated` | Verify a shared entity or a unique alias match after ranking | Check for a semantic link from the same seed for a later fact |
+
+In the development version, every mode accepts `corroborated` in the preset or `overrides.entity_semantic_graph`. It preserves direct ranking and can add one user source with a supported update or a verified alias match. It requires chunks and `fact_source_bodies: required`. Time windows, causal traversal, ranked pages or result types beyond memory facts and passages disable the supplement. With `query_entity_boost` enabled, one unambiguous alias match can use spare capacity. Select `light` for broader alias expansion. [Evidence selection](../docs/indexing-retrieval.md)
 
 Entity graph expansion finds other facts sharing a stored entity ID with a retrieved fact, including supported aliases of that entity. The per-mode key is `entity_semantic_graph`; unknown keys are rejected.
 
@@ -546,7 +549,7 @@ With causal indexing disabled, extraction retains supported facts, entities, tem
 
 ## 3. Graph fusion weight
 
-`search.normal_arm_weights.graph` weights the combined graph arm during Normal and Deep rank fusion. Entity, semantic and causal neighbors that are enabled contribute to this one arm; they do not receive three separate fusion votes. The weight does not enable any expansion path.
+`search.normal_arm_weights.graph` weights the combined graph arm during Normal and Deep rank fusion. Entity, semantic and causal neighbors that are enabled contribute to this one arm; they do not receive three separate fusion votes. The weight applies to `light`, `full` and causal traversal. It has no effect on the post-ranking check in `corroborated`.
 
 Each executed arm contributes `weight / (search.rrf_k + rank)` for a candidate, with ranks starting at 1. The shared Normal and Deep weights are `1.0` for lexical, dense and temporal, and `0.1` for graph. At the same rank, the graph vote is one tenth of a direct dense or lexical vote. A candidate found in multiple arms receives their summed votes. Optional Normal and Deep reranking happens afterward.
 
@@ -605,20 +608,20 @@ Fast, Normal and Deep use the following numeric presets. If a request omits `rec
 | Mode | Context tokens | Channel candidates | Fused candidates | Temporal nodes | Source seeds | Results per pool |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Fast | 8,000 | 64 | 128 | 64 | 36 | 88 |
-| Normal | 12,000 | 64 | 128 | 200 | 36 | 128 |
-| Deep | 16,000 | 64 | 154 | 200 | 36 | 154 |
+| Normal | 12,000 | 96 | 128 | 200 | 36 | 128 |
+| Deep | 16,000 | 96 | 154 | 200 | 36 | 154 |
 
 The canonical direct-recall deadlines are 3 seconds for Fast and 5 seconds for Normal and Deep. Batch and planned recall split one selected context total across their child searches. Valid numeric preset overrides in operator YAML take precedence over the defaults. Recall-only preset changes preserve the indexed generation. [Operator configuration](../docs/operations.md#1-configuration)
 
 The November 19 BEAM-10M run used the former Normal 24k recipe with FTS ranking. The November 27 evaluation used a 12,000-token cap and an experimental source recovery step in the evaluation harness. Each score applies to its recorded configuration. [BEAM-10M evaluation settings](../docs/benchmarks.md#3-beam-10m)
 
-Normal and Deep enable entity expansion by default. Fast uses its direct retrieval path.
+In this source tree, Normal and Deep check for corroborating evidence by default. Fast uses its direct retrieval path.
 
 | Mode | `entity_semantic_graph` | `causal_graph` | Enabled graph expansion |
 |---|---|---|---|
 | `fast` | `"off"` | `false` | None, unless overridden by the request. |
-| `normal` | `light` | `false` | Entity and alias only. |
-| `deep` | `light` | `false` | Entity and alias only. |
+| `normal` | `corroborated` | `false` | Check for a supported update or alias after ranking, without a graph vote. |
+| `deep` | `corroborated` | `false` | Check for a supported update or alias after ranking, without a graph vote. |
 
 The defaults configure the recall policies under `search` and the entity graph separately for each mode. [Default configuration](defaults.yaml)
 
@@ -635,12 +638,12 @@ search:
   fast:
     entity_semantic_graph: "off"
   normal:
-    entity_semantic_graph: light
+    entity_semantic_graph: corroborated
   deep:
-    entity_semantic_graph: light
+    entity_semantic_graph: corroborated
 ```
 
-Normal and Deep use entity and alias expansion with a graph fusion weight of `0.1`. Semantic-link expansion, causal traversal and causal extraction default to off. To disable graph expansion for a mode, use `entity_semantic_graph: "off"` for that mode and `search.causal_graph: false` for all three modes.
+To restore the previous Normal and Deep behavior, select `light` for each mode. Its entity and alias matches contribute a graph vote with weight `0.1`. Causal traversal and causal extraction default to off. To disable graph expansion for a mode, use `entity_semantic_graph: "off"` for that mode and `search.causal_graph: false` for all three modes.
 
 Recall diagnostics report the selected `entity_semantic_graph` value as `graph`, alongside `causal_graph` and `executed_arms`; inspect them to distinguish a configured path from an arm that actually ran. Implementation references: [recall service](../src/oam/retrieval/service.py), [graph repository](../src/oam/retrieval/repository.py), [semantic-link construction](../src/oam/indexing/links.py), [extraction](../src/oam/indexing/extraction.py) and [configuration schema](../src/oam/config.py).
 
@@ -650,7 +653,7 @@ Fast, Normal and Deep share `search.partial_match_gate`. The default `user_fact_
 
 Suppose the query is “Did I pay for the workshop?” A lower-ranked assistant reply about registration can match the word “workshop.” If the reply has only a partial lexical match and dense retrieval found no fact citing the exact preceding user message in the same conversation revision, the gate can drop it. This leaves room for payment evidence. Filtering a derived fact can also save the space its required source passages would occupy.
 
-The filter runs after successful dense retrieval. An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. Direct dense, strict lexical, graph and entity-name hits can pass independently, as can eligible lexical, personal-evidence or recovered user originals and the first eligible lexical conversation original. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
+The filter runs after successful dense retrieval. An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. An assistant fact can also qualify if the user fact is a dense hit and both it and its cited passage appear in the lexical seed prefix. Direct dense, strict lexical, graph and entity-name hits can pass independently, as can eligible lexical, personal-evidence or recovered user originals and the first eligible lexical conversation original. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
 
 In an earlier matched 13-question Fast comparison, enabling it reduced rendered context tokens by 34.1% and retained 12 of 16 tracked evidence passages, up from 9 of 16. Mean retrieval latency was roughly the same at 410 ms with the gate enabled and 412 ms with it off. For an individual request, check `diagnostics.local_context.gate_status` and `diagnostics.local_context.filtered_roots` to see whether the gate ran and how many candidates it removed.
 

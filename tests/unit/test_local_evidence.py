@@ -732,6 +732,95 @@ def test_weak_dense_facts_do_not_authorize_indirect_assistant_replies():
     }
 
 
+def test_dual_lexical_hits_only_support_the_answer_fact_at_the_matched_citation():
+    first, second = original("first", 4), original("second", 8)
+    witness = fact("seed", first)
+    witness["citations"].extend(fact("other", second)["citations"])
+    reply = original("reply", 5, "assistant")
+    candidates = [
+        reply,
+        fact("revision", reply),
+        fact("elsewhere", original("other", 9, "assistant")),
+        fact("superseded", original("old", 5, "assistant", version=2)),
+        fact("later", original("later", 7, "assistant")),
+    ]
+
+    def allowed(*hits):
+        return local_evidence_ids(
+            candidates,
+            [witness],
+            set(),
+            reply_fact_ids=set(),
+            reply_parent_keys={("conversation", 1, "first")},
+            lexical_seed_ids=frozenset(hits),
+        )
+
+    assert allowed("seed", "first") == {"revision"}
+    assert allowed("seed", "second") == {"elsewhere"}
+    assert not allowed("first") and not allowed("seed")
+    assert not allowed("first", "second")
+    witness["citations"][0]["passage_id"] = []
+    assert not allowed("seed", "first")
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize("in_prefix", [True, False])
+def test_dense_user_fact_and_cited_lexical_passage_keep_the_revised_answer(mode, in_prefix):
+    user, reply = original("request", 4), original("response", 5, "assistant")
+    reply["text"] = "The new plan starts with the river crossing."
+    change, answer = fact("edit", user), fact("revision", reply)
+    for row in user, reply:
+        row["locator"] = row["citations"][0]
+    other = [original("other-a", 10), original("other-b", 12)]
+
+    class PairedRepository(SourceRepository):
+        def dense(self, vector, limit):
+            return [
+                dict(
+                    unit_id="other-a",
+                    kind="passage",
+                    score=0.92,
+                    source_id="conversation",
+                    source_version=1,
+                    passage_id="other-a",
+                ),
+                dict(
+                    unit_id="other-b",
+                    kind="passage",
+                    score=0.84,
+                    source_id="conversation",
+                    source_version=1,
+                    passage_id="other-b",
+                ),
+                dict(unit_id="edit", kind="fact", score=0.75),
+            ]
+
+        def lexical(self, query, limit):
+            ids = ["edit", "request", "revision"]
+            if not in_prefix:
+                ids.insert(1, "other-a")
+            return [dict(unit_id=node, strict_match=False) for node in ids]
+
+    class PairedService(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield PairedRepository(request, self.rows, {})
+
+    values = GATED_CONFIG.model_dump(mode="json")
+    values["search"][mode]["source_seed_results"] = 2
+    values["search"]["adjacent_user_context"] = False
+    config = type(GATED_CONFIG).model_validate(values)
+    result = PairedService([user, reply, change, answer, *other], config=config).search(
+        object(), SearchRequest(query="What change did we make to the opening?", recall_level=mode)
+    )
+    ids = {item["unit_id"] for item in result["items"]}
+    assert ("revision" in ids) == in_prefix
+    assert ("response" in ids) == in_prefix
+    assert (reply["text"] in result["context"]) == in_prefix
+    assert result["context_tokens"] == context_token_count(result["context"])
+    assert result["diagnostics"]["generative_calls"] == 0
+
+
 def test_each_partial_reply_needs_its_own_retrieved_parent_original():
     first, second = original("first", 4), original("second", 8)
     witness = fact("seed", first)
@@ -1144,6 +1233,61 @@ def test_bounded_user_recovery_uses_independent_fact_sources_without_propagating
     assert result["context_tokens"] <= getattr(GATED_CONFIG.search, mode).context_max_tokens
     assert result["diagnostics"]["local_context"]["window_originals"] == 0
     assert result["diagnostics"]["local_context"]["selected_recovered_user_originals"] == 1
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize("overflow", [False, True])
+def test_recovered_original_does_not_jump_a_direct_hit(mode, overflow, monkeypatch):
+    support = original("support", 8)
+    anchor = fact("anchor", support)
+    extra = original("extra", 0)
+    direct = original("direct", 0)
+    direct["citations"][0]["source_id"] = "other"
+
+    class Repository(SourceRepository):
+        def lexical(self, query, limit):
+            return []
+
+        def dense(self, vector, limit):
+            return [
+                {"unit_id": "anchor", "kind": "fact", "score": 0.9},
+                {
+                    "unit_id": "direct",
+                    "kind": "passage",
+                    "score": 0.8,
+                    "source_id": "other",
+                    "source_version": 1,
+                    "passage_id": "direct",
+                },
+            ]
+
+        def source_user_passage_ids(self, source_keys, vector, limit, excluded_ids):
+            return [{"unit_id": "extra"}]
+
+    class Service(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield Repository(request, self.rows, {})
+
+    if overflow:
+        # Reordering can change the cost of rendered source and time references.
+        def longer_projection(items):
+            if [row["unit_id"] for row in items][-2:] == ["direct", "extra"]:
+                return "long " * (getattr(GATED_CONFIG.search, mode).context_max_tokens + 1)
+            return render_context(items)
+
+        monkeypatch.setattr("oam.retrieval.service.render_context", longer_projection)
+
+    result = Service([anchor, support, direct, extra], config=GATED_CONFIG).search(
+        object(), SearchRequest(query="Which project did I select?", recall_level=mode)
+    )
+    last = [extra, direct] if overflow else [direct, extra]
+    assert [row["unit_id"] for row in result["items"]] == [
+        row["unit_id"] for row in (anchor, support, *last)
+    ]
+    assert result["context"] == render_context(result["items"])
+    assert result["context"].index(last[0]["text"]) < result["context"].index(last[1]["text"])
+    assert context_token_count(result["context"]) == result["context_tokens"]
 
 
 @pytest.mark.parametrize("mode", ["fast", "normal"])

@@ -92,6 +92,8 @@ def test_incremental_update_accepts_one_new_fact_and_uses_dedicated_completion_b
     prompt = json.loads(request["user"])
     assert prompt["targets"][0]["text"] == "Approval is required."
     assert prompt["seed_ids"] == ["new"]
+    for action in ("CREATE", "UPDATE", "KEEP_TEXT", "NO_INSIGHT"):
+        assert f"{action} requires action, seed_ids" in request["system"]
 
 
 @pytest.mark.parametrize(

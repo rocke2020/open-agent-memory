@@ -10,8 +10,9 @@ import pytest
 
 
 @pytest.mark.parametrize("causal", [False, True])
-def test_grouped_extraction_instructions_fit_character_budget(causal):
+def test_grouped_extraction_instructions_and_claims(causal):
     from oam.config import load_config
+    from oam.indexing.extraction import extraction_system
     from oam.indexing.grouping import group_system
     from oam.paths import default_config_path
 
@@ -20,6 +21,45 @@ def test_grouped_extraction_instructions_fit_character_budget(causal):
         update={"index": config.index.model_copy(update={"enable_causal_graph": causal})}
     )
     assert len(group_system(config)) < 10_000
+    for instructions in (extraction_system(config), group_system(config)):
+        assert "Co-mention, order or repetition alone" in instructions
+        assert "cause, change or correction" in instructions
+        assert "explicit reasons" in instructions
+        assert "stated feelings" in instructions
+        assert "uncertainty" in instructions
+        assert "Never clip proper names" in instructions
+        assert "mere references in claims and quotes only" in instructions
+        assert "similes" in instructions
+        assert "identifying description" in instructions
+        assert "same sense" in instructions
+        assert "conflicting accounts" in instructions
+        assert "conditional forms of address" in instructions
+        assert "distinguishing description" in instructions
+        assert "location or custody" in instructions
+        assert "one member" in instructions
+        assert "fictional or hypothetical" in instructions
+        assert "later shorter reference" in instructions
+        assert "rewordings" in instructions
+        assert "One spelling per handle unless" in instructions
+        assert "Descriptions alone prove no alias" in instructions
+        assert "counts" in instructions and "unless integral" in instructions
+        assert "Never restart handles" in instructions
+        assert "Only same can use reference_name_id" in instructions
+        assert "unoffered labels" in instructions
+        assert "at most one handle per spelling" in instructions
+        assert "distinct instances even within one response" in instructions
+        assert 'Default category="fact"' in instructions and "No other categories" in instructions
+        assert "relative positions" in instructions
+        assert "incidental surroundings" in instructions
+        assert "fleeting unnamed participants with no distinguishing label" in instructions
+        assert "If unsure, use unresolved and keep the fact" in instructions
+        assert "independent action, change or identity" in instructions
+        assert "never whole clauses" in instructions
+    for instructions in (extraction_system(config, with_references=True), group_system(config)):
+        assert "With proven continuity" in instructions
+        assert "separate handles" in instructions
+        assert "Text alone" in instructions
+        assert "candidate order" in instructions
 
 
 def test_fresh_process_uses_prompt_files_for_all_extraction_variants(tmp_path):

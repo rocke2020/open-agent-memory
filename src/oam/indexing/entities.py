@@ -8,9 +8,10 @@ from psycopg.types.json import Jsonb
 
 from oam.config import OAMConfig
 from oam.db.entity_eligibility import (
-    ELIGIBLE_ENTITY_MEMBERSHIPS,
     ELIGIBLE_ENTITY_NAME_SUPPORT,
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
+    REFERENCE_MEMBERSHIPS,
+    REFERENCE_NAME_SUPPORT,
     scoped_graph_facts,
 )
 from oam.indexing.entity_names import entity_name_key
@@ -21,6 +22,14 @@ _CANONICAL_NAME_SUPPORT_EXISTS = (
     f"EXISTS (SELECT 1 FROM ({ELIGIBLE_ENTITY_NAME_SUPPORT}) binding "
     "WHERE (binding.tenant_id,binding.user_id,binding.name_id)="
     "(n.tenant_id,n.user_id,n.name_id) AND binding.support_kind='canonical')"
+)
+
+
+_SUPPORTED_NAME_EXISTS = (
+    f"EXISTS (SELECT 1 FROM ({REFERENCE_NAME_SUPPORT}) binding "
+    "WHERE binding.entity_id=n.entity_id AND "
+    "(binding.tenant_id,binding.user_id,binding.name_id)="
+    "(n.tenant_id,n.user_id,n.name_id) OFFSET 0)"
 )
 
 
@@ -53,16 +62,16 @@ class EntityRepository:
         if not offered:
             return None
         name_ids = [ref["name_id"] for ref in references if ref.get("name_id")] or None
+        # Keep both proofs correlated with the candidate. On a newly populated
+        # owner, flattening either EXISTS can rescan all support for every row.
         rows = self._rows(
             "SELECT n.entity_id,n.name_id,n.name_kind FROM entity_names n "
             "WHERE (n.tenant_id,n.user_id,n.name_key)=(%s,%s,%s) "
             "AND (%s::text[] IS NULL OR n.name_id=ANY(%s)) "
-            f"AND EXISTS (SELECT 1 FROM ({ELIGIBLE_ENTITY_MEMBERSHIPS}) member "
+            f"AND EXISTS (SELECT 1 FROM ({REFERENCE_MEMBERSHIPS}) member "
             "WHERE (member.tenant_id,member.user_id,member.entity_id)="
-            "(n.tenant_id,n.user_id,n.entity_id) AND member.unit_id=ANY(%s)) "
-            f"AND EXISTS (SELECT 1 FROM ({ELIGIBLE_ENTITY_NAME_SUPPORT}) binding "
-            "WHERE (binding.tenant_id,binding.user_id,binding.name_id)="
-            "(n.tenant_id,n.user_id,n.name_id)) "
+            "(n.tenant_id,n.user_id,n.entity_id) AND member.unit_id=ANY(%s) OFFSET 0) "
+            f"AND {_SUPPORTED_NAME_EXISTS} "
             "ORDER BY n.entity_id,n.name_id LIMIT 2",
             (
                 *self.key,
@@ -272,10 +281,8 @@ class EntityRepository:
         # support would keep the owner's publication lock held unnecessarily.
         return self._rows(
             "SELECT n.entity_id,n.name_id,n.name_kind FROM entity_names n "
-            "WHERE (n.tenant_id,n.user_id,n.name_key)=(%s,%s,%s) AND EXISTS ("
-            f"SELECT 1 FROM ({ELIGIBLE_ENTITY_NAME_SUPPORT}) binding "
-            "WHERE (binding.tenant_id,binding.user_id,binding.name_id)="
-            "(n.tenant_id,n.user_id,n.name_id)) "
+            "WHERE (n.tenant_id,n.user_id,n.name_key)=(%s,%s,%s) "
+            f"AND {_SUPPORTED_NAME_EXISTS} "
             "ORDER BY n.entity_id,n.name_id LIMIT %s",
             (*self.key, self._name_key(name), self.config.index.entity_resolution_candidates + 1),
         )
@@ -286,7 +293,17 @@ class EntityRepository:
             group = [m for m in mentions if m["object"] == object_key]
             first = group[0]
             if first["decision"] == "unresolved":
-                self.diagnostics.append("unresolved_entity")
+                # Only an independent reference can recover this handle. A new
+                # alias cannot establish the identity of a disputed mention.
+                first = next(
+                    (m for m in group if m["decision"] == "same" and m.get("reference_id")),
+                    None,
+                )
+                if first is None:
+                    self.diagnostics.append("unresolved_entity")
+                    continue
+            if first.get("reference_name_id") and first["decision"] != "same":
+                self.diagnostics.append("entity_identity_conflict")
                 continue
             exact = self._exact(first["name"])
             all_exact = {
@@ -296,11 +313,17 @@ class EntityRepository:
                 self.diagnostics.append("incomplete_entity_candidates")
                 continue
             known = {binding["entity_id"] for binding in objects.values() if binding}
+            offered: dict[tuple[str, str], set[str]] = {}
+            spellings = {self._name_key(m["name"]) for m in group}
             for candidate in candidates:
-                if self._name_key(candidate["name"]) in {self._name_key(m["name"]) for m in group}:
+                spelling = self._name_key(candidate["name"])
+                if spelling in spellings:
                     binding = self._reference(candidate["name"], (candidate,))
                     if binding:
                         known.add(binding["entity_id"])
+                        offered.setdefault((candidate["reference_id"], spelling), set()).add(
+                            binding["name_id"]
+                        )
             if all_exact - known:
                 self.diagnostics.append("incomplete_entity_candidates")
                 continue
@@ -347,7 +370,18 @@ class EntityRepository:
             bindings = {}
             representative = first
             resolved = observed
+            accepted = []
+            rejected_keys = set()
             for mention in group:
+                key = self._name_key(mention["name"])
+                if mention["decision"] == "unresolved":
+                    self.diagnostics.append("unresolved_entity")
+                    rejected_keys.add(key)
+                    continue
+                if mention["decision"] == "different" and first["decision"] != "different":
+                    self.diagnostics.append("entity_identity_conflict")
+                    rejected_keys.add(key)
+                    continue
                 binding = next(
                     (
                         row
@@ -356,13 +390,36 @@ class EntityRepository:
                     ),
                     None,
                 )
+                # An earlier occurrence can own this handle, but cannot override
+                # another occurrence's explicit choice of a namesake.
+                name_id = mention.get("reference_name_id")
+                ref_id = mention.get("reference_id")
+                if name_id or (ref_id and mention["decision"] == "same"):
+                    offered_ids = offered.get((ref_id, key), set())
+                    if (
+                        not binding
+                        or mention["decision"] != "same"
+                        or binding["name_id"] not in offered_ids
+                        or (name_id and name_id != binding["name_id"])
+                        or (not name_id and len(offered_ids) != 1)
+                    ):
+                        self.diagnostics.append("entity_identity_conflict")
+                        rejected_keys.add(key)
+                        continue
+                accepted.append(mention)
                 if binding is None:
                     continue
-                bindings[self._name_key(mention["name"])] = binding
+                if not bindings:
+                    resolved, representative = binding, mention
+                bindings[key] = binding
                 if binding["name_kind"] == "canonical":
                     self._support(binding["name_id"], memory_id, mention["quote"])
                     self._label(binding["entity_id"], mention["name"])
                     resolved, representative = binding, mention
+            if not bindings:
+                if accepted:
+                    self.diagnostics.append("unresolved_entity")
+                continue
             objects[object_key] = resolved
             for assertion in aliases:
                 if assertion.get("object") not in (None, object_key):
@@ -370,7 +427,7 @@ class EntityRepository:
                 assertion_keys = {
                     self._name_key(assertion[key]) for key in ("canonical_name", "alias")
                 }
-                if not assertion_keys.intersection(bindings):
+                if rejected_keys & assertion_keys or not assertion_keys.intersection(bindings):
                     continue
                 asserted = [
                     self._reference(name, tuple(candidates))
@@ -426,9 +483,11 @@ class EntityRepository:
                     "kind": bindings[self._name_key(m["name"])]["name_kind"],
                     "name_id": bindings[self._name_key(m["name"])]["name_id"],
                 }
-                for m in group
+                for m in accepted
                 if self._name_key(m["name"]) in bindings
             ]
+            if len(source_mentions) < len(accepted):
+                self.diagnostics.append("unresolved_entity")
             self.connection.execute(
                 "INSERT INTO unit_entities(tenant_id,user_id,unit_id,entity_key,entity_id,name_id,"
                 "observed_mention,mention_quote,generation_id,source_mentions) "

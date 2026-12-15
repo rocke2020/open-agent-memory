@@ -30,13 +30,14 @@ from oam.db.eligibility import (
 from oam.db.entity_eligibility import (
     ELIGIBLE_ENTITY_MEMBERSHIPS,
     ELIGIBLE_ENTITY_NAME_SUPPORT,
+    ENTITY_PROJECTIONS_FROM_FILTERED_FACTS,
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
     query_entity_support_ctes,
 )
 from oam.db.entity_eligibility import fact_only_eligible as _fact_only_eligible
 from oam.db.entity_eligibility import scoped_graph_facts as _graph_fact_eligibility
 from oam.db.sources import READ_ORIGINAL_SQL
-from oam.indexing.entity_names import normalize_entity_text
+from oam.indexing.entity_names import normalize_entity_text, whole_source_mention
 from oam.indexing.identity import pdf_layout_enabled
 from oam.resources.originals import OriginalDescriptor
 from oam.retrieval import resource_sql
@@ -494,7 +495,7 @@ class RecallRepository:
             r"CASE WHEN right(n.name_key,1) ~ '[[:alnum:]_]' "
             r"AND right(n.name_key,1) !~ '[㐀-鿿]' THEN '\M' ELSE '' END))"
             + query_entity_support_ctes()
-            + " SELECT DISTINCT n.entity_id,n.name_text FROM matched_query_names n "
+            + " SELECT DISTINCT n.entity_id,n.name_text,n.name_id FROM matched_query_names n "
             "WHERE EXISTS (SELECT 1 FROM name_support binding WHERE "
             "(binding.tenant_id,binding.user_id,binding.entity_id,"
             "binding.name_id)=(n.tenant_id,n.user_id,n.entity_id,n.name_id)) "
@@ -564,6 +565,7 @@ class RecallRepository:
         score_query = "bm.matched" if matched_terms else "q.candidate"
         bm25_score = "bm.score"
         entity_prefix = ""
+        alias_target = ""
         entity_match = "false"
         hits_predicate = f"{lexical_vector} @@ {score_query}"
         hits_source = "search_units u"
@@ -583,6 +585,26 @@ class RecallRepository:
                 + query_entity_support_ctes(include_memberships=True)
                 + ", query_entity_units AS MATERIALIZED (SELECT DISTINCT unit_id FROM memberships)"
             )
+            if (
+                request is not None
+                and request.search_tier(self.config).entity_semantic_graph == "corroborated"
+                and len(entity_names) == 1
+                and (matched := entity_names[0]).get("name_id")
+                and whole_source_mention(
+                    normalize_entity_text(query), normalize_entity_text(matched["name_text"])
+                )
+            ):
+                # Reuse the eligible memberships before the lexical cut. A second
+                # alternate-name fact proves ambiguity even if only one hit fits.
+                parameters.update(query_name=matched["name_id"])
+                alias_target = (
+                    ", (SELECT jsonb_build_object('target',min(unit_id),'entity',min(entity_id),"
+                    "'name_ids',ARRAY[%(query_name)s::text,min(name_id)]) FROM ("
+                    "SELECT m.unit_id,m.entity_id,m.name_id FROM memberships m "
+                    "JOIN filtered f USING(tenant_id,user_id,unit_id,generation_id) "
+                    "WHERE m.name_id<>%(query_name)s AND f.locator->>'role'='user' LIMIT 2"
+                    ") alternatives HAVING count(*)=1) AS alias_target"
+                )
             if bm25:
                 # Carry scores through candidate deduplication to avoid rescanning
                 # the materialized BM25 hits for every candidate.
@@ -694,7 +716,8 @@ class RecallRepository:
                     "WHERE u.user_original AND (SELECT count(*) FROM ordinary)=%(limit)s "
                     "AND (SELECT count(*) FROM ordinary WHERE user_original)<4 "
                     f"ORDER BY {order} OFFSET 0) "
-                    "SELECT unit_id,kind,score,entity_match,strict_match,branch FROM ("
+                    "SELECT unit_id,kind,score,entity_match,strict_match,branch"
+                    f"{alias_target} FROM ("
                     "SELECT * FROM ordinary UNION ALL "
                     f"(SELECT 1 AS branch,{fields} FROM ({eligible_user_originals}) u "
                     f"ORDER BY {order} LIMIT 4)) u ORDER BY branch,{order}",
@@ -713,7 +736,7 @@ class RecallRepository:
                 return ordinary[:limit]
             return self._execute(
                 ordered + "SELECT u.unit_id,u.kind,u.score,u.entity_match,"
-                "(u.full_match OR u.primary_match) AS strict_match FROM ("
+                f"(u.full_match OR u.primary_match) AS strict_match{alias_target} FROM ("
                 + eligible_ordered
                 + f") u ORDER BY {order} LIMIT %(limit)s",
                 parameters,
@@ -721,7 +744,7 @@ class RecallRepository:
         rows = self._execute(
             hits_sql + " "
             "SELECT t.term_order,hit.unit_id,hit.kind,hit.mentioned_at,hit.full_match,"
-            "hit.primary_match,hit.entity_match "
+            f"hit.primary_match,hit.entity_match{alias_target} "
             "FROM lexical_terms t "
             "CROSS JOIN LATERAL (WITH ordered AS (SELECT u.*,"
             f"{score} AS score "
@@ -749,6 +772,7 @@ class RecallRepository:
                         "score": 0.0,
                         "strict_match": False,
                         "entity_match": True,
+                        **({"alias_target": row["alias_target"]} if alias_target else {}),
                     }
                 )
                 continue
@@ -780,6 +804,9 @@ class RecallRepository:
                 "kind": evidence[item.node_id]["kind"],
                 "score": boosted_scores[item.node_id],
                 "entity_match": evidence[item.node_id]["entity_match"],
+                **(
+                    {"alias_target": evidence[item.node_id]["alias_target"]} if alias_target else {}
+                ),
                 "strict_match": bool(
                     evidence[item.node_id]["full_match"] or evidence[item.node_id]["primary_match"]
                 ),
@@ -853,6 +880,8 @@ class RecallRepository:
         return {row["unit_id"]: row["rank_offset"] for row in rows if row["rank_offset"]}
 
     def personal_evidence(self, vector: Sequence[float], limit: int) -> list[dict]:
+        # Keep both lookups tied to their parent. Flattening the joins can repeat
+        # every memory's support checks for each unrelated passage.
         return self._execute(
             "WITH eligible_passages AS NOT MATERIALIZED (" + ELIGIBLE_PASSAGE_UNITS + "), "
             "eligible_memories AS NOT MATERIALIZED (" + _ELIGIBLE_MEMORIES + "), "
@@ -860,18 +889,21 @@ class RecallRepository:
             "supported AS MATERIALIZED ("
             "SELECT DISTINCT s.tenant_id,s.user_id,s.source_id,s.source_version,"
             "s.evidence_id,s.passage_id,s.generation_id "
-            "FROM eligible_support s JOIN eligible_memories m "
-            "ON (m.tenant_id,m.user_id,m.memory_id,m.generation_id)="
+            "FROM eligible_memories m CROSS JOIN LATERAL ("
+            "SELECT s.* FROM eligible_support s "
+            "WHERE (m.tenant_id,m.user_id,m.memory_id,m.generation_id)="
             "(s.tenant_id,s.user_id,s.memory_id,s.generation_id) "
-            "WHERE m.category IN ('preference','experience') AND s.span->>'role'='user'), "
+            "AND s.span->>'role'='user' OFFSET 0) s "
+            "WHERE m.category IN ('preference','experience')), "
             "qualified AS MATERIALIZED ("
-            "SELECT u.unit_id,u.embedding FROM eligible_passages u JOIN supported s "
-            "ON (s.tenant_id,s.user_id,s.source_id,s.source_version)="
+            "SELECT u.unit_id,u.embedding FROM supported s CROSS JOIN LATERAL ("
+            "SELECT u.unit_id,u.embedding FROM eligible_passages u "
+            "WHERE (s.tenant_id,s.user_id,s.source_id,s.source_version)="
             "(u.tenant_id,u.user_id,u.source_id,u.source_version) "
             "AND (s.evidence_id,s.passage_id,s.generation_id)="
             "(u.evidence_id,u.passage_id,u.generation_id) "
-            "WHERE u.kind='passage' AND u.origin='memory' "
-            "AND u.locator->>'role'='user' AND u.embedding IS NOT NULL) "
+            "AND u.kind='passage' AND u.origin='memory' "
+            "AND u.locator->>'role'='user' AND u.embedding IS NOT NULL OFFSET 0) u) "
             "SELECT u.unit_id FROM qualified u "
             "ORDER BY u.embedding <=> %(vector)s::vector,u.unit_id LIMIT %(limit)s",
             {"vector": json.dumps(tuple(vector)), "limit": limit},
@@ -919,10 +951,14 @@ class RecallRepository:
         return rows[0] if rows else None
 
     def hydrate(self, unit_ids: Sequence[str]) -> list[dict]:
+        # Start with requested support keys. A memory ID alone still lets the
+        # planner scan unrelated passages for every citation.
         rows = self._execute(
             self._eligible(candidate_facts=True).rstrip() + ", "
-            f"valid_support AS MATERIALIZED (SELECT sp.* FROM ({ELIGIBLE_SUPPORT}) sp "
-            "WHERE sp.memory_id IN ("
+            "valid_support AS MATERIALIZED (SELECT sp.* FROM ("
+            "SELECT sp.tenant_id,sp.user_id,sp.memory_id,sp.evidence_id,sp.passage_id "
+            "FROM support sp WHERE sp.tenant_id=current_setting('oam.tenant_id',true) "
+            "AND sp.user_id=current_setting('oam.user_id',true) AND sp.memory_id IN ("
             "SELECT u.memory_id FROM search_units u WHERE "
             "u.tenant_id=current_setting('oam.tenant_id',true) "
             "AND u.user_id=current_setting('oam.user_id',true) "
@@ -932,7 +968,11 @@ class RecallRepository:
             "(isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision) "
             "WHERE u.tenant_id=current_setting('oam.tenant_id',true) "
             "AND u.user_id=current_setting('oam.user_id',true) "
-            "AND u.unit_id=ANY(%(ids)s) AND u.kind='insight')) "
+            "AND u.unit_id=ANY(%(ids)s) AND u.kind='insight')) seed "
+            f"CROSS JOIN LATERAL (SELECT sp.* FROM ({ELIGIBLE_SUPPORT}) sp WHERE "
+            "(sp.tenant_id,sp.user_id,sp.memory_id,sp.evidence_id,sp.passage_id)="
+            "(seed.tenant_id,seed.user_id,seed.memory_id,seed.evidence_id,seed.passage_id) "
+            "OFFSET 0) sp) "
             "SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,"
             "u.origin,u.content_text AS text,u.locator, "
             "u.mentioned_at,u.source_created_at,u.source_updated_at, "
@@ -1240,6 +1280,66 @@ class RecallRepository:
             configure_ann=True,
         )
 
+    def related_user_facts(
+        self, query: str, generation: str, anchor: dict, candidates: dict[str, dict]
+    ) -> set[str]:
+        """Check only retrieved facts, with independent name support on both sides."""
+
+        def terms(text):
+            return set(query_terms(text, max_terms=None).primary)
+
+        def quote(fact):
+            return fact["citations"][0]["span"]["quote"]
+
+        extra = set(_informative_terms(query_terms(query).primary))
+        extra.difference_update(terms(anchor["text"]), terms(quote(anchor)))
+        if not extra:
+            return set()
+        facts = {
+            node: fact
+            for node, fact in candidates.items()
+            if extra.intersection(terms(fact["text"]), terms(quote(fact)))
+        }
+        if not facts:
+            return set()
+        anchor_id = anchor["unit_id"]
+        facts[anchor_id] = anchor
+        rows = self._execute(
+            "WITH filtered AS MATERIALIZED (SELECT * FROM ("
+            + ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
+            + ") u WHERE u.kind='fact' AND u.generation_id=%(generation)s "
+            "AND u.unit_id=ANY(%(ids)s))"
+            + ENTITY_PROJECTIONS_FROM_FILTERED_FACTS
+            + " SELECT m.unit_id,m.entity_id,m.name_id,m.observed_mention AS name,"
+            "n.quote,n.source_id,n.source_version,n.passage_id FROM memberships m "
+            "JOIN name_support n USING(tenant_id,user_id,entity_id,name_id,generation_id) "
+            "WHERE m.unit_id=n.memory_id AND n.name_kind='canonical' "
+            "AND n.support_kind='canonical' AND m.mention_quote=n.quote "
+            "AND m.observed_mention=n.name_text",
+            {"generation": generation, "ids": list(facts)},
+        )
+        names = defaultdict(set)
+        for row in rows:
+            node = row["unit_id"]
+            if node not in facts or not all(
+                isinstance(row.get(key), str) and row[key].strip()
+                for key in ("name", "quote", "entity_id", "name_id")
+            ):
+                continue
+            fact = facts[node]
+            citation = fact["citations"][0]
+            if (
+                all(
+                    row[key] == citation[key]
+                    for key in ("source_id", "source_version", "passage_id")
+                )
+                and whole_source_mention(fact["text"], row["name"])
+                and row["name"] in row["quote"]
+                and row["quote"] in quote(fact)
+            ):
+                names[node].add((row["entity_id"], row["name_id"]))
+        return {node for node in candidates if names[node] & names[anchor_id]}
+
     def supported_fact_ids(
         self,
         passage_ids: Sequence[str],
@@ -1254,6 +1354,7 @@ class RecallRepository:
             "SELECT u.tenant_id,u.user_id,u.unit_id,u.evidence_id,u.passage_id,u.generation_id "
             "FROM filtered u WHERE u.kind='passage' AND u.unit_id=ANY(%(ids)s)), "
             "ranked AS (SELECT selected.unit_id AS passage_id, fact.unit_id, "
+            "1-(fact.embedding <=> %(vector)s::vector) AS score, "
             "row_number() OVER (PARTITION BY selected.unit_id "
             "ORDER BY fact.embedding <=> %(vector)s::vector, fact.unit_id) AS rank "
             "FROM selected JOIN support sp ON "
@@ -1264,7 +1365,7 @@ class RecallRepository:
             "(sp.tenant_id,sp.user_id,sp.memory_id,selected.generation_id) "
             "WHERE fact.kind='fact' AND sp.span->>'role'='user' "
             "AND fact.unit_id<>ALL(%(excluded)s::text[])) "
-            "SELECT passage_id,unit_id FROM ranked WHERE rank=1 "
+            "SELECT passage_id,unit_id,score FROM ranked WHERE rank=1 "
             "ORDER BY array_position(%(ids)s,passage_id) LIMIT %(limit)s",
             {
                 "ids": list(passage_ids),

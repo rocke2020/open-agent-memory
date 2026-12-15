@@ -28,7 +28,7 @@ if (
 
 jieba.setLogLevel(30)
 
-INDEX_RECIPE = "oam-source-fact-insight-v42"
+INDEX_RECIPE = "oam-source-fact-insight-v75"
 RESOURCE_VISION_RECIPE = "oam-vision-downscale-v1"
 LEGACY_RESOURCE_COMPLETION_TOKENS = 4096
 PLAIN_TEXT_OPENING_WORDS = 40
