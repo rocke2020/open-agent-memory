@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from uuid import uuid4
 
 from oam.workers import claims
 
@@ -17,6 +18,7 @@ class ClaimCursor:
 
 def test_claim_one_calls_the_allowlisted_database_function() -> None:
     lease = datetime(2026, 9, 21, tzinfo=UTC)
+    owner = uuid4()
     cursor = ClaimCursor(
         (
             "tenant-1",
@@ -27,6 +29,7 @@ def test_claim_one_calls_the_allowlisted_database_function() -> None:
             "attempt-2",
             8,
             lease,
+            owner,
         )
     )
 
@@ -40,8 +43,8 @@ def test_claim_one_calls_the_allowlisted_database_function() -> None:
 
     assert cursor.executed == (
         "SELECT tenant_id, user_id, work_unit_id, operation_id, stage, attempt_id, "
-        "fence, lease_expires_at FROM oam_claim_work(%s, %s, %s, %s, %s)",
-        ("worker-1", "attempt-2", 90, 2, True),
+        "fence, lease_expires_at, permit_owner FROM oam_claim_attempt(%s, %s, %s, %s, %s, %s, %s)",
+        ("worker-1", "attempt-2", 90, 2, True, False, False),
     )
     assert claimed == claims.ClaimedWork(
         tenant_id="tenant-1",
@@ -52,6 +55,7 @@ def test_claim_one_calls_the_allowlisted_database_function() -> None:
         attempt_id="attempt-2",
         fence=8,
         lease_expires_at=lease,
+        permit_owner=owner,
     )
 
 

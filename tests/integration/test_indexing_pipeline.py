@@ -207,3 +207,32 @@ def test_local_embedding_rejection_finishes_attempt_without_dispatch(pipeline_st
     assert attempt == ("failed", True)
     assert work == ("failed_terminal",)
     assert operation == ("partial_failed", "embedding request token limit exceeded")
+
+
+def test_late_model_response_after_reclaim_cannot_save_a_checkpoint(pipeline_store):
+    from oam.indexing.store import StaleIndexWork
+
+    dsn, store = pipeline_store
+
+    def late_response():
+        assert disposition(dsn, store) == "unknown_external_outcome"
+        with psycopg.connect(dsn) as db:
+            db.execute("UPDATE work_units SET lease_expires_at=now()-interval '1 second'")
+        with psycopg.connect(dsn) as db:
+            db.execute("SET LOCAL ROLE oam_queue")
+            replacement = claim_one(
+                db.cursor(),
+                worker_id="new",
+                attempt_id="retry",
+                lease_seconds=90,
+                user_concurrency=2,
+            )
+            assert replacement and replacement.fence > store.claim.fence
+        return {"text": "stale", "usage": {"total_tokens": 37}}
+
+    with pytest.raises(StaleIndexWork):
+        store.checkpoint("extract:late", {"group": 1}, late_response)
+    assert disposition(dsn, store) == "failed"
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT count(*) FROM index_stage_results").fetchone() == (0,)
+        assert db.execute("SELECT status,owner_id FROM work_units").fetchone() == ("running", "new")

@@ -26,7 +26,23 @@ from oam.indexing.budget import (
 from oam.indexing.extraction import ConsolidationResult, InsightInput, consolidate_insights
 from oam.indexing.store import IndexStore, StaleConsolidationInputs, StaleIndexWork, input_digest
 from oam.models.embedding_inputs import EmbeddingInputLimitError
+from oam.models.runtime import Usage
 from oam.workers.claims import RENEW_LEASE_SQL
+
+
+def _attempt_usage(raw: object) -> Usage | None:
+    """Reconciliation accepts provider metadata. Count only known OAM usage fields."""
+    if not isinstance(raw, dict) or not raw:
+        return None
+    counts = {
+        key: value
+        for key, value in raw.items()
+        if key in Usage.model_fields
+        and key != "coverage"
+        and (value is None or type(value) is int and value >= 0)
+    }
+    complete = raw.get("coverage") == "complete" and len(counts) + 1 == len(raw)
+    return Usage(**counts, coverage="complete" if complete else "partial")
 
 
 class BatchStore(IndexStore):
@@ -277,7 +293,6 @@ class BatchStore(IndexStore):
 
     def summarize_usage(self, connection):
         from oam.indexing.extraction import _sum_extraction_usage
-        from oam.models.runtime import Usage
 
         rows = connection.execute(
             "SELECT stage_key,usage FROM l2_batch_groups WHERE tenant_id=%s AND user_id=%s "
@@ -293,12 +308,10 @@ class BatchStore(IndexStore):
         ).fetchall()
         generation = [Usage.model_validate(usage) for stage, usage in rows if "embed" not in stage]
         embedding = [Usage.model_validate(usage) for stage, usage in rows if "embed" in stage]
-        generation.extend(
-            Usage.model_validate(usage) if usage else None
-            for disposition, stage, usage in attempts
-            if disposition in {"failed", "unknown_external_outcome"}
-            and (stage is None or "embed" not in stage)
-        )
+        for disposition, stage, usage in attempts:
+            if disposition in {"failed", "unknown_external_outcome"}:
+                bucket = embedding if stage and "embed" in stage else generation
+                bucket.append(_attempt_usage(usage))
         self.readiness(
             connection,
             usage=_sum_extraction_usage(generation).model_dump(mode="json"),

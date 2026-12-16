@@ -8,12 +8,13 @@ import math
 import time
 from collections.abc import Callable, Mapping
 from contextlib import suppress
+from copy import copy
 from dataclasses import dataclass
 from datetime import UTC
 from email.utils import parsedate_to_datetime
 from threading import BoundedSemaphore, Event
 from typing import TYPE_CHECKING, Any, Literal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 from pydantic import BaseModel, ConfigDict, SerializerFunctionWrapHandler, model_serializer
@@ -180,6 +181,15 @@ class RuntimeModels:
             - (config.provider.embedding_search_reserved if background else 0)
         )
         self._rerank_slots = BoundedSemaphore(config.provider.rerank_concurrency)
+
+    def for_attempt(self, owner: UUID) -> RuntimeModels:
+        """Share pools, limits and shutdown signals while isolating permit ownership."""
+        if not self._background or not isinstance(self._admission, PostgresCapacity):
+            return self
+        bound = copy(self)
+        bound._admission = copy(self._admission)
+        bound._admission.owner_id = owner
+        return bound
 
     def transcribe_audio(
         self, wav_bytes: bytes, *, resource: ResourceConfig, timeout_seconds: float

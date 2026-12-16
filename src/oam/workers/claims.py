@@ -5,10 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
+from uuid import UUID
 
 CLAIM_ONE_SQL = (
     "SELECT tenant_id, user_id, work_unit_id, operation_id, stage, attempt_id, "
-    "fence, lease_expires_at FROM oam_claim_work(%s, %s, %s, %s, %s)"
+    "fence, lease_expires_at, permit_owner FROM oam_claim_attempt(%s, %s, %s, %s, %s, %s, %s)"
 )
 
 RENEW_LEASE_SQL = """
@@ -42,6 +43,7 @@ class ClaimedWork:
     attempt_id: str
     fence: int
     lease_expires_at: datetime
+    permit_owner: UUID | None = None
 
 
 def claim_one(
@@ -63,13 +65,17 @@ def claim_one(
         raise ValueError("lease_seconds must be positive")
     if user_concurrency <= 0:
         raise ValueError("user_concurrency must be positive")
-    cursor.execute("SELECT oam_settle_expired_semantic_work()", ())
-    if settle_pdf_conversions:
-        cursor.execute("SELECT oam_settle_expired_pdf_work()", ())
     cursor.execute(
-        CLAIM_ONE_SQL.replace("%s)", "%s, %s)") if claim_consolidation_batches else CLAIM_ONE_SQL,
-        (worker_id, attempt_id, lease_seconds, user_concurrency, claim_semantic_links)
-        + ((True,) if claim_consolidation_batches else ()),
+        CLAIM_ONE_SQL,
+        (
+            worker_id,
+            attempt_id,
+            lease_seconds,
+            user_concurrency,
+            claim_semantic_links,
+            claim_consolidation_batches,
+            settle_pdf_conversions,
+        ),
     )
     row = cursor.fetchone()
     if row is None:
@@ -82,5 +88,6 @@ def claim_one(
         stage=str(row[4]),
         attempt_id=str(row[5]),
         fence=int(row[6]),
+        permit_owner=UUID(str(row[8])),
         lease_expires_at=row[7],  # type: ignore[arg-type]
     )

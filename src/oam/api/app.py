@@ -2186,9 +2186,10 @@ def _operation_response(record: OperationRecord) -> OperationResponse:
         StoredOperationStatus.CANCELLED: OperationStatus.CANCELLED,
     }
     stage_state = record.stage_state
-    if (
-        record.status == StoredOperationStatus.PARTIAL_FAILED
-        and stage_state.get("error") == "SourceLeaseExhausted"
+    if record.status == StoredOperationStatus.PARTIAL_FAILED and stage_state.get("error") in (
+        "SourceLeaseExhausted",
+        "BatchLeaseExhausted",
+        "InferenceLeaseExhausted",
     ):
         # The expired worker could not summarize its final checkpoints.
         stage_state = {

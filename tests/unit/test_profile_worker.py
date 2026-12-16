@@ -208,9 +208,9 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     instruction,
                     "auto",
                     profile_id or "user",
+                    admitted_principal,
+                    False,
                 )
-                if "o.principal_id" in query:
-                    self.row += (admitted_principal,)
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params
                 self.row = ("w",)
@@ -232,6 +232,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 self.stage = params[0].obj
             elif query.startswith("UPDATE work_units SET status='failed_terminal'"):
                 self.row = None if clock["cancelled"] else ("w",)
+            elif query.startswith("SELECT 1 FROM work_units") and "status='cancelled'" in query:
+                self.row = (1,) if clock["cancelled"] else None
             elif query.startswith("UPDATE attempts SET disposition='failed'"):
                 self.attempt_failed = True
                 self.attempt_usage = params[0].obj if params[0] is not None else None

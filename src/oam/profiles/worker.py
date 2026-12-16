@@ -139,6 +139,12 @@ def process_profile_claim(
     embedding_usage = {}
     model_stage = None
     profile_id = "user"
+    interrupted = False
+
+    def receipt_usage(values):
+        # A lost Profile attempt can include both selection and generation.
+        return {**values, "coverage": "partial"} if interrupted else values
+
     try:
         connection_context = (
             pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
@@ -157,10 +163,14 @@ def process_profile_claim(
                 requested_mode,
                 profile_id,
                 principal_id,
+                interrupted,
             ) = connection.execute(
                 "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
                 "o.stage_state->>'instruction',o.stage_state->>'mode',"
-                f"{PROFILE_REFRESH_ID_SQL},o.principal_id "  # noqa: S608
+                f"{PROFILE_REFRESH_ID_SQL},o.principal_id,"  # noqa: S608
+                "EXISTS (SELECT 1 FROM attempts a WHERE (a.tenant_id,a.user_id,a.work_unit_id)="
+                "(w.tenant_id,w.user_id,w.work_unit_id) AND a.disposition='failed' "
+                "AND a.usage->>'coverage'='partial') "
                 "FROM work_units w JOIN operations o "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
@@ -582,8 +592,8 @@ def process_profile_claim(
                             "blocked_inputs": inputs.blocked_inputs,
                             "uncovered_inputs": uncovered,
                             "generation_calls": generation_calls,
-                            "usage": usage,
-                            "embedding_usage": embedding_usage,
+                            "usage": receipt_usage(usage),
+                            "embedding_usage": receipt_usage(embedding_usage),
                         }
                     ),
                     *key,
@@ -632,6 +642,17 @@ def process_profile_claim(
                 "RETURNING work_unit_id",
                 (*key, claim.work_unit_id, worker_id, claim.fence),
             ).fetchone()
+            # Direct cancellation fences publication but still owes the caller known usage.
+            # An expired or replaced owner must leave settlement to the queue.
+            if (
+                not owned
+                and not connection.execute(
+                    "SELECT 1 FROM work_units WHERE tenant_id=%s AND user_id=%s "
+                    "AND work_unit_id=%s AND status='cancelled' AND fence=%s",
+                    (*key, claim.work_unit_id, claim.fence + 1),
+                ).fetchone()
+            ):
+                raise
             if not (
                 isinstance(error, httpx.RequestError)
                 and not isinstance(error, httpx.ConnectTimeout)
@@ -684,10 +705,10 @@ def process_profile_claim(
                 failure_state: dict[str, object] = {"error": type(error).__name__}
                 if isinstance(error, InvalidProfileDocument):
                     failure_state["error_detail"] = str(error)
-                if usage:
-                    failure_state["usage"] = usage
-                if embedding_usage:
-                    failure_state["embedding_usage"] = embedding_usage
+                if usage or interrupted:
+                    failure_state["usage"] = receipt_usage(usage)
+                if embedding_usage or interrupted:
+                    failure_state["embedding_usage"] = receipt_usage(embedding_usage)
                 connection.execute(
                     "UPDATE operations SET status='partial_failed',stage_state=stage_state||%s,"
                     "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "

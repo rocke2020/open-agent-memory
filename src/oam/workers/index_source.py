@@ -65,7 +65,7 @@ from oam.indexing.weekdays import resolve_weekdays
 from oam.models.embedding_inputs import configured_embedding_admission
 from oam.models.embedding_text import document_prefix
 from oam.models.protocols import system_for_generation_input
-from oam.models.runtime import ModelOutputError, retryable_model_http_error
+from oam.models.runtime import ModelOutputError, RuntimeModels, retryable_model_http_error
 from oam.workers.claims import claim_one
 
 ABSTRACT_WORD_LIMIT = 400
@@ -171,6 +171,8 @@ def process_one(
         )
     if claim is None:
         return False
+    if isinstance(models, RuntimeModels) and claim.permit_owner is not None:
+        models = models.for_attempt(claim.permit_owner)
     if claim.stage == "convert_pdf_page":
         from oam.workers.pdf_conversion import process_pdf_conversion
 

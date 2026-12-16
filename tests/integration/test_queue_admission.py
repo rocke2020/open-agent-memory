@@ -1,6 +1,7 @@
 """Shared user capacity over real durable operations in isolated PostgreSQL."""
 
 import os
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from pathlib import Path
@@ -32,6 +33,10 @@ ROOT = Path(__file__).parents[2]
 
 @pytest.fixture
 def queue_database():
+    return create_queue_database(ROOT / "migrations")
+
+
+def create_queue_database(migrations):
     base_dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
     if not base_dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
         pytest.skip("requires an explicitly isolated PostgreSQL database")
@@ -39,7 +44,7 @@ def queue_database():
     with psycopg.connect(base_dsn, autocommit=True) as admin:
         admin.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
     dsn = make_conninfo(base_dsn, dbname=database_name)
-    apply_migrations(dsn, ROOT / "migrations")
+    apply_migrations(dsn, migrations)
     with psycopg.connect(dsn) as connection:
         connection.execute("INSERT INTO tenants(tenant_id,state) VALUES ('t','active')")
         connection.execute(
@@ -351,4 +356,130 @@ def test_live_claim_cap_is_shared_and_other_users_can_progress(queue_database, r
                 "AND lease_expires_at>clock_timestamp()"
             ).fetchone()[0]
             == 2
+        )
+
+
+def test_upgrade_preserves_old_unknown_attempts_and_accepts_queued_work(tmp_path):
+    migrations = ROOT / "migrations"
+    for path in migrations.glob("*.sql"):
+        if int(path.name[:4]) < 65:
+            shutil.copy2(path, tmp_path / path.name)
+    dsn, authority = create_queue_database(tmp_path)
+    accept(dsn, authority, "old", stage="index_source")
+    with psycopg.connect(dsn) as db:
+        assert db.execute(
+            "SELECT work_unit_id FROM oam_claim_work('old','old-attempt',90,2,true,true)"
+        ).fetchone() == ("old",)
+        db.execute("UPDATE work_units SET lease_expires_at=now()-interval '1 second'")
+        db.execute(
+            "UPDATE attempts SET disposition='unknown_external_outcome',request_ref='extract:old'"
+        )
+    accept(dsn, authority, "queued", stage="index_source")
+    assert apply_migrations(dsn, migrations) >= 1
+    assert apply_migrations(dsn, migrations) == 0
+    replacement = claim(dsn, "new")
+    assert replacement.work_unit_id == "queued" and replacement.permit_owner is not None
+    assert claim(dsn, "other") is None
+    with psycopg.connect(dsn) as db:
+        assert db.execute(
+            "SELECT disposition,permit_owner FROM attempts WHERE work_unit_id='old'"
+        ).fetchone() == ("unknown_external_outcome", None)
+        assert db.execute(
+            "SELECT has_function_privilege('oam_api',"
+            "'oam_claim_attempt(text,text,integer,integer,boolean,boolean,boolean)','execute'),"
+            "has_table_privilege('oam_queue','model_permits','update')"
+        ).fetchone() == (False, False)
+
+
+def test_expired_model_work_is_reclaimed_once_and_only_its_permits_are_released(queue_database):
+    dsn, authority = queue_database
+    accept(dsn, authority, "job", stage="index_source")
+    original = claim(dsn, "first")
+    early, late, foreground, unrelated = [uuid4() for _ in range(4)]
+    with psycopg.connect(dsn) as db:
+        db.execute(
+            "UPDATE attempts SET disposition='unknown_external_outcome',request_ref='extract:test'"
+        )
+        for identifier in (early, late, foreground, unrelated):
+            db.execute(
+                "INSERT INTO model_permits(permit_id,owner_id,kind,background,state,expires_at) "
+                "VALUES (%s,%s,'llm',%s,'unknown',now()+%s*interval '1 minute')",
+                (
+                    identifier,
+                    original.permit_owner if identifier != unrelated else uuid4(),
+                    identifier != foreground,
+                    5 if identifier == late else -1,
+                ),
+            )
+    assert claim(dsn, "too-early") is None
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT DISTINCT state FROM model_permits").fetchall() == [("unknown",)]
+        db.execute("UPDATE work_units SET lease_expires_at=now()-interval '1 second'")
+    barrier = Barrier(2)
+
+    def compete(worker):
+        barrier.wait(timeout=5)
+        return claim(dsn, worker)
+
+    with ThreadPoolExecutor(2) as pool:
+        winners = [item for item in pool.map(compete, ("second", "third")) if item]
+    assert len(winners) == 1
+    assert winners[0].fence == original.fence + 1
+    assert winners[0].permit_owner != original.permit_owner
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT attempts_remaining FROM work_units").fetchone() == (1,)
+        assert db.execute(
+            "SELECT permit_id FROM model_permits WHERE state='forced_release'"
+        ).fetchall() == [(early,)]
+        db.execute("UPDATE model_permits SET expires_at=now()-interval '1 second'")
+    assert claim(dsn, "sweeper") is None
+    with psycopg.connect(dsn) as db:
+        assert dict(db.execute("SELECT permit_id,state FROM model_permits")) == {
+            early: "forced_release",
+            late: "forced_release",
+            foreground: "unknown",
+            unrelated: "unknown",
+        }
+
+
+def test_reconciled_last_consolidation_lease_fails_without_losing_usage(queue_database):
+    dsn, authority = queue_database
+    accept(dsn, authority, "parent")
+    finish_operation(dsn, "parent")
+    accept(dsn, authority, "job", stage="consolidate", attempts_remaining=1)
+    last = claim(dsn, "last")
+    with psycopg.connect(dsn) as db:
+        db.execute(
+            "UPDATE operations SET stage_state=%s WHERE operation_id='job'",
+            (Jsonb({"source_operation_id": "parent"}),),
+        )
+        db.execute("UPDATE work_units SET lease_expires_at=now() WHERE operation_id='job'")
+        db.execute(
+            "UPDATE attempts SET disposition='unknown_external_outcome',request_ref='insight'"
+        )
+        reconciler = AuthorizedUser("key", "t", "writer", "u", frozenset({"operation:reconcile"}))
+        OperationRepository().reconcile_attempt(
+            db,
+            reconciler,
+            operation_id="job",
+            work_unit_id="job",
+            attempt_id=last.attempt_id,
+            owner_id="last",
+            fence=last.fence,
+            disposition="failed",
+            response_ref="received",
+            usage={"total_tokens": 43},
+        )
+    assert claim(dsn, "replacement") is None
+    with psycopg.connect(dsn) as db:
+        assert db.execute("SELECT status FROM operations WHERE operation_id='job'").fetchone() == (
+            "partial_failed",
+        )
+        assert db.execute(
+            "SELECT stage_state->>'consolidation_status' FROM operations "
+            "WHERE operation_id='parent'"
+        ).fetchone() == ("failed",)
+        assert db.execute("SELECT response_ref,usage FROM attempts").fetchone() == (
+            "received",
+            {"total_tokens": 43},
         )

@@ -2458,7 +2458,8 @@ async def test_empty_user_profile_refresh_publishes_without_a_model_call(core_da
         assert models.generation_calls == []
 
 
-async def test_profile_accepts_l1_when_insights_are_disabled(core_database, tmp_path):
+@pytest.mark.parametrize("interruption", [None, "retry", "exhausted", "late_before", "late_after"])
+async def test_profile_accepts_l1_when_insights_are_disabled(core_database, tmp_path, interruption):
     from oam.config import load_config
     from oam.models.runtime import ModelResult, Usage
     from oam.workers.index_source import process_one
@@ -2516,7 +2517,63 @@ async def test_profile_accepts_l1_when_insights_are_disabled(core_database, tmp_
         assert process_source(config, queue_dsn, content_dsn, models=models, worker_id="l1-only")
         requested = await client.post("/v1/users/profile-l1/profile/refresh", json={})
         assert requested.status_code == 202, requested.text
-        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="l1-profile")
+
+        def poll():
+            return process_one(
+                config, queue_dsn, content_dsn, models=models, worker_id="l1-profile"
+            )
+
+        if interruption:
+            from oam.profiles.worker import StaleProfileWork
+
+            exhausted = interruption != "retry"
+
+            def expire():
+                with psycopg.connect(dsn) as db:
+                    db.execute(
+                        "UPDATE work_units SET lease_expires_at=now()-interval '1 second', "
+                        "attempts_remaining=%s WHERE stage='refresh_profile'",
+                        (0 if exhausted else 1,),
+                    )
+
+            class InterruptedProfile(ProfileModels):
+                def generate(self, role, **kwargs):
+                    if interruption.startswith("late"):
+                        expire()
+                        if interruption == "late_after":
+                            assert not poll()
+                        return super().generate(role, **kwargs)
+                    raise SystemExit("lost during Profile generation")
+
+            with pytest.raises(StaleProfileWork if interruption.startswith("late") else SystemExit):
+                process_one(
+                    config, queue_dsn, content_dsn, models=InterruptedProfile(), worker_id="lost"
+                )
+            if not interruption.startswith("late"):
+                expire()
+
+        processed = poll()
+        if interruption:
+            operation = requested.json()["operation_id"]
+            receipt = (await client.get(f"/v1/users/profile-l1/operations/{operation}")).json()
+            if exhausted:
+                assert not processed and receipt["status"] == "partial"
+                with psycopg.connect(dsn) as db:
+                    assert db.execute(
+                        "SELECT paused FROM profile_refresh_policies WHERE profile_id='user'"
+                    ).fetchone() == (True,)
+                    assert db.execute(
+                        "SELECT a.disposition FROM attempts a JOIN work_units w "
+                        "USING(tenant_id,user_id,work_unit_id) WHERE w.stage='refresh_profile'"
+                    ).fetchone() == ("unknown_external_outcome",)
+            else:
+                assert receipt["status"] == "succeeded"
+            assert (
+                receipt["usage"]["coverage"] == receipt["embedding_usage"]["coverage"] == "partial"
+            )
+            if exhausted:
+                return
+        assert processed
         profile = await client.get("/v1/users/profile-l1/profile")
         assert "English" in profile.json()["content"]
         assert profile.json()["references"][0]["kind"] == "fact"

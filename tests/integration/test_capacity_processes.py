@@ -19,6 +19,7 @@ import psycopg
 import pytest
 import test_capacity_http
 import test_core_http
+import yaml
 from PIL import Image, ImageDraw
 from psycopg.conninfo import make_conninfo
 from test_capacity_http import provider_configuration
@@ -58,6 +59,21 @@ def delayed_provider(monkeypatch):
 @pytest.fixture
 def process_provider(delayed_provider, fake_provider):
     return fake_provider, delayed_provider
+
+
+def process_environment(dsn):
+    environment = {
+        "PATH": os.environ.get("PATH", ""),
+        "PYTHONPATH": str(ROOT / "src"),
+        "PYTHONUNBUFFERED": "1",
+        "CAPACITY_FAKE_PROVIDER": os.environ["CAPACITY_FAKE_PROVIDER"],
+        "OAM_API_DSN": make_conninfo(dsn, options="-c role=oam_api"),
+        "OAM_WORKER_QUEUE_DSN": make_conninfo(dsn, options="-c role=oam_queue"),
+        "OAM_WORKER_CONTENT_DSN": make_conninfo(dsn, options="-c role=oam_content"),
+    }
+    if os.environ.get("PGPASSWORD"):
+        environment["PGPASSWORD"] = os.environ["PGPASSWORD"]
+    return environment
 
 
 def unused_port():
@@ -119,17 +135,7 @@ async def test_process_topology_indexes_and_recalls_during_imports(
     dsn, tenant, root_headers = core_database
     calls, provider_events = process_provider
     config = provider_configuration(tmp_path / "process.yaml", embedded=embedded)
-    environment = {
-        "PATH": os.environ.get("PATH", ""),
-        "PYTHONPATH": str(ROOT / "src"),
-        "PYTHONUNBUFFERED": "1",
-        "CAPACITY_FAKE_PROVIDER": os.environ["CAPACITY_FAKE_PROVIDER"],
-        "OAM_API_DSN": make_conninfo(dsn, options="-c role=oam_api"),
-        "OAM_WORKER_QUEUE_DSN": make_conninfo(dsn, options="-c role=oam_queue"),
-        "OAM_WORKER_CONTENT_DSN": make_conninfo(dsn, options="-c role=oam_content"),
-    }
-    if os.environ.get("PGPASSWORD"):
-        environment["PGPASSWORD"] = os.environ["PGPASSWORD"]
+    environment = process_environment(dsn)
     artifact = {"processes": [], "claims": [], "recalls": [], "writes": []}
     children = []
     clients = []
@@ -419,3 +425,143 @@ async def test_process_topology_indexes_and_recalls_during_imports(
             == 0
         )
     (tmp_path / "process-evidence.json").write_text(json.dumps(artifact, indent=2))
+
+
+@pytest.fixture
+def interrupted_provider(monkeypatch):
+    """Hold the first generation after reading its body so the worker can be killed."""
+    received = threading.Event()
+    release = threading.Event()
+
+    class Server(test_capacity_http.ThreadingHTTPServer):
+        def __init__(self, address, handler):
+            class Handler(handler):
+                def do_POST(self):
+                    if self.path.endswith("/chat/completions") and not received.is_set():
+                        self.rfile.read(int(self.headers["Content-Length"]))
+                        received.set()
+                        release.wait(30)
+                        return
+                    super().do_POST()
+
+            super().__init__(address, Handler)
+
+    monkeypatch.setattr(test_capacity_http, "ThreadingHTTPServer", Server)
+    try:
+        yield received
+    finally:
+        release.set()
+
+
+@pytest.mark.parametrize("budget", [200_000, 100_000])
+async def test_worker_loss_during_generation_resumes_on_another_process(
+    core_database, interrupted_provider, fake_provider, tmp_path, budget
+):
+    from oam.api.app import create_app
+
+    dsn, _, headers = core_database
+    config = provider_configuration(tmp_path / "restart.yaml", embedded=False)
+    settings = yaml.safe_load(config.read_text())
+    settings["provider"] = {"llm_concurrency": 1}
+    settings["index"] = {"generation_token_budget": budget}
+    settings["extraction"] = {"group_max_passages": 1}
+    config.write_text(yaml.safe_dump(settings))
+    app = create_app(config)
+    command = [sys.executable, "-m", "oam.cli", "worker", "--once", "--config", str(config)]
+    environment = process_environment(dsn)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await test_core_http.use_created_user_key(client, "alice")
+        accepted = await client.post(
+            "/v1/retain",
+            headers={"Idempotency-Key": "interrupted"},
+            json={
+                "user_id": "alice",
+                "input_type": "interaction",
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": "I prefer short explanations.",
+                        "event_time": "2026-09-01T09:00:00Z",
+                        "learning_eligible": True,
+                    }
+                ],
+            },
+        )
+        assert accepted.status_code == 202, accepted.text
+        operation = accepted.json()["operation_id"]
+        with subprocess.Popen(command, cwd=tmp_path, env=environment) as child:
+            try:
+                assert interrupted_provider.wait(15), child.poll()
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                child.wait(timeout=5)
+        assert child.returncode == -signal.SIGKILL
+        balance = (
+            "SELECT stage_state->'index_generation_budget' FROM operations WHERE operation_id=%s"
+        )
+        with psycopg.connect(dsn) as db:
+            first = db.execute(balance, (operation,)).fetchone()[0]["reserved_upper_tokens"]
+            assert first > 0
+            assert db.execute("SELECT disposition FROM attempts").fetchone() == (
+                "unknown_external_outcome",
+            )
+            assert db.execute(
+                "SELECT kind FROM model_permits WHERE state='dispatched'"
+            ).fetchall() == [("llm",)]
+            db.execute(
+                "UPDATE work_units SET lease_expires_at=now()-interval '1 second' "
+                "WHERE status='running'"
+            )
+            db.execute(
+                "UPDATE model_permits SET expires_at=now()-interval '1 second' "
+                "WHERE state='dispatched'"
+            )
+        for _ in range(2):
+            resumed = subprocess.run(
+                command, cwd=tmp_path, env=environment, timeout=15, capture_output=True, text=True
+            )
+            if first * 2 > budget:
+                assert resumed.returncode == 1, resumed.stderr
+                break
+            assert resumed.returncode == 0, resumed.stderr
+        receipt = (await client.get(f"/v1/users/alice/operations/{operation}")).json()
+        if budget == 100_000:
+            assert first <= budget < 2 * first
+            assert receipt["status"] == "partial", receipt
+            assert not any(role == "extraction" for _, role, _ in fake_provider)
+            with psycopg.connect(dsn) as db:
+                assert (
+                    db.execute(balance, (operation,)).fetchone()[0]["reserved_upper_tokens"]
+                    == first
+                )
+            return
+        assert receipt["status"] == "succeeded", receipt
+        assert receipt["readiness"]["memory_ready"]
+        assert receipt["usage"]["coverage"] == "partial"
+        assert sum(role == "extraction" for _, role, _ in fake_provider) == 1
+        with psycopg.connect(dsn) as db:
+            attempts = db.execute(
+                "SELECT a.owner_id,a.fence,a.disposition,a.usage FROM attempts a "
+                "JOIN work_units w USING(tenant_id,user_id,work_unit_id) "
+                "WHERE w.stage='index_source' ORDER BY a.ordinal"
+            ).fetchall()
+            assert len(attempts) == 2 and attempts[0][0] != attempts[1][0]
+            assert attempts[0][1] < attempts[1][1]
+            assert attempts[0][2] == "failed" and attempts[0][3]["coverage"] == "partial"
+            assert attempts[0][3].get("total_tokens") is None
+            assert attempts[1][2] == "succeeded"
+            assert (
+                db.execute(balance, (operation,)).fetchone()[0]["reserved_upper_tokens"]
+                == 2 * first
+            )
+            assert db.execute(
+                "SELECT count(*) FROM memories WHERE lifecycle_state='active'"
+            ).fetchone() == (1,)
+            status = db.execute("SELECT oam_capacity_status()").fetchone()[0]
+            assert status["llm_occupied"] == 0 and not status["physical_concurrency_verified"]

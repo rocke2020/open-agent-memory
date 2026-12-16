@@ -587,6 +587,72 @@ async def test_local_embedding_rejection_is_not_an_unknown_provider_outcome(
         assert "error" not in receipt[1]
 
 
+@pytest.mark.parametrize(
+    "reconciled_usage",
+    [None, {"prompt_tokens": 43, "total_tokens": 43}, {"total_tokens": "invalid"}],
+)
+async def test_interrupted_batch_embedding_reuses_generation_and_keeps_usage_partial(
+    batch_runtime, monkeypatch, reconciled_usage
+):
+    from oam.auth.credentials import AuthorizedUser
+    from oam.indexing.batch import BatchStore
+    from oam.operations.repository import OperationRepository
+
+    r = batch_runtime
+    operation = await ready_source(
+        r,
+        "lost-embed",
+        [
+            "Production Atlas owned by Lin rolls back at 5 percent failures.",
+            "Production Atlas rollback requires manual approval.",
+        ],
+    )
+    batch_id = operation["stage_state"]["consolidation_operation_id"]
+    with psycopg.connect(r.dsn) as db:
+        db.execute("UPDATE work_units SET available_at=now() WHERE operation_id=%s", (batch_id,))
+
+    def stopped(*args, **kwargs):
+        raise RuntimeError("lost during embedding")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(BatchStore, "fail", lambda self, error: None)
+        patch.setattr(r.models, "embed", stopped)
+        with pytest.raises(RuntimeError, match="lost during embedding"):
+            process_one(r.config, r.queue, r.content, models=r.models, worker_id="lost")
+    assert not process_one(r.config, r.queue, r.content, models=r.models, worker_id="early")
+    with psycopg.connect(r.dsn) as db:
+        db.execute(
+            "UPDATE work_units SET lease_expires_at=now()-interval '1 second' "
+            "WHERE operation_id=%s",
+            (batch_id,),
+        )
+        if reconciled_usage:
+            work_id, attempt_id, fence = db.execute(
+                "SELECT work_unit_id,attempt_id,fence FROM attempts WHERE owner_id='lost'"
+            ).fetchone()
+            OperationRepository().reconcile_attempt(
+                db,
+                AuthorizedUser(
+                    "key", r.tenant, "admin", "scope", frozenset({"operation:reconcile"})
+                ),
+                operation_id=batch_id,
+                work_unit_id=work_id,
+                attempt_id=attempt_id,
+                owner_id="lost",
+                fence=fence,
+                disposition="failed",
+                response_ref="billing",
+                usage=reconciled_usage,
+            )
+    assert process_one(r.config, r.queue, r.content, models=r.models, worker_id="replacement")
+    assert len(r.models.groups) == 1
+    receipt = (await r.client.get(f"/v1/users/scope/operations/{batch_id}")).json()
+    assert receipt["status"] == "succeeded"
+    assert receipt["embedding_usage"]["coverage"] == "partial"
+    if reconciled_usage and "prompt_tokens" in reconciled_usage:
+        assert receipt["embedding_usage"]["total_tokens"] == 44
+
+
 @pytest.mark.parametrize("unknown_response", [False, True])
 async def test_final_attempt_worker_loss_settles_members_and_preserves_unknown_outcome(
     batch_runtime,
@@ -630,6 +696,8 @@ async def test_final_attempt_worker_loss_settles_members_and_preserves_unknown_o
             (batch_id,),
         )
     assert not process_one(r.config, r.queue, r.content, models=r.models, worker_id="lease-settler")
+    receipt = (await r.client.get(f"/v1/users/scope/operations/{batch_id}")).json()
+    assert receipt["usage"]["coverage"] == receipt["embedding_usage"]["coverage"] == "partial"
     with psycopg.connect(r.dsn) as connection:
         assert (
             connection.execute(
