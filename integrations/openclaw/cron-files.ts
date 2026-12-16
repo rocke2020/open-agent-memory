@@ -1,6 +1,6 @@
 // The OpenClaw write receipt distinguishes a persisted change from a no-op.
 import { createHash } from 'node:crypto';
-import { readVerifiedFile } from './scheduled-resource.mjs';
+import { readStableFile } from './scheduled-resource.mjs';
 import { isAbsolute, normalize, resolve, sep } from 'node:path';
 
 export const cronFileToolName = 'memory_present_file';
@@ -90,26 +90,6 @@ export function cronFileTool(ctx, key, pending, signal) {
 
 export async function readConfirmedText(write) {
   if (!isAbsolute(write.path)) return;
-  const bytes = await readVerifiedFile(write.path, write, [], write.size);
-  return bytes?.toString('utf8');
-}
-
-// Only match literal paths from successful local foreground commands. An image
-// must also be referenced by the verified document and created during the call.
-export function execInvocation(event, ctx) {
-  if (event.toolName !== 'exec' || ctx.toolName !== 'exec' || !ctx.runId || event.runId !== ctx.runId ||
-      !event.toolCallId || event.toolCallId !== ctx.toolCallId) return;
-  return event.toolCallId;
-}
-
-export function settleExec(item, event, callId) {
-  const started = item?.executions?.get(callId);
-  if (!started || started.runId !== event.runId) return;
-  item.executions.delete(callId);
-  const { command, host } = event.params ?? {};
-  const details = event.result?.details;
-  if (event.error || event.result?.isError || details?.status !== 'completed' || details.exitCode !== 0 ||
-      details.nodeId || (host && host !== 'gateway' && host !== 'auto') || typeof command !== 'string' ||
-      !/\.(png|jpe?g|gif|webp)\b/i.test(command)) return;
-  (item.edits ??= []).push({ ...started, command, cwd: details.cwd, time: Date.now() });
+  const bytes = await readStableFile(write.path, write.size, stat => stat.size === write.size);
+  if (bytes && createHash('sha256').update(bytes).digest('hex') === write.sha256) return bytes.toString('utf8');
 }

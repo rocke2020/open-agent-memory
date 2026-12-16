@@ -1,67 +1,19 @@
 // Shipped with both the DSH and OpenClaw plugins.
-import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
-import { basename, dirname, extname, isAbsolute, join, relative } from 'node:path';
+import { lstat, open, realpath } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
-// Match literal path operands only. Never expand shell syntax, execute a command or scan a directory.
-function mentions(command, value) {
-  if (!value) return false;
-  let offset = 0;
-  while ((offset = command.indexOf(value, offset)) !== -1) {
-    const before = command[offset - 1];
-    offset += value.length;
-    const after = command[offset];
-    if ((!before || /[\s"'=(<>]/.test(before)) && (!after || /[\s"')&;<>]/.test(after))) return true;
-  }
-  return false;
-}
-
-function shellOperand({ command, cwd }, path) {
-  const cd = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&]+))\s*(?:&&|;|\n)/.exec(command);
-  const directory = cd ? cd[1] ?? cd[2] ?? cd[3] : cwd;
-  if (typeof directory !== 'string' || !isAbsolute(directory)) return;
-  const operand = relative(directory, path);
-  if (!operand.startsWith('..') && !isAbsolute(operand)) return operand;
-}
-
-function inCall(call, ms) {
-  return call.start <= ms && Math.floor(ms) <= call.time;
-}
-
-// A delivery link is a hint only. Require independent local activity for this path.
-// A shell may construct the name in a variable and reference the resolved path later.
-export function localEdits(files, path, until, { exactOnly = false } = {}) {
-  const stem = basename(path, extname(path));
-  const exact = [], indirect = [];
-  for (const edit of files.edits) {
-    if (edit.time > until) continue;
-    if (edit.path) {
-      if (edit.path === path) exact.push(edit);
-      continue;
-    }
-    const operand = shellOperand(edit, path);
-    if (mentions(edit.command, path) || mentions(edit.command, operand) ||
-        (operand && mentions(edit.command, './' + operand))) exact.push(edit);
-    else if (!exactOnly && operand && mentions(edit.command, stem) &&
-        (dirname(operand) === '.' || edit.command.includes(dirname(operand) + '/$'))) indirect.push(edit);
-  }
-  return exact.length ? exact.concat(indirect) : [];
-}
-
-export async function readVerifiedFile(path, write, edits, limit, { singleEdit = false } = {}) {
+export async function readStableFile(path, limit, acceptStat) {
   let handle;
   try {
     if (await realpath(path) !== path) return;
     handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     const stat = await handle.stat();
     if (!stat.isFile() || stat.nlink !== 1 || !stat.size || stat.size > limit) return;
-    const created = edit => inCall(edit, stat.birthtimeMs);
-    const modified = edit => inCall(edit, stat.mtimeMs);
-    const changedByTool = singleEdit
-      ? edits.some(edit => created(edit) && modified(edit))
-      : edits.some(modified) && ((write?.created && created(write)) || edits.some(created));
-    if (!changedByTool && stat.size !== write?.size) return;
+    if (acceptStat && !acceptStat(stat)) return;
+    // O_NOFOLLOW only protects the last component. Check the opened file against its path.
+    const current = await lstat(path);
+    if (stat.dev !== current.dev || stat.ino !== current.ino || await realpath(path) !== path) return;
     const bytes = Buffer.alloc(stat.size + 1);
     let offset = 0;
     while (offset < bytes.length) {
@@ -70,9 +22,7 @@ export async function readVerifiedFile(path, write, edits, limit, { singleEdit =
       offset += bytesRead;
     }
     if (offset !== stat.size || (await handle.stat()).ctimeMs !== stat.ctimeMs) return;
-    const original = bytes.subarray(0, offset);
-    if (!changedByTool && createHash('sha256').update(original).digest('hex') !== write.sha256) return;
-    return original;
+    return bytes.subarray(0, offset);
   } catch {
     // Unavailable or changed files cannot establish a local output.
   } finally {
@@ -111,18 +61,17 @@ function rasterImage(data) {
     (data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP');
 }
 
-export async function readImages(files, document, text, until) {
+export async function readImages(document, text) {
   const images = new Map();
   if (!/\.(md|markdown)$/i.test(document)) return images;
+  const seen = new Set();
   let remaining = MAX_RESOURCE_BYTES - Buffer.byteLength(text);
   for (const path of markdownImages(text)) {
     if (images.size >= MAX_IMAGES || remaining <= 0) break;
-    if (images.has(path) || path.length > 491 || !/\.(png|jpe?g|gif|webp)$/i.test(path) ||
+    if (seen.has(path) || path.length > 491 || !/\.(png|jpe?g|gif|webp)$/i.test(path) ||
         /[:\\\x00-\x1f]/.test(path) || path.split('/').some(part => !part || part === '.' || part === '..')) continue;
-    const target = join(dirname(document), path);
-    const edits = localEdits(files, target, until, { exactOnly: true });
-    if (!edits.length) continue;
-    const data = await readVerifiedFile(target, undefined, edits, remaining, { singleEdit: true });
+    seen.add(path);
+    const data = await readStableFile(join(dirname(document), path), remaining);
     if (!data || !rasterImage(data)) continue;
     images.set(path, data);
     remaining -= data.length;

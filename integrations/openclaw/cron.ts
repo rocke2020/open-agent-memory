@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { completedCronFiles, cronFileTool, execInvocation, readConfirmedText, settleExec, settleWrite, writeInvocation } from './cron-files.ts';
+import { completedCronFiles, cronFileTool, readConfirmedText, settleWrite, writeInvocation } from './cron-files.ts';
 import { publishScheduledResource, readImages } from './scheduled-resource.mjs';
 
 const hash = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -67,7 +67,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
       api.logger.warn(`oam-openclaw: cron report job=${jobId} ${safeError(error)}`);
     }
   }
-  async function publishFiles(jobId, key, files, abortSignal, edits = []) {
+  async function publishFiles(jobId, key, files, abortSignal) {
     const signal = lifecycle.signal;
     for (const write of files) {
       const content = await readConfirmedText(write);
@@ -76,8 +76,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
         api.logger.warn(`oam-openclaw: cron report job=${jobId} skipped: file no longer matches confirmed write`);
         continue;
       }
-      const local = edits.filter(edit => edit.runId === write.runId);
-      const images = local.length ? await readImages({ edits: local }, write.path, content, Infinity) : undefined;
+      const images = await readImages(write.path, content);
       if (signal.aborted || abortSignal?.aborted) return;
       await publish(jobId, key, content, new Date(write.time).toISOString(), signal,
         ['file', write.runId, write.callId, write.path], images);
@@ -91,7 +90,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
     if (files.length) {
       // A repeated callback pair must not turn the same run's receipt into a second Resource.
       entry(key).consumed = true;
-      return publishFiles(item.finished, key, files, item.abortSignal, item.edits);
+      return publishFiles(item.finished, key, files, item.abortSignal);
     }
     await publish(item.finished, key, item.output.content, item.output.event_time, lifecycle.signal);
   }
@@ -99,16 +98,14 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
     const key = identity(ctx);
     if (lifecycle.signal.aborted || !key || ctx.trigger !== 'cron') return;
     const call = writeInvocation(event, ctx);
-    const execId = execInvocation(event, ctx);
-    if (execId) (entry(key).executions ??= new Map()).set(execId, { runId: ctx.runId, start: Date.now() });
     if (call) (entry(key).inFlight ??= new Map()).set(call.callId, call);
+    // Tool activity keeps an existing report alive without retaining commands.
+    else if (pending.has(key)) entry(key);
   });
   api.on('after_tool_call', (event, ctx) => {
     const key = identity(ctx);
     if (lifecycle.signal.aborted || !key) return;
     const call = writeInvocation(event, ctx);
-    const execId = execInvocation(event, ctx);
-    if (execId) settleExec(pending.get(key), event, execId);
     if (call) settleWrite(entry(key), event, call);
   });
   api.on('cron_changed', async (event, ctx) => {
@@ -127,7 +124,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
       remove(key);
       if (!recoverableFileFailure(event)) return;
       const files = [...(item?.writes?.values() ?? [])].filter(write => write.presented && write.sha256);
-      return publishFiles(job.id, key, files, ctx?.abortSignal, item?.edits);
+      return publishFiles(job.id, key, files, ctx?.abortSignal);
     }
     const item = entry(key);
     delete item.inFlight;

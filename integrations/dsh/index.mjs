@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.mjs';
 import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduledFile, scheduledDocuments } from './scheduled-file.mjs';
-import { publishScheduledResource } from './scheduled-resource.mjs';
+import { publishScheduledResource, readImages } from './scheduled-resource.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
@@ -108,7 +108,7 @@ function startMemory(ctx, input, observe = undefined) {
         }
         // Preserve the identity of a single completed reply and of legacy configured recovery.
         const includePath = reason.kind === 'completed' ? outputs.length > 1 : output.path !== files.configuredPath;
-        await sendScheduledOutput(session, files.messageId, content, output.time, includePath ? output.path : undefined, await output.images(content));
+        await sendScheduledOutput(session, files.messageId, content, output.time, includePath ? output.path : undefined, await readImages(output.path, content));
       } catch (error) {
         log('warn', `schedule capture failed: ${safeError(error)}`);
       }
@@ -134,19 +134,9 @@ function startMemory(ctx, input, observe = undefined) {
       return {...decision, messages:[...decision.messages,{id:randomUUID(),role:'user',content:[{type:'text',text:wrap(context)}],source:{kind:'plugin:oam-memory',form:'recall'}}]};
     } catch (error) { log('warn', `recall failed: ${safeError(error)}`); return decision; }
   }, {prepend:true});
-  ctx.on('tools/result', (exec, result) => {
-    const pending = turns.get(exec.agent?.session)?.scheduledFiles?.pending;
+  ctx.on('tools/result', exec => {
     if (exec.host !== undefined || exec.environment !== undefined) {
-      pending?.delete(exec.callId);
-      return;
-    }
-    // The session event only carries cwd. A nonzero exit still has isError=false.
-    const call = pending?.get(exec.callId);
-    if (call?.name === 'bash' && exec.name === 'bash') {
-      const value = result?.value;
-      call.imageEligible = result?.isError === false && value?.kind === 'foreground' &&
-        value.exitCode === 0 && value.signal === null && !value.timedOut && !value.aborted &&
-        value.stopped === undefined && !value.sandbox?.denied && !value.sandbox?.runnerFailed;
+      turns.get(exec.agent?.session)?.scheduledFiles?.pending.delete(exec.callId);
     }
   });
   ctx.on('session/event', (session, event) => {

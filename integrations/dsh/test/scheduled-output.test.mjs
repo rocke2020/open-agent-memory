@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer } from 'node:http';
-import { link, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import { link, mkdir, mkdtemp, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { apply } from '../index.mjs';
@@ -53,7 +53,7 @@ async function fixture(t, config = {}) {
     emit(type, data, time = 1000) {
       hooks['session/event'](session, { type, data, time });
     },
-    toolResult(exec, result = {}) { hooks['tools/result']?.({ ...exec, agent: { session } }, result); },
+    toolResult(exec) { hooks['tools/result']?.({ ...exec, agent: { session } }, {}); },
     dispose,
   };
 }
@@ -542,54 +542,30 @@ for (const [name, options, act, reason] of [
   });
 }
 
-test('scheduled Markdown attaches only referenced local images created by the job', async t => {
-  const text = '# Report\n![First](./图.png)\n![Again](图.png)\n![Next](two%20cats(1).png)\n' +
-    '![Old](other.png) ![Link](link.png) ![Hidden](../outside.png) ![Bad](secret.png)\n' +
+test('scheduled Markdown attaches existing relative images without bash activity', async t => {
+  const text = '# Report\n![First](./图.png)\n![Again](图.png)\n![Next](pics/two%20cats(1).png)\n' +
+    '![Link](link.png) ![Hard](alias.png) ![Hidden](pics/../hidden.png) ![Bad](secret.png)\n' +
     '![Remote](https://example.com/remote.png)\n```\n![Code](example.png)\n```';
   const run = await scheduledFile(t, { native: true, disk: text });
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII=', 'base64');
   const dir = dirname(run.path);
-  await writeFile(join(dir, 'other.png'), png);
-  const names = ['图.png', 'two cats(1).png', 'secret.png', 'example.png'];
-  run.emit('tool/call', { turn: 6, step: 1, callId: 'assets', name: 'bash',
-    arguments: JSON.stringify({ command: 'cd "' + dir + '" && cp "图.png" "two cats(1).png" link.png secret.png example.png' }) }, Date.now() - 5);
-  for (const name of names) await writeFile(join(dir, name), name === 'secret.png' ? 'not an image' : png);
-  await symlink(join(dir, 'other.png'), join(dir, 'link.png'));
-  run.toolResult({ name: 'bash', callId: 'assets' }, { isError: false,
-    value: { kind: 'foreground', exitCode: 0, signal: null, timedOut: false, aborted: false } });
-  run.emit('tool/result', { turn: 6, step: 1, message: { role: 'tool', isError: false,
-    toolCallId: 'assets', source: { kind: 'tool', callId: 'assets' } } }, Date.now() + 2);
+  await mkdir(join(dir, 'pics'));
+  for (const name of ['图.png', 'pics/two cats(1).png', 'hidden.png', 'example.png', 'unreferenced.png']) {
+    await writeFile(join(dir, name), png);
+  }
+  await utimes(join(dir, '图.png'), 1, 1);
+  await symlink(join(dir, '图.png'), join(dir, 'link.png'));
+  await link(join(dir, 'unreferenced.png'), join(dir, 'alias.png'));
+  await writeFile(join(dir, 'secret.png'), 'not an image');
   run.write('write-1', text);
   run.confirm();
-  run.emit('deliverables/presented', { turn: 6, files: [{ path: run.path }] }, Date.now() + 5);
+  run.present();
   await run.end('completed');
   assert.equal(run.requests.length, 1);
   const { body } = run.requests[0];
   assert.ok(body instanceof FormData);
   assert.equal(await body.get('original').text(), text);
-  assert.deepEqual(body.getAll('image').map(file => file.name), ['./图.png', './two cats(1).png']);
+  assert.deepEqual(body.getAll('image').map(file => file.name), ['./图.png', './pics/two cats(1).png']);
   assert.deepEqual(Buffer.from(await body.get('image').arrayBuffer()), png);
   assert.equal(JSON.parse(body.get('metadata')).input_type, 'document');
-});
-
-test('a foreground exit failure or interruption cannot confirm a scheduled image', async t => {
-  const text = '![photo](cover.png)';
-  for (const result of [{ exitCode: 9 }, { timedOut: true }, { aborted: true }, { stopped: 'user' },
-    { signal: 'SIGTERM' }, { kind: 'promoted' }, { kind: 'background' }, null]) {
-    const run = await scheduledFile(t, { native: true, disk: text });
-    const cwd = dirname(run.path);
-    run.emit('tool/call', { turn: 6, step: 1, callId: 'img', name: 'bash',
-      arguments: JSON.stringify({ command: 'cp source cover.png' }) }, Date.now() - 10);
-    await writeFile(join(cwd, 'cover.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
-    if (result) run.toolResult({ name: 'bash', callId: 'img' }, { isError: false, value: {
-      kind: 'foreground', exitCode: 0, signal: null, timedOut: false, aborted: false, ...result,
-    } });
-    run.emit('tool/result', { turn: 6, step: 1, meta: { cwd }, message: { role: 'tool', isError: false,
-      toolCallId: 'img', source: { kind: 'tool', callId: 'img' } } }, Date.now() + 1);
-    run.write('write-1', text);
-    run.confirm();
-    run.emit('deliverables/presented', { turn: 6, files: [{ path: run.path }] }, Date.now() + 3);
-    await run.end('completed');
-    assert.deepEqual(run.requests.map(r => r.body.text), [text]);
-  }
 });

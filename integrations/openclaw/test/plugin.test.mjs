@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { spawnSync } from 'node:child_process';
 import { after, before, test } from 'node:test';
-import { readImages } from '../scheduled-resource.mjs';
 
 let server;
 let baseUrl;
@@ -502,6 +501,20 @@ test('a one-shot job terminal releases its pending file without publishing', asy
   await run.finish({ ...providerFailure, job: { ...cronJob, schedule: { kind: 'at' } } });
   assert.equal((await run.mark()).isError, true);
   assert.deepEqual(requests, []);
+});
+
+test('a pending report survives a long cron run with recent tool activity', async t => {
+  const run = await cronFile(t);
+  // Exercise the idle-age check with a virtual clock and native refreshable timers.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  await run.write({ start: true });
+  t.mock.timers.tick(6 * 60 * 1000);
+  const call = { toolName: 'exec', toolCallId: 'check', runId: run.ctx.runId };
+  await run.hooks.before_tool_call(call, { ...run.ctx, ...call });
+  t.mock.timers.tick(5 * 60 * 1000);
+  await run.hooks.agent_end(successfulCronReply, run.ctx);
+  await run.finish(complete);
+  assert.deepEqual(requests.map(r => r.body.text), [run.content]);
 });
 
 test('a marked output survives a 30-minute active cron run until its terminal event', async t => {
@@ -1754,48 +1767,32 @@ test('tool discovery registers no conversation batching service', async () => {
   assert.ok(directSearch(tool));
 });
 
-test('one command must name the image and cover both its creation and final modification', async t => {
-  const { ctx: { workspaceDir: cwd }, path } = await cronFile(t);
-  const file = join(cwd, 'cover.png');
-  await writeFile(file, Buffer.from('89504e470d0a1a0a', 'hex'));
-  const created = Math.floor((await stat(file)).birthtimeMs);
-  await utimes(file, (created + 1000) / 1000, (created + 1000) / 1000);
-  const modified = Math.floor((await stat(file)).mtimeMs);
-  assert.ok(modified > created);
-  const copy = { cwd, command: 'cp source ./cover.png', start: created, time: created };
-  const later = { ...copy, start: modified, time: modified };
-  const images = edits => readImages({ edits }, path, '![Cover](cover.png)', Infinity);
-  assert.equal((await images([copy, later])).size, 0);
-  assert.equal((await images([copy, { ...copy, command: 'echo cover', time: modified }])).size, 0);
-  assert.equal((await images([{ ...copy, time: modified }])).size, 1);
-});
-
-test('an isolated cron upload includes only its own confirmed relative Markdown images', async t => {
+test('an isolated cron report attaches existing relative images without exec activity', async t => {
   const run = await cronFile(t);
-  const { workspaceDir } = run.ctx;
+  const dir = run.ctx.workspaceDir;
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII=', 'base64');
-  const text = '# Lift\n![First](./图.png)\n![Repeat](图.png)\n![Next](two%20cats(1).png)\n' +
-    '![Unrelated](other.png) ![Old](old.png) ![Link](link.png) ![Outside](../private.png)\n' +
-    '![bad](bad.png) ![web](https://example.com/image.png)\n```\n![literal](code.png)\n```';
-  await writeFile(join(workspaceDir,'old.png'), png);
-  await delay(10);
-  const exec = { toolName: 'exec', toolCallId: 'copy', runId: run.ctx.runId };
-  const params = { command: 'cp sources/图.png "' + join(workspaceDir,'图.png') + '" && cp a "two cats(1).png" && ls old.png link.png bad.png code.png' };
-  await run.hooks.before_tool_call({ ...exec, params }, { ...run.ctx, ...exec });
-  for (const name of ['图.png', 'two cats(1).png', 'other.png', 'code.png']) await writeFile(join(workspaceDir, name), png);
-  await symlink(join(workspaceDir, 'other.png'), join(workspaceDir, 'link.png'));
-  await writeFile(join(workspaceDir,'bad.png'), 'private text');
-  await run.hooks.after_tool_call({ ...exec, params, result: { details: { status: 'completed', exitCode: 0, cwd: workspaceDir } } }, { ...run.ctx, ...exec, trigger: undefined });
+  const text = '# Lift\n![First](./图.png)\n![Repeat](图.png)\n![Next](pics/two%20cats(1).png)\n' +
+    '![Link](link.png) ![Folder](alias/two%20cats(1).png) ![Outside](pics/%2e%2e/private.png)\n' +
+    '![Absolute](' + join(dir, 'private.png') + ') ![bad](bad.png) ![web](https://example.com/image.png)\n' +
+    '```\n![literal](code.png)\n```';
+  await mkdir(join(dir, 'pics'));
+  for (const name of ['图.png', 'pics/two cats(1).png', 'private.png', 'code.png', 'unreferenced.png']) {
+    await writeFile(join(dir, name), png);
+  }
+  await utimes(join(dir, 'pics/two cats(1).png'), 1, 1);
+  await symlink(join(dir, 'private.png'), join(dir, 'link.png'));
+  await symlink(join(dir, 'pics'), join(dir, 'alias'));
+  await writeFile(join(dir, 'bad.png'), 'private text');
   await writeFile(run.path, text);
   await run.write({ body: text, start: true });
   await run.hooks.agent_end(successfulCronReply, run.ctx);
   await run.finish(complete);
-  assert.equal(requests.length,1);
+  assert.equal(requests.length, 1);
   const { body, headers } = requests[0];
   assert.ok(body instanceof FormData);
   assert.equal(await body.get('original').text(), text);
-  assert.deepEqual(body.getAll('image').map(f => f.name), ['./图.png', './two cats(1).png']);
+  assert.deepEqual(body.getAll('image').map(f => f.name), ['./图.png', './pics/two cats(1).png']);
   assert.deepEqual(Buffer.from(await body.get('image').arrayBuffer()), png);
-  assert.equal(JSON.parse(body.get('metadata')).input_type,'document');
+  assert.equal(JSON.parse(body.get('metadata')).input_type, 'document');
   assert.match(headers['idempotency-key'], /^oam-oc-cron-/);
 });

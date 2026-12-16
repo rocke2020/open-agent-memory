@@ -2,8 +2,8 @@
 import { isUtf8 } from 'node:buffer';
 import { createHash } from 'node:crypto';
 import { lstat } from 'node:fs/promises';
-import { isAbsolute } from 'node:path';
-import { localEdits, readImages, readVerifiedFile } from './scheduled-resource.mjs';
+import { basename, dirname, extname, isAbsolute, relative } from 'node:path';
+import { readStableFile } from './scheduled-resource.mjs';
 
 const MAX_DOCUMENT_BYTES = 16 * 1024 * 1024;
 const isDocument = path => typeof path === 'string' && isAbsolute(path) && /\.(?:md|markdown|mdx|txt|rst|adoc)$/i.test(path);
@@ -109,9 +109,60 @@ export function observeScheduledFile(files, event) {
   if (call.sha256) files.confirmed.set(meta.path, { ...call, time, created });
 }
 
+// Match literal path operands only. Never expand shell syntax, execute a command or scan a directory.
+function mentions(command, value) {
+  if (!value) return false;
+  let offset = 0;
+  while ((offset = command.indexOf(value, offset)) !== -1) {
+    const before = command[offset - 1];
+    offset += value.length;
+    const after = command[offset];
+    if ((!before || /[\s"'=(<>]/.test(before)) && (!after || /[\s"')&;<>]/.test(after))) return true;
+  }
+  return false;
+}
+
+function shellOperand({ command, cwd }, path) {
+  const cd = /^\s*cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&]+))\s*(?:&&|;|\n)/.exec(command);
+  const directory = cd ? cd[1] ?? cd[2] ?? cd[3] : cwd;
+  if (typeof directory !== 'string' || !isAbsolute(directory)) return;
+  const operand = relative(directory, path);
+  if (!operand.startsWith('..') && !isAbsolute(operand)) return operand;
+}
+
+function inCall(call, ms) {
+  return call.start <= ms && Math.floor(ms) <= call.time;
+}
+
+// A delivery link is a hint only. Require independent local activity for this path.
+// A shell may construct the name in a variable and reference the resolved path later.
+function localEdits(files, path, until) {
+  const stem = basename(path, extname(path));
+  const exact = [], indirect = [];
+  for (const edit of files.edits) {
+    if (edit.time > until) continue;
+    if (edit.path) {
+      if (edit.path === path) exact.push(edit);
+      continue;
+    }
+    const operand = shellOperand(edit, path);
+    if (mentions(edit.command, path) || mentions(edit.command, operand) ||
+        (operand && mentions(edit.command, './' + operand))) exact.push(edit);
+    else if (operand && mentions(edit.command, stem) &&
+        (dirname(operand) === '.' || edit.command.includes(dirname(operand) + '/$'))) indirect.push(edit);
+  }
+  return exact.length ? exact.concat(indirect) : [];
+}
+
 async function readDocument(path, write, edits) {
-  const original = await readVerifiedFile(path, write, edits, MAX_DOCUMENT_BYTES);
+  let changedByTool = false;
+  const original = await readStableFile(path, MAX_DOCUMENT_BYTES, stat => {
+    changedByTool = edits.some(edit => inCall(edit, stat.mtimeMs)) &&
+      ((write?.created && inCall(write, stat.birthtimeMs)) || edits.some(edit => inCall(edit, stat.birthtimeMs)));
+    return changedByTool || stat.size === write?.size;
+  });
   if (!original || !isUtf8(original) || original.includes(0)) return;
+  if (!changedByTool && createHash('sha256').update(original).digest('hex') !== write.sha256) return;
   const text = original.toString('utf8');
   if (text.trim()) return text;
 }
@@ -130,8 +181,7 @@ export async function scheduledDocuments(files, assistant, reason) {
       if (stat?.isFile() && edits.every(edit => stat.birthtimeMs < edit.start)) return;
     }
     outputs.set(path, { path, time: assistant?.time ?? write?.time ?? until,
-      read: () => readDocument(path, write, edits),
-      images: text => readImages({ edits: files.edits.filter(edit => edit.imageEligible) }, path, text, until) });
+      read: () => readDocument(path, write, edits) });
   }
   for (const [path, time] of files.presented) await select(path, time);
   if (!completed && files.configuredPath && files.confirmed.has(files.configuredPath)) {
