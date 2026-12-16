@@ -1135,6 +1135,11 @@ def _register_reserved_routes(
                                     ),
                                 },
                                 "original": {"type": "string", "format": "binary"},
+                                "image": {
+                                    "type": "array",
+                                    "items": {"type": "string", "format": "binary"},
+                                    "description": "Markdown images with relative filenames.",
+                                },
                             },
                         }
                     },
@@ -1157,7 +1162,9 @@ def _register_reserved_routes(
         upload = {}
         try:
             if bounded.headers.get("content-type", "").startswith("multipart/form-data"):
-                async with bounded.form(max_files=1, max_fields=1) as form:
+                async with bounded.form(
+                    max_files=1 + config.resource.max_images, max_fields=1
+                ) as form:
                     if if_match is not None:
                         raise ValueError("If-Match is unavailable for Evidence admission")
                     metadata = form.get("metadata")
@@ -1169,17 +1176,7 @@ def _register_reserved_routes(
                     if "user_id" in wire:
                         raise ValueError("Resource user_id belongs in the path")
                     body = RetainFileDocument.model_validate({**wire, "user_id": user_id})
-                    original = form.get("original")
-                    if original is None or not hasattr(original, "read"):
-                        raise ValueError("original file is required")
-                    content = await original.read(config.resource.max_bytes + 1)
-                    if not content or len(content) > config.resource.max_bytes:
-                        raise ValueError("original exceeds byte limit or is empty")
-                    upload = {
-                        "content": content,
-                        "media_type": original.content_type,
-                        "filename": original.filename,
-                    }
+                    upload = await _resource_upload(form, config)
             else:
                 wire = json.loads(await bounded.body())
                 if not isinstance(wire, dict) or "user_id" in wire:
@@ -1383,7 +1380,9 @@ def _register_reserved_routes(
         user_id: str,
         resource_id: str,
         version: int | None = Query(default=None, ge=1),
-        asset: str | None = Query(default=None, min_length=1, max_length=500),
+        asset: str | None = Query(
+            default=None, min_length=1, max_length=500, pattern=r"^[^\x00]+$"
+        ),
         audio_start_ms: int | None = Query(default=None, ge=0, multiple_of=AUDIO_CLIP_MS),
     ) -> Response:
         if asset is not None and version is None:
@@ -1894,6 +1893,39 @@ def _register_reserved_routes(
         )
 
 
+async def _resource_upload(form, config: OAMConfig) -> dict:
+    if (
+        set(form) - {"metadata", "original", "image"}
+        or len(form.getlist("metadata")) != 1
+        or len(form.getlist("original")) != 1
+    ):
+        raise ValueError("expected one metadata field and one original")
+    original = form["original"]
+    if not hasattr(original, "read"):
+        raise ValueError("original file is required")
+    content = await original.read(config.resource.max_bytes + 1)
+    if not content or len(content) > config.resource.max_bytes:
+        raise ValueError("original exceeds byte limit or is empty")
+    upload = {
+        "content": content,
+        "media_type": original.content_type,
+        "filename": original.filename,
+    }
+    remaining = config.resource.max_bytes - len(content)
+    images = []
+    for image in form.getlist("image"):
+        if not getattr(image, "filename", None):
+            raise ValueError("image file is required")
+        data = await image.read(remaining + 1)
+        if not data or len(data) > remaining:
+            raise ValueError("image exceeds remaining byte limit or is empty")
+        remaining -= len(data)
+        images.append((image.filename, data))
+    if images:
+        upload["images"] = images
+    return upload
+
+
 async def _parse_retain_request(request: Request, config: OAMConfig):
     limit = config.api.max_request_bytes
     declared = request.headers.get("content-length")
@@ -1920,19 +1952,9 @@ async def _parse_retain_request(request: Request, config: OAMConfig):
     upload = {}
     try:
         if bounded.headers.get("content-type", "").startswith("multipart/form-data"):
-            async with bounded.form(max_files=1, max_fields=1) as form:
+            async with bounded.form(max_files=1 + config.resource.max_images, max_fields=1) as form:
                 body = RetainFileDocument.model_validate_json(form.get("metadata", ""))
-                original = form.get("original")
-                if original is None or not hasattr(original, "read"):
-                    raise ValueError("original file is required")
-                content = await original.read(config.resource.max_bytes + 1)
-                if not content or len(content) > config.resource.max_bytes:
-                    raise ValueError("original exceeds byte limit or is empty")
-                upload = {
-                    "content": content,
-                    "media_type": original.content_type,
-                    "filename": original.filename,
-                }
+                upload = await _resource_upload(form, config)
         else:
             body = RETAIN_JSON.validate_json(await bounded.body())
             _validate_limits(body, config)

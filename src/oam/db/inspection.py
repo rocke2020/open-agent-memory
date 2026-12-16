@@ -263,6 +263,14 @@ class SourceInspector:
                     field["support"] = public_profile_data_support(field["support"])
                 self._check_policy(connection, authority, epoch)
                 return self._collection_row(details, input_role)
+            if details["media_type"] == "text/plain":
+                images = connection.execute(
+                    "SELECT path FROM resource_markdown_images WHERE tenant_id=%s AND user_id=%s "
+                    "AND source_id=%s AND source_version=%s ORDER BY path",
+                    (authority.tenant_id, authority.user_id, resource_id, version),
+                ).fetchall()
+                if images:
+                    details["markdown_images"] = [image[0] for image in images]
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     "SELECT p.passage_id,p.locator,p.normalized_text AS text "
@@ -316,18 +324,34 @@ class SourceInspector:
         *,
         input_role: str = "evidence_resource",
         expected_version: int | None = None,
+        markdown_path: str | None = None,
     ) -> tuple[bytes, str] | None:
         with connection.transaction():
             epoch = self._admit(connection, authority)
+            select = "SELECT v.original_bytes,v.media_type "
+            join = ""
+            params: tuple[str, ...] = ()
+            if markdown_path is not None:
+                if expected_version is None or input_role != "evidence_resource":
+                    raise ValueError("Markdown image requires a Resource revision")
+                select = "SELECT i.original_bytes,i.media_type "
+                join = (
+                    "JOIN resource_markdown_images i ON "
+                    "(i.tenant_id,i.user_id,i.source_id,i.source_version)="
+                    "(v.tenant_id,v.user_id,v.source_id,v.source_version) AND i.path=%s "
+                )
+                params = (markdown_path,)
             row = connection.execute(
-                "SELECT v.original_bytes,v.media_type FROM sources s JOIN source_versions v "
+                select + "FROM sources s JOIN source_versions v "
                 "ON (v.tenant_id,v.user_id,v.source_id,v.source_version)="
                 "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
-                "WHERE s.tenant_id=%s AND s.user_id=%s AND s.source_id=%s "
+                + join
+                + "WHERE s.tenant_id=%s AND s.user_id=%s AND s.source_id=%s "
                 "AND s.status='active' "
                 "AND s.input_role=%s "
                 "AND v.status='active' AND (%s::integer IS NULL OR s.active_version=%s)",
                 (
+                    *params,
                     authority.tenant_id,
                     authority.user_id,
                     resource_id,

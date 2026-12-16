@@ -162,7 +162,8 @@ def test_resource_details_preview_cited_image_before_download(
             playwright.expect(preview).to_have_js_property("naturalWidth", 1, timeout=3000)
 
 
-def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browser):
+@pytest.mark.parametrize("markdown", [False, True], ids=["image", "markdown"])
+def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browser, markdown):
     browser, url = inspector_browser
     resource = {
         "resource_id": "sample",
@@ -171,6 +172,12 @@ def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browse
         "active_version": 3,
         "passages": [{"text": "An image", "locator": {"asset": "image:0001"}}],
     }
+    if markdown:
+        resource.update(
+            media_type="text/plain",
+            markdown_images=["figure.png"],
+            passages=[{"text": "![An image](figure.png)", "locator": {"block": "text:0"}}],
+        )
 
     def respond(route):
         path = urlsplit(route.request.url).path
