@@ -1381,7 +1381,9 @@ def _register_reserved_routes(
         user_id: str,
         resource_id: str,
         version: int | None = Query(default=None, ge=1),
-        asset: str | None = Query(default=None, min_length=1, max_length=500),
+        asset: str | None = Query(
+            default=None, min_length=1, max_length=500, pattern=r"^[^\x00]+$"
+        ),
         audio_start_ms: int | None = Query(default=None, ge=0, multiple_of=AUDIO_CLIP_MS),
     ) -> Response:
         if asset is not None and version is None:

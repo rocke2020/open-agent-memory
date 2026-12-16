@@ -2891,13 +2891,15 @@
     }
     if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
     if (item.markdown_images?.length) {
-      appendMarkdownReader(detail, item);
+      const reader = element("article", msg("Loading details…"), "pdf-page-body");
+      detail.append(reader);
       if (item.passages?.length) {
         const passages = element("details");
         passages.append(element("summary", msg("Extracted passages")));
         appendResourcePassages(passages, item);
         detail.append(passages);
       }
+      loadMarkdownReader(reader, item);
     } else if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
     const actions = element("div", undefined, "actions");
     if (!pdf) {
@@ -2947,9 +2949,9 @@
         for (const match of line.matchAll(inline)) {
           if (match[1] === undefined) continue;
           const target = (match[2] || match[3]).split(/[?#]/, 1)[0];
-          let path;
-          try { path = decodeURIComponent(target).replace(/^\.\//, ""); }
-          catch { continue; }
+          // Match urllib.parse.unquote, including literal '%' and malformed escapes.
+          const value = target.replaceAll("+", "%2B").replaceAll("&", "%26");
+          const path = new URLSearchParams("path=" + value).get("path").replace(/^\.\//, "");
           yield { path, alt: match[1], start: offset + match.index, end: offset + match.index + match[0].length };
         }
       }
@@ -2957,14 +2959,15 @@
     }
   }
 
-  async function appendMarkdownReader(detail, item) {
-    const reader = element("article", msg("Loading details…"), "pdf-page-body");
-    detail.append(reader);
+  async function loadMarkdownReader(reader, item) {
+    const controller = new AbortController();
+    disposePassageImages = () => controller.abort();
     const paths = new Set(item.markdown_images);
     try {
-      const response = await request(route(originalPath(item)));
-      const text = await response.text();
-      if (!reader.isConnected) return;
+      const response = await request(route(originalPath(item)), { signal: controller.signal });
+      // Match splitlines() on admitted UTF-8 originals. Keep the saved bytes untouched.
+      const text = (await response.text()).replace(/\r\n?|[\f\u0085\u2028\u2029]/g, "\n");
+      if (controller.signal.aborted || !reader.isConnected) return;
       reader.replaceChildren();
       const previews = new Map();
       let offset = 0;
@@ -2979,7 +2982,7 @@
       renderPdfMarkdown(reader, text.slice(offset));
       if (previews.size) disposePassageImages = observePassageImages(item, previews);
     } catch (error) {
-      if (reader.isConnected) setText(reader, errorMessage(error));
+      if (!controller.signal.aborted && reader.isConnected) setText(reader, errorMessage(error));
     }
   }
 

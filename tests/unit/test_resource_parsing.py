@@ -12,6 +12,7 @@ from oam.contracts.resources import ResourceMediaType
 from oam.resources import images as image_processing
 from oam.resources.html import parse_html
 from oam.resources.images import inspect_images
+from oam.resources.markdown_images import validate_images
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.pdf import native_text_usable, parse_pdf
 from oam.resources.pdf_isolated import inspect_pdf
@@ -299,3 +300,42 @@ def test_small_vision_image_is_not_upscaled_or_reencoded() -> None:
     original = OriginalDescriptor.from_bytes(ResourceMediaType.PNG, _image_bytes(5, 5))
 
     assert image_processing.prepare_image_for_vision(original, _limits()) == original.content
+
+
+@pytest.mark.parametrize(
+    "markdown",
+    [
+        b"![ambiguous](one/x.png) ![other](two/x.png)",
+        b"![external](https://example.org/x.png)",
+        b"![absolute](/x.png)",
+        b"![parent](%2e%2e/x.png)",
+        b"`![inline code](x.png)`",
+        b"~~~\n![fenced code](x.png)\n~~~",
+        b"\\![escaped](x.png)",
+    ],
+)
+def test_markdown_image_must_match_one_local_reference(markdown):
+    with pytest.raises(ValueError, match="reference"):
+        validate_images(markdown, [("x.png", _image_bytes(3, 2))], _limits())
+
+
+def test_markdown_images_check_actual_format_and_combined_limits():
+    document = b"![first](one/x.png) ![second](two/x.png)"
+    png = _image_bytes(10, 8)
+    files = [("one/x.png", png), ("two/x.png", png)]
+    size = len(document) + 2 * len(png)
+    limits = _limits(max_total_pixels=160, max_bytes=size)
+    images = validate_images(document, files, limits)
+    assert [i.path for i in images] == ["one/x.png", "two/x.png"]
+    with pytest.raises(ValueError, match="byte"):
+        validate_images(document, files, _limits(max_bytes=size - 1))
+    with pytest.raises(ValueError, match="count"):
+        validate_images(document, files, _limits(max_images=1))
+    with pytest.raises(ValueError, match="pixel"):
+        validate_images(document, files, _limits(max_total_pixels=159))
+    with pytest.raises(ResourceLimitError):
+        validate_images(document, files[:1], _limits(max_input_pixels_per_image=79))
+    with pytest.raises(ResourceParseError):
+        validate_images(document, [("one/x.png", _image_bytes(2, 2, "JPEG"))], _limits())
+    with pytest.raises(ValueError, match="duplicate"):
+        validate_images(document, [files[0], files[0]], limits)

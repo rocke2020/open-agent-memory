@@ -293,3 +293,92 @@ async def test_multipart_resource_requires_owner_write_access_before_probing(
     )
     assert response.status_code == 404
     assert not probes
+
+
+async def test_markdown_images_follow_resource_identity_and_lifecycle(retain_client):
+    from io import BytesIO
+
+    from PIL import Image
+
+    client, dsn, _ = retain_client
+    resources = "/v1/users/lin/resources"
+    text = b"# Report\n\nAnnual yield. ![Chart](figs/chart.png)"
+    path = "figs/chart.png"
+    asset = {"asset": f"markdown:{path}"}
+
+    def upload(color, *, revision=False):
+        data = BytesIO()
+        Image.new("RGB", (4, 3), color).save(data, format="PNG")
+        metadata = (
+            '{"input_type":"document","user_id":"lin"}' if revision else '{"input_type":"document"}'
+        )
+        return {
+            "metadata": (None, metadata),
+            "original": ("report.md", text, "text/markdown"),
+            "image": (path, data.getvalue(), "image/png"),
+        }
+
+    key = {"Idempotency-Key": "create"}
+    first = upload("blue")
+    created = await client.post(resources, headers=key, files=first)
+    assert created.status_code == 202, created.text
+    receipt = created.json()
+    source = receipt["source_id"]
+    detail = f"{resources}/{source}"
+    original = f"{detail}/original"
+    replay = await client.post(resources, headers=key, files=first)
+    assert replay.json()["operation_id"] == receipt["operation_id"]
+    assert (await client.post(resources, headers=key, files=upload("red"))).status_code == 409
+    assert (await client.get(detail)).json()["markdown_images"] == [path]
+    assert (await client.get(original)).content == text
+    assert (await client.get(original, params=asset)).status_code == 422
+    invalid = await client.get(original, params={"asset": "markdown:a\x00.png", "version": 1})
+    assert invalid.status_code == 422
+    version_one = {**asset, "version": 1}
+    response = await client.get(original, params=version_one)
+    assert response.headers["content-type"] == "image/png"
+    assert response.content == first["image"][1]
+    denied = await client.get(original.replace("/lin/", "/other/"), params=version_one)
+    assert denied.status_code == 404
+
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    assert process_one(config, queue, content, models=SyntheticIndexModels(), worker_id="index")
+    indexed = (await client.get(detail)).json()
+    assert indexed["operation_status"] == "succeeded"
+    assert any("Annual yield" in p["text"] for p in indexed["passages"])
+
+    appended = await client.post(
+        resources,
+        headers={"Idempotency-Key": "append"},
+        json={
+            "input_type": "document",
+            "document_id": source,
+            "update_mode": "append",
+            "text": "\nEnd.",
+        },
+    )
+    assert appended.json()["revision"] == 2
+    assert (await client.get(original)).content == text + b"\nEnd."
+    assert (await client.get(original, params=version_one)).status_code == 404
+    assert (await client.get(original, params={**asset, "version": 2})).content == response.content
+    replacement = upload("red", revision=True)
+    changed = await client.put(
+        detail, headers={"If-Match": "2", "Idempotency-Key": "revise"}, files=replacement
+    )
+    assert changed.status_code == 202, changed.text
+    assert changed.json()["revision"] == 3
+    current = {**asset, "version": 3}
+    assert (await client.get(original, params=current)).content == replacement["image"][1]
+    assert (await client.get(original, params={**asset, "version": 2})).status_code == 404
+    deleted = await client.delete(detail)
+    assert deleted.status_code == 202
+    assert (await client.get(original, params=current)).status_code == 404
+    assert process_one(config, queue, content, models=object(), worker_id="cleanup")
+    operation = await client.get(
+        f"/v1/users/lin/operations/{deleted.json()['cleanup_operation_id']}"
+    )
+    assert operation.json()["status"] == "succeeded"
+    with psycopg.connect(dsn) as connection:
+        assert not connection.execute("SELECT 1 FROM resource_markdown_images").fetchall()

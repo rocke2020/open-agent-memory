@@ -401,3 +401,70 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
             server.should_exit = True
             thread.join(timeout=10)
             assert not thread.is_alive()
+
+
+def test_browser_uploads_and_displays_relative_markdown_images(core_database, tmp_path):
+    from PIL import Image
+
+    _, _, root_headers = core_database
+    original = tmp_path / "report.md"
+    original.write_bytes(
+        b"![literal](figures/100%.png)\n![encoded](./figures/100%25.png)\n"
+        b"~~~\r![example](figures/100%.png)\r~~~\r![chart](figures/chart.png)\r"
+        b"![external](https://unused.example.test/chart.png)"
+    )
+    images = [tmp_path / "100%.png", tmp_path / "chart.png"]
+    for width, image in enumerate(images, start=2):
+        Image.new("RGB", (width, 3)).save(image)
+
+    app = create_api_only_app(ROOT / "configs/oam.yaml")
+    server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(128)
+        address = f"http://127.0.0.1:{listener.getsockname()[1]}"
+        thread = Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)
+        thread.start()
+        try:
+            with httpx.Client(base_url=address, headers=root_headers, trust_env=False) as client:
+                created = client.post("/v1/users", json={"user_id": "reader"})
+                assert created.status_code == 201, created.text
+                secret = created.json()["secret"]
+            with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
+                page = browser.new_page(locale="en-US")
+                page.set_default_timeout(6000)
+                errors, downloads = [], []
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("request", lambda req: downloads.append(req.url))
+                page.goto(address + "/ui/")
+                page.locator("#user").fill("reader")
+                page.locator("#credential").fill(secret)
+                page.locator("#connect-form button").click()
+                page.get_by_role("button", name="Library", exact=True).click()
+                page.locator("#new-resource").click()
+                page.locator(".resource-inputs select").select_option("file")
+                picker = page.get_by_label("Markdown images (optional)", exact=True)
+                assert picker.is_hidden()
+                page.get_by_label("Original file", exact=True).set_input_files(original)
+                assert picker.is_visible()
+                picker.set_input_files(images)
+                with page.expect_response(
+                    lambda r: r.request.method == "POST" and r.url.endswith("/resources")
+                ) as response:
+                    page.get_by_role("button", name="Create Resource").click()
+                assert response.value.status == 202, response.value.text()
+                source = response.value.json()["source_id"]
+                page.locator(f'#item-list [data-unit-id="{source}"]').click()
+                reader = page.locator("#detail article")
+                reader.get_by_text("external", exact=False).wait_for()
+                playwright.expect(reader.locator("img")).to_have_count(3)
+                for name, width in [("literal", 2), ("encoded", 2), ("chart", 3)]:
+                    image = reader.get_by_role("img", name=name, exact=True)
+                    playwright.expect(image).to_have_js_property("naturalWidth", width)
+                assert len([url for url in downloads if "asset=" in url]) == 2
+                assert not any("unused.example.test" in url for url in downloads)
+                assert errors == []
+        finally:
+            server.should_exit = True
+            thread.join(timeout=10)
+            assert not thread.is_alive()
