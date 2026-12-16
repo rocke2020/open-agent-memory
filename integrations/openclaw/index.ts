@@ -133,11 +133,11 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
     redirect: 'manual',
     signal: requestSignal ? AbortSignal.any([timeoutSignal, requestSignal]) : timeoutSignal,
     headers: {
-      'content-type': 'application/json',
+      ...(body instanceof FormData ? {} : { 'content-type': 'application/json' }),
       ...(config.apiKey ? { authorization: `Bearer ${config.apiKey}` } : {}),
       ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
     },
-    body: JSON.stringify(body),
+    body: body instanceof FormData ? body : JSON.stringify(body),
   });
   const reader = response.body?.getReader();
   try {

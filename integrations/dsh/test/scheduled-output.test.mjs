@@ -12,9 +12,9 @@ async function fixture(t, config = {}) {
   const hooks = {};
   let dispose;
   const server = createServer(async (req, res) => {
-    let raw = '';
-    for await (const chunk of req) raw += chunk;
-    requests.push({ path: req.url, body: JSON.parse(raw) });
+    const response = new Response(req, { headers: req.headers });
+    const body = req.headers['content-type'].startsWith('multipart/') ? await response.formData() : await response.json();
+    requests.push({ path: req.url, body });
     keys.push(req.headers['idempotency-key']);
     res.writeHead(202, { 'content-type': 'application/json' });
     res.end(JSON.stringify({
@@ -53,7 +53,7 @@ async function fixture(t, config = {}) {
     emit(type, data, time = 1000) {
       hooks['session/event'](session, { type, data, time });
     },
-    toolResult(exec) { hooks['tools/result']?.({ ...exec, agent: { session } }, {}); },
+    toolResult(exec, result = {}) { hooks['tools/result']?.({ ...exec, agent: { session } }, result); },
     dispose,
   };
 }
@@ -541,3 +541,55 @@ for (const [name, options, act, reason] of [
     assert.deepEqual(run.requests, []);
   });
 }
+
+test('scheduled Markdown attaches only referenced local images created by the job', async t => {
+  const text = '# Report\n![First](./图.png)\n![Again](图.png)\n![Next](two%20cats(1).png)\n' +
+    '![Old](other.png) ![Link](link.png) ![Hidden](../outside.png) ![Bad](secret.png)\n' +
+    '![Remote](https://example.com/remote.png)\n```\n![Code](example.png)\n```';
+  const run = await scheduledFile(t, { native: true, disk: text });
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jMioAAAAASUVORK5CYII=', 'base64');
+  const dir = dirname(run.path);
+  await writeFile(join(dir, 'other.png'), png);
+  const names = ['图.png', 'two cats(1).png', 'secret.png', 'example.png'];
+  run.emit('tool/call', { turn: 6, step: 1, callId: 'assets', name: 'bash',
+    arguments: JSON.stringify({ command: 'cd "' + dir + '" && cp "图.png" "two cats(1).png" link.png secret.png example.png' }) }, Date.now() - 5);
+  for (const name of names) await writeFile(join(dir, name), name === 'secret.png' ? 'not an image' : png);
+  await symlink(join(dir, 'other.png'), join(dir, 'link.png'));
+  run.toolResult({ name: 'bash', callId: 'assets' }, { isError: false,
+    value: { kind: 'foreground', exitCode: 0, signal: null, timedOut: false, aborted: false } });
+  run.emit('tool/result', { turn: 6, step: 1, message: { role: 'tool', isError: false,
+    toolCallId: 'assets', source: { kind: 'tool', callId: 'assets' } } }, Date.now() + 2);
+  run.write('write-1', text);
+  run.confirm();
+  run.emit('deliverables/presented', { turn: 6, files: [{ path: run.path }] }, Date.now() + 5);
+  await run.end('completed');
+  assert.equal(run.requests.length, 1);
+  const { body } = run.requests[0];
+  assert.ok(body instanceof FormData);
+  assert.equal(await body.get('original').text(), text);
+  assert.deepEqual(body.getAll('image').map(file => file.name), ['./图.png', './two cats(1).png']);
+  assert.deepEqual(Buffer.from(await body.get('image').arrayBuffer()), png);
+  assert.equal(JSON.parse(body.get('metadata')).input_type, 'document');
+});
+
+test('a foreground exit failure or interruption cannot confirm a scheduled image', async t => {
+  const text = '![photo](cover.png)';
+  for (const result of [{ exitCode: 9 }, { timedOut: true }, { aborted: true }, { stopped: 'user' },
+    { signal: 'SIGTERM' }, { kind: 'promoted' }, { kind: 'background' }, null]) {
+    const run = await scheduledFile(t, { native: true, disk: text });
+    const cwd = dirname(run.path);
+    run.emit('tool/call', { turn: 6, step: 1, callId: 'img', name: 'bash',
+      arguments: JSON.stringify({ command: 'cp source cover.png' }) }, Date.now() - 10);
+    await writeFile(join(cwd, 'cover.png'), Buffer.from('89504e470d0a1a0a', 'hex'));
+    if (result) run.toolResult({ name: 'bash', callId: 'img' }, { isError: false, value: {
+      kind: 'foreground', exitCode: 0, signal: null, timedOut: false, aborted: false, ...result,
+    } });
+    run.emit('tool/result', { turn: 6, step: 1, meta: { cwd }, message: { role: 'tool', isError: false,
+      toolCallId: 'img', source: { kind: 'tool', callId: 'img' } } }, Date.now() + 1);
+    run.write('write-1', text);
+    run.confirm();
+    run.emit('deliverables/presented', { turn: 6, files: [{ path: run.path }] }, Date.now() + 3);
+    await run.end('completed');
+    assert.deepEqual(run.requests.map(r => r.body.text), [text]);
+  }
+});

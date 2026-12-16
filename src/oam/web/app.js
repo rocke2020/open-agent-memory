@@ -2720,7 +2720,15 @@
       detail.append(element("p", item.abstract, "source-text"));
     }
     if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
-    if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
+    if (item.markdown_images?.length) {
+      appendMarkdownReader(detail, item);
+      if (item.passages?.length) {
+        const passages = element("details");
+        passages.append(element("summary", msg("Extracted passages")));
+        appendResourcePassages(passages, item);
+        detail.append(passages);
+      }
+    } else if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
     const actions = element("div", undefined, "actions");
     if (!pdf) {
       actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
@@ -2754,6 +2762,54 @@
         finally { save.disabled = false; }
       });
       detail.append(form, ...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+    }
+  }
+
+  function* markdownImages(text) {
+    let fence = "", offset = 0;
+    const inline = /`+[^`]*`+|(?<!\\)!\[([^\[\]\n]*)\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
+    for (const line of text.split("\n")) {
+      const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+      if (marker) {
+        if (!fence) fence = marker[1];
+        else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
+      } else if (!fence && !/^(    |\t)/.test(line)) {
+        for (const match of line.matchAll(inline)) {
+          if (match[1] === undefined) continue;
+          const target = (match[2] || match[3]).split(/[?#]/, 1)[0];
+          let path;
+          try { path = decodeURIComponent(target).replace(/^\.\//, ""); }
+          catch { continue; }
+          yield { path, alt: match[1], start: offset + match.index, end: offset + match.index + match[0].length };
+        }
+      }
+      offset += line.length + 1;
+    }
+  }
+
+  async function appendMarkdownReader(detail, item) {
+    const reader = element("article", msg("Loading details…"), "pdf-page-body");
+    detail.append(reader);
+    const paths = new Set(item.markdown_images);
+    try {
+      const response = await request(route(originalPath(item)));
+      const text = await response.text();
+      if (!reader.isConnected) return;
+      reader.replaceChildren();
+      const previews = new Map();
+      let offset = 0;
+      for (const { path, alt, start, end } of markdownImages(text)) {
+        if (!paths.has(path)) continue;
+        renderPdfMarkdown(reader, text.slice(offset, start));
+        const slot = element("div", alt || path);
+        reader.append(slot);
+        previews.set(slot, { slot, asset: "markdown:" + path, text: alt });
+        offset = end;
+      }
+      renderPdfMarkdown(reader, text.slice(offset));
+      if (previews.size) disposePassageImages = observePassageImages(item, previews);
+    } catch (error) {
+      if (reader.isConnected) setText(reader, errorMessage(error));
     }
   }
 
@@ -2791,26 +2847,32 @@
       }
     }
 
+    // Repeated Markdown references share the download and object URL for this reader.
+    const downloads = new Map();
+    async function imageURL(asset) {
+      const response = await request(route(originalPath(item, { asset })), { signal });
+      const blob = await response.blob();
+      const allowed = asset.startsWith("markdown:") ? ["image/png", "image/jpeg", "image/gif", "image/webp"] : ["image/png"];
+      if (signal.aborted || !allowed.includes(blob.type) || !blob.size) return;
+      const url = URL.createObjectURL(blob);
+      urls.add(url);
+      return url;
+    }
+
     async function loadImage({ slot, asset, text }) {
       const unavailable = () => {
         if (!signal.aborted) slot.replaceChildren(element("p", msg("Unavailable"), "form-note"));
       };
       try {
-        const response = await request(route(originalPath(item, { asset })), { signal });
-        const blob = await response.blob();
+        if (!downloads.has(asset)) downloads.set(asset, imageURL(asset));
+        const url = await downloads.get(asset);
         if (signal.aborted) return;
-        if (blob.type !== "image/png" || !blob.size) return unavailable();
-        const url = URL.createObjectURL(blob);
-        urls.add(url);
+        if (!url) return unavailable();
         const image = element("img", undefined, "retrieved-image");
         image.alt = text;
-        image.addEventListener("error", () => {
-          URL.revokeObjectURL(url);
-          urls.delete(url);
-          unavailable();
-        }, { once: true });
+        image.addEventListener("error", unavailable, { once: true });
         image.src = url;
-        slot.append(image);
+        slot.replaceChildren(image);
       } catch (_) { unavailable(); }
     }
 
@@ -2858,7 +2920,7 @@
     const heading = element("h4", msg("Extracted passages"));
     heading.id = "extracted-passages";
     heading.tabIndex = -1;
-    detail.append(heading);
+    if (!item.markdown_images?.length) detail.append(heading);
     if (Number.isInteger(item.page_count)) {
       detail.append(labelValue(msg(pageKey === "page" ? "Total pages" : "Total slides"), item.page_count));
     }
@@ -3801,7 +3863,12 @@
     const urlField = field(msg("HTTPS URL"), url);
     const mediaField = field(msg("Declared media type"), media);
     const fileField = field(msg("Original file"), file);
-    evidenceInputs.append(field(msg("Input"), method), textField, urlField, mediaField, fileField);
+    const images = element("input");
+    images.type = "file";
+    images.multiple = true;
+    images.accept = "image/png,image/jpeg,image/gif,image/webp";
+    const imagesField = field(msg("Markdown images (optional)"), images);
+    evidenceInputs.append(field(msg("Input"), method), textField, urlField, mediaField, fileField, imagesField);
 
     const structured = element("div"); structured.hidden = !profileData;
     const subtype = element("select");
@@ -3823,7 +3890,9 @@
       urlField.hidden = method.value !== "url";
       mediaField.hidden = method.value !== "url";
       fileField.hidden = method.value !== "file";
+      imagesField.hidden = fileField.hidden || !/\.(md|markdown|mdown|mkd)$/i.test(file.files[0]?.name || "");
     };
+    file.addEventListener("change", () => { images.value = ""; update(); });
     method.addEventListener("change", update);
     form.addEventListener("input", () => { state.draftKey = null; });
     form.append(
@@ -3868,6 +3937,7 @@
         body = new FormData();
         body.append("metadata", JSON.stringify(metadata));
         body.append("original", file.files[0]);
+        if (!imagesField.hidden) for (const image of images.files) body.append("image", image);
       } else if (method.value === "url") {
         headers["Content-Type"] = "application/json";
         body = JSON.stringify({ ...metadata, input_type: "document_url", media_type: media.value, url: url.value });

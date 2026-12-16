@@ -34,3 +34,28 @@ test('rejected authorization, ambiguous failures and unaccepted receipts never t
     assert.equal(calls, 1);
   }
 });
+
+test('a rejected image upload preserves the report and key only on definitive rejection', async () => {
+  const images = new Map([['cover.png', Buffer.from('broken')]]);
+  for (const status of [400, 413, 415, 422, 401, 403, 409, 500, undefined]) {
+    const calls = [], warnings = [];
+    const request = async (_path, body, key) => {
+      calls.push({ body, key });
+      if (calls.length === 1) throw Object.assign(new Error('upload failed'), { status });
+      return receipt;
+    };
+    const result = publishScheduledResource({ ...output, images, request, warn: m => warnings.push(m) });
+    if ([400, 413, 415, 422].includes(status)) {
+      assert.deepEqual(await result, receipt);
+      assert.equal(calls[1].body.text, output.text);
+      assert.equal(calls[1].key, output.key);
+      assert.equal(calls.length, 2);
+      assert.equal(warnings.length, 1);
+    } else {
+      await assert.rejects(result);
+      assert.equal(calls.length, 1);
+      assert.equal(warnings.length, 0);
+    }
+    assert.ok(calls[0].body instanceof FormData);
+  }
+});

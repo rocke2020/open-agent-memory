@@ -1,7 +1,6 @@
 // The OpenClaw write receipt distinguishes a persisted change from a no-op.
 import { createHash } from 'node:crypto';
-import { constants } from 'node:fs';
-import { open, realpath } from 'node:fs/promises';
+import { readVerifiedFile } from './scheduled-resource.mjs';
 import { isAbsolute, normalize, resolve, sep } from 'node:path';
 
 export const cronFileToolName = 'memory_present_file';
@@ -90,24 +89,27 @@ export function cronFileTool(ctx, key, pending, signal) {
 }
 
 export async function readConfirmedText(write) {
-  let handle;
-  try {
-    if (!isAbsolute(write.path) || await realpath(write.path) !== write.path) return;
-    handle = await open(write.path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    const stat = await handle.stat();
-    if (!stat.isFile() || stat.nlink !== 1 || stat.size !== write.size) return;
-    const bytes = Buffer.alloc(write.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const part = await handle.read(bytes, length, bytes.length - length, length);
-      if (!part.bytesRead) break;
-      length += part.bytesRead;
-    }
-    const original = bytes.subarray(0, length);
-    if (length === write.size && createHash('sha256').update(original).digest('hex') === write.sha256) return original.toString('utf8');
-  } catch {
-    // A removed, replaced or inaccessible file cannot confirm the write.
-  } finally {
-    await handle?.close();
-  }
+  if (!isAbsolute(write.path)) return;
+  const bytes = await readVerifiedFile(write.path, write, [], write.size);
+  return bytes?.toString('utf8');
+}
+
+// Only match literal paths from successful local foreground commands. An image
+// must also be referenced by the verified document and created during the call.
+export function execInvocation(event, ctx) {
+  if (event.toolName !== 'exec' || ctx.toolName !== 'exec' || !ctx.runId || event.runId !== ctx.runId ||
+      !event.toolCallId || event.toolCallId !== ctx.toolCallId) return;
+  return event.toolCallId;
+}
+
+export function settleExec(item, event, callId) {
+  const started = item?.executions?.get(callId);
+  if (!started || started.runId !== event.runId) return;
+  item.executions.delete(callId);
+  const { command, host } = event.params ?? {};
+  const details = event.result?.details;
+  if (event.error || event.result?.isError || details?.status !== 'completed' || details.exitCode !== 0 ||
+      details.nodeId || (host && host !== 'gateway' && host !== 'auto') || typeof command !== 'string' ||
+      !/\.(png|jpe?g|gif|webp)\b/i.test(command)) return;
+  (item.edits ??= []).push({ ...started, command, cwd: details.cwd, time: Date.now() });
 }

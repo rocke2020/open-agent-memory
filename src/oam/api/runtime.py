@@ -76,7 +76,8 @@ from oam.models.runtime import RuntimeModels
 from oam.operations.repository import OperationNotFound, OperationRecord, OperationRepository
 from oam.paths import default_migration_directory
 from oam.profiles.resources import map_profile_data
-from oam.resources.formats import upload_media_type
+from oam.resources.formats import MARKDOWN_SUFFIXES, upload_media_type
+from oam.resources.markdown_images import validate_images
 from oam.resources.originals import AcceptedEvidenceResource
 from oam.resources.url_fetch import fetch_resource_url, safe_source_url
 from oam.retrieval.pdf_companion import PdfCompanionWork
@@ -988,6 +989,19 @@ class DatabaseRuntime:
             raise ValueError("audio opening requires version without asset")
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
+            if asset is not None and asset.startswith("markdown:"):
+                if version is None:
+                    raise ValueError("asset opening requires version")
+                image = SourceInspector().get_original(
+                    connection,
+                    authority,
+                    resource_id,
+                    expected_version=version,
+                    markdown_path=asset.removeprefix("markdown:"),
+                )
+                if image is None:
+                    raise SourceNotFound(resource_id)
+                return image
             result = SourceInspector().get_original(
                 connection, authority, resource_id, expected_version=version
             )
@@ -1376,6 +1390,7 @@ class DatabaseRuntime:
         content: bytes | None = None,
         media_type: str | None = None,
         filename: str | None = None,
+        images: list[tuple[str, bytes]] | None = None,
         expected_active_version: int | None = None,
     ) -> dict:
         """Freeze the caller payload, then let admission assign immutable source revisions."""
@@ -1492,6 +1507,18 @@ class DatabaseRuntime:
                     preflight=True,
                 )
             stored_media_type = upload_media_type(content, stored_filename, media_type).value
+        markdown_images = ()
+        if images:
+            if (
+                not isinstance(body, RetainFileDocument)
+                or stored_media_type != ResourceMediaType.TEXT
+                or not stored_filename.lower().endswith(tuple(MARKDOWN_SUFFIXES))
+            ):
+                raise ValueError("image attachments require a Markdown upload")
+            markdown_images = validate_images(original, images, self.config.resource)
+            caller["markdown_images"] = {
+                image.path: hashlib.sha256(image.content).hexdigest() for image in markdown_images
+            }
         if stored_media_type == ResourceMediaType.PDF:
             pdf_markdown_method = pdf_markdown_method or self.config.resource.pdf_markdown_method
         elif pdf_markdown_method is not None:
@@ -1579,6 +1606,7 @@ class DatabaseRuntime:
                     title=body.title,
                     require_existing=body.document_id is not None,
                     pdf_markdown_method=pdf_markdown_method,
+                    markdown_images=markdown_images,
                     passage_prefix=body.passage_prefix,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,

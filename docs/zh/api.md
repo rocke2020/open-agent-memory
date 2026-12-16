@@ -135,6 +135,8 @@ v0.3.0 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮�
 
 文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。演示文稿按物理幻灯片合并文本，较长的幻灯片仍遵循常规分块限制。PowerPoint Open XML 格式保留软换行。将演示文稿重新上传为新版本可重建其段落。索引续跑时，已发布的文本块保留原有位置，精确指向文本块的标注也保留原有位置。
 
+应用[迁移 0064](../../migrations/0064_resource_markdown_images.sql) 后，上传 Markdown 时可以为每张引用的 PNG、JPEG、GIF 或 WebP 图片附加一个 `image` 文件字段。例如，正文写有 `![图表](figures/chart.png)` 时，图片文件名应为 `figures/chart.png`。单独提供文件名时，它必须唯一匹配一个相对路径。可用 `./chart.png` 明确指定文档所在目录。服务端核对所附文件与正文中的行内图片引用，并检查字节数、图片数量及像素限制。服务端不会读取客户端路径或访问图片网址。未提供的图片保留原文引用。资料详情的 `markdown_images` 列出已保存的路径。使用当前版本号请求 `/original?version=1&asset=markdown%3Afigures%2Fchart.png` 即可读取图片。Markdown 原文及其哈希值保持不变。追加文本会保留已有图片，替换文档时需要重新提交图片。
+
 | 原件 | 可检索的位置 |
 | --- | --- |
 | UTF-8 纯文本、Markdown、源代码 | 文件名、从 1 开始且含首尾的行号，以及从 0 开始且不含结束位置的字符范围。Markdown 段落保留标题。对于扩展名未知的源文件，可显式指定 `text/plain`。 |

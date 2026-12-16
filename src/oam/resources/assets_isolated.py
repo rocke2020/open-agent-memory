@@ -23,7 +23,7 @@ def _run_decoder(
     media_type: str,
     limits: ResourceConfig,
     *,
-    count_pages: bool = False,
+    option: str | None = None,
 ) -> bytes:
     if not content or len(content) > limits.max_bytes:
         raise ResourceLimitError("Resource input byte limit exceeded")
@@ -38,7 +38,7 @@ def _run_decoder(
                     filename,
                     media_type,
                     limits.model_dump_json(),
-                    *(["--count-pages"] if count_pages else []),
+                    *([option] if option else []),
                 ],
                 input=content,
                 stdout=output,
@@ -64,7 +64,7 @@ def _run_decoder(
 def count_resource_pages(content: bytes, media_type: str, limits: ResourceConfig) -> int:
     if media_type not in PAGED_MEDIA_TYPES:
         raise ResourceParseError("Resource media type has no physical page count")
-    encoded = _run_decoder(content, "", media_type, limits, count_pages=True)
+    encoded = _run_decoder(content, "", media_type, limits, option="--count-pages")
     try:
         count = int(encoded)
     except ValueError as exc:
@@ -72,6 +72,11 @@ def count_resource_pages(content: bytes, media_type: str, limits: ResourceConfig
     if count < 0:
         raise ResourceParseError("Resource decoder returned an invalid page count")
     return count
+
+
+def check_markdown_image(content: bytes, media_type: str, limits: ResourceConfig) -> int:
+    """Return decoded pixel count without transferring or storing a second rendition."""
+    return int(_run_decoder(content, "", media_type, limits, option="--image-pixels"))
 
 
 def parse_assets(
@@ -119,6 +124,24 @@ def _main():
     content = sys.stdin.buffer.read(limits.max_bytes + 1)
     if len(content) > limits.max_bytes:
         raise ResourceLimitError("input too large")
+    if options == ["--image-pixels"]:
+        from io import BytesIO
+
+        from PIL import Image
+
+        formats = {
+            "image/png": "PNG",
+            "image/jpeg": "JPEG",
+            "image/gif": "GIF",
+            "image/webp": "WEBP",
+        }
+        with Image.open(BytesIO(content), formats=[formats[media_type]]) as image:
+            pixels = image.width * image.height
+            if pixels > min(limits.max_input_pixels_per_image, limits.max_total_pixels):
+                raise ResourceLimitError("Markdown image pixel limit exceeded")
+            image.load()
+        print(pixels)
+        return
     if options == ["--count-pages"]:
         if media_type == ResourceMediaType.PDF:
             from oam.resources.originals import OriginalDescriptor

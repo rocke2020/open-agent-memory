@@ -14,6 +14,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.db.context import bind_user
 from oam.db.queue_admission import require_queue_capacity
+from oam.resources.markdown_images import MarkdownImage
 
 
 class IdempotencyConflict(RuntimeError):
@@ -57,6 +58,7 @@ class AcceptSource:
     require_existing: bool = False
     pdf_markdown_method: str | None = None
     passage_prefix: str | None = None
+    markdown_images: tuple[MarkdownImage, ...] = ()
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -113,6 +115,16 @@ class Connection(Protocol):
     def transaction(self) -> object: ...
 
     def cursor(self) -> Cursor: ...
+
+
+def store_markdown_images(cursor, tenant_id, user_id, source_id, version, images):
+    for image in images:
+        cursor.execute(
+            "INSERT INTO resource_markdown_images "
+            "(tenant_id,user_id,source_id,source_version,path,media_type,original_bytes) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s)",
+            (tenant_id, user_id, source_id, version, image.path, image.media_type, image.content),
+        )
 
 
 FIND_IDEMPOTENT_OPERATION_SQL = """
@@ -569,6 +581,33 @@ class SourceRepository:
                     command.pdf_markdown_method,
                 ),
             )
+            if command.markdown_images:
+                store_markdown_images(
+                    cursor,
+                    authority.tenant_id,
+                    authority.user_id,
+                    command.source_id,
+                    command.source_version,
+                    command.markdown_images,
+                )
+            elif command.update_mode == "append":
+                cursor.execute(
+                    "INSERT INTO resource_markdown_images "
+                    "(tenant_id,user_id,source_id,source_version,path,media_type,original_bytes) "
+                    "SELECT tenant_id,user_id,source_id,%s,path,media_type,original_bytes "
+                    "FROM resource_markdown_images WHERE tenant_id=%s AND user_id=%s "
+                    "AND source_id=%s AND source_version=%s RETURNING octet_length(original_bytes)",
+                    (
+                        command.source_version,
+                        authority.tenant_id,
+                        authority.user_id,
+                        command.source_id,
+                        command.expected_active_version,
+                    ),
+                )
+                size = len(command.original_bytes) + sum(row[0] for row in cursor.fetchall())
+                if command.max_bytes is not None and size > command.max_bytes:
+                    raise ValueError("resulting document exceeds byte limit")
             cursor.execute(
                 "INSERT INTO evidence "
                 "(tenant_id, user_id, evidence_id, source_id, source_version, accepted_seq, "

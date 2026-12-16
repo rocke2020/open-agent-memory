@@ -297,3 +297,99 @@ def test_resource_details_filter_by_physical_number(
         details.get_by_role("button", name="All", exact=True).click()
         playwright.expect(headings).to_have_text([f"{label} 2", f"{label} 10"])
         playwright.expect(number).to_have_value("")
+
+
+def test_markdown_reader_shows_retained_images_in_source_order_only(inspector_browser):
+    browser, url = inspector_browser
+    resource = {
+        "resource_id": "story",
+        "title": "Story",
+        "media_type": "text/plain",
+        "active_version": 2,
+        "markdown_images": ["图.png", "pics/a b(1).png"],
+        "passages": [{"text": "Extracted passage", "locator": {"block": "text:0"}}],
+    }
+    original = (
+        "# Start\n\n![First](./图.png)\n\nMiddle\n\n![Second](pics/a%20b(1).png)\n\n"
+        "![Again](图.png) End <img src=x> ![Remote](https://example.invalid/x.png)\n\n`![Code](图.png)`"
+    )
+    images = []
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if request.path.endswith("/resources/story/original"):
+            params = parse_qs(request.query)
+            if (
+                params.get("version") != ["2"]
+                or route.request.headers.get("authorization") != "Bearer test"
+            ):
+                return route.fulfill(status=404)
+            if "asset" not in params:
+                return route.fulfill(content_type="text/plain", body=original)
+            images.append(params["asset"][0])
+            return route.fulfill(content_type="image/png", body=PNG)
+        if request.path.endswith("/resources/story"):
+            return route.fulfill(json=resource)
+        route.fulfill(json={"items": [resource] if request.path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US", viewport={"width": 390, "height": 844}) as context:
+        page = context.new_page()
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#credential").fill("test")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.locator('[data-view="resources"]').click()
+        # The Library automatically opens its first item. Count one reader session.
+        detail = page.locator("#detail")
+        first = detail.get_by_role("img", name="First")
+        second = detail.get_by_role("img", name="Second")
+        for image in [first, second]:
+            playwright.expect(image).to_have_js_property("naturalWidth", 1, timeout=3000)
+        assert (
+            first.bounding_box()["y"]
+            < detail.get_by_text("Middle", exact=True).bounding_box()["y"]
+            < second.bounding_box()["y"]
+        )
+        again = detail.get_by_role("img", name="Again")
+        playwright.expect(again).to_have_js_property("naturalWidth", 1)
+        assert again.get_attribute("src") == first.get_attribute("src")
+        assert detail.locator("img").count() == 3
+        assert sorted(images) == ["markdown:pics/a b(1).png", "markdown:图.png"]
+        detail.get_by_role("button", name="Inspect original").click()
+        playwright.expect(detail.locator("pre.original-preview")).to_have_text(original)
+
+
+def test_markdown_upload_includes_selected_images(inspector_browser):
+    browser, url = inspector_browser
+    writes = []
+
+    def respond(route):
+        if route.request.method == "POST":
+            writes.append(route.request.post_data_buffer)
+            route.fulfill(status=202, json={"operation_id": "op", "revision": 1})
+        else:
+            route.fulfill(json={"items": []})
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.locator('[data-view="resources"]').click()
+        page.locator("#new-resource").click()
+        page.locator("#detail select").first.select_option("file")
+        page.get_by_label("Original file", exact=True).set_input_files(
+            {"name": "story.md", "mimeType": "text/markdown", "buffer": b"![story](story.png)"}
+        )
+        picker = page.get_by_label("Markdown images (optional)")
+        playwright.expect(picker).to_be_visible(timeout=2000)
+        picker.set_input_files({"name": "story.png", "mimeType": "image/png", "buffer": PNG})
+        page.get_by_role("button", name="Create Resource").click()
+        playwright.expect(page.get_by_text("Durable operation", exact=True)).to_be_visible()
+        assert len(writes) == 1
+        assert b'name="original"; filename="story.md"' in writes[0]
+        assert b'name="image"; filename="story.png"' in writes[0] and PNG in writes[0]
