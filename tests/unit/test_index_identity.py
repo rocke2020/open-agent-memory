@@ -421,3 +421,28 @@ def test_referent_scope_invalidates_prior_extraction_checkpoints():
     assert index_generation(config, {}) != (
         "gen_1dfb25d5904842c83c64932893adaccb792329616733984136e04efedaca9545"
     )
+
+
+def test_general_alias_extraction_uses_a_new_index_recipe():
+    from oam.indexing.identity import index_generation
+
+    config = load_config(default_config_path()).config.model_copy(update={"models": ModelsConfig()})
+    assert index_generation(config, {}) != (
+        "gen_9bb9400e8d7fcdcd77f1ee81e8614a349e08de3dcf947ae82c6a499f62682264"
+    )
+
+
+def test_selective_extraction_with_aliases_invalidates_prior_checkpoints(monkeypatch):
+    from oam.indexing import identity
+
+    config = load_config(default_config_path()).config.model_copy(update={"models": ModelsConfig()})
+    current = identity.index_generation(config, {})
+    for previous in (
+        "oam-source-fact-insight-v77",
+        "oam-source-fact-insight-v78",
+        "oam-source-fact-insight-v79",
+        "oam-source-fact-insight-v80",
+        "oam-source-fact-insight-v81",
+    ):
+        monkeypatch.setattr(identity, "INDEX_RECIPE", previous)
+        assert identity.index_generation(config, {}) != current

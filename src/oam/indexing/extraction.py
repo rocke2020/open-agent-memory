@@ -9,6 +9,7 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
 from importlib.resources import files
+from itertools import pairwise
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -30,6 +31,7 @@ from oam.indexing.entity_names import entity_name_key, normalize_entity_text, wh
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import UNDISPATCHED_USAGE, ModelOutputTooLongError, RuntimeModels, Usage
 from oam.quotes import unique_quote
+from oam.text_boundaries import punctuation_ends
 from oam.tokens import (
     UNITS_PER_TOKEN,
     cumulative_units,
@@ -177,10 +179,22 @@ class ExtractionDiagnostic(FrozenProjection):
     code: str
 
 
+OMITTED_FRAGMENT = "omitted_word_fragment"
+OMITTED_SPELLING = "omitted_unproven_spelling"
+OPTIONAL_ENTITY_DIAGNOSTICS = frozenset(
+    {
+        ("entity_mentions", OMITTED_FRAGMENT),
+        ("entity_mentions", OMITTED_SPELLING),
+        ("entity_aliases", "invalid_alias"),
+    }
+)
+
+
 class FactExtraction(FrozenProjection):
     facts: tuple[Fact, ...]
     outcome: Literal["facts", "no_facts", "partial"]
     diagnostics: tuple[ExtractionDiagnostic, ...] = ()
+    entity_omissions: tuple[ExtractionDiagnostic, ...] = ()
     usage: Usage
     entity_candidates: tuple[dict[str, str], ...] = ()
 
@@ -189,6 +203,8 @@ class FactExtraction(FrozenProjection):
         result = serialize(self)
         if not self.entity_candidates:
             result.pop("entity_candidates", None)
+        if not self.entity_omissions:
+            result.pop("entity_omissions", None)
         return result
 
 
@@ -692,6 +708,7 @@ def extract_facts(
     timeout_seconds: float,
     references: tuple[dict, ...] = (),
     check_retry_claim: Callable[[], None] | None = None,
+    complete_message: bool = True,
 ) -> FactExtraction:
     envelope = extraction_envelope(
         chunk=chunk,
@@ -735,6 +752,7 @@ def extract_facts(
                 lambda half=half: extract_facts(
                     models,
                     chunk=half,
+                    complete_message=False,
                     config=config,
                     message_role=message_role,
                     mentioned_at=mentioned_at,
@@ -757,6 +775,7 @@ def extract_facts(
         offered_ids,
         reference_facts=envelope.get("reference_facts", ()),
         require_entity_mentions=True,
+        alias_sources={None} if message_role == "user" and complete_message else set(),
     )
 
 
@@ -793,7 +812,7 @@ def retry_split_extractions(
             if any(usage is not None for usage in usages):
                 error.usage = _sum_extraction_usage(usages)
             raise
-    facts, diagnostics, candidates, offset = [], [], [], 0
+    facts, diagnostics, omissions, candidates, offset = [], [], [], [], 0
     for split_index, result in enumerate(results):
         prefix = f"split-{split_index}:"
         candidates.extend(
@@ -833,6 +852,10 @@ def retry_split_extractions(
             item.model_copy(update={"output_index": item.output_index + offset})
             for item in result.diagnostics
         )
+        omissions.extend(
+            item.model_copy(update={"output_index": item.output_index + offset})
+            for item in result.entity_omissions
+        )
         indices = [f.output_index for f in result.facts] + [
             d.output_index for d in result.diagnostics
         ]
@@ -840,6 +863,7 @@ def retry_split_extractions(
     return FactExtraction(
         facts=tuple(facts),
         diagnostics=tuple(diagnostics),
+        entity_omissions=tuple(omissions),
         outcome="partial" if diagnostics else ("facts" if facts else "no_facts"),
         usage=_sum_extraction_usage([*initial_usage, *(result.usage for result in results)]),
         entity_candidates=tuple(candidates),
@@ -868,6 +892,334 @@ def _sum_extraction_usage(usages: list[Usage | None]) -> Usage:
     return Usage.model_validate(fields)
 
 
+_QUOTATION = re.compile(
+    r""""[^"]*"|“[^”]*”|「[^」]*」|『[^』]*』|«[^»]*»|‘.*?’(?!\w)|(?<!\w)'.*?'(?!\w)""",
+    # Single quotes can touch Han text. Keep apostrophes inside English words.
+    re.DOTALL | re.ASCII,
+)
+_SENTENCE_END = " \t\r\n.!?。！？"
+
+
+def _complete_declaration_quotes(source: str, aliases: list[EntityAlias]) -> set[str]:
+    """Only independently validated declarations may cover each other's missing clauses."""
+    complete = set()
+    clauses: dict[tuple[int, int], list[tuple[int, int, EntityAlias]]] = {}
+    sentences, _ = punctuation_ends(source)
+    for alias in aliases:
+        start = source.index(alias.quote)
+        end = start + len(alias.quote)
+        left = max((pos for pos in sentences if pos <= start), default=0)
+        right = next((pos for pos in sentences if pos >= end), len(source))
+        suffix = source[end:right].strip(_SENTENCE_END)
+        if not source[left:start].strip() and not suffix:
+            complete.add(alias.quote)
+        clauses.setdefault((left, right), []).append((start, end, alias))
+
+    # Separate objects in one fact can each cite their own clause. Require
+    # exact coverage in source order, with no room for an omitted qualifier.
+    for (left, right), parts in clauses.items():
+        if len(parts) < 2 or len({a.object for _, _, a in parts}) != len(parts):
+            continue
+        parts.sort(key=lambda part: part[0])
+        first, last = parts[0][0], parts[-1][1]
+        if source[left:first].strip() or source[last:right].strip(_SENTENCE_END):
+            continue
+        if all(
+            source[end:start].strip() in (",", "，")
+            for (_, end, _), (start, _, _) in pairwise(parts)
+        ):
+            complete.update(alias.quote for _, _, alias in parts)
+    return complete
+
+
+def _check_declaration(
+    alias: EntityAlias,
+    fact: Fact,
+    source: str,
+    offered: dict[str, set[str]],
+    owners: dict[str, set[str]],
+) -> EntityAlias:
+    """Check the primary model's evidence. Never derive a link from nearby names."""
+    if not alias.object or not unique_quote(source, alias.quote):
+        raise ValueError("missing alias owner or unique source")
+    pair = []
+    for name, occurrence in (
+        (alias.canonical_name, alias.canonical_occurrence),
+        (alias.alias, alias.alias_occurrence),
+    ):
+        span = entity_mention_span(source, fact, name, alias.quote, occurrence)
+        match = [m for m in fact.entity_mentions or () if m.name == name and m.span == span]
+        key = normalize_entity_text(name)
+        if len(match) != 1 or owners[key] != {alias.object}:
+            raise ValueError("ambiguous alias owner")
+        mention = match[0]
+        if offered.get(key):
+            if (
+                mention.decision != "same"
+                or not mention.reference_id
+                or not mention.reference_name_id
+                or offered[key] != {mention.reference_name_id}
+            ):
+                raise ValueError("alias requires one explicit offered name")
+        elif (
+            mention.decision not in ("new", "same")
+            or mention.reference_id
+            or mention.reference_name_id
+        ):
+            raise ValueError("alias lacks a fresh spelling")
+        if mention.different_from:
+            raise ValueError("disputed binding")
+        pair.append((mention, span))
+    (main, a), (other, b) = pair
+    if max(a[0], b[0]) < min(a[1], b[1]) or any(
+        q.start() < min(a[0], b[0]) and max(a[1], b[1]) < q.end()
+        for q in _QUOTATION.finditer(source)
+    ):
+        raise ValueError("overlapping names or quoted dialogue")
+    if other.reference_name_id:
+        if main.reference_name_id:
+            raise ValueError("cannot join two registered names")
+        alias = alias.model_copy(
+            update={
+                "canonical_name": other.name,
+                "alias": main.name,
+                "canonical_occurrence": alias.alias_occurrence,
+                "alias_occurrence": alias.canonical_occurrence,
+            }
+        )
+    elif main.decision != "new" and not main.reference_name_id:
+        # A local "same" can refer to the explicitly named subject, but it
+        # cannot supply a missing anchor or take the place of an offered ID.
+        raise ValueError("alias lacks an independent anchor")
+    return alias
+
+
+def _declaration_mentions(mentions, raw_aliases, accepted, rejected, prior, proven):
+    """Preserve independent decisions and establish each anchor before its aliases."""
+    if not mentions:
+        return mentions
+    roots = {a.object: a.canonical_name for a in accepted}
+    if rejected:
+        disputed = {
+            m.object
+            for m in mentions
+            if m.decision in ("unresolved", "different") or m.different_from
+        }
+        for m in mentions:
+            if m.reference_name_id:
+                roots.setdefault(m.object, m.name)
+            elif m.object in prior:
+                roots.setdefault(m.object, prior[m.object])
+        # A local "same" without a reference cannot establish a new anchor,
+        # even if the rejected declaration calls it the canonical name.
+        for raw in raw_aliases if isinstance(raw_aliases, list) else [raw_aliases]:
+            if isinstance(raw, dict):
+                for m in mentions:
+                    if (
+                        m.decision == "new"
+                        and m.object == raw.get("object")
+                        and m.name == raw.get("canonical_name")
+                    ):
+                        roots.setdefault(m.object, m.name)
+        for m in mentions:
+            if m.decision == "new":
+                roots.setdefault(m.object, m.name)
+        mentions = tuple(
+            m
+            for m in mentions
+            if (
+                m.object in disputed
+                or m.reference_id
+                # Leave unanchored handles for the ordinary identity checks.
+                or m.object not in roots
+                or m.name == roots[m.object]
+                or (m.object, m.name) in proven
+            )
+        )
+    # Swap only within each handle. Preserve order for unrelated objects.
+    ordered = list(mentions)
+    for obj in {a.object for a in accepted}:
+        first = next(i for i, m in enumerate(ordered) if m.object == obj)
+        anchor = next(i for i, m in enumerate(ordered) if m.object == obj and m.name == roots[obj])
+        ordered[first], ordered[anchor] = ordered[anchor], ordered[first]
+    return tuple(ordered)
+
+
+def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, config, diagnostics):
+    if not pending:
+        return ()
+    owners: dict[str, set[str]] = {}
+    offered: dict[str, set[str]] = {}
+    for ref in reference_facts:
+        for entry in ref.get("entities", ()):
+            if entry.get("name_id"):
+                offered.setdefault(normalize_entity_text(entry["name"]), set()).add(
+                    entry["name_id"]
+                )
+    for fact in facts:
+        for m in fact.entity_mentions or ():
+            owners.setdefault(normalize_entity_text(m.name), set()).add(m.object)
+    warnings = []
+    prior = {}
+    proven = set()
+    for i, fact in enumerate(facts):
+        if i:
+            for m in facts[i - 1].entity_mentions or ():
+                if m.decision == "new" or m.reference_name_id:
+                    prior.setdefault(m.object, m.name)
+        if fact.output_index not in pending:
+            continue
+        source = chunks[fact.passage_id].text
+        aliases = pending[fact.output_index]
+        structured = fact.entity_mentions is not None
+        checked = []
+        rejected = False
+        invalid = ExtractionDiagnostic(
+            output_index=fact.output_index, field="entity_aliases", code="invalid_alias"
+        )
+        for raw in aliases if isinstance(aliases, list) else [None]:
+            try:
+                alias = EntityAlias.model_validate(raw)
+                names = (alias.canonical_name, alias.alias)
+                keys = {
+                    entity_name_key(n, max_bytes=config.index.entity_name_max_bytes) for n in names
+                }
+                if not _grounded_source_names(source, fact, alias.quote, names):
+                    raise ValueError("alias needs both whole names within fact support")
+                if len(keys) == 1:
+                    continue
+                if structured:
+                    if alias_sources is not None and fact.passage_id not in alias_sources:
+                        raise ValueError("alias needs a complete user message")
+                    alias = _check_declaration(alias, fact, source, offered, owners)
+                elif alias.object:
+                    raise ValueError("missing object owner")
+                checked.append(alias)
+            except ValueError:
+                rejected = True
+                (warnings if structured else diagnostics).append(invalid)
+        accepted = checked
+        if structured and checked:
+            complete = _complete_declaration_quotes(source, checked)
+            accepted = []
+            for alias in checked:
+                if alias.quote not in complete or any(
+                    a.object == alias.object and a.canonical_name != alias.canonical_name
+                    for a in accepted
+                ):
+                    warnings.append(invalid)
+                    rejected = True
+                else:
+                    accepted.append(alias)
+        # Rejecting a new declaration must not drop an earlier proven spelling.
+        proven.update((a.object, a.alias) for a in accepted)
+        mentions = _declaration_mentions(
+            fact.entity_mentions, aliases, accepted, rejected, prior, proven
+        )
+        facts[i] = fact.model_copy(
+            update={"entity_aliases": tuple(accepted), "entity_mentions": mentions}
+        )
+    return tuple(warnings)
+
+
+def _optional_mentions(
+    facts: list[Fact],
+    fragments: list[tuple[int, EntityMention]],
+    reference_facts,
+    diagnostics: list[ExtractionDiagnostic],
+) -> tuple[ExtractionDiagnostic, ...]:
+    """Separate isolated tag losses from errors in support or identity decisions."""
+    if not fragments and not any(
+        m.decision == "same" for f in facts for m in f.entity_mentions or ()
+    ):
+        return ()
+    protected = {
+        normalize_entity_text(entry["name"])
+        for ref in reference_facts
+        for entry in ref.get("entities", ())
+    }
+    dependencies = set()
+    uses: Counter[str] = Counter()
+    spellings: Counter[str] = Counter()
+    for fact in facts:
+        for alias in fact.entity_aliases:
+            protected.update(map(normalize_entity_text, (alias.canonical_name, alias.alias)))
+            if alias.object:
+                dependencies.add(alias.object)
+        protected.update(normalize_entity_text(ref.name) for ref in fact.entity_references)
+        for mention in fact.entity_mentions or ():
+            uses[mention.object] += 1
+            key = normalize_entity_text(mention.name)
+            spellings[key] += 1
+            if (
+                mention.decision not in ("new", "same")
+                or mention.reference_id
+                or mention.reference_name_id
+                or mention.different_from
+                or key in protected
+            ):
+                dependencies.add(mention.object)
+                dependencies.update(mention.different_from)
+
+    # If no name survived, the entire group's identity evidence is missing.
+    has_anchor = any(m.decision != "unresolved" for f in facts for m in f.entity_mentions or ())
+    omissions = []
+    for _, tag in fragments:
+        uses[tag.object] += 1
+        spellings[normalize_entity_text(tag.name)] += 1
+        dependencies.add(tag.object)
+    for index, tag in fragments:
+        key = normalize_entity_text(tag.name)
+        if has_anchor and uses[tag.object] == 1 and spellings[key] == 1 and key not in protected:
+            omissions.append(
+                ExtractionDiagnostic(
+                    output_index=index, field="entity_mentions", code=OMITTED_FRAGMENT
+                )
+            )
+        else:
+            diagnostics.append(
+                ExtractionDiagnostic(
+                    output_index=index, field="entity_mentions", code="invalid_entity_mention"
+                )
+            )
+
+    # Omit only an unbound descriptor already present beside the original
+    # name. New wording or a shorter form of the name still needs resolution.
+    first: dict[str, tuple[Fact, str]] = {}
+    for i, fact in enumerate(facts):
+        kept = []
+        for m in fact.entity_mentions or ():
+            key = normalize_entity_text(m.name)
+            if m.decision == "new":
+                first.setdefault(m.object, (fact, key))
+            owner = first.get(m.object)
+            if (
+                m.decision == "same"
+                and owner
+                and owner[0].passage_id != fact.passage_id
+                and key not in owner[1]
+                and owner[1] not in key
+                and spellings[key] == 1
+                and m.object not in dependencies
+                and key not in protected
+                and owner[1] not in protected
+                and unique_quote(owner[0].quote, m.name)
+                and whole_source_mention(owner[0].quote, m.name)
+            ):
+                omissions.append(
+                    ExtractionDiagnostic(
+                        output_index=fact.output_index,
+                        field="entity_mentions",
+                        code=OMITTED_SPELLING,
+                    )
+                )
+            else:
+                kept.append(m)
+        if fact.entity_mentions is not None and len(kept) != len(fact.entity_mentions):
+            facts[i] = fact.model_copy(update={"entity_mentions": tuple(kept)})
+    return tuple(omissions)
+
+
 def validate_fact_output(
     body: dict,
     usage: Usage,
@@ -877,6 +1229,7 @@ def validate_fact_output(
     *,
     reference_facts=(),
     require_entity_mentions=False,
+    alias_sources: set[str | None] | None = None,
 ) -> FactExtraction:
     if not {"outcome", "facts"} <= set(body) or not isinstance(body["facts"], list):
         raise ExtractionError("fact output requires outcome and facts", usage=usage, retryable=True)
@@ -894,6 +1247,8 @@ def validate_fact_output(
     accepted = []
     diagnostics = []
     accepted_indices: set[int] = set()
+    fragments: list[tuple[int, EntityMention]] = []
+    pending_aliases = {}
     handles: set[str] = set()
     bound_names = {}
     conflicts = set()
@@ -965,7 +1320,7 @@ def validate_fact_output(
                     )
             if not all(
                 isinstance(value, list)
-                for value in (annotations, aliases, entity_references, entity_mentions)
+                for value in (annotations, entity_references, entity_mentions)
             ):
                 raise ValueError
             fact = Fact.model_validate({**raw, "output_index": index})
@@ -993,7 +1348,7 @@ def validate_fact_output(
         valid_mentions = []
         if require_entity_mentions and not structured_mentions:
             structured_mentions = True
-            if fact.entities or aliases:
+            if fact.entities:
                 diagnostics.append(
                     ExtractionDiagnostic(
                         output_index=index,
@@ -1030,9 +1385,51 @@ def validate_fact_output(
                         raise ValueError("identity name handle was not offered")
                     if name_id is None and len(matching) == 1:
                         name_id = next(iter(matching))
-                span = entity_mention_span(
-                    chunk.text, fact, mention.name, mention.quote, mention.occurrence
-                )
+                # A short spelling may also prefix another name in the same
+                # declaration. Widen its quote only for a unique whole occurrence.
+                if (
+                    aliases
+                    and mention.quote == mention.name
+                    and mention.occurrence == 1
+                    and not unique_quote(fact.quote, mention.quote)
+                ):
+                    offset = chunk.text.index(fact.quote)
+                    if (
+                        sum(
+                            whole_source_mention(
+                                chunk.text,
+                                mention.name,
+                                offset + match.start(),
+                                offset + match.end(),
+                                fact.entities,
+                            )
+                            for match in re.finditer(re.escape(mention.name), fact.quote)
+                        )
+                        == 1
+                    ):
+                        mention = mention.model_copy(update={"quote": fact.quote})
+                try:
+                    span = entity_mention_span(
+                        chunk.text, fact, mention.name, mention.quote, mention.occurrence
+                    )
+                except ValueError:
+                    if (
+                        mention.decision != "new"
+                        or mention.reference_id
+                        or mention.reference_name_id
+                        or mention.different_from
+                        or mention.occurrence != 1
+                        or not unique_quote(fact.quote, mention.quote)
+                        or not unique_quote(mention.quote, mention.name)
+                    ):
+                        raise
+                    start = chunk.text.index(fact.quote) + fact.quote.index(mention.quote)
+                    if whole_source_mention(
+                        chunk.text, mention.name, start, start + len(mention.quote)
+                    ):
+                        raise
+                    fragments.append((index, mention))
+                    continue
                 if mention.decision == "same" and name_id:
                     occurrence = fact.passage_id, span
                     if bound_names.setdefault(occurrence, name_id) != name_id:
@@ -1061,51 +1458,8 @@ def validate_fact_output(
                         output_index=index, field="annotations", code="invalid_annotation"
                     )
                 )
-        valid_aliases = []
-        for raw_alias in aliases:
-            try:
-                if not isinstance(raw_alias, dict):
-                    raise ValueError
-                alias = EntityAlias.model_validate(raw_alias)
-                owners = {m.object for m in valid_mentions if m.name == alias.canonical_name}
-                if alias.object is not None:
-                    span = entity_mention_span(
-                        chunk.text,
-                        fact,
-                        alias.canonical_name,
-                        alias.quote,
-                        alias.canonical_occurrence,
-                    )
-                    entity_mention_span(
-                        chunk.text, fact, alias.alias, alias.quote, alias.alias_occurrence
-                    )
-                    if not any(
-                        m.object == alias.object
-                        and m.name == alias.canonical_name
-                        and m.span == span
-                        for m in valid_mentions
-                    ):
-                        raise ValueError("alias owner must select its original occurrence")
-                elif len(owners) > 1:
-                    raise ValueError("alias requires an unambiguous object owner")
-                canonical_key = entity_name_key(
-                    alias.canonical_name, max_bytes=config.index.entity_name_max_bytes
-                )
-                alias_key = entity_name_key(
-                    alias.alias, max_bytes=config.index.entity_name_max_bytes
-                )
-                if not _grounded_source_names(
-                    chunk.text, fact, alias.quote, (alias.canonical_name, alias.alias)
-                ):
-                    raise ValueError("alias requires whole names within exact fact support")
-                if canonical_key != alias_key:
-                    valid_aliases.append(alias)
-            except (ValueError, ValidationError):
-                diagnostics.append(
-                    ExtractionDiagnostic(
-                        output_index=index, field="entity_aliases", code="invalid_alias"
-                    )
-                )
+        if aliases != []:
+            pending_aliases[index] = aliases
         valid_entity_references = []
         for raw_reference in entity_references:
             try:
@@ -1142,7 +1496,6 @@ def validate_fact_output(
                 update={
                     **relations,
                     "annotations": tuple(valid_annotations),
-                    "entity_aliases": tuple(valid_aliases),
                     "entity_references": tuple(valid_entity_references),
                     "entity_mentions": tuple(valid_mentions) if structured_mentions else None,
                 }
@@ -1169,8 +1522,13 @@ def validate_fact_output(
                         code="entity_identity_conflict",
                     )
                 )
+    omissions = _validate_aliases(
+        accepted, pending_aliases, chunks, alias_sources, reference_facts, config, diagnostics
+    )
+    omissions += _optional_mentions(accepted, fragments, reference_facts, diagnostics)
     return FactExtraction(
         facts=tuple(accepted),
+        entity_omissions=omissions,
         outcome="partial" if diagnostics else "facts",
         diagnostics=tuple(diagnostics),
         usage=usage,

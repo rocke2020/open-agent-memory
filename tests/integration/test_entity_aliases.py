@@ -77,7 +77,7 @@ class AliasModels(ReferenceModels):
                     {
                         "canonical_name": self.canonical,
                         "alias": self.alias,
-                        "quote": self.definition,
+                        "quote": text,
                     }
                 ],
             )
@@ -472,7 +472,7 @@ async def test_public_corroboration_discovers_alias_target_absent_from_direct_ar
         assert target["unit_id"] not in decisions["arms"]["dense"]
         assert target["unit_id"] not in decisions["arms"]["lexical"]
         assert any(path.get("alias_witnesses") for path in target["paths"])
-        assert f"Alias: {definition!r}" in result["context"]
+        assert f"Alias: {announcement!r}" in result["context"]
         if graph != "light":
             assert graph == "corroborated" and "graph" not in decisions["arms"]
             assert result["items"][:-2] == direct["items"]

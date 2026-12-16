@@ -46,6 +46,12 @@ def whole_source_mention(
             outside = content[adjacent]
             inside_han = "CJK" in unicodedata.name(inside, "")
             outside_han = "CJK" in unicodedata.name(outside, "")
+            # A katakana name can directly adjoin a hiragana particle.
+            # Keep prolonged sounds and combining marks inside the name.
+            if unicodedata.name(inside, "").startswith("KATAKANA LETTER ") and unicodedata.name(
+                outside, ""
+            ).startswith("HIRAGANA LETTER "):
+                continue
             if inside_han and outside_han:
                 if chinese_boundaries is None:
                     chinese_boundaries = {

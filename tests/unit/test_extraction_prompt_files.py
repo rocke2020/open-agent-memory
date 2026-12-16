@@ -33,6 +33,11 @@ def test_grouped_extraction_instructions_and_claims(causal):
         assert "identifying description" in instructions
         assert "same sense" in instructions
         assert "conflicting accounts" in instructions
+        assert "Keep a recurring pattern with its triggers and effects" in instructions
+        assert "Omit unchanged repeats" in instructions
+        assert "Keep each plan with its parties, prerequisites, exceptions" in instructions
+        assert "explicit unconditional names" in instructions
+        assert "scripts, examples, negation and uncertain owners" in instructions
         assert "conditional forms of address" in instructions
         assert "distinguishing description" in instructions
         assert "location or custody" in instructions

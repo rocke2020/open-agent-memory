@@ -40,6 +40,7 @@ class ExtractionPassage:
     role: str
     mentioned_at: datetime
     message_index: int
+    complete_message: bool = True
 
 
 def group_system(config: OAMConfig) -> str:
@@ -148,7 +149,9 @@ def extract_group(
             chunks = split_chunk_for_output_retry(passages[0].chunk, config.chunk.ingestion)
             if chunks is None:
                 raise
-            halves = tuple((replace(passages[0], chunk=chunk),) for chunk in chunks)
+            halves = tuple(
+                (replace(passages[0], chunk=chunk, complete_message=False),) for chunk in chunks
+            )
         result = retry_split_extractions(
             tuple(
                 partial(
@@ -176,6 +179,11 @@ def extract_group(
         {ref["id"] for ref in envelope.get("reference_facts", [])},
         reference_facts=envelope.get("reference_facts", ()),
         require_entity_mentions=True,
+        alias_sources={
+            alias
+            for alias, passage in passages_by_alias.items()
+            if passage.role == "user" and passage.complete_message
+        },
     )
     return result.model_copy(
         update={

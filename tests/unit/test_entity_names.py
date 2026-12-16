@@ -34,3 +34,12 @@ def test_entity_indexing_options_belong_to_index_generation():
         update={"index": config.index.model_copy(update={"entity_name_max_bytes": 512})}
     )
     assert index_generation(config, {}) != index_generation(tuned, {})
+
+
+def test_katakana_name_bounded_by_hiragana_is_a_whole_mention():
+    from oam.indexing.entity_names import whole_source_mention
+
+    assert whole_source_mention("私のことはハナと呼んでください。", "ハナ")
+    assert not whole_source_mention("友達はハナコです。", "ハナ")
+    assert not whole_source_mention("名前はミラーです。", "ミラ")
+    assert not whole_source_mention("名前はXハナです。", "ハナ")

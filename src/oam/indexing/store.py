@@ -303,7 +303,7 @@ class IndexStore:
                 )
             elif not output_ids & saved_ids:
                 continue
-            for item in output.get("diagnostics", []):
+            for item in (*output.get("diagnostics", ()), *output.get("entity_omissions", ())):
                 diagnostic = {"passage_id": group_id, **item}
                 if diagnostic not in diagnostics:
                     diagnostics.append(diagnostic)

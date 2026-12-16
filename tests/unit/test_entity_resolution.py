@@ -108,7 +108,8 @@ def test_one_source_occurrence_cannot_bind_two_registered_namesakes(owner, impli
     assert (other.name, other.span, other.decision) == ("Sam", (9, 12), "new")
 
 
-def test_one_conflicting_occurrence_cannot_promote_its_alias_to_a_new_identity():
+@pytest.mark.parametrize("alias_first", [False, True])
+def test_one_conflicting_occurrence_cannot_promote_its_alias_to_a_new_identity(alias_first):
     source = "Alex aka Al left."
     alias = dict(object="one", canonical_name="Alex", alias="Al", quote="Alex aka Al")
     row = dict(
@@ -121,10 +122,14 @@ def test_one_conflicting_occurrence_cannot_promote_its_alias_to_a_new_identity()
         ],
         entity_aliases=[alias],
     )
+    if alias_first:
+        row["entity_mentions"][:2] = reversed(row["entity_mentions"][:2])
     result = _parse_namesakes({None: source}, [row])
     assert [d.code for d in result.diagnostics] == ["entity_identity_conflict"]
     fact = result.facts[0]
-    assert [m.decision for m in fact.entity_mentions] == ["unresolved", "new", "unresolved"]
+    assert [(m.name, m.decision) for m in fact.entity_mentions] == [
+        (m["name"], "unresolved" if m["name"] == "Alex" else "new") for m in row["entity_mentions"]
+    ]
     repo, published, inserts = _publish_mentions(
         tuple(m.model_dump() for m in fact.entity_mentions),
         {"one": ("a", "Alex"), "two": ("b", "Alex")},
@@ -429,6 +434,17 @@ def test_inherited_handle_cannot_override_a_supplied_name_binding():
     repo._label.assert_not_called()
 
 
+def test_later_conflict_preserves_an_independently_established_handle():
+    local = dict(name="Alex", quote="Alex", object="x", decision="same", span=(0, 4))
+    repo, ids, rows = _publish_mentions(
+        (local, _registered("Sam", "two", offset=9)),
+        {"one": ("a", "Alex"), "two": ("b", "Sam")},
+        inherited="one",
+    )
+    assert ids == ("a",) and repo.diagnostics == ["entity_identity_conflict"]
+    assert [m["name"] for m in rows[0][-1].obj] == ["Alex"]
+
+
 def test_unresolved_first_mention_keeps_an_independently_bound_later_span():
     first = dict(name="Alex", quote="Alex", object="x", decision="unresolved", span=(0, 4))
     repo, published, inserts = _publish_mentions(
@@ -450,6 +466,52 @@ def test_repeated_matching_names_and_explicit_alias_keep_every_span():
     repo, published, inserts = _publish_mentions((first, nick), names, aliases=(alias,))
     assert not repo.diagnostics and published == ("a",)
     assert [m["name_id"] for m in inserts[0][-1].obj] == ["one", "alias"]
+
+
+@pytest.mark.parametrize("local_decision", ["new", "same"])
+@pytest.mark.parametrize("local_first", [False, True])
+@pytest.mark.parametrize("reversed_alias", [False, True])
+def test_declared_alias_keeps_the_registered_identity_in_either_order(
+    local_decision, local_first, reversed_alias
+):
+    known = _registered()
+    local = dict(object="x", name="Al", quote="Al", span=(9, 11), decision=local_decision)
+    pair = (local, known) if local_first else (known, local)
+    main, other = ("Al", "Alex") if reversed_alias else ("Alex", "Al")
+    declaration = dict(object="x", canonical_name=main, alias=other, quote="Alex aka Al")
+    repo, ids, rows = _publish_mentions(pair, {"one": ("a", "Alex")}, aliases=(declaration,))
+
+    assert ids == ("a",) and not repo.diagnostics
+    assert len(rows) == 1
+    assert {(m["name"], m["kind"], m["span"]) for m in rows[0][-1].obj} == {
+        ("Alex", "canonical", (0, 4)),
+        ("Al", "alias", (9, 11)),
+    }
+    repo._new_identity.assert_not_called()
+
+
+@pytest.mark.parametrize("local_first", [False, True])
+def test_ambiguous_existing_nickname_is_not_an_unused_name(local_first):
+    names = {"one": ("a", "Alex"), "two": ("b", "Al"), "three": ("c", "Al")}
+    known = _registered()
+    local = dict(object="x", name="Al", quote="Al", span=(9, 11), decision="new")
+    pair = (local, known) if local_first else (known, local)
+    declaration = dict(object="x", canonical_name="Alex", alias="Al", quote="Alex aka Al")
+    repo, ids, rows = _publish_mentions(pair, names, aliases=(declaration,))
+
+    assert ids == ("a",) and repo.diagnostics == ["entity_identity_conflict"]
+    assert [m["name"] for m in rows[0][-1].obj] == ["Alex"]
+    repo._add_name.assert_not_called()
+    repo._new_identity.assert_not_called()
+
+
+def test_unwitnessed_local_name_cannot_override_or_join_a_later_reference():
+    local = dict(object="x", name="Sam", quote="Sam", span=(0, 3), decision="new")
+    repo, ids, rows = _publish_mentions((local, _registered(offset=8)), {"one": ("a", "Alex")})
+    assert ids == ("a",) and repo.diagnostics == ["unresolved_entity"]
+    assert [m["name"] for m in rows[0][-1].obj] == ["Alex"]
+    repo._new_identity.assert_not_called()
+    repo._add_name.assert_not_called()
 
 
 def test_reference_only_choice_still_checks_the_named_fact_before_support():
@@ -510,3 +572,141 @@ def test_exact_lookup_can_stop_after_one_support_even_with_a_cold_owner():
     assert "binding.entity_id=n.entity_id" in statement
     assert "anchor.support_kind='canonical' OFFSET 0" in statement
     assert "(n.tenant_id,n.user_id,n.name_id) OFFSET 0)" in statement
+
+
+def test_alias_without_a_second_mention_cannot_claim_a_disputed_nickname():
+    names = {"one": ("a", "Alex"), "two": ("b", "Al"), "three": ("c", "Al")}
+    assertion = dict(object="x", canonical_name="Alex", alias="Al", quote="Alex aka Al")
+    repo, ids, rows = _publish_mentions((_registered(),), names, aliases=(assertion,))
+    assert ids == ("a",) and repo.diagnostics == ["entity_identity_conflict"]
+    assert [m["name"] for m in rows[0][-1].obj] == ["Alex"]
+    repo._add_name.assert_not_called()
+
+
+def test_discard_only_an_independent_word_fragment_and_unproved_later_spelling():
+    from oam.indexing.extraction import FactExtraction
+
+    intro = "My friend Nina manages shipping."
+    reply = "I will remind your friend to call Rowan."
+    facts = [
+        dict(
+            passage_id="a",
+            text=intro,
+            quote=intro,
+            entity_mentions=[
+                dict(name="Nina", quote="Nina", object="who", decision="new"),
+                dict(name="ship", quote="ship", object="tag", decision="new"),
+            ],
+        ),
+        dict(
+            passage_id="b",
+            text=reply,
+            quote=reply,
+            updates=[0],
+            entity_mentions=[
+                dict(name="friend", quote="friend", object="who", decision="same"),
+                dict(name="Rowan", quote="Rowan", object="rowan", decision="new"),
+            ],
+        ),
+    ]
+    result = _parse_namesakes({"a": intro, "b": reply}, facts)
+    assert result.outcome == "facts" and not result.diagnostics
+    assert [(f.text, f.quote, f.passage_id) for f in result.facts] == [
+        (intro, intro, "a"),
+        (reply, reply, "b"),
+    ]
+    assert result.facts[1].updates == (0,)
+    assert [[m.name for m in f.entity_mentions] for f in result.facts] == [["Nina"], ["Rowan"]]
+    assert [(d.output_index, d.code) for d in result.entity_omissions] == [
+        (0, "omitted_word_fragment"),
+        (1, "omitted_unproven_spelling"),
+    ]
+    assert FactExtraction.model_validate_json(result.model_dump_json()) == result
+
+
+def test_different_or_overlapping_later_labels_still_require_validation():
+    for name, later in (("Nina", "friend"), ("desk fan", "fan"), ("Nina", "Nina Smith")):
+        intro, reply = f"I saw {name}.", f"I remember the {later}."
+        result = _parse_namesakes(
+            {"a": intro, "b": reply},
+            [
+                dict(
+                    passage_id=pid,
+                    text=quote,
+                    quote=quote,
+                    entity_mentions=[dict(name=tag, quote=tag, object="x", decision=decision)],
+                )
+                for pid, quote, tag, decision in (
+                    ("a", intro, name, "new"),
+                    ("b", reply, later, "same"),
+                )
+            ],
+        )
+        assert not result.entity_omissions
+        assert result.facts[1].entity_mentions[0].name == later
+
+
+def test_omissions_do_not_hide_bad_claims_or_claim_their_dependencies():
+    new = dict(name="ship", quote="ship", object="x", decision="new")
+    source = "Nina handles shipping."
+    for bad in (
+        dict(new, occurrence=2),
+        dict(new, quote="absent"),
+        dict(new, reference_id="made-up"),
+        dict(new, decision="different"),
+        dict(new, name="train", quote="train"),
+    ):
+        result = extract(source, [bad])
+        assert (
+            result.outcome == "partial" and result.diagnostics[0].code == "invalid_entity_mention"
+        )
+    result = extract(source, [new, dict(name="Nina", quote="Nina", object="x", decision="same")])
+    assert result.outcome == "partial"
+    result = _parse_namesakes(
+        {"a": source},
+        [
+            dict(
+                passage_id="a",
+                text=source,
+                quote=source,
+                entity_mentions=[new, dict(name="Nina", quote="Nina", object="n", decision="new")],
+            ),
+            dict(passage_id="a", text="Not here.", quote="Not here."),
+        ],
+    )
+    assert result.outcome == "partial" and [d.code for d in result.diagnostics] == ["invalid_fact"]
+    assert [m.name for m in result.facts[0].entity_mentions] == ["Nina"]
+
+
+def test_explicit_alias_survives_later_spelling_and_split_offsets():
+    from oam.indexing.extraction import ExtractionInputTooLongError, retry_split_extractions
+
+    text = "Nina, also known as Blue."
+    reply = "Blue arrived."
+    who = dict(name="Nina", quote="Nina", object="n", decision="new")
+    other = dict(name="Blue", quote="Blue", object="n", decision="same")
+    result = _parse_namesakes(
+        {"a": text, "b": reply},
+        [
+            dict(
+                passage_id="a",
+                text=text,
+                quote=text,
+                entity_mentions=[who, dict(other, decision="new")],
+                entity_aliases=[dict(canonical_name="Nina", alias="Blue", object="n", quote=text)],
+            ),
+            dict(passage_id="b", text=reply, quote=reply, entity_mentions=[other]),
+        ],
+    )
+    assert result.outcome == "facts" and result.facts[1].entity_mentions[0].name == "Blue"
+    fragment = extract(
+        "Nina handles shipping.", [who, dict(name="ship", quote="ship", object="x", decision="new")]
+    )
+    merged = retry_split_extractions(
+        (lambda: result, lambda: fragment), ExtractionInputTooLongError("split")
+    )
+    assert merged.outcome == "facts"
+    assert [m.name for m in merged.facts[2].entity_mentions] == ["Nina"]
+    assert [(d.output_index, d.code) for d in merged.entity_omissions] == [
+        (2, "omitted_word_fragment")
+    ]

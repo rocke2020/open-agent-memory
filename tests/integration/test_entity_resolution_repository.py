@@ -306,6 +306,47 @@ def test_prior_generation_identity_reused_without_relabelling_facts(recall_datab
     }
 
 
+def test_late_registered_mention_anchors_multiple_new_names(recall_database):
+    connection, authority = recall_database
+    entities = repository(connection, authority)
+    add_fact(connection, authority, "original", "星河开业了。")
+    original = entities.publish_fact("original", ("星河",), "星河开业了。")
+    name_id = entities.reference_entities(["original"])["original"][0]["name_id"]
+    quote = "星河也叫银河，又名银湾。"
+    add_fact(connection, authority, "names", quote, with_original=True)
+    shared = dict(object="studio", quote=quote)
+    known = dict(
+        shared,
+        name="星河",
+        span=[0, 2],
+        decision="same",
+        reference_id="original",
+        reference_name_id=name_id,
+    )
+    resolved = entities.publish_fact(
+        "names",
+        (),
+        quote,
+        entity_mentions=(
+            dict(shared, name="银河", span=[4, 6], decision="new"),
+            dict(shared, name="银湾", span=[9, 11], decision="same"),
+            known,
+        ),
+        aliases=(
+            dict(shared, canonical_name="银河", alias="星河"),
+            dict(shared, canonical_name="星河", alias="银湾"),
+        ),
+        candidates=(dict(name="星河", reference_id="original", name_id=name_id),),
+    )
+    assert resolved == original and not entities.diagnostics
+    assert list_entities(connection, authority)["total"] == 1
+    detail = get_entity_memories(connection, authority, original[0])
+    assert detail["memory_count"] == 2 and detail["original_names"] == ["星河"]
+    assert set(detail["aliases"]) == {"银河", "银湾"}
+    item = next(row for row in detail["items"] if row["unit_id"] == "names")
+    assert sorted(item["source_chunks"][0]["mention_spans"]) == [[0, 2], [4, 6], [9, 11]]
+
+
 def test_explicit_alias_owned_by_one_namesake(recall_database):
     connection, authority = recall_database
     quote = "Alex introduced another Alex, also called Lex."
@@ -661,3 +702,40 @@ def test_alias_declaration_cannot_silently_join_two_existing_identities(recall_d
     assert connection.execute(
         "SELECT count(*) FROM entity_names WHERE name_key='nr'"
     ).fetchone() == (1,)
+
+
+@pytest.mark.parametrize("decision", ["new", "same"])
+def test_late_conflict_over_a_fresh_spelling_keeps_registered_anchor(recall_database, decision):
+    connection, authority = recall_database
+    repo = repository(connection, authority)
+    add_fact(connection, authority, "seed", "Miranda arrived.")
+    anchor = repo.publish_fact("seed", ("Miranda",), "Miranda arrived.")
+    name_id = repo.reference_entities(["seed"])["seed"][0]["name_id"]
+    add_fact(connection, authority, "late", "Pip arrived.")
+    repo.publish_fact("late", ("Pip",), "Pip arrived.")
+    source = "Miranda goes by Pip."
+    add_fact(connection, authority, "claim", source)
+    ids = repo.publish_fact(
+        "claim",
+        (),
+        source,
+        entity_mentions=(
+            dict(
+                name="Miranda",
+                quote="Miranda",
+                object="p",
+                decision="same",
+                reference_id="seed",
+                reference_name_id=name_id,
+                span=[0, 7],
+            ),
+            dict(name="Pip", quote="Pip", object="p", decision=decision, span=[16, 19]),
+        ),
+        aliases=(dict(object="p", canonical_name="Miranda", alias="Pip", quote=source),),
+        candidates=(dict(name="Miranda", reference_id="seed", name_id=name_id),),
+    )
+    assert ids == anchor
+    assert connection.execute(
+        "SELECT count(*) FROM entity_names WHERE name_kind='alias'"
+    ).fetchone() == (0,)
+    assert "entity_identity_conflict" in repo.diagnostics

@@ -292,22 +292,50 @@ class EntityRepository:
         for object_key in dict.fromkeys(mention["object"] for mention in mentions):
             group = [m for m in mentions if m["object"] == object_key]
             first = group[0]
-            if first["decision"] == "unresolved":
-                # Only an independent reference can recover this handle. A new
-                # alias cannot establish the identity of a disputed mention.
-                first = next(
+            resolved = objects.get(object_key)
+            matches = {name: self._exact(name) for name in dict.fromkeys(m["name"] for m in group)}
+            inherited = resolved is not None and any(
+                row["entity_id"] == resolved["entity_id"] for row in matches[first["name"]]
+            )
+            # Resolve an explicit reference before creating an identity from a
+            # local spelling. The alias checks below still require their own proof.
+            if first["decision"] == "unresolved" or (
+                len(group) > 1
+                and not inherited
+                and first["decision"] in {"new", "same"}
+                and not first.get("reference_id")
+                and not first.get("reference_name_id")
+            ):
+                reference_mention = next(
                     (m for m in group if m["decision"] == "same" and m.get("reference_id")),
                     None,
                 )
-                if first is None:
+                if reference_mention is not None:
+                    first = reference_mention
+                elif any(m["decision"] == "unresolved" for m in group):
                     self.diagnostics.append("unresolved_entity")
                     continue
             if first.get("reference_name_id") and first["decision"] != "same":
                 self.diagnostics.append("entity_identity_conflict")
                 continue
-            exact = self._exact(first["name"])
+            exact = matches[first["name"]]
+            # A fresh alias claimed after extraction must not erase its
+            # independent anchor. The per-mention checks below reject that name.
+            alternates = {
+                name
+                for a in aliases
+                if a.get("object") == object_key
+                for name in (a["canonical_name"], a["alias"])
+                if first["name"] in (a["canonical_name"], a["alias"]) and name != first["name"]
+            }
             all_exact = {
-                row["entity_id"] for mention in group for row in self._exact(mention["name"])
+                row["entity_id"]
+                for m in group
+                if m["name"] not in alternates
+                or m["decision"] not in {"new", "same"}
+                or m.get("reference_id")
+                or m.get("reference_name_id")
+                for row in matches[m["name"]]
             }
             if len(exact) > self.config.index.entity_resolution_candidates:
                 self.diagnostics.append("incomplete_entity_candidates")
@@ -327,7 +355,6 @@ class EntityRepository:
             if all_exact - known:
                 self.diagnostics.append("incomplete_entity_candidates")
                 continue
-            resolved = objects.get(object_key)
             if resolved is None and first["decision"] == "same":
                 reference = {"name": first["name"], "reference_id": first.get("reference_id")}
                 if first.get("reference_name_id"):
@@ -390,6 +417,16 @@ class EntityRepository:
                     ),
                     None,
                 )
+                # A spelling owned only by other identities is not a fresh alias,
+                # even when several namesakes prevent a unique reference lookup.
+                if (
+                    binding is None
+                    and matches[mention["name"]]
+                    and mention["decision"] != "different"
+                ):
+                    self.diagnostics.append("entity_identity_conflict")
+                    rejected_keys.add(key)
+                    continue
                 # An earlier occurrence can own this handle, but cannot override
                 # another occurrence's explicit choice of a namesake.
                 name_id = mention.get("reference_name_id")
@@ -429,6 +466,15 @@ class EntityRepository:
                 }
                 if rejected_keys & assertion_keys or not assertion_keys.intersection(bindings):
                     continue
+                # A declaration can omit the second mention. An ambiguous
+                # reference lookup must not make another owner's name look free.
+                if any(
+                    name not in matches
+                    and any(row["entity_id"] != resolved["entity_id"] for row in self._exact(name))
+                    for name in (assertion["canonical_name"], assertion["alias"])
+                ):
+                    self.diagnostics.append("entity_identity_conflict")
+                    continue
                 asserted = [
                     self._reference(name, tuple(candidates))
                     for name in (assertion["canonical_name"], assertion["alias"])
@@ -463,6 +509,9 @@ class EntityRepository:
                     "AND user_id=%s AND name_id=%s",
                     (*self.key, anchor["name_id"]),
                 )[0]["name_key"]
+                if anchor_key not in assertion_keys:
+                    self.diagnostics.append("dependent_alias_anchor")
+                    continue
                 for name in (assertion["canonical_name"], assertion["alias"]):
                     key = self._name_key(name)
                     if key == anchor_key:

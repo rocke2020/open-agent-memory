@@ -28,6 +28,7 @@ from oam.governance.cleanup import cleanup_claim, cleanup_removal_claim
 from oam.indexing.budget import GenerationBudgetRejection
 from oam.indexing.chunker import resume_chunks
 from oam.indexing.extraction import (
+    OPTIONAL_ENTITY_DIAGNOSTICS,
     ExtractionError,
     FactExtraction,
     extract_facts,
@@ -313,10 +314,17 @@ def process_one(
                 "recipe": SEMANTIC_LINK_RECIPE,
             }
             store.summarize_usage(connection)
+            omissions = sum(
+                (d.get("field"), d.get("code")) in OPTIONAL_ENTITY_DIAGNOSTICS
+                for d in extraction_diagnostics
+            )
             store.readiness(
                 connection,
                 memory_ready=True,
-                extraction_coverage="partial" if extraction_diagnostics else "complete",
+                extraction_coverage="partial"
+                if len(extraction_diagnostics) > omissions
+                else "complete",
+                **({"entity_coverage": "partial"} if omissions else {}),
                 extraction_diagnostics=extraction_diagnostics,
                 temporal_links_ready=True,
                 link_coverage=links,
@@ -478,6 +486,7 @@ def _index_interaction(config, store, models, request):
                     chunk=chunk,
                     config=config,
                     message_role=message.role.value,
+                    complete_message=passages[0].complete_message,
                     mentioned_at=message.event_time,
                     reference_timezone=request.reference_timezone,
                     timeout_seconds=config.model.attempt_timeout_seconds,
@@ -590,7 +599,7 @@ def _index_interaction(config, store, models, request):
             )
             extraction_diagnostics.extend(
                 {"passage_id": group_id, **diagnostic.model_dump(mode="json")}
-                for diagnostic in result.diagnostics
+                for diagnostic in (*result.diagnostics, *result.entity_omissions)
             )
             if result.facts:
                 publishable.append((group_id, members, result))
@@ -658,7 +667,12 @@ def _index_interaction(config, store, models, request):
     )
     by_passage = {
         item[0]: ExtractionPassage(
-            item[0], item[1], item[2].role.value, item[2].event_time, item[4]
+            item[0],
+            item[1],
+            item[2].role.value,
+            item[2].event_time,
+            item[4],
+            complete_message=item[1].text == item[2].content,
         )
         for item in prepared
     }
