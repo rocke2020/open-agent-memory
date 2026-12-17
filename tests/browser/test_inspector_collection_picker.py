@@ -377,6 +377,7 @@ def test_late_settings_denial_does_not_close_new_collection(inspector, method):
     with page.expect_request(lambda r: r.url.endswith("retrieval-settings") and r.method == method):
         page.locator('[data-view="configs"]').click()
         if method == "PATCH":
+            page.get_by_text("Fast retrieval settings", exact=True).click()
             page.locator('[name="fast.context_max_tokens"]').fill("600")
             page.locator(".retrieval-settings").get_by_role("button", name="Save changes").click()
     page.locator('[data-view="retrieve"]').click()

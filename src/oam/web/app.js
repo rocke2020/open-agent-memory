@@ -387,7 +387,7 @@
     const resetAll = button(msg("Reset all"), () => {
       for (const reset of resets) reset();
     });
-    actions.append(save, resetAll, button(msg("Reload settings"), loadUserConfigs));
+    actions.append(save, resetAll);
     const note = element("p", msg("Only {user} uses these settings. Reset a field to follow the server default.", { user: state.user }), "form-note");
     const basics = element("div", undefined, "retrieval-fields");
     fields.append(note, actions, basics);
@@ -405,12 +405,15 @@
       entity_semantic_graph: ["off", "light", "full", "corroborated"],
     };
     function groupFor(key) {
+      if (key === "default_recall_level") return basics;
       const group = key.split(".")[0];
-      const name = recallLabels[group] || (group === "normal_arm_weights" ? "Ranking weights" : "Shared retrieval settings");
+      const mode = recallLabels[group];
+      const name = mode || (group === "normal_arm_weights" ? "Ranking weights" : "Shared retrieval settings");
       if (!groups.has(name)) {
         const section = element("details");
         const grid = element("div", undefined, "retrieval-fields");
-        section.append(element("summary", msg(name)), grid);
+        const title = mode ? msg("{mode} retrieval settings", { mode: msg(mode) }) : msg(name);
+        section.append(element("summary", title), grid);
         fields.append(section);
         groups.set(name, grid);
       }
@@ -421,8 +424,7 @@
     for (const [key, value] of Object.entries({ ...baseline, ...overrides })) {
       const field = key.split(".").at(-1);
       if (field === "personal_evidence_candidates" || field === "personal_evidence") continue;
-      const basic = configFields[key.replace(".", "_")];
-      const labelKey = key.startsWith("normal_arm_weights.") ? retrievalMethods[field] : basic;
+      const labelKey = key.startsWith("normal_arm_weights.") ? retrievalMethods[field] : configFields[key.replace(".", "_")];
       const title = labelKey ? msg(labelKey) : field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
         .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)");
       const boolean = typeof value === "boolean";
@@ -500,7 +502,7 @@
       if (effective[key] !== value && typeof value === "number") {
         row.append(element("p", msg("Effective limit · {value}", { value: effective[key] }), "form-note"));
       }
-      (basic ? basics : groupFor(key)).append(row);
+      groupFor(key).append(row);
     }
     form.addEventListener("invalid", event => {
       const section = event.target.closest("details");
@@ -540,6 +542,7 @@
         if (error.message === "MemorySettingsConflict") {
           conflict = true;
           save.disabled = true;
+          actions.append(button(msg("Reload settings"), loadUserConfigs));
           status(msg("Settings changed on the server. Reload settings before saving again."), true);
         } else showError(error);
       }
@@ -1302,8 +1305,10 @@
         svg.setAttribute("width", "100%");
         svg.setAttribute("height", "12");
         svg.setAttribute("aria-hidden", "true");
+        const legend = element("ul", undefined, "home-distribution-legend");
         let offset = 0;
         counts.forEach((count, index) => {
+          if (keys[index] === "causal" && count === 0) return;
           const segment = document.createElementNS(svg.namespaceURI, "rect");
           segment.setAttribute("x", `${offset / total * 100}%`);
           segment.setAttribute("width", `${count / total * 100}%`);
@@ -1311,10 +1316,7 @@
           segment.setAttribute("class", `home-color-${keys[index]}`);
           svg.append(segment);
           offset += count;
-        });
-        section.append(svg);
-        const legend = element("ul", undefined, "home-distribution-legend");
-        counts.forEach((count, index) => {
+
           const item = element("li");
           const row = button(undefined, () => onSelect(keys[index]), "home-distribution-row");
           const swatch = element("span", undefined, `home-swatch home-color-${keys[index]}`);
@@ -1324,7 +1326,7 @@
           item.append(row);
           legend.append(item);
         });
-        section.append(legend);
+        section.append(svg, legend);
         return section;
       };
       distributions.append(

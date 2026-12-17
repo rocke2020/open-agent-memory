@@ -362,16 +362,18 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     )
                     page.locator("#connect-form button").click()
                     page.get_by_role("button", name="OAM Configs", exact=True).click()
+                    settings.get_by_text("Normal retrieval settings", exact=True).click()
                     normal = settings.get_by_label("Normal context budget (tokens)", exact=True)
                     assert normal.input_value() == "4000"
                     assert not settings.locator('[name*="personal_evidence"]').count()
-                    settings.locator("summary").get_by_text("Fast", exact=True).click()
+                    fast_settings = settings.get_by_text("Fast retrieval settings", exact=True)
+                    fast_settings.click()
                     settings.locator('[name="fast.fused_candidates"]').fill("64")
                     settings.locator('[name="fast.max_results"]').fill("60")
                     save = settings.get_by_role("button", name="Save changes", exact=True)
                     save.click()
                     page.get_by_text("Settings saved.", exact=True).wait_for()
-                    settings.locator("summary").get_by_text("Fast", exact=True).click()
+                    fast_settings.click()
                     settings.get_by_role(
                         "button", name="Reset fast.max_results to server default"
                     ).click()
