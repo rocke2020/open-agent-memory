@@ -206,7 +206,7 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         "normal.context_max_tokens": 2700,
         "deep.context_max_tokens": 3600,
         "query_entity_boost": 0.5,
-        "normal.entity_semantic_graph": "light",
+        "normal.entity_semantic_graph": "corroborated",
         "normal.rerank_candidates": None,
         "normal_arm_weights.graph": 0.1,
     }
@@ -270,6 +270,10 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         settings = page.get_by_role("region", name="OAM Configs")
         budget = settings.get_by_label("Normal context budget (tokens)", exact=True)
         assert budget.input_value() == "2700"
+        graph = settings.locator('[name="normal.entity_semantic_graph"]')
+        assert graph.input_value() == "corroborated"
+        settings.locator("summary", has_text="Normal").click()
+        graph.select_option("light")
         budget.fill("")
         reset = settings.get_by_role(
             "button", name="Reset Normal context budget (tokens) to server default"
@@ -294,15 +298,18 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
                 "expected_revision": 0,
                 "overrides": {
                     "normal.context_max_tokens": 3200,
+                    "normal.entity_semantic_graph": "light",
                     "default_recall_level": "deep",
                     "query_entity_boost": 0,
                 },
             }
         ]
         assert budget.input_value() == "3200"
+        assert graph.input_value() == "light"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         settings.get_by_role("button", name="Reset all").click()
         assert budget.input_value() == "2700"
+        assert graph.input_value() == "corroborated"
         assert mode.input_value() == "normal"
         with page.expect_response("**/retrieval-settings"):
             settings.get_by_role("button", name="Save changes").click()
@@ -310,6 +317,7 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
             "expected_revision": 1,
             "overrides": {
                 "normal.context_max_tokens": None,
+                "normal.entity_semantic_graph": None,
                 "default_recall_level": None,
                 "query_entity_boost": None,
                 "normal.rerank_candidates": None,

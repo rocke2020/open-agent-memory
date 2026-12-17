@@ -397,7 +397,7 @@
       partial_match_gate: ["off", "user_fact_exchange"],
       fact_source_bodies: ["required", "ranked", "ranked_deduplicated", "assistant_deduplicated"],
       lexical_ranker: ["bm25", "fts"],
-      entity_semantic_graph: ["off", "light", "full"],
+      entity_semantic_graph: ["off", "light", "full", "corroborated"],
     };
     function groupFor(key) {
       const group = key.split(".")[0];
