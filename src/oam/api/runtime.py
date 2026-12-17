@@ -284,6 +284,10 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, max_tokens: int, profile_id: str = "user"
     ) -> dict: ...
 
+    def get_profile_history(
+        self, actor: RequestActor, user_id: str, profile_id: str, *, after: int | None, limit: int
+    ) -> dict: ...
+
     def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict: ...
 
     def list_profiles(self, actor: RequestActor, user_id: str) -> dict: ...
@@ -566,12 +570,17 @@ class DatabaseRuntime:
     ) -> dict:
         from oam.profiles.service import ProfileService
 
-        if not self.config.profile.enabled:
-            raise NotImplementedError("Profile feature is disabled")
-        with self.pool.connection() as connection:
-            authority = self._authorize(connection, actor, user_id, "memory:read")
         return ProfileService(self.config, self.pool).get(
-            authority, max_tokens, profile_id=profile_id
+            self._profile_authority(actor, user_id), max_tokens, profile_id=profile_id
+        )
+
+    def get_profile_history(
+        self, actor: RequestActor, user_id: str, profile_id: str, *, after: int | None, limit: int
+    ) -> dict:
+        from oam.profiles.service import ProfileService
+
+        return ProfileService(self.config, self.pool).history(
+            self._profile_authority(actor, user_id), profile_id, after=after, limit=limit
         )
 
     def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict:

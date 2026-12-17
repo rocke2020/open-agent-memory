@@ -27,6 +27,7 @@ OAM 支持为每个用户保存多份画像。内置的默认画像概述用户�
 | `POST /profiles` | 使用 `name` 和可选 `instruction` 注册持久化画像，也可直接指定 `profile_id` |
 | `GET /profiles` | 列出该用户的持久化画像及其 ID 和显式设置的名称 |
 | `GET /profiles/{profile_id}` | 读取指定画像，不生成 |
+| `GET /profile/history` 或 `GET /profiles/{profile_id}/history` | 读取默认画像或指定画像的历史版本 |
 | `DELETE /profiles/{profile_id}` | 移除具名画像及其已保存版本 |
 | `POST /profiles/{profile_id}/refresh` | 按既有显式刷新行为刷新指定画像 |
 | `GET /profile/policy` | 读取用户级策略和生效设置 |
@@ -62,6 +63,16 @@ profile:
 工作进程按 `profile.schedule_poll_seconds` 轮询，默认 30 秒；每批最多发现 `profile.schedule_batch_size` 份画像，默认 100。发现范围包括此前没有策略或画像状态的用户，并按有界批次公平推进，跳过已暂停的画像和非活跃用户。首次自动创建画像需要合格的记忆或画像数据。计划时间表示有资格开始，并非完成期限。计时器不取消运行中的显式任务。`pending_mode` 仅供展示：接收任务时会根据当前生效策略和输入重新计算应执行的工作，旧待处理状态不能覆盖已修改或关闭的策略。
 
 自动刷新间隔以最近一次接收或成功发布为基准，显式刷新可跳过该间隔。画像终止失败会暂停自动刷新，成功显式刷新后恢复。配置修改不会清除暂停状态或未解决的服务商结果。自动生成等待未完成的前置输入。洞察终止失败仍计入覆盖状态，画像可使用合格证据继续刷新。刷新失败时，只要旧画像的支持仍然合格，即可继续读取旧内容。关闭画像功能会停止自动扫描并拒绝画像 API 操作。
+
+### 画像历史
+
+具备 `memory:read` 权限时，可通过 `GET /v1/users/lin/profile/history` 读取默认画像历史，或通过 `GET /v1/users/lin/profiles/work/history` 读取具名画像历史。读取不调用模型。版本 3 替代版本 2 后，历史列表从版本 2 开始，版本 3 仍通过普通画像接口读取。无变化的刷新、失败的刷新和临时生成均不增加版本。
+
+每条记录包含 `profile_revision`、`previous_content`、当时的 `instruction` 和 `references`。`updated_at` 表示该版本的发布时间，`changed_at` 表示它被下一版替代的时间。早期记录的时间可能为空。正文超出 `profile.max_response_tokens` 时，记录中的正文为 null，引用列表为空，`omitted` 标明预算原因。
+
+响应包含 `items`、`policy_epoch` 和 `next_after`。每页最多检查 `limit` 个历史版本，默认 20，范围 1–50。即使某页没有记录，也要将 `next_after` 作为下一页的 `after`，直到它为 null。OAM 会跳过已清除或依据已失效的画像。移除记忆或洞察会使该用户此前的全部画像版本失效。删除具名画像会清除其历史。
+
+要在源码目录下载历史画像，请按[快速入门](quickstart.md)设置 `OAM_BASE_URL`，需要认证时再设置 `OAM_USER_API_KEY`。运行 `uv run python tools/get_user_profile_history.py lin` 下载默认画像，追加 `--profile-id work` 可下载具名画像。[导出工具](../../tools/get_user_profile_history.py)每次在 `./tmp/` 下新建目录，用替代时间和版本号命名文件。如果正文是一个 JSON 对象，工具会去掉可选的 Markdown 标题和代码围栏，将对象原样保存为 `.json`，保留格式错误。其他正文保存为 `.md`。请妥善保管下载文件，服务端后续删除操作无法清除本地副本。
 
 ## 2. 临时生成自定义画像
 

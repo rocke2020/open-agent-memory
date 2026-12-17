@@ -27,6 +27,7 @@ Saved Profile refresh and one-time generation both use complete Insight bodies w
 | `POST /profiles` | Register a saved Profile by `name` and optional `instruction`, or supply an explicit `profile_id` |
 | `GET /profiles` | List this user's saved Profiles with their IDs and any explicit names |
 | `GET /profiles/{profile_id}` | Read one saved Profile without generation |
+| `GET /profile/history` or `GET /profiles/{profile_id}/history` | Read previous publications of the default or selected Profile |
 | `DELETE /profiles/{profile_id}` | Remove a named Profile and its saved revisions |
 | `POST /profiles/{profile_id}/refresh` | Refresh that Profile, with the existing explicit refresh behavior |
 | `GET /profile/policy` | Read user-level policy and effective settings |
@@ -62,6 +63,16 @@ The full schedule uses the last successful full publication rather than the last
 The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), discovering at most `profile.schedule_batch_size` Profiles per batch (100 by default). Discovery includes users without prior policy or Profile state and advances fairly through bounded batches, skipping paused Profiles and inactive users. Creating a first Profile requires eligible memory or Profile Data. A schedule is an eligibility time, not a completion deadline. Active explicit work is never cancelled by a timer. `pending_mode` is informational: admission recomputes due work from current effective policy and current inputs, so old pending state cannot override a changed or disabled policy.
 
 The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Automatic generation waits for unfinished prerequisites. Terminal Insight failures still appear in coverage and allow the Profile to refresh from eligible evidence. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
+
+### Profile history
+
+With `memory:read`, use `GET /v1/users/lin/profile/history` for the default Profile or `GET /v1/users/lin/profiles/work/history` for a named Profile. Reads make no model calls. When revision 3 replaces revision 2, history starts with revision 2. Read revision 3 through the ordinary Profile route. Unchanged, failed and one-time generations add no revisions.
+
+Each entry includes `profile_revision`, `previous_content`, the original `instruction` and `references`. The revision was published at `updated_at` and replaced at `changed_at`. Older records may lack either timestamp. If the document exceeds `profile.max_response_tokens`, the entry has null content, no references and a budget reason in `omitted`.
+
+The response contains `items`, `policy_epoch` and `next_after`. Each page examines up to `limit` older revisions (default 20, range 1–50). Pass `next_after` as `after` until it is null, even if a page has no items. OAM skips erased documents and those whose evidence is no longer eligible. Removing a Memory or Insight invalidates all earlier Profile revisions for that user. Removing a named Profile deletes its history.
+
+To download the previous documents from a source checkout, set `OAM_BASE_URL` and, for authenticated access, `OAM_USER_API_KEY` as in the [quickstart](quickstart.md). Run `uv run python tools/get_user_profile_history.py lin` or append `--profile-id work`. The [export tool](../tools/get_user_profile_history.py) creates a fresh directory under `./tmp/` for each run. Files use the replacement timestamp and revision number. The tool saves a standalone JSON object verbatim as `.json`, stripping an optional Markdown heading and code fence and preserving any syntax errors. Other documents are saved as `.md`. Keep downloaded files private. Later removals cannot erase local copies.
 
 ## 2. Custom generation without persistence
 

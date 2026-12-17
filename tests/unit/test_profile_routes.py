@@ -9,6 +9,40 @@ from oam.api.app import create_app
 ROOT = Path(__file__).parents[2]
 
 
+async def test_profile_history_routes_select_one_profile_and_bound_the_page():
+    class Runtime:
+        def get_profile_history(self, actor, user_id, profile_id, *, after, limit):
+            assert user_id == "alice"
+            return {
+                "items": [
+                    {
+                        "profile_revision": 1,
+                        "previous_content": f"Previous {profile_id}",
+                        "updated_at": None,
+                        "changed_at": None,
+                        "instruction": None,
+                        "references": [],
+                        "omitted": [],
+                    }
+                ],
+                "next_after": None,
+                "policy_epoch": 1,
+            }
+
+    app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test/v1/users/alice/",
+        headers={"Authorization": "Bearer synthetic"},
+    ) as client:
+        for path, name in [("profile/history", "user"), ("profiles/work/history", "work")]:
+            response = await client.get(path)
+            assert response.status_code == 200
+            assert response.json()["items"][0]["previous_content"] == f"Previous {name}"
+            for invalid in ({"limit": 0}, {"limit": 51}, {"after": 0}, {"after": 2**31}):
+                assert (await client.get(path, params=invalid)).status_code == 422
+
+
 @pytest.mark.parametrize(
     "kind,status,code",
     [

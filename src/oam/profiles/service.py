@@ -51,6 +51,20 @@ def _profile_registration(connection, authority: AuthorizedUser, profile_id: str
     return row
 
 
+def _lock_profile_reader(connection, authority: AuthorizedUser, profile_id: str):
+    if not authority.allows("memory:read"):
+        raise PermissionError("Profile read is denied")
+    bind_user(connection.cursor(), authority)
+    user = connection.execute(
+        "SELECT index_generation_id,policy_epoch FROM users "
+        "WHERE tenant_id=%s AND user_id=%s AND state='active' FOR SHARE",
+        (authority.tenant_id, authority.user_id),
+    ).fetchone()
+    if user is None:
+        raise PermissionError("user is not active")
+    return user, _profile_registration(connection, authority, profile_id)
+
+
 def _current_snapshot(connection, authority: AuthorizedUser, profile_id: str = "user"):
     with connection.cursor(row_factory=dict_row) as cursor:
         bind_user(cursor, authority)
@@ -256,17 +270,9 @@ class ProfileService:
     def read_with_eligibility(
         self, authority: AuthorizedUser, max_tokens: int, *, profile_id: str = "user"
     ) -> tuple[dict[str, Any], bool]:
-        if not authority.allows("memory:read"):
-            raise PermissionError("Profile read is denied")
         with self.pool.connection() as connection, connection.transaction():
-            bind_user(connection.cursor(), authority)
-            row = connection.execute(
-                "SELECT index_generation_id FROM users WHERE tenant_id=%s AND user_id=%s FOR SHARE",
-                (authority.tenant_id, authority.user_id),
-            ).fetchone()
-            registration = _profile_registration(connection, authority, profile_id)
+            (generation, _), registration = _lock_profile_reader(connection, authority, profile_id)
             snapshot = _current_snapshot(connection, authority, profile_id)
-            generation = row[0] if row else None
             if generation is None and snapshot:
                 generation = snapshot["generation_id"]
             if generation is None:
@@ -294,6 +300,73 @@ class ProfileService:
                 result["refresh_operation"] = refresh[0]
             SourceInspector._check_policy(connection, authority, inputs.policy_epoch)
             return result, bool(inputs.eligible_support_ids)
+
+    def history(
+        self, authority: AuthorizedUser, profile_id: str, *, after: int | None, limit: int
+    ) -> dict[str, Any]:
+        key = (authority.tenant_id, authority.user_id)
+        with self.pool.connection() as connection, connection.transaction():
+            (generation, epoch), _ = _lock_profile_reader(connection, authority, profile_id)
+            # A removal closes every Profile and may leave a sanitized worker-only baseline.
+            # Only a subsequent publication of this same Profile supplies a replacement time.
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute(
+                    """
+                    SELECT p.profile_revision,p.sections,p.content,p.instruction,p.support_ids,
+                           p."references",p.input_identity,p.policy_epoch,p.generation_id,
+                           p.published_at,p.input_coverage,p.input_manifest,
+                           successor.published_at AS changed_at
+                    FROM profiles p JOIN profiles successor USING (tenant_id,user_id,profile_id)
+                    WHERE p.tenant_id=%s AND p.user_id=%s AND p.profile_id=%s
+                      AND p.visible_to IS NOT NULL
+                      AND successor.profile_revision=p.profile_revision+1
+                      AND (%s::integer IS NULL OR p.profile_revision < %s)
+                      AND p.policy_epoch >= COALESCE((
+                          SELECT max((stage_state->>'policy_epoch')::bigint) FROM operations
+                          WHERE tenant_id=%s AND user_id=%s AND removal_target_kind IS NOT NULL
+                      ),0)
+                    ORDER BY p.profile_revision DESC LIMIT %s
+                    """,
+                    (*key, profile_id, after, after, *key, limit + 1),
+                )
+                rows = cursor.fetchall()
+            if not rows:
+                return {"items": [], "next_after": None, "policy_epoch": epoch}
+            page = rows[:limit]
+            inputs = load_profile_inputs(
+                connection,
+                authority,
+                generation or page[0]["generation_id"],
+                insights_enabled=self.config.index.insights_enabled,
+                selected_unit_ids=[],
+                stored_support_ids=set().union(*(stored_profile_support_ids(s) for s in page)),
+                include_manifest=True,
+            )
+            items = []
+            for snapshot in page:
+                view = _public_view(
+                    self.config, inputs, snapshot, self.config.profile.max_response_tokens
+                )
+                if view["content"] is None and not view["omitted"]:
+                    continue
+                changed_at = snapshot["changed_at"]
+                items.append(
+                    {
+                        "profile_revision": view["profile_revision"],
+                        "updated_at": view["updated_at"],
+                        "changed_at": changed_at.isoformat() if changed_at else None,
+                        "previous_content": view["content"],
+                        "instruction": view["instruction"],
+                        "references": view["references"],
+                        "omitted": view["omitted"],
+                    }
+                )
+            SourceInspector._check_policy(connection, authority, epoch)
+            return {
+                "items": items,
+                "next_after": page[-1]["profile_revision"] if len(rows) > limit else None,
+                "policy_epoch": epoch,
+            }
 
     def check_policy(self, authority: AuthorizedUser, policy_epoch: int) -> None:
         with self.pool.connection() as connection, connection.transaction():

@@ -7,6 +7,22 @@ class FrozenContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ProfileHistoryItem(FrozenContract):
+    profile_revision: PositiveInt
+    updated_at: str | None
+    changed_at: str | None
+    previous_content: str | None
+    instruction: str | None
+    references: list[dict[str, Any]]
+    omitted: list[dict[str, str]]
+
+
+class ProfileHistoryPage(FrozenContract):
+    items: list[ProfileHistoryItem]
+    next_after: PositiveInt | None
+    policy_epoch: int
+
+
 class ProfileCreate(FrozenContract):
     profile_id: str | None = Field(
         default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"

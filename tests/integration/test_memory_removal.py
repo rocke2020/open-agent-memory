@@ -265,6 +265,24 @@ def _operation_count(database):
         return connection.execute("SELECT count(*) FROM operations").fetchone()[0]
 
 
+async def test_removal_closes_profile_history_even_for_surviving_support(removal_database):
+    database = removal_database
+    history = f"/v1/users/{USER}/profile/history"
+    with _content(database.dsn, database.tenant) as connection:
+        connection.execute("UPDATE profiles SET visible_to=4")
+        connection.execute(
+            "INSERT INTO profiles(tenant_id,user_id,profile_id,profile_revision,sections,"
+            "content,support_ids,input_identity,policy_epoch,generation_id,visible_from) "
+            "SELECT tenant_id,user_id,profile_id,2,sections,content,support_ids,input_identity,"
+            "policy_epoch,generation_id,4 FROM profiles"
+        )
+    async with _client(database.headers) as client:
+        assert (await client.get(history)).json()["items"][0]["previous_content"] == PROFILE_TEXT
+        removed = await client.delete(f"/v1/users/{USER}/memories/{OTHER_MEMORIES[0]}")
+        assert removed.status_code == 202, removed.text
+        assert (await client.get(history)).json()["items"] == []
+
+
 async def test_l1_removal_immediately_excludes_selected_and_dependents(removal_database):
     database = removal_database
     async with _client(database.headers) as client:

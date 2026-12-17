@@ -96,6 +96,7 @@ async def test_remove_named_profile_withdraws_revisions_and_cancels_refresh(
         owner_headers = client.headers.copy()
         client.headers.update(headers)
         await use_created_user_key(client, "bob")
+        assert (await client.get(path + "/history")).json()["detail"]["code"] == "UserUnavailable"
         denied = await client.delete(path)
         assert denied.status_code == 404, denied.text
         assert denied.json()["detail"]["code"] == "UserUnavailable"
@@ -108,6 +109,7 @@ async def test_remove_named_profile_withdraws_revisions_and_cancels_refresh(
         assert (await client.delete(path)).status_code == 204
         assert (await client.delete(base + "/profiles/user")).status_code == 422
         assert (await client.get(path)).status_code == 404
+        assert (await client.get(path + "/history")).json()["detail"]["code"] == "ProfileNotFound"
         assert (await client.get(path + "/policy")).status_code == 404
         assert (await client.post(path + "/refresh", json={})).status_code == 404
         assert (await client.get(base + "/profiles")).json()["items"] == [
@@ -435,6 +437,13 @@ async def test_named_profiles_inherit_policy_and_publish_independent_revisions(
             newer_named = await client.get(base + "/profiles/work")
             assert same_default.json()["profile_revision"] == singular.json()["profile_revision"]
             assert newer_named.json()["profile_revision"] > named.json()["profile_revision"]
+            history = await client.get(base + "/profiles/work/history")
+            assert history.status_code == 200, history.text
+            assert [item["updated_at"] for item in history.json()["items"]] == [
+                named.json()["updated_at"]
+            ]
+            assert history.json()["items"][0]["changed_at"] == newer_named.json()["updated_at"]
+            assert (await client.get(base + "/profile/history")).json()["items"] == []
             response = await client.patch(
                 base + "/profile/policy",
                 json={"refresh_after_consolidation": None, "min_refresh_interval_seconds": None},

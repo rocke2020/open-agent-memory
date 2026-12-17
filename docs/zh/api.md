@@ -70,6 +70,7 @@ v0.3.0 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 
 | `POST /v1/users/{user_id}/profile-data` | 接收已注册的 `profile_data_id`、`subtype`、`content`，要求 `Idempotency-Key`，返回 `202` |
 | `POST /v1/recall` | 接收 `user_id` 和 `query`，使用显式或配置的`fast`、`normal` 或 `deep` 预设召回，不生成最终回答 |
 | `GET /v1/users/{user_id}/profile` | 读取已保存的默认 `user` 画像正文、引用、发布时间和处理元数据，无需生成 |
+| `GET /v1/users/{user_id}/profile/history` 和 `/profiles/{profile_id}/history` | 使用 `memory:read` 权限按版本从新到旧读取[画像历史](profiles.md#画像历史)。将 `next_after` 作为下一页的 `after`。 |
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
 | `POST /v1/users/{user_id}/search-many` | 接收 `queries`，按一个模式共享绝对期限并分配上下文总量，按输入顺序返回每个查询结果 |
 | `POST /v1/users/{user_id}/decompose-and-search` | 接收一个查询。使用一次配置的规划器调用产生有界子查询，或说明回退至原始查询，之后运行相同批量路径 |

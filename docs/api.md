@@ -70,6 +70,7 @@ Write routes resolve the mode-specific identity before consuming the request bod
 | `POST /v1/users/{user_id}/profile-data` | Accept registered structured user information with `profile_data_id`, `subtype` and `content`; require `Idempotency-Key` and return `202`. |
 | `POST /v1/recall` | Accept `user_id` and `query`; run non-generative `fast`, `normal` or `deep` recall, using the configured default when the mode is omitted. |
 | `GET /v1/users/{user_id}/profile` | Read the default saved `user` Profile document, references, publication time and processing metadata without generation. |
+| `GET /v1/users/{user_id}/profile/history` and `/profiles/{profile_id}/history` | Read [previous Profile publications](profiles.md#profile-history) newest first with `memory:read`. Pass `next_after` as `after` for the next page. |
 | `POST /v1/users/{user_id}/profile/refresh` | Return `200` with unchanged stored content and zero generation calls, or `202` with a durable refresh operation; accepts `mode` and optional `instruction` or `reset_instruction`. |
 | `POST /v1/users/{user_id}/search-many` | Accept a caller-provided `queries` list; run one selected recall level with a shared deadline and one divided mode context total, returning ordered per-query outcomes. |
 | `POST /v1/users/{user_id}/decompose-and-search` | Accept one query; use one configured planner call to propose bounded searches, or disclose a direct-query fallback, then run the same batch path. |

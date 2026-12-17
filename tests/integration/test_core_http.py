@@ -2124,6 +2124,11 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
         assert datetime.fromisoformat(payload["updated_at"]).tzinfo is not None
         assert "1990-05-10" in payload["content"]
         assert "brief" in payload["content"]
+        history = "/v1/users/scope/profile/history"
+        first = await client.get(history)
+        assert first.status_code == 200, first.text
+        assert first.json()["items"] == []
+        assert (await client.get(history, headers=headers)).status_code == 404
         exported_profile = await client.post("/v1/users/scope/exports")
         assert exported_profile.status_code == 202, exported_profile.text
         export_id = exported_profile.json()["export_id"]
@@ -2230,7 +2235,7 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
                 if not enabled:
                     disabled_read = await client.get("/v1/users/scope/profile")
                     disabled_refresh = await client.post("/v1/users/scope/profile/refresh", json={})
-                    for response in (disabled_read, disabled_refresh):
+                    for response in (disabled_read, disabled_refresh, await client.get(history)):
                         assert response.status_code == 503, response.text
                         assert response.json()["detail"]["code"] == "CapabilityUnavailable"
             app.state.runtime.config = config
@@ -2271,11 +2276,37 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
         assert process_one(
             config, queue_dsn, content_dsn, models=models, worker_id="profile-default"
         )
-        assert (
-            (await client.get("/v1/users/scope/profile"))
-            .json()["content"]
-            .startswith("## Main content")
-        )
+        current = (await client.get("/v1/users/scope/profile")).json()
+        assert current["content"].startswith("## Main content")
+        page = (await client.get(history, params={"limit": 1})).json()
+        assert page["next_after"] == 2
+        assert len(page["items"]) == 1
+        previous = page["items"][0]
+        assert previous["profile_revision"] == 2
+        assert previous["previous_content"] == custom_view["content"]
+        assert previous["references"] == custom_view["references"]
+        assert previous["instruction"] == custom_view["instruction"]
+        assert previous["updated_at"] == custom_view["updated_at"]
+        assert previous["changed_at"] == current["updated_at"]
+        older = (await client.get(history, params={"after": page["next_after"]})).json()
+        assert older["next_after"] is None
+        assert [item["profile_revision"] for item in older["items"]] == [1]
+        assert older["items"][0]["previous_content"] == payload["content"]
+        assert older["items"][0]["changed_at"] == custom_view["updated_at"]
+        all_items = (await client.get("/v1/users/scope/profiles/user/history")).json()["items"]
+        assert all_items == page["items"] + older["items"]
+        with monkeypatch.context() as limited:
+            limited.setattr(
+                app.state.runtime,
+                "config",
+                config.model_copy(
+                    update={"profile": config.profile.model_copy(update={"max_response_tokens": 1})}
+                ),
+            )
+            omitted = (await client.get(history)).json()["items"][0]
+            assert omitted["previous_content"] is None
+            assert omitted["references"] == []
+            assert omitted["omitted"] == [{"reason": "budget"}]
 
         revised_body = {
             "profile_data_id": "basic",
@@ -2300,6 +2331,9 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
         dirty = await client.get("/v1/users/scope/profile")
         assert dirty.json()["freshness"] == "stale"
         assert dirty.json()["content"] is None
+        assert (await client.get(history)).json()["items"] == []
+        filtered = (await client.get(history, params={"limit": 1})).json()
+        assert filtered["items"] == [] and filtered["next_after"] == 2
         models.fail_profile = True
         failed = await client.post("/v1/users/scope/profile/refresh", json={})
         assert failed.status_code == 202

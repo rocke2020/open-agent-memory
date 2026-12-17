@@ -82,6 +82,7 @@ from oam.contracts.profile import (
     ProfileCreate,
     ProfileDataRequest,
     ProfileGenerateRequest,
+    ProfileHistoryPage,
     ProfilePolicyPatch,
     ProfileRefreshRequest,
 )
@@ -1575,6 +1576,42 @@ def _register_reserved_routes(
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).get_profile(request.state.actor, user_id, budget)
+            )
+        )
+
+    history_after = Query(default=None, ge=1, le=2**31 - 1, description="Exclusive revision cursor")
+    history_limit = Query(default=20, ge=1, le=50, description="Maximum revisions to examine")
+
+    @app.get(
+        "/v1/users/{user_id}/profile/history",
+        tags=["User Profile"],
+        response_model=ProfileHistoryPage,
+    )
+    def get_profile_history(
+        request: Request,
+        user_id: str,
+        after: int | None = history_after,
+        limit: int = history_limit,
+    ) -> dict:
+        """Read previous publications of the default Profile, newest first."""
+        return get_named_profile_history(request, user_id, "user", after, limit)
+
+    @app.get(
+        "/v1/users/{user_id}/profiles/{profile_id}/history",
+        tags=["User Profile"],
+        response_model=ProfileHistoryPage,
+    )
+    def get_named_profile_history(
+        request: Request,
+        user_id: str,
+        profile_id: str,
+        after: int | None = history_after,
+        limit: int = history_limit,
+    ) -> dict:
+        """Read previous publications, continuing with next_after even on an empty page."""
+        return _content_call(
+            lambda: _require_runtime(runtime).get_profile_history(
+                request.state.actor, user_id, profile_id, after=after, limit=limit
             )
         )
 

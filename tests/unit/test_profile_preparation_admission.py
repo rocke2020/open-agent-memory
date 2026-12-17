@@ -98,7 +98,9 @@ def test_named_registry_instruction_survives_retraction_and_explicit_reset(monke
 
         def execute(self, query, params=()):
             self.row = None
-            if "SELECT index_generation_id" in query:
+            if "SELECT index_generation_id,policy_epoch" in query:
+                self.row = ("gen", inputs.policy_epoch)
+            elif "SELECT index_generation_id" in query:
                 self.row = ("gen",)
             elif "SELECT instruction FROM profile_refresh_policies" in query:
                 self.row = (stored["instruction"],)
