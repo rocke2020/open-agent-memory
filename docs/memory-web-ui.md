@@ -82,7 +82,7 @@ The site header shows the connected scope and the active collection's latest rec
 ### Current collection (in development)
 
 1. Open **Retrieve**, select **Use collection default** and run a query. Note the returned mode, context token count and citations.
-2. Open **OAM Configs** to check the inherited deployment defaults. Edit the default mode or context budgets inline. Expand the advanced settings to adjust graph expansion, weights and candidate counts.
+2. Open **OAM Configs** to check the inherited deployment defaults. Select the default mode. Expand a mode to adjust its context budget, graph expansion and candidate counts. Open **Ranking weights** to edit fusion weights.
 3. Select **Save changes**, then rerun the same query and compare the results. To restore inheritance, choose **Reset** beside a field or **Reset all**, then **Save changes**. Viewing requires `memory:read` and saving also requires `memory:append`. [Collection retrieval API](api.md#collection-retrieval-settings-in-development)
 
 ### Deployment defaults

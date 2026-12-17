@@ -208,6 +208,9 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         "query_entity_boost": 0.5,
         "normal.entity_semantic_graph": "corroborated",
         "deep.entity_semantic_graph": "corroborated",
+        "fast.max_results": 10,
+        "normal.max_results": 20,
+        "deep.max_results": 30,
         "fast.personal_evidence_candidates": 0,
         "normal.rerank_candidates": None,
         "normal_arm_weights.graph": 0.1,
@@ -270,10 +273,22 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         page.get_by_role("button", name="Connect", exact=True).click()
         page.get_by_role("button", name="OAM Configs", exact=True).click()
         settings = page.get_by_role("region", name="OAM Configs")
-        assert settings.get_by_label("Default recall mode", exact=True).input_value() == "normal"
+        default_mode = settings.get_by_label("Default recall mode", exact=True)
+        assert default_mode.input_value() == "normal"
+        assert default_mode.locator("option").all_text_contents() == ["Fast", "Normal", "Deep"]
         for mode, tokens in (("Fast", "1800"), ("Normal", "2700"), ("Deep", "3600")):
+            group = settings.locator(f'details:has([name="{mode.lower()}.max_results"])')
+            summary = group.locator("summary")
+            assert summary.inner_text() == f"{mode} retrieval settings"
             control = settings.get_by_label(f"{mode} context budget (tokens)", exact=True)
+            assert control.is_hidden()
+            summary.click()
+            assert control.is_visible()
             assert control.input_value() == tokens
+            control.fill("5000")
+            group.get_by_role("button", name=f"Reset {mode} context budget (tokens)").click()
+            assert control.input_value() == tokens
+            summary.click()
         assert not settings.locator('[name*="personal_evidence"]').count()
         for tier in ("normal", "deep"):
             graph = settings.locator(f'[name="{tier}.entity_semantic_graph"]')
@@ -282,7 +297,8 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         assert budget.input_value() == "2700"
         graph = settings.locator('[name="normal.entity_semantic_graph"]')
         assert graph.input_value() == "corroborated"
-        settings.locator("summary", has_text="Normal").click()
+        normal_settings = settings.locator("summary", has_text="Normal")
+        normal_settings.click()
         graph.select_option("light")
         budget.fill("")
         reset = settings.get_by_role(
@@ -334,6 +350,7 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
             },
         }
 
+        normal_settings.click()
         budget.fill("4500")
         save = settings.get_by_role("button", name="Save changes")
         save.click()
@@ -343,6 +360,7 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         budget.fill("4100")
         assert save.is_disabled()
         settings.get_by_role("button", name="Reload settings").click()
+        normal_settings.click()
         assert budget.input_value() == "2700"
         budget.fill("3200")
         assert save.is_enabled()
@@ -370,6 +388,50 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         assert not errors
     finally:
         context.close()
+
+
+def test_user_reload_settings_only_appears_after_conflict_or_load_failure(inspector_browser):
+    browser, url = inspector_browser
+    reads = iter(["normal", None, "fast"])
+
+    def respond(route):
+        if route.request.method == "PATCH":
+            route.fulfill(status=409, json={"detail": {"code": "MemorySettingsConflict"}})
+            return
+        mode = next(reads)
+        if mode is None:
+            route.fulfill(status=503, json={})
+            return
+        defaults = {"default_recall_level": mode}
+        route.fulfill(
+            json={"baseline": defaults, "effective": defaults, "overrides": {}, "revision": 0}
+        )
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(4000)
+        page.route("**/v1/**", lambda route: route.fulfill(json={"items": []}))
+        page.route("**/retrieval-settings", respond)
+        page.goto(url + "?view=configs")
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        settings = page.get_by_role("region", name="OAM Configs", exact=True)
+        mode = settings.get_by_label("Default recall mode", exact=True)
+        reload_settings = settings.get_by_role("button", name="Reload settings", exact=True)
+        save = settings.get_by_role("button", name="Save changes", exact=True)
+        assert mode.input_value() == "normal"
+        assert reload_settings.is_hidden()
+        mode.select_option("deep")
+        assert reload_settings.is_hidden()
+        save.click()
+        reload_settings.wait_for()
+        assert save.is_disabled()
+        assert mode.input_value() == "deep"
+        reload_settings.click()
+        settings.get_by_text("Server settings are unavailable.", exact=True).wait_for()
+        reload_settings.click()
+        assert mode.input_value() == "fast"
+        assert reload_settings.is_hidden()
 
 
 def test_operator_saves_and_resets_settings_with_an_independent_credential(inspector_browser):

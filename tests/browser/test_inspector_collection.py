@@ -625,6 +625,29 @@ def test_home_summary_uses_full_scope_counts_and_csp_safe_segments(collection):
     assert page.locator("#list-title").inner_text() == "Library"
 
 
+def test_home_link_types_hide_only_zero_count_causal_links(collection):
+    page = collection
+    page.route(
+        "**/memory-stats",
+        lambda route: route.fulfill(
+            json={
+                "resource_count": 7,
+                "memory_categories": {"fact": 50, "preference": 20, "experience": 10},
+                "link_types": {"temporal": 3, "semantic": 1, "entity": 0, "causal": 0},
+            }
+        ),
+    )
+    page.locator('[data-view="home"]').click()
+    links = page.get_by_role("region", name="Link types", exact=True)
+    links.get_by_text("4 memory links", exact=True).wait_for()
+    assert links.locator(".home-distribution-row").all_text_contents() == [
+        "Temporal375%",
+        "Semantic125%",
+        "Entity00%",
+    ]
+    assert links.locator(".home-color-causal").count() == 0
+
+
 def test_library_navigation_distinguishes_the_collection_from_its_items(collection):
     page = collection
     page.locator("#language").select_option("zh-CN")
