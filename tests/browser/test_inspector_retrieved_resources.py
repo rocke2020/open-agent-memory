@@ -319,6 +319,7 @@ def test_retrieve_opens_cited_equation_with_full_page_fallback(inspector_browser
                 json={
                     "resource_id": "report",
                     "title": "Technical report",
+                    "page_count": 12,
                     "active_version": 2,
                     "media_type": "application/pdf",
                 }
@@ -350,10 +351,18 @@ def test_retrieve_opens_cited_equation_with_full_page_fallback(inspector_browser
         playwright.expect(
             detail.get_by_text("Equation · Page 3 · From the original PDF")
         ).to_be_visible()
+        full_page = detail.get_by_role("img", name="Original PDF page 3")
+        playwright.expect(full_page).to_have_js_property("naturalWidth", 1)
+        detail.get_by_role("button", name="Cited evidence").click()
         if crop_available:
-            playwright.expect(detail.locator("img")).to_have_js_property("naturalWidth", 1)
+            crop = detail.locator(".pdf-citation img")
+            playwright.expect(crop).to_have_js_property("naturalWidth", 1)
+            source = detail.locator(".pdf-citation").get_by_text("Source", exact=True)
+            assert crop.bounding_box()["y"] < source.bounding_box()["y"]
         else:
-            playwright.expect(detail.get_by_text("Unavailable", exact=True)).to_be_visible()
+            playwright.expect(
+                detail.locator(".pdf-citation").get_by_text("Unavailable", exact=True)
+            ).to_be_visible()
+        assert images == [{"version": ["2"]}, {"version": ["2"], "figure": ["1"]}]
         detail.get_by_role("button", name="Open original page").click()
-        playwright.expect(detail.locator("img")).to_have_js_property("naturalWidth", 1)
-        assert images == [{"version": ["2"], "figure": ["1"]}, {"version": ["2"]}]
+        playwright.expect(full_page).to_be_in_viewport()
