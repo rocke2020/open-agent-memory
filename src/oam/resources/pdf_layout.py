@@ -1250,12 +1250,16 @@ def extract_pdf_layout(page) -> tuple[PdfLayoutBlock, ...]:
 
 
 def _reading_prose(
-    glyphs: list[_Glyph], textpage, width: float, tables: list[_ReadingTable]
+    glyphs: list[_Glyph],
+    textpage,
+    width: float,
+    tables: list[_ReadingTable],
+    rotated_lines: dict[int, str],
 ) -> str:
-    by_index: dict[int, str | list[_Glyph]] = {table.start: table.body for table in tables}
+    text_blocks = {table.start: table.body for table in tables} | rotated_lines
     lines = _lines(glyphs, gap=max(15, width * 0.024), split_prose_runs=True)
     if not lines:
-        return "\n\n".join(table.body for table in sorted(tables, key=lambda table: table.start))
+        return "\n\n".join(text_blocks[index] for index in sorted(text_blocks))
     # Keep native text when splitting baselines would move a subscript or superscript.
     for upper, lower in zip(lines, lines[1:], strict=False):
         step = upper[0].baseline - lower[0].baseline
@@ -1266,6 +1270,7 @@ def _reading_prose(
         ):
             return ""
     body_size = median(glyph.font_size for glyph in glyphs)
+    by_index: dict[int, str | list[_Glyph]] = dict(text_blocks)
     for line in lines:
         by_index[min(g.index for g in line)] = line
     paragraphs: list[str] = []
@@ -1315,6 +1320,38 @@ def _reading_prose(
     return "\n\n".join(paragraphs) if structured else ""
 
 
+def _split_rotated_reading_lines(
+    textpage, glyphs: list[_Glyph]
+) -> tuple[list[_Glyph], dict[int, str]] | None:
+    rotated = {
+        g.index
+        for g in glyphs
+        if abs(math.remainder(raw.FPDFText_GetCharAngle(textpage, g.index), math.tau)) > 0.01
+    }
+    if not rotated:
+        return glyphs, {}
+
+    # Preserve whole native lines when the character offsets align. A mixed
+    # line needs the native fallback to keep its original text in order.
+    native = textpage.get_text_bounded(errors="replace")
+    if len(native) != textpage.count_chars() or any(native[g.index] != g.char for g in glyphs):
+        return None
+    rotated_lines = {}
+    offset = 0
+    for line in native.splitlines(keepends=True):
+        visible = {
+            offset + index
+            for index, char in enumerate(line)
+            if char.isprintable() and not char.isspace()
+        }
+        if not visible.isdisjoint(rotated):
+            if not visible <= rotated:
+                return None
+            rotated_lines[min(visible)] = literal_markdown(_clean_native_lines(line))
+        offset += len(line)
+    return [g for g in glyphs if g.index not in rotated], rotated_lines
+
+
 def extract_pdf_reading_markdown(page, textpage, *, without_region: PdfRegion | None = None) -> str:
     """Adapt the indexed table geometry to a reading view without losing literal cell text."""
     if page.get_rotation() != 0:
@@ -1334,6 +1371,10 @@ def extract_pdf_reading_markdown(page, textpage, *, without_region: PdfRegion | 
         glyphs = [g for g in glyphs if g.index not in excluded]
     if not glyphs:
         return ""
+    separated = _split_rotated_reading_lines(textpage, glyphs)
+    if separated is None:
+        return ""
+    glyphs, rotated_lines = separated
     width, _ = page.get_size()
     horizontal, vertical = _rulings(page)
     rows = _horizontal_rows(horizontal)
@@ -1353,4 +1394,6 @@ def extract_pdf_reading_markdown(page, textpage, *, without_region: PdfRegion | 
             if candidate.body and not covered.intersection(candidate.glyph_indices):
                 tables.append(candidate)
                 covered.update(candidate.glyph_indices)
-    return _reading_prose([g for g in glyphs if g.index not in covered], textpage, width, tables)
+    return _reading_prose(
+        [g for g in glyphs if g.index not in covered], textpage, width, tables, rotated_lines
+    )

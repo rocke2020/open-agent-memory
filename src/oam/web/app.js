@@ -2880,6 +2880,10 @@
           editor.open = false;
           edit.focus();
         }
+        if (state.resourceQuery) {
+          await loadList(false, currentDetail(generation, view, requestId));
+          return;
+        }
         const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, title: result.title } : row);
         applyList({ items: rows, next_after: state.nextAfter }, false, false);
       } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
