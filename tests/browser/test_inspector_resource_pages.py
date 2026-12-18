@@ -306,6 +306,15 @@ def test_resource_details_filter_by_physical_number(
             }
             if request.query == "include_page_count=true":
                 body["page_count"] = 24
+        elif request.path.endswith("/pages/1"):
+            body = {
+                "resource_id": "handbook",
+                "version": 1,
+                "page": 1,
+                "page_count": 24,
+                "method": "local",
+                "state": "no_text",
+            }
         else:
             body = {"items": []}
         route.fulfill(json=body)
@@ -323,7 +332,8 @@ def test_resource_details_filter_by_physical_number(
 
         details = page.locator("#detail")
         if media_type == "application/pdf":
-            details.get_by_role("button", name="Extracted passages", exact=True).click()
+            details.get_by_role("button", name="Details", exact=True).click()
+            details.get_by_text("Extracted passages", exact=True).click()
         playwright.expect(details.get_by_text("Maintenance", exact=True)).to_be_visible()
         total = details.get_by_text(f"Total {label.lower()}s", exact=True).locator("..").last
         playwright.expect(total).to_contain_text("24")

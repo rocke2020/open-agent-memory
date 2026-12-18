@@ -291,7 +291,7 @@
   function clearSourceMessages() {
     closeAudioClip();
     clearPdfReader();
-    clearPassageImages();
+    clearResourceReads();
     if (retrievedImageUrl) {
       URL.revokeObjectURL(retrievedImageUrl);
       retrievedImageUrl = null;
@@ -1773,8 +1773,9 @@
     const generation = state.generation;
     const requestId = ++state.listRequest;
     state.pendingListRequest = requestId;
-    const isCurrent = () => current(generation) && view === state.view && requestId === state.listRequest && (!background || !state.resourceExport);
     const detailRequest = state.detailRequest;
+    const isCurrent = () => current(generation) && view === state.view && requestId === state.listRequest &&
+      (!background || (!state.resourceExport && detailRequest === state.detailRequest));
     const savedTitles = view === "resources" ? new Map() : null;
     pendingResourceListTitles = savedTitles;
     const memoryId = view === "memories" ? state.collectionMemoryId : "";
@@ -2039,7 +2040,7 @@
       const row = element("li");
       const title = resource ? resourceTitle(item)
         : image ? image.filename || msg("Image") : insightTitle(item) || item.text || id;
-      const control = button("", () => openItem(item), "list-item");
+      const control = button("", event => openItem(item, event.currentTarget), "list-item");
       control.append(element("span", title, resource ? "resource-title" : "item-title"));
       control.dataset.unitId = item.unit_id || id;
       control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
@@ -2078,7 +2079,13 @@
         clearSourceMessages();
         byId("detail").replaceChildren(element("p", msg("No current {view} are available.", { view: viewLabel(state.view) })));
       } else if (!state.items.some(item => itemKey(item) === state.selectedItemKey)) {
-        openItem(state.items[0]);
+        // A PDF takes the workspace only after the user chooses a document.
+        if (isPdfResource(state.items[0])) {
+          clearSourceMessages();
+          state.detailRequest += 1;
+          state.selectedItemKey = null;
+          byId("detail").replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
+        } else openItem(state.items[0]);
       }
     }
   }
@@ -2340,7 +2347,34 @@
     if (matchMedia("(max-width: 60rem)").matches) panel.scrollIntoView({ block: "start" });
   }
 
-  async function openItem(item) {
+  function pdfReturnAction(opener) {
+    const list = byId("item-list");
+    const listTop = list.scrollTop, windowTop = window.scrollY;
+    const trace = byId("detail").querySelector(".trace-record");
+    const candidates = opener.closest(".trace-candidates");
+    const candidatesTop = candidates?.scrollTop;
+    return () => {
+      state.detailRequest += 1;
+      clearSourceMessages();
+      const detail = byId("detail");
+      if (trace) {
+        detail.replaceChildren(trace);
+        selectRetrievalView(trace.dataset.view);
+      } else if (state.view === "retrieve" && state.latestRetrieval) {
+        showRetrieval(state.latestRetrieval);
+      } else {
+        detail.replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
+      }
+      const control = opener.isConnected ? opener : list.querySelector('[aria-current="true"]');
+      control?.focus({ preventScroll: true });
+      list.scrollTop = listTop;
+      if (candidates) candidates.scrollTop = candidatesTop;
+      window.scrollTo(0, windowTop);
+    };
+  }
+
+  async function openItem(item, opener) {
+    const back = opener && (state.view === "resources" || item.kind === "resource_passage") && pdfReturnAction(opener);
     clearSourceMessages();
     openCollectionReader();
     if (state.view === "retrieve") selectRetrievalView(null);
@@ -2363,11 +2397,14 @@
         if (!currentDetail(generation, view, requestId)) return;
       }
       if (["resources", "profile-data"].includes(state.view)) {
-        const suffix = view === "resources" && !isPdfResource(item) ? "?include_page_count=true" : "";
-        const detail = await json(route(`${resourcePath(item)}${suffix}`));
-        if (current(generation) && state.view === view && requestId === state.detailRequest) showResource(detail);
+        const suffix = view === "resources" ? "?include_page_count=true" : "";
+        const detail = await readResourceDetail(item, suffix);
+        if (!currentDetail(generation, view, requestId)) return;
+        if (isPdfResource(detail) && !back) {
+          byId("detail").replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
+        } else showResource(detail, back);
       } else if (state.view === "retrieve" && item.kind === "resource_passage") {
-        await showRetrievedResource(item, generation, view, requestId);
+        await showRetrievedResource(item, generation, view, requestId, back);
       } else if (state.view === "retrieve" && !["fact", "insight"].includes(item.kind)) {
         byId("detail").replaceChildren(element("h3", msg("Retrieved passage")), element("p", item.text, "source-text"));
         appendExcerptNotice(byId("detail"), item.excerpt);
@@ -2763,16 +2800,37 @@
 
   let retrievedImageUrl = null;
   let disposePdfReader = null;
-  let disposePassageImages = null;
+  let disposeResourceRead = null;
 
   function clearPdfReader() {
     disposePdfReader?.();
     disposePdfReader = null;
   }
 
-  function clearPassageImages() {
-    disposePassageImages?.();
-    disposePassageImages = null;
+  function readResourceDetail(item, suffix = "") {
+    const controller = new AbortController();
+    disposeResourceRead = () => controller.abort();
+    return json(route(resourcePath(item) + suffix), { signal: controller.signal });
+  }
+
+  function clearResourceReads() {
+    disposeResourceRead?.();
+    disposeResourceRead = null;
+  }
+
+  function resourceAccessLost(error) {
+    return ["AuthenticationFailed", "AdministrationDenied", "SourceUnavailable", "UserUnavailable"].includes(error.message);
+  }
+
+  function unavailableSource() {
+    state.detailRequest += 1;
+    clearSourceMessages();
+    byId("detail").replaceChildren(element("p", msg("This item is no longer available under current policy.")));
+  }
+
+  function originalReadFailed(item, error) {
+    if (isPdfResource(item) && resourceAccessLost(error)) unavailableSource();
+    else showError(error);
   }
 
   function appendExcerptNotice(detail, excerpt) {
@@ -2790,7 +2848,7 @@
     return msg(kind === "equation" ? "Equation" : "Figure");
   }
 
-  function appendCitedPdfCrop(detail, item, locator, previews) {
+  function appendCitedPdfCrop(detail, item, locator, previews, openPage) {
     const base = `${resourcePath(item)}/pages/${locator.page}/image?version=${item.active_version}`;
     const label = pdfVisualLabel(locator.visual_kind);
     const note = msg("{type} · Page {page} · From the original PDF", { type: label, page: locator.page });
@@ -2798,25 +2856,28 @@
     const original = element("button", msg("Open original page"), "secondary");
     original.type = "button";
     detail.append(element("p", note, "form-note"), slot, original);
-    previews.set(slot, { slot, path: `${base}&figure=${locator.figure}`, text: note, original, fullPage: base });
+    const preview = { slot, path: `${base}&figure=${locator.figure}`, text: note };
+    if (openPage) original.addEventListener("click", openPage);
+    else Object.assign(preview, { original, fullPage: base });
+    previews.set(slot, preview);
   }
 
-  async function showRetrievedResource(item, generation, view, requestId) {
+  async function showRetrievedResource(item, generation, view, requestId, back) {
     const citation = item.citations?.[0];
     if (!citation?.source_id || !Number.isInteger(citation.source_version)) throw new Error("ResourceUnavailable");
-    const resource = await json(route(resourcePath({ resource_id: citation.source_id })));
+    const resource = await readResourceDetail({ resource_id: citation.source_id });
     if (!currentDetail(generation, view, requestId)) return;
-    if (resource.active_version !== citation.source_version) throw new Error("ResourceUnavailable");
-    const detail = byId("detail");
-    detail.replaceChildren(
-      element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"),
-    );
-    const crop = hasPdfCrop(resource, citation);
-    if (isPdfResource(resource) && !crop) {
-      const page = citation.page ?? 1;
-      if (!Number.isSafeInteger(page) || page < 1) throw new Error("ResourceUnavailable");
-      appendPdfReader(detail, resource, page);
+    if (resource.resource_id !== citation.source_id || resource.active_version !== citation.source_version) throw new Error("ResourceUnavailable");
+    const pdf = isPdfResource(resource);
+    const detail = pdf ? element("section", undefined, "pdf-citation") : byId("detail");
+    if (pdf) {
+      const count = resource.pdf_markdown?.page_count || resource.page_count;
+      if (!Number.isSafeInteger(citation.page) || citation.page < 1 || (count && citation.page > count)) throw new Error("ResourceUnavailable");
+      detail.tabIndex = -1;
+    } else {
+      detail.replaceChildren(element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"));
     }
+    const crop = hasPdfCrop(resource, citation);
     detail.append(element("h4", crop ? pdfVisualLabel(citation.visual_kind) : msg(citation.asset ? "Image" : "Paragraph")));
     if (citation.slide != null) detail.append(labelValue(msg("Slide"), citation.slide));
     if (citation.page != null) detail.append(labelValue(msg("Page"), citation.page));
@@ -2832,12 +2893,10 @@
     } else {
       detail.append(element("p", item.text, "source-text"));
       appendExcerptNotice(detail, item.excerpt);
-      if (crop) {
-        const previews = new Map();
-        appendCitedPdfCrop(detail, resource, citation, previews);
-        disposePassageImages = observePassageImages(previews);
-      }
       for (const locator of item.citations) appendAudioClip(detail, resource, locator);
+    }
+    if (pdf) {
+      showResource(resource, back, { page: citation.page, detail, crop: crop && citation });
     }
     detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Version"), citation.source_version));
     if (item.unit_id) detail.append(labelValue(msg("Passage ID"), item.unit_id));
@@ -2895,9 +2954,9 @@
     return editor;
   }
 
-  function showResource(item) {
-    const detail = byId("detail");
+  function showResource(item, back, cited) {
     const pdf = isPdfResource(item);
+    const detail = pdf ? element("div", undefined, "pdf-details") : byId("detail");
     const metadata = [
       labelValue(msg("Media type"), item.media_type),
       labelValue(msg("Active version"), item.active_version),
@@ -2905,9 +2964,11 @@
       labelValue("SHA-256", item.sha256),
       labelValue(msg("Index operation"), item.operation_status ? enumLabel(item.operation_status) : msg("Pending")),
     ];
-    const heading = element("h3", resourceTitle(item), "resource-title");
-    detail.replaceChildren(element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"), heading);
-    if (!item.profile_data_id) detail.append(resourceTitleEditor(item, heading));
+    const title = cited && !item.title ? item.metadata?.filename || resourceTitle(item) : resourceTitle(item);
+    const heading = element("h3", title, "resource-title");
+    const pdfPassages = pdf && element("details");
+    if (!pdf) detail.replaceChildren(element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"), heading);
+    if (!item.profile_data_id && !cited) detail.append(resourceTitleEditor(item, heading));
     if (item.profile_data_id) {
       detail.append(...metadata, labelValue(msg("Subtype"), item.subtype), element("h4", msg("Exact Profile fields")));
       for (const value of item.mapped_fields || []) {
@@ -2922,13 +2983,7 @@
       detail.append(element("p", item.abstract, "source-text"));
     }
     if (pdf) {
-      const passages = element("details");
-      appendPdfReader(detail, item, 1, () => {
-        passages.open = true;
-        passages.firstElementChild.focus();
-      });
-      appendResourcePassages(passages, item);
-      detail.append(passages);
+      detail.append(pdfPassages);
     } else if (item.markdown_images?.length) {
       const reader = element("article", msg("Loading details…"), "pdf-page-body");
       detail.append(reader);
@@ -2941,15 +2996,15 @@
       loadMarkdownReader(reader, item);
     } else if (item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
     const actions = element("div", undefined, "actions");
-    if (!pdf) {
-      actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
-      actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    if (!pdf) actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
+    actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    if (!cited) {
+      actions.append(button(msg("Revise"), () => showResourceForm(item)));
+      actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     }
-    actions.append(button(msg("Revise"), () => showResourceForm(item)));
-    actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
     if (item.operation_id) actions.append(button(msg("Operation status"), () => showOperation(item.operation_id)));
     detail.append(actions);
-    if (!item.profile_data_id) {
+    if (!item.profile_data_id && !cited) {
       const form = element("form", undefined, "inline-fields resource-metadata-editor");
       const labels = element("input"); labels.value = (item.labels || []).join(", ");
       const save = element("button", msg("Save labels"), "secondary"); save.type = "submit";
@@ -2972,8 +3027,10 @@
         } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
         finally { save.disabled = false; }
       });
-      detail.append(form, ...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+      detail.append(form);
     }
+    if (!item.profile_data_id) detail.append(...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+    if (pdf) appendPdfReader(item, { details: detail, heading, back, cited, passages: pdfPassages });
   }
 
   function* markdownImages(text) {
@@ -3000,7 +3057,7 @@
 
   async function loadMarkdownReader(reader, item) {
     const controller = new AbortController();
-    disposePassageImages = () => controller.abort();
+    disposeResourceRead = () => controller.abort();
     const paths = new Set(item.markdown_images);
     try {
       const response = await request(route(originalPath(item)), { signal: controller.signal });
@@ -3020,13 +3077,13 @@
         offset = end;
       }
       renderPdfMarkdown(reader, text.slice(offset));
-      if (previews.size) disposePassageImages = observePassageImages(previews);
+      if (previews.size) disposeResourceRead = observePassageImages(previews);
     } catch (error) {
       if (!controller.signal.aborted && reader.isConnected) setText(reader, errorMessage(error));
     }
   }
 
-  function observePassageImages(previews) {
+  function observePassageImages(previews, onError) {
     const controller = new AbortController();
     const { signal } = controller;
     const urls = new Set();
@@ -3086,7 +3143,17 @@
       const unavailable = () => {
         if (!active()) return;
         downloads.delete(path);
-        slot.replaceChildren(element("p", msg("Unavailable"), "form-note"));
+        slot.replaceChildren(element("span", msg("Unavailable"), "form-note"));
+        if (preview.retry) {
+          preview.retry.hidden = false;
+          preview.retry.onclick = () => {
+            preview.tile.focus({ preventScroll: true });
+            preview.retry.hidden = true;
+            slot.replaceChildren();
+            previews.set(preview.tile, preview);
+            observer.observe(preview.tile);
+          };
+        }
         if (original) preview.original.disabled = false;
       };
       if (!active()) return;
@@ -3100,7 +3167,10 @@
         image.addEventListener("error", unavailable, { once: true });
         image.src = url;
         slot.replaceChildren(image);
-      } catch (_) { unavailable(); }
+      } catch (error) {
+        if (active()) onError?.(error);
+        unavailable();
+      }
     }
 
     return () => {
@@ -3110,14 +3180,14 @@
     };
   }
 
-  function appendResourcePassages(detail, item) {
+  function appendResourcePassages(detail, item, onError) {
     const pageKey = item.media_type === "application/pdf" ? "page" : "slide";
     const pageLabel = msg(pageKey === "page" ? "Page" : "Slide");
     const hasPages = isPdfResource(item) || item.page_count > 0 || item.passages?.some(passage => Number.isInteger(passage.locator?.[pageKey]));
     const results = element("div");
 
     function render({ passages = [], passages_truncated }) {
-      clearPassageImages();
+      clearResourceReads();
       results.replaceChildren();
       const previews = new Map();
       let previousPage;
@@ -3140,14 +3210,12 @@
         if (asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, asset)));
         results.append(row);
       }
-      if (previews.size) disposePassageImages = observePassageImages(previews);
+      if (previews.size) disposeResourceRead = observePassageImages(previews, onError);
       if (!passages.length) results.append(element("p", msg("No matching items.")));
       if (passages_truncated) results.append(element("p", msg("More passages exist than this detail view displays.")));
     }
 
     const heading = element(isPdfResource(item) ? "summary" : "h4", msg("Extracted passages"));
-    heading.id = "extracted-passages";
-    heading.tabIndex = -1;
     if (isPdfResource(item) || !item.markdown_images?.length) detail.append(heading);
     if (Number.isInteger(item.page_count)) {
       detail.append(labelValue(msg(pageKey === "page" ? "Total pages" : "Total slides"), item.page_count));
@@ -3160,24 +3228,26 @@
       number.required = true;
       const apply = element("button", msg("Apply filters"));
       apply.type = "submit";
-      let filterRequest = 0;
       form.append(field(pageLabel, number), apply, button(msg("All"), () => {
-        filterRequest += 1;
         form.reset();
         render(item);
       }));
       form.addEventListener("submit", async event => {
         event.preventDefault();
-        const requestId = ++filterRequest;
-        clearPassageImages();
+        clearResourceReads();
+        const controller = new AbortController();
+        const { signal } = controller;
+        disposeResourceRead = () => controller.abort();
         results.replaceChildren(element("p", msg("Loading details…")));
         try {
-          const filtered = await json(route(`${resourcePath(item)}?${new URLSearchParams({ page: number.valueAsNumber })}`));
-          if (!results.isConnected || requestId !== filterRequest) return;
+          const query = new URLSearchParams({ page: number.valueAsNumber });
+          const filtered = await json(route(`${resourcePath(item)}?${query}`), { signal });
+          if (!results.isConnected || signal.aborted) return;
           if (filtered.active_version !== item.active_version) throw new Error("ResourceUnavailable");
           render(filtered);
         } catch (error) {
-          if (results.isConnected && requestId === filterRequest) {
+          if (results.isConnected && !signal.aborted) {
+            onError?.(error);
             results.replaceChildren(element("p", errorMessage(error)));
           }
         }
@@ -3274,43 +3344,80 @@
     }
   }
 
-  function appendPdfReader(detail, item, initialPage, openPassages) {
+  function appendPdfReader(item, { details, heading, back, cited, passages }) {
     const generation = state.generation, view = state.view;
-    const mount = element("div");
     const reader = element("section", undefined, "pdf-reader");
     setAttribute(reader, "aria-label", msg("PDF reader"));
-    const position = element("strong");
+    const header = element("div", undefined, "pdf-header");
+    const toolbar = element("div", undefined, "pdf-toolbar");
+    const returnButton = button(msg(cited ? "Back to results" : "Back to Library"), back);
+    const allPages = button(msg("All pages"), () => showGrid(true));
+    const position = element("strong", undefined, "pdf-position");
     position.setAttribute("aria-live", "polite");
     const number = element("input");
     number.type = "number";
     number.min = "1";
     number.required = true;
-    const previous = button(msg("Previous page"), () => jump(page - 1));
-    const next = button(msg("Next page"), () => jump(page + 1));
-    const go = element("button", msg("Go to page"), "secondary");
+    setAttribute(number, "aria-label", msg("Page number"));
+    const previous = button("‹", () => jump(page - 1));
+    const next = button("›", () => jump(page + 1));
+    const go = element("button", "↵", "secondary");
     go.type = "submit";
-    const navigation = element("form", undefined, "actions pdf-page-navigation");
-    navigation.append(previous, next, field(msg("Page number"), number), go);
+    for (const [control, label] of [[previous, "Previous page"], [next, "Next page"], [go, "Go to page"]]) {
+      setAttribute(control, "aria-label", msg(label));
+      setAttribute(control, "title", msg(label));
+    }
+    const navigation = element("form", undefined, "pdf-page-navigation");
+    navigation.append(previous, number, go, next);
+    // A late page count must not replace an explicit page choice with the grid.
+    number.addEventListener("input", () => { discovering = false; });
     navigation.addEventListener("submit", event => {
       event.preventDefault();
+      discovering = false;
       jump(number.valueAsNumber);
     });
-    const toolbar = element("div", undefined, "actions");
-    const original = button(msg("Original page"), () => {
-      if (!selected) return;
-      selected.showedOriginal = true;
-      if (preview.hidden) showImage(selected);
-      else hideImage();
+    function setDetails(open) {
+      if (open === !details.hidden) return;
+      details.hidden = !open;
+      setText(toggle, msg(open ? "View" : "Details"));
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) appendResourcePassages(passages, item, checkPreviewAccess);
+      else {
+        clearResourceReads();
+        passages.replaceChildren();
+      }
+    }
+
+    const toggle = button(msg("Details"), () => {
+      if (!details.hidden && fromGrid) showGrid(true);
+      else {
+        fromGrid = !grid.hidden;
+        discovering = false;
+        setDetails(details.hidden);
+        jump(page);
+      }
     });
-    original.setAttribute("aria-expanded", "false");
-    original.setAttribute("aria-controls", "pdf-original-page");
-    const download = () => button(msg("Download original"), () => downloadOriginal(item));
-    const openOriginal = () => button(msg("Open original PDF"), () => openOriginalPdf(item));
-    const close = button(msg("Close PDF reader"), closeReader);
-    const passages = openPassages && button(msg("Extracted passages"), openPassages);
-    toolbar.append(original, openOriginal(), download());
-    if (passages) toolbar.append(passages);
-    toolbar.append(close);
+    toggle.setAttribute("aria-controls", "pdf-details");
+    toggle.setAttribute("aria-expanded", "false");
+    details.id = "pdf-details";
+    details.hidden = true;
+    const grid = element("ol", undefined, "pdf-grid");
+    grid.hidden = true;
+    const controls = element("div", undefined, "pdf-controls");
+    toolbar.append(returnButton, heading, button(msg("Open original"), () => openOriginalPdf(item)), toggle);
+    controls.append(allPages, position, navigation);
+    header.append(toolbar, controls);
+    if (cited) {
+      const evidence = button(msg("Cited evidence"), () => {
+        if (page !== cited.page || !details.hidden || !grid.hidden) {
+          setDetails(false);
+          jump(cited.page);
+        }
+        cited.detail.focus();
+        cited.detail.scrollIntoView({ block: "start" });
+      });
+      controls.append(evidence);
+    }
     const options = element("div", undefined, "pdf-reading-methods");
     const choice = element("select");
     const replacePage = button(msg("Replace this page"), () => startReplacement(selected, "page", choice.value));
@@ -3335,19 +3442,28 @@
     notice.setAttribute("role", "status");
     const body = element("article", undefined, "pdf-page-body");
     const preview = element("div", undefined, "pdf-page-preview");
-    preview.id = "pdf-original-page";
     preview.tabIndex = 0;
     preview.setAttribute("role", "region");
     setAttribute(preview, "aria-label", msg("Original page"));
     preview.hidden = true;
-    reader.append(position, navigation, toolbar, method, progress, origin, options, notice, preview, body);
-    detail.append(mount);
+    details.prepend(method, progress, origin, options, notice, body);
+    reader.append(header, grid, preview, details);
+    const citationImages = new Map();
+    if (cited) {
+      if (cited.crop) appendCitedPdfCrop(cited.detail, item, cited.crop, citationImages, () => {
+        preview.focus({ preventScroll: true });
+        reader.scrollIntoView({ block: "start" });
+      });
+      reader.append(cited.detail);
+    }
+    byId("detail").replaceChildren(reader);
 
     const labels = { local: "Local", vlm: "VLM transcription", mineru: "MinerU" };
     let summary = item.pdf_markdown;
-    let page = initialPage, count = summary?.page_count || item.page_count || null;
-    let selected = null, preferredMethod = null, imageUrl = null, imageRequest = 0;
-    let imageController = null;
+    let page = cited?.page || 1, count = summary?.page_count || item.page_count || null;
+    let fromGrid = false, discovering = !cited && !count;
+    let disposeImages = null;
+    let selected = null, preferredMethod = null, imageUrl = null;
     let documentSubmitting = false;
     const figureUrls = new Set();
     const active = selection => selection && selected === selection && reader.isConnected && current(generation) && view === state.view;
@@ -3387,7 +3503,9 @@
       const failed = () => slot.replaceChildren(element("span", msg("Unavailable")));
       body.append(slot);
       try {
-        const blob = await pdfPng(pagePath(selection, "/image") + `&figure=${number}`, { shouldHandleUnauthorized: available });
+        const blob = await pdfPng(pagePath(selection, "/image") + `&figure=${number}`, {
+          signal: selection.controller.signal, shouldHandleUnauthorized: available,
+        });
         if (!available()) return;
         const url = URL.createObjectURL(blob);
         figureUrls.add(url);
@@ -3408,72 +3526,98 @@
         }, { once: true });
         slot.append(image, button(msg("Download cited image"), () => saveDownload(blob, `figure-${number}.png`)));
         image.src = url;
-      } catch (_) {
-        if (available()) failed();
+      } catch (error) {
+        if (!available()) return;
+        if (accessLost(error)) unavailableSource();
+        else failed();
       }
     }
 
-    function hideImage() {
-      imageRequest++;
-      imageController?.abort();
-      imageController = null;
-      if (imageUrl) URL.revokeObjectURL(imageUrl);
-      imageUrl = null;
-      preview.replaceChildren();
-      preview.hidden = true;
-      body.hidden = false;
-      original.setAttribute("aria-expanded", "false");
-    }
-
     async function showImage(selection) {
-      if (!active(selection) || !preview.hidden) return;
-      const requestId = ++imageRequest;
-      const controller = new AbortController();
-      imageController = controller;
-      const currentImage = () => active(selection) && requestId === imageRequest;
       const unavailable = () => {
-        if (!currentImage()) return;
-        if (imageUrl) URL.revokeObjectURL(imageUrl);
-        imageUrl = null;
-        body.hidden = false;
-        preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
+        if (!active(selection)) return;
+        preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")),
+          button(msg("Retry"), () => jump(page)));
       };
       preview.hidden = false;
-      body.hidden = selection.preferOriginal === true;
-      original.setAttribute("aria-expanded", "true");
       preview.replaceChildren(element("p", msg("Loading original page…")));
       try {
-        const blob = await pdfPng(pagePath(selection, "/image"), { signal: controller.signal });
-        if (!currentImage()) return;
+        const blob = await pdfPng(pagePath(selection, "/image"), { signal: selection.controller.signal });
+        if (!active(selection)) return;
         imageUrl = URL.createObjectURL(blob);
         const image = element("img");
         setAttribute(image, "alt", msg("Original PDF page {page}", { page: selection.page }));
         image.addEventListener("error", unavailable, { once: true });
+        if (cited) image.addEventListener("load", () => {
+          if (active(selection) && document.activeElement === cited.detail) cited.detail.scrollIntoView({ block: "start" });
+        }, { once: true });
         image.src = imageUrl;
         preview.replaceChildren(image);
-      } catch (_) { unavailable(); }
+      } catch (error) {
+        if (!active(selection)) return;
+        if (accessLost(error)) unavailableSource();
+        else if (error.message === "PdfPageOutOfRange") preview.replaceChildren(element("p", msg("Unavailable")));
+        else unavailable();
+      }
+    }
+
+    function accessLost(error) {
+      if (error.message === "PdfPageOutOfRange") return page === cited?.page && grid.hidden;
+      return error.message === "ResourceUnavailable" || resourceAccessLost(error);
+    }
+
+    function checkPreviewAccess(error) {
+      if (accessLost(error)) unavailableSource();
     }
 
     function disposeSelection() {
+      disposeImages?.();
+      disposeImages = null;
+      grid.replaceChildren();
       clearTimeout(selected?.timer);
+      selected?.controller.abort();
       selected = null;
-      hideImage();
+      if (imageUrl) URL.revokeObjectURL(imageUrl);
+      imageUrl = null;
+      preview.replaceChildren();
+      preview.hidden = true;
+      for (const slot of citationImages.keys()) slot.replaceChildren();
       clearPageBody();
     }
 
-    function closeReader() {
-      clearPdfReader();
-      const open = button(msg("Open PDF reader"), () => {
-        mountReader();
-        number.focus({ preventScroll: true });
-      });
-      const actions = element("div", undefined, "actions");
-      actions.append(open, openOriginal(), download());
-      mount.replaceChildren(actions);
-      open.focus({ preventScroll: true });
+    function showGrid(restore) {
+      disposeSelection();
+      discovering = false;
+      setDetails(false);
+      grid.hidden = false;
+      navigation.hidden = allPages.hidden = true;
+      if (cited) cited.detail.hidden = true;
+      setText(position, msg("Pages ({count})", { count }));
+      const previews = new Map();
+      for (let i = 1; i <= count; i++) {
+        const cell = element("li");
+        const tile = button("", () => jump(i), "pdf-tile");
+        const label = msg("Page {page}", { page: i });
+        setAttribute(tile, "aria-label", label);
+        const slot = element("span", undefined, "pdf-thumbnail");
+        tile.append(slot, element("span", i, "pdf-number"));
+        if (restore && i === page) tile.setAttribute("aria-current", "page");
+        const retry = element("button", msg("Retry"), "secondary pdf-retry");
+        retry.type = "button";
+        retry.hidden = true;
+        cell.append(tile, retry);
+        grid.append(cell);
+        previews.set(tile, { slot, tile, retry, text: label, path: `${resourcePath(item)}/pages/${i}/image?${version}` });
+      }
+      const target = grid.querySelector('[aria-current="page"]') || grid.querySelector("button");
+      target.focus({ preventScroll: true });
+      if (restore) target.scrollIntoView({ block: "center" });
+      else reader.scrollIntoView({ block: "start" });
+      disposeImages = observePassageImages(previews, checkPreviewAccess);
     }
 
     function updateNavigation() {
+      allPages.hidden = !(count > 1);
       setText(position, msg(count ? "Page {page} of {count}" : "Page {page}", { page, count }));
       if (count) number.max = String(count);
       else number.removeAttribute("max");
@@ -3483,30 +3627,28 @@
       if (count) setText(replaceDocument, msg("Replace all {count} pages", { count }));
     }
 
-    function jump(target, focus = true) {
-      if (!Number.isSafeInteger(target) || target < 1 || (focus && count && target > count)) return;
-      if (focus) number.focus({ preventScroll: true });
-      if (target === selected?.page) {
-        number.value = String(page);
-        if (selected.checkFailed) readPage(selected);
-        return;
-      }
+    function jump(target) {
+      if (!Number.isSafeInteger(target) || target < 1 || (count && target > count)) return;
       disposeSelection();
+      grid.hidden = true;
+      navigation.hidden = false;
       page = target;
       number.value = String(page);
-      selected = { page, readId: 0, available: [] };
+      selected = { page, controller: new AbortController(), readId: 0, available: [] };
       updateNavigation();
+      number.focus({ preventScroll: true });
+      reader.scrollIntoView({ block: "start" });
       updateText(method, summary?.method ? msg("Reading method: {method}", { method: msg(labels[summary.method]) }) : "");
       updateText(origin, "");
       renderOptions(selected);
-      readPage(selected);
-    }
-
-    function mountReader() {
-      mount.replaceChildren(reader);
-      disposePdfReader = disposeSelection;
-      updateProgress();
-      jump(page, false);
+      if (details.hidden) showImage(selected);
+      if (!details.hidden || !count) readPage(selected);
+      if (cited) {
+        cited.detail.hidden = !details.hidden || page !== cited.page;
+        if (!cited.detail.hidden && citationImages.size) {
+          disposeImages = observePassageImages(new Map(citationImages), checkPreviewAccess);
+        }
+      }
     }
 
     function updateText(node, text) {
@@ -3584,14 +3726,7 @@
       }[result.content_origin];
       updateText(origin, retained ? msg(retained) : "");
       if (result.state === "ready") {
-        selection.preferOriginal = result.prefer_original_page === true;
-        if (!selection.preferOriginal) body.hidden = false;
-        updateText(notice, selection.preferOriginal ? msg("The original page preserves the PDF layout.") :
-          result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
-        if (selection.preferOriginal && !selection.showedOriginal) {
-          selection.showedOriginal = true;
-          showImage(selection);
-        }
+        updateText(notice, result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
         const figures = figureCount(selection, result);
         const display = figures === 1 && typeof result.display_markdown === "string"
           ? result.display_markdown : "";
@@ -3624,10 +3759,6 @@
       if (result.state === "pending") updateText(notice, msg(result.operation_status === "processing" ? "Processing this page…" : "Waiting to process this page…"));
       else if (result.state === "failed") updateText(notice, msg("This page could not be processed."));
       else updateText(notice, msg("No readable text on this page."));
-      if (!selection.showedOriginal && !body.childNodes.length) {
-        selection.showedOriginal = true;
-        showImage(selection);
-      }
     }
 
     async function readPage(selection, quiet = false, force = false) {
@@ -3638,18 +3769,23 @@
       selection.reading = true;
       if (!quiet) updateText(notice, msg("Loading PDF page…"));
       try {
-        const result = await json(pagePath(selection));
+        const result = await json(pagePath(selection), { signal: selection.controller.signal, shouldHandleUnauthorized: currentRead });
         if (!currentRead()) return;
         if (result.resource_id !== item.resource_id || result.version !== item.active_version || result.page !== selection.page ||
             !Object.hasOwn(labels, result.method)) throw new Error("ResourceUnavailable");
         if (!["ready", "no_text", "pending", "failed"].includes(result.state) ||
             (result.state === "ready" && typeof result.markdown !== "string")) throw new Error("InvalidPdfPageResponse");
-        if (count !== result.page_count) {
+        if (result.page_count && count !== result.page_count) {
           count = result.page_count;
           updateNavigation();
         }
         summary = result.pdf_markdown || summary;
         updateProgress();
+        if (discovering && count > 1) return showGrid(false);
+        if (details.hidden) {
+          if (!count && result.state === "pending") schedulePageRead(selection, 2000);
+          return;
+        }
         selection.checkFailed = false;
         selection.replacement = result.replacement || selection.rejectedReplacement;
         selection.failure = result.state === "failed" ? result : null;
@@ -3663,16 +3799,7 @@
         else if (summary?.state === "discovering" || summary?.pending > 0) schedulePageRead(selection, 4000);
       } catch (error) {
         if (!currentRead()) return;
-        if (["AuthenticationFailed", "ResourceUnavailable", "SourceUnavailable", "UserUnavailable"].includes(error.message)) {
-          hideImage();
-          clearPageBody();
-          selection.markdown = null;
-          selection.replacement = null;
-          selection.rejectedReplacement = null;
-          selection.failure = null;
-          selection.available = [];
-          setText(progress, "");
-        }
+        if (accessLost(error)) return unavailableSource();
         updateText(notice, errorMessage(error));
         selection.checkFailed = true;
         renderOptions(selection);
@@ -3697,7 +3824,10 @@
         } : null;
         await readPage(visible, true, true);
       } catch (error) {
-        if (active(visibleSelection())) updateText(notice, errorMessage(error));
+        if (!active(visibleSelection())) return;
+        // Losing write access alone does not invalidate the displayed source.
+        if (replacement && error.message === "SourceUnavailable") unavailableSource();
+        else updateText(notice, errorMessage(error));
       } finally {
         if (documentScope) documentSubmitting = false;
         else selection.submitting = false;
@@ -3728,7 +3858,10 @@
       });
     }
 
-    mountReader();
+    disposePdfReader = disposeSelection;
+    updateProgress();
+    if (!cited && count > 1) showGrid(false);
+    else jump(page);
   }
 
   let audioPreview = null;
@@ -3805,12 +3938,14 @@
     const view = state.view;
     const requestId = state.detailRequest;
     try {
-      const response = await request(route(originalPath(item, { asset })));
+      const response = await request(route(originalPath(item, { asset })), {
+        shouldHandleUnauthorized: () => currentDetail(generation, view, requestId),
+      });
       const blob = await response.blob();
       if (!currentDetail(generation, view, requestId)) return;
       saveDownload(blob, asset ? "figure.png" : (item.metadata?.filename || "original"));
       status(msg("Original download started."));
-    } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
+    } catch (error) { if (currentDetail(generation, view, requestId)) originalReadFailed(item, error); }
   }
 
   function saveDownload(blob, filename) {
@@ -3981,7 +4116,7 @@
       if (url) URL.revokeObjectURL(url);
       const shouldReport = active();
       viewer.close();
-      if (shouldReport) showError(error);
+      if (shouldReport) originalReadFailed(item, error);
     }
   }
 
@@ -4011,7 +4146,7 @@
     file.addEventListener("change", () => { uploadKey = undefined; });
     form.append(field(msg("ZIP archive"), file), submit);
 
-    async function refreshImport(operationId) {
+    async function refreshImport(operationId, detailRequest = state.detailRequest) {
       const listRequest = state.listRequest;
       const refresh = button(msg("Refresh import status"), () => refreshImport(operationId));
       refresh.disabled = true;
@@ -4031,7 +4166,8 @@
           members.append(row);
         }
         results.append(members);
-        if (state.view === "resources" && listRequest === state.listRequest && !state.resourceExport) {
+        if (state.view === "resources" && listRequest === state.listRequest &&
+            detailRequest === state.detailRequest && !state.resourceExport) {
           await loadList(false, false, { background: true }).catch(showError);
         }
       } catch (error) {
@@ -4044,6 +4180,7 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (submit.disabled || !file.files.length) return;
+      const detailRequest = state.detailRequest;
       const archive = file.files[0];
       if (!archive.name.toLowerCase().endsWith(".zip")) {
         setText(notice, msg("Select a ZIP archive."));
@@ -4062,7 +4199,7 @@
         form.reset();
         uploadKey = undefined;
         setText(notice, msg("ZIP accepted for processing."));
-        await refreshImport(receipt.operation_id);
+        await refreshImport(receipt.operation_id, detailRequest);
       } catch (error) {
         if (form.isConnected) setText(notice, errorMessage(error));
       } finally {
@@ -4200,7 +4337,7 @@
       } catch (error) { if (current(generation)) showError(error); }
     });
     clearPdfReader();
-    clearPassageImages();
+    clearResourceReads();
     detail.replaceChildren(form);
     name.focus();
   }
@@ -4226,7 +4363,7 @@
       const operation = await json(route(`operations/${encodeURIComponent(operationId)}`));
       if (!current(generation) || state.view !== view || (view === "profiles" ? requestId !== state.profileRequest : requestId !== state.detailRequest)) return;
       clearPdfReader();
-      clearPassageImages();
+      clearResourceReads();
       byId("detail").replaceChildren(
         element("h3", msg("Operation {id}", { id: operationId })),
         labelValue(msg("Status"), enumLabel(operation.status)),
@@ -4553,7 +4690,7 @@
       const rows = ids.map((id, i) => {
         const hit = selected.get(id);
         const text = hit?.item.text || previews[id] || id;
-        const row = hit ? button("", () => openItem(hit.item), "trace-row") : element("div", undefined, "trace-row");
+        const row = hit ? button("", event => openItem(hit.item, event.currentTarget), "trace-row") : element("div", undefined, "trace-row");
         row.title = id;
         if (ranked) row.append(element("span", i + 1, "trace-rank"));
         const body = element("span");
@@ -4759,6 +4896,7 @@
     event.preventDefault();
     state.resourceExport = null;
     renderResourceExport();
+    clearSourceMessages();
     state.resourceLabels = parseLabels(byId("resource-filter-labels").value);
     state.resourceQuery = byId("resource-filter-query").value.trim();
     state.nextAfter = null;
