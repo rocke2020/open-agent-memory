@@ -17,9 +17,11 @@ from oam.resources.limits import enforce_byte_limit
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.pdf_markdown_format import PDF_MARKDOWN_MAX_BYTES
 from oam.resources.types import (
+    PdfEquation,
     PdfFigureOutOfRange,
     PdfLayoutBlock,
     PdfPageOutOfRange,
+    PdfRegion,
     PdfVectorFigure,
     ResourceLimitError,
     ResourceParseError,
@@ -37,6 +39,7 @@ class InspectedPdfPage:
     needs_vision: bool
     layout_blocks: tuple[PdfLayoutBlock, ...] = ()
     vector_figure: PdfVectorFigure | None = None
+    equation: PdfEquation | None = None
 
 
 def _run_child(
@@ -141,41 +144,72 @@ def _vector_figure_from_json(payload: dict | None) -> PdfVectorFigure | None:
     if payload is None:
         return None
     figure = PdfVectorFigure(
-        payload["body"], payload["caption"], payload["labels"], tuple(payload["region"])
+        payload["body"],
+        payload["caption"],
+        payload["labels"],
+        _validated_region(payload["region"]),
+        payload.get("prose"),
+        payload.get("display"),
     )
-    region = figure.region
-    if (
-        not all(isinstance(t, str) and t for t in (figure.body, figure.caption, figure.labels))
-        or len(region) != 4
-        or not all(map(math.isfinite, region))
-        or region[0] >= region[2]
-        or region[1] >= region[3]
+    if not all(isinstance(t, str) and t for t in (figure.body, figure.caption, figure.labels)) or (
+        figure.prose is not None and not isinstance(figure.prose, str)
     ):
         raise ValueError("invalid vector figure")
     return figure
 
 
+def _validated_region(region) -> PdfRegion:
+    left, bottom, right, top = region
+    if not all(map(math.isfinite, region)) or left >= right or bottom >= top:
+        raise ValueError("invalid PDF crop")
+    return left, bottom, right, top
+
+
+def _equation_from_json(payload: dict | None) -> PdfEquation | None:
+    if payload is None:
+        return None
+    body, evidence, display = payload["body"], payload["evidence"], payload["display"]
+    if (
+        not all(isinstance(text, str) for text in (body, evidence, display))
+        or not evidence
+        or not display
+    ):
+        raise ValueError("invalid PDF equation text")
+    return PdfEquation(body, evidence, display, _validated_region(payload["region"]))
+
+
 def inspect_page_figures(
     original: OriginalDescriptor, page_number: int, limits: ResourceConfig, *, include_text: bool
-) -> tuple[int, PdfVectorFigure | None]:
+) -> tuple[int, PdfVectorFigure | None, PdfEquation | None, bool]:
     from oam.resources.pdf import PDF_READER_MAX_FIGURES
 
     response = _run_child(
         "figures", original, limits, page_number=page_number, include_figure_text=include_text
     )
     try:
-        count, payload = json.loads(response)
+        count, payload, equation_payload, prefer_original = json.loads(response)
         figure = _vector_figure_from_json(payload)
+        equation = _equation_from_json(equation_payload)
         if (
             type(count) is not int
             or not 0 <= count <= PDF_READER_MAX_FIGURES
             or (figure is not None and (not include_text or count != 1))
             or (figure is not None and len(figure.body.encode()) > PDF_MARKDOWN_MAX_BYTES)
+            or (
+                figure is not None
+                and figure.display is not None
+                and (
+                    not isinstance(figure.display, str)
+                    or len(figure.display.encode()) > PDF_MARKDOWN_MAX_BYTES
+                )
+            )
+            or (equation is not None and (count != 1 or figure is not None))
+            or type(prefer_original) is not bool
         ):
             raise ValueError
     except (KeyError, TypeError, ValueError) as exc:
         raise ResourceParseError("PDF child returned invalid figure information") from exc
-    return count, figure
+    return count, figure, equation, prefer_original
 
 
 def inspect_pdf(
@@ -213,7 +247,12 @@ def inspect_pdf(
             ):
                 raise ValueError("invalid layout block")
             figure = _vector_figure_from_json(item.pop("vector_figure", None))
-            parsed.append(InspectedPdfPage(**item, layout_blocks=layout, vector_figure=figure))
+            equation = _equation_from_json(item.pop("equation", None))
+            parsed.append(
+                InspectedPdfPage(
+                    **item, layout_blocks=layout, vector_figure=figure, equation=equation
+                )
+            )
         pages = tuple(parsed)
     except ResourceParseError:
         raise
@@ -409,7 +448,11 @@ def _main() -> int:
         if arguments.mode == "inspect":
             import pypdfium2 as pdfium  # type: ignore[import-untyped]
 
-            from oam.resources.pdf_layout import has_figure_caption, vector_figure_text
+            from oam.resources.pdf_layout import (
+                displayed_equation,
+                has_figure_caption,
+                vector_figure_text,
+            )
 
             builtin = limits.pdf_parser == "builtin"
             parsed = parse_pdf(original, limits, include_text=builtin)
@@ -431,18 +474,18 @@ def _main() -> int:
                         pdf_page = document[page.page_number - 1]
                         try:
                             item["needs_vision"] = page_has_visual_structure(pdf_page)
-                            if has_figure_caption(page.text):
-                                try:
-                                    _, region = page_figures(pdf_page)
-                                    figure = (
-                                        vector_figure_text(pdf_page, region)
-                                        if region is not None
-                                        else None
-                                    )
-                                except (OSError, RuntimeError, ValueError):
-                                    figure = None
-                                if figure:
-                                    item["vector_figure"] = asdict(figure)
+                            try:
+                                figure = equation = None
+                                if has_figure_caption(page.text) or displayed_equation(pdf_page):
+                                    _, region, equation = page_figures(pdf_page)
+                                    if region is not None:
+                                        figure = vector_figure_text(pdf_page, region)
+                            except (OSError, RuntimeError, ValueError):
+                                figure = equation = None
+                            if figure:
+                                item["vector_figure"] = asdict(figure)
+                            if equation:
+                                item["equation"] = asdict(equation)
                             if arguments.layout:
                                 try:
                                     blocks = extract_pdf_layout(pdf_page)
@@ -457,6 +500,7 @@ def _main() -> int:
             if len(output) > limits.max_bytes * PDF_CHILD_OUTPUT_MULTIPLIER:
                 for item in pages:
                     item.pop("vector_figure", None)
+                    item.pop("equation", None)
                 output = json.dumps({"pages": pages}, ensure_ascii=False).encode()
         elif arguments.mode == "markdown":
             rendition = _page_markdown_child(original, arguments.page_number, limits)
@@ -464,11 +508,16 @@ def _main() -> int:
         elif arguments.mode == "select":
             output = selected_page_pdf(original, arguments.page_number, limits)
         elif arguments.mode == "figures":
-            count, vector_figure = inspect_pdf_page_figures(
+            count, vector_figure, equation, prefer_original = inspect_pdf_page_figures(
                 original, arguments.page_number, limits, include_text=arguments.figure_text
             )
             output = json.dumps(
-                (count, asdict(vector_figure) if vector_figure is not None else None),
+                (
+                    count,
+                    asdict(vector_figure) if vector_figure else None,
+                    asdict(equation) if equation else None,
+                    prefer_original,
+                ),
                 ensure_ascii=False,
             ).encode()
         elif arguments.mode == "rerank":

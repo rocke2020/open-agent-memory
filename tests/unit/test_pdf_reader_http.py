@@ -311,7 +311,8 @@ async def test_mixed_pdf_reading_markdown_links_original_figures_in_source_order
         assert (await http.get(PAGE + "/image?version=7&figure=1")).status_code == 404
 
 
-async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatch):
+@pytest.mark.parametrize("origin", ["native_text", "native_layout"])
+async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatch, origin):
     from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
 
     writer = PdfWriter()
@@ -332,7 +333,12 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
             b"0 0 1 rg 340 315 40 35 re f\n"
             b"0 1 0 rg 410 335 40 50 re f\n"
             b"0 0 1 rg 470 315 40 35 re f Q\n"
-            b"BT /F1 12 Tf 65 385 Td (Queue traffic is metered.) Tj ET\n"
+            + (
+                b"BT /F1 18 Tf 65 455 Td (Section heading) Tj ET\n"
+                if origin == "native_layout"
+                else b""
+            )
+            + b"BT /F1 12 Tf 65 385 Td (Queue traffic is metered.) Tj ET\n"
             b"BT /F1 12 Tf 352 330 Td (Queue label) Tj ET\n"
             b"BT /F1 12 Tf 314 270 Td (" + caption + b") Tj ET"
         )
@@ -343,7 +349,7 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
     saved = PdfRendition(
         "local",
         "Queue traffic is metered.\nQueue label\nFigure 1: Service topology.",
-        {"content_origin": "native_text"},
+        {"content_origin": origin},
         "op",
         "succeeded",
     )
@@ -361,9 +367,11 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
         assert page["reading_markdown"] == (
             saved.markdown + "\n\n![Figure 1](./2/image?version=7&figure=1)"
         )
-        assert page["display_markdown"] == (
-            "Queue traffic is metered.\nFigure 1: Service topology."
-        )
+        assert "Queue traffic is metered." in page["display_markdown"]
+        assert "Figure 1: Service topology." in page["display_markdown"]
+        assert "Queue label" not in page["display_markdown"]
+        if origin == "native_layout":
+            assert "## Section heading" in page["display_markdown"]
         image = await http.get(PAGE + "/image?version=7&figure=1")
         assert image.status_code == 200
         with Image.open(BytesIO(image.content)) as result:
@@ -373,6 +381,104 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
             assert 300 < rgb.width < 600 and rgb.height < 350
         prose = await http.get(PAGE.replace("/2", "/1") + "?version=7")
         assert prose.status_code == 200 and "reading_markdown" not in prose.json()
+
+
+async def test_equation_reader_identifies_crop_preserves_source_and_rejects_stale_versions(
+    monkeypatch,
+):
+    from test_pdf_layout import fraction_document
+
+    from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
+
+    original = fraction_document()
+    saved = PdfRendition(
+        "local",
+        "Native formula fragments dh1",
+        {"content_origin": "native_layout"},
+        "op",
+        "succeeded",
+    )
+    monkeypatch.setattr(
+        PdfRenditionRepository,
+        "page_state",
+        lambda *a, **kw: {
+            "current": saved,
+            "summary": {"page_count": 1},
+            "replacement": None,
+        },
+    )
+    monkeypatch.setattr(PdfRenditionRepository, "require_active", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        SourceInspector,
+        "get_original",
+        lambda *a, **kw: (
+            (original.content, "application/pdf") if kw["expected_version"] == 7 else None
+        ),
+    )
+    path = PAGE.replace("/pages/2", "/pages/1")
+    async with client(ReaderHarness()) as http:
+        response = await http.get(path, params={"version": 7})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["visual_kind"] == "equation"
+        assert "## Structured heading" in result["display_markdown"]
+        assert "identity term preserves" in result["display_markdown"]
+        assert "dh1" not in result["display_markdown"]
+        assert result["markdown"] == saved.markdown
+        crop = await http.get(path + "/image", params={"version": 7, "figure": 1})
+        assert crop.status_code == 200 and crop.headers["content-type"] == "image/png"
+        assert (
+            await http.get(path + "/image", params={"version": 6, "figure": 1})
+        ).status_code == 404
+        assert (
+            await http.get(
+                path.replace("/reader/", "/other/") + "/image", params={"version": 7, "figure": 1}
+            )
+        ).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("extra", "font", "prefers_original"),
+    [
+        ("P", 3, True),
+        ("P", 1, False),
+        ("Figure 3: Example listing", 1, True),
+        ("Algorithm 2: Example steps", 1, True),
+        ("Table 5: Example counts", 1, True),
+    ],
+)
+async def test_local_reader_prefers_original_when_the_layout_cannot_be_recovered(
+    monkeypatch, extra, font, prefers_original
+):
+    from test_pdf_layout import document, text
+
+    from oam.db.pdf_renditions import PdfRenditionRepository
+
+    original = document(
+        [
+            text(72, 680, "The accumulated outputs in this layer are given by:"),
+            text(220, 652, "h ="),
+            text(244, 656, extra, font=font) if len(extra) == 1 else text(72, 610, extra),
+            text(254, 646, "i", size=7),
+            text(260, 652, "v"),
+        ]
+    )
+    monkeypatch.setattr(
+        PdfRenditionRepository,
+        "page_state",
+        lambda *a, **kw: {"current": None, "summary": None, "replacement": None},
+    )
+    monkeypatch.setattr(PdfRenditionRepository, "require_active", lambda *a, **kw: None)
+    monkeypatch.setattr(
+        SourceInspector, "get_original", lambda *a, **kw: (original.content, "application/pdf")
+    )
+    async with client(ReaderHarness()) as http:
+        response = await http.get(PAGE.replace("/pages/2", "/pages/1"), params={"version": 7})
+        assert response.status_code == 200
+        result = response.json()
+        assert result["state"] == "ready"
+        assert result.get("prefer_original_page", False) is prefers_original
+        assert "accumulated outputs" in result["markdown"]
 
 
 async def test_legacy_saved_page_can_navigate_without_a_persisted_count(monkeypatch):

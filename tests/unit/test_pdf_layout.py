@@ -16,7 +16,7 @@ from oam.models.embedding_inputs import EmbeddingAdmission
 from oam.models.runtime import ImageEmbeddingInput
 from oam.resources import page_embeddings
 from oam.resources.originals import OriginalDescriptor
-from oam.resources.pdf_isolated import inspect_pdf
+from oam.resources.pdf_isolated import inspect_pdf, render_page
 from oam.resources.types import PdfLayoutBlock
 from oam.tokens import TokenCounter
 
@@ -27,7 +27,7 @@ def document(commands):
     writer = PdfWriter()
     page = writer.add_blank_page(600, 800)
     fonts = DictionaryObject()
-    for name, font in (("/F1", "/Helvetica"), ("/F2", "/Helvetica-Bold")):
+    for name, font in (("/F1", "/Helvetica"), ("/F2", "/Helvetica-Bold"), ("/F3", "/CMEX10")):
         fonts[NameObject(name)] = DictionaryObject(
             {
                 NameObject("/Type"): NameObject("/Font"),
@@ -47,6 +47,79 @@ def document(commands):
 def text(x, y, content, *, font=1, size=10):
     content = content.replace("(", r"\(").replace(")", r"\)")
     return f"BT /F{font} {size} Tf {x} {y} Td ({content}) Tj ET"
+
+
+def fraction_document(relation="=", *, trailing_term=False, adjacent_heading="", ruled_table=False):
+    return document(
+        [
+            text(72, 690, "Structured heading", size=16),
+            text(72, 665, "The separate control paragraph stays searchable."),
+            text(72, 645, "The gradient of the intermediate hidden state is:"),
+            *([text(256, 635, adjacent_heading)] if adjacent_heading else []),
+            "0.5 w 235 619 m 253 619 l S 297 619 m 315 619 l S",
+            text(236, 625, "dL"),
+            text(236, 607, "dh1"),
+            text(270, 617, relation),
+            text(298, 625, "dL"),
+            text(298, 607, "dh2"),
+            *([text(335, 617, "+ C")] if trailing_term else []),
+            text(72, 590, "The identity term preserves a direct gradient path."),
+            text(72, 555, "The later control paragraph stays searchable."),
+            *(
+                [
+                    "72 450 m 350 450 l S",
+                    "72 360 m 350 360 l S",
+                    "72 270 m 350 270 l S",
+                    "72 270 m 72 450 l S",
+                    "350 270 m 350 450 l S",
+                ]
+                if ruled_table
+                else []
+            ),
+        ]
+    )
+
+
+@pytest.mark.parametrize("relation", ["=", "and"])
+def test_displayed_fractions_use_original_crop_with_nearby_prose(relation):
+    original = fraction_document(relation)
+    [page] = inspect_pdf(original, LIMITS)
+    equation = getattr(page, "equation", None)
+    if relation == "and":
+        assert equation is None
+        return
+
+    assert equation is not None
+    assert "gradient of the intermediate hidden state" in equation.evidence
+    assert "identity term preserves" in equation.evidence
+    assert "dh1" not in equation.evidence and "dh2" not in equation.body
+    assert (
+        "separate control paragraph" in equation.body and "later control paragraph" in equation.body
+    )
+    assert "identity term preserves" not in equation.body
+    image, _ = render_page(original, 1, LIMITS, remaining_pixels=LIMITS.max_total_pixels, figure=1)
+    with Image.open(BytesIO(image)) as crop:
+        assert 160 <= crop.width <= 235 and 49 <= crop.height <= 110
+        assert crop.convert("L").getextrema() == (0, 255)
+
+
+def test_partial_equation_does_not_get_a_crop():
+    [page] = inspect_pdf(fraction_document(trailing_term=True), LIMITS)
+    assert page.equation is None
+    assert "+ C" in page.text
+
+
+@pytest.mark.parametrize("heading", ["Case One", "Q1"])
+def test_equation_crop_does_not_consume_nearby_prose_heading(heading):
+    [page] = inspect_pdf(fraction_document(adjacent_heading=heading), LIMITS)
+    assert page.equation is None
+    assert heading in page.text
+
+
+def test_unrelated_grid_does_not_discard_detected_equation():
+    [page] = inspect_pdf(fraction_document(ruled_table=True), LIMITS)
+    assert page.needs_vision
+    assert page.equation is not None
 
 
 def test_ruled_table_keeps_values_with_headers_merged_parent_and_referenced_note():

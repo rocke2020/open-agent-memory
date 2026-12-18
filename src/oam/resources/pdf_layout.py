@@ -13,7 +13,7 @@ from unicodedata import bidirectional, category
 from pypdfium2 import raw  # type: ignore[import-untyped]
 
 from oam.resources.pdf_markdown_format import literal_markdown, markdown_table
-from oam.resources.types import PdfLayoutBlock, PdfRegion, PdfVectorFigure
+from oam.resources.types import PdfEquation, PdfLayoutBlock, PdfRegion, PdfVectorFigure
 
 _NOTE = re.compile(r"^(\d{1,2})\.\s+")
 _ENUMERATED_PROSE_LEAD = re.compile(r"^(\([A-Za-z0-9]{1,4}\))\s+\S")
@@ -29,9 +29,11 @@ _PROSE_RUN_GAP_POINTS = 6
 _PROSE_RUN_GLYPH_JUMP = 20
 _LIST_ITEM = re.compile(r"^(?:[•◦▪]|([-*+] |\d+[.)] ))\s*(\S.*)$")
 _FIGURE_CAPTION = re.compile(r"^(?:Figure|Fig\.)\s+\d+[a-z]?(?:[:：]|\.\s)\s*\S", re.I)
+_LAYOUT_CAPTION = re.compile(r"^(?:Table|Algorithm)\s+\d+[a-z]?[:：]\s*\S", re.I)
 _FIGURE_LABEL_PADDING = 24
 _FIGURE_CAPTION_GAP = 64
 _FIGURE_PATH_GAP = 32
+_SHORT_SECTION_LABEL = re.compile(r"[A-Z]\d{1,2}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -246,11 +248,11 @@ def vector_figure_text(page, region: PdfRegion) -> PdfVectorFigure | None:
             for index, char in enumerate(line)
             if char.isprintable() and not char.isspace()
         }
-        offset += len(line)
         if visible and visible <= inside:
             labels.append("".join(char for char in line if category(char) != "Cc").strip())
         else:
-            body.append(line)
+            body.append((line, visible))
+        offset += len(line)
     if not labels:
         return None
 
@@ -274,19 +276,184 @@ def vector_figure_text(page, region: PdfRegion) -> PdfVectorFigure | None:
             caption_lines.append(line)
     if not caption_lines:
         return None
-    remaining = "".join(body).replace("\r\n", "\n").replace("\r", "\n").strip()
-    remaining = "".join(char for char in remaining if char in "\n\t" or category(char) != "Cc")
+    remaining = _clean_native_lines("".join(line for line, _ in body))
     if not remaining:
         return None
     caption = " ".join(_text(line) for line in caption_lines)
-    return PdfVectorFigure(remaining, caption, ", ".join(dict.fromkeys(labels)), region)
+    caption_glyphs = {glyph.index for line in caption_lines for glyph in line}
+    prose = None
+    if not any(visible & caption_glyphs and not visible <= caption_glyphs for _, visible in body):
+        prose = _clean_native_lines(
+            "".join(line for line, visible in body if not visible or not visible <= caption_glyphs)
+        )
+    return PdfVectorFigure(remaining, caption, ", ".join(dict.fromkeys(labels)), region, prose)
+
+
+def _clean_native_lines(text: str) -> str:
+    normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+    return "".join(char for char in normalized if char in "\n\t" or category(char) != "Cc").strip()
+
+
+def displayed_equation(page) -> PdfEquation | None:
+    """Recognize one isolated, centered display with aligned stacked fractions."""
+    if page.get_rotation():
+        return None
+    horizontal, _ = _rulings(page)
+    candidates = [
+        (y, sorted(rules))
+        for y, rules in _horizontal_rows(horizontal).items()
+        if 2 <= len(rules) <= 8 and all(6 <= end - start <= 44 for start, end in rules)
+    ]
+    if not candidates:
+        return None
+    textpage = page.get_textpage()
+    try:
+        glyphs = _glyphs(textpage)
+        if not glyphs:
+            return None
+        body_size = median(glyph.font_size for glyph in glyphs)
+        bbox = page.get_bbox()
+        equations = [
+            result
+            for y, rules in candidates
+            if (result := _equation_display(glyphs, y, rules, body_size, bbox)) is not None
+        ]
+        return _equation_text(textpage, *equations[0]) if len(equations) == 1 else None
+    finally:
+        textpage.close()
+
+
+def _equation_display(glyphs, y, rules, body_size, bbox):
+    page_left, page_bottom, page_right, page_top = bbox
+    left, right = rules[0][0], rules[-1][1]
+    # A local crop must leave the adjacent prose and column margins outside the band.
+    band = [glyph for glyph in glyphs if abs(glyph.baseline - y) <= 1.7 * body_size]
+    near = [glyph for glyph in band if left - body_size <= glyph.x <= right + body_size]
+    if not near or not any(glyph.char in "=≈≠≤≥" for glyph in near):
+        return None
+    if any(
+        abs(row[0].baseline - y) > body_size
+        and any(
+            (len(word) >= 3 and word.isalpha()) or _SHORT_SECTION_LABEL.fullmatch(word)
+            for word in _text(row).split()
+        )
+        for row in _lines(near)
+    ):
+        return None
+    for start, end in rules:
+        over_rule = [glyph.baseline for glyph in near if start - 1 <= glyph.x <= end + 1]
+        if not any(2 <= baseline - y <= body_size for baseline in over_rule) or not any(
+            -1.5 * body_size <= baseline - y <= -2 for baseline in over_rule
+        ):
+            return None
+    x0, y0, x1, y1 = _bounds(near)
+    width = page_right - page_left
+    if x1 - x0 > width * 0.55 or abs((x0 + x1 - page_left - page_right) / 2) > width * 0.15:
+        return None
+    padded = (
+        max(page_left, x0 - body_size),
+        max(page_bottom, y0 - 2),
+        min(page_right, x1 + body_size),
+        min(page_top, y1 + 2),
+    )
+    included = {glyph.index for glyph in near}
+    if any(
+        glyph.index not in included
+        and (
+            y0 <= glyph.baseline <= y1
+            or (
+                glyph.box[0] < padded[2]
+                and padded[0] < glyph.box[2]
+                and glyph.box[1] < padded[3]
+                and padded[1] < glyph.box[3]
+            )
+        )
+        for glyph in glyphs
+    ):
+        return None
+    first, last = min(included), max(included)
+    if any(first <= glyph.index <= last and glyph.index not in included for glyph in glyphs):
+        return None
+    return first, last, padded
+
+
+def _equation_text(textpage, first, last, region):
+    # PDFium can omit generated CR/LF pairs from bounded text. Align its visible
+    # stream before cutting whole lines, so a crop cannot eat unrelated prose.
+    raw_chars = [chr(raw.FPDFText_GetUnicode(textpage, i)) for i in range(textpage.count_chars())]
+    native = textpage.get_text_bounded(errors="replace")
+    visible = [(i, char) for i, char in enumerate(native) if char not in "\r\n"]
+    if "".join(char for _, char in visible) != "".join(
+        char for char in raw_chars if char not in "\r\n"
+    ):
+        return None
+    start = visible[sum(char not in "\r\n" for char in raw_chars[:first])][0]
+    end = visible[sum(char not in "\r\n" for char in raw_chars[:last])][0] + 1
+    head = native[:start].replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    tail = native[end:].replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    if _clean_native_lines(head.pop() if head else "") or _clean_native_lines(
+        tail.pop(0) if tail else ""
+    ):
+        return None
+    while tail and not _clean_native_lines(tail[0]):
+        tail.pop(0)
+    if not head or not tail or not head[-1].strip():
+        return None
+    before = head.pop().strip()
+    if (
+        head
+        and before[0].islower()
+        and head[-1].strip()
+        and not head[-1].rstrip().endswith((".", "?", "!", ":"))
+    ):
+        before = head.pop().strip() + " " + before
+    after = tail.pop(0).strip()
+    if tail and tail[0].strip() and not after.endswith((".", "?", "!")):
+        after += " " + tail.pop(0).strip()
+    if not any(char.isalpha() for char in before + after):
+        return None
+    evidence = _clean_native_lines(f"{before}\n\n[Equation in original PDF]\n\n{after}")
+    body = _clean_native_lines("\n\n".join(("\n".join(head), "\n".join(tail))))
+    display = _clean_native_lines("\n".join((*head, before, "", after, *tail)))
+    return PdfEquation(body, evidence, display, region)
 
 
 def _bold(textpage, index: int) -> bool:
+    name = _font_name(textpage, index).lower()
+    return b"bold" in name or b"demi" in name or b"heavy" in name
+
+
+def _font_name(textpage, index: int) -> bytes:
     font = ctypes.create_string_buffer(256)
     raw.FPDFText_GetFontInfo(textpage, index, font, len(font), None)
-    name = font.value.lower()
-    return b"bold" in name or b"demi" in name or b"heavy" in name
+    return font.value.rsplit(b"+", 1)[-1]
+
+
+def has_unrendered_math(textpage, crop: PdfRegion | None) -> bool:
+    """Find PDF math operators whose extracted text cannot represent their notation."""
+    for glyph in _glyphs(textpage):
+        if crop and crop[0] <= glyph.x <= crop[2] and crop[1] <= glyph.baseline <= crop[3]:
+            continue
+        if glyph.char in "∑∏∐∫∬∭":
+            return True
+        if (
+            category(glyph.char) == "Sm"
+            and 0 < glyph.index < textpage.count_chars() - 1
+            and all(
+                raw.FPDFText_GetUnicode(textpage, index) in (10, 13)
+                for index in (glyph.index - 1, glyph.index + 1)
+            )
+        ):
+            return True
+        # Legacy Computer Modern math extension fonts can encode these operators
+        # as Latin letters without a corresponding Unicode map.
+        if glyph.char in "PXY" and re.fullmatch(rb"CMEX\d+", _font_name(textpage, glyph.index)):
+            return True
+    return False
+
+
+def has_numbered_layout_caption(text: str) -> bool:
+    return any(_LAYOUT_CAPTION.match(line.lstrip()) for line in text.splitlines())
 
 
 def _rulings(page) -> tuple[list[PdfRegion], list[PdfRegion]]:
@@ -1148,11 +1315,23 @@ def _reading_prose(
     return "\n\n".join(paragraphs) if structured else ""
 
 
-def extract_pdf_reading_markdown(page, textpage) -> str:
+def extract_pdf_reading_markdown(page, textpage, *, without_region: PdfRegion | None = None) -> str:
     """Adapt the indexed table geometry to a reading view without losing literal cell text."""
     if page.get_rotation() != 0:
         return ""
     glyphs = _glyphs(textpage)
+    if without_region:
+        left, bottom, right, top = without_region
+        excluded = {
+            g.index
+            for line in _lines(glyphs, gap=16, split_prose_runs=True)
+            if all(
+                left <= g.box[0] and g.box[2] <= right and bottom <= g.box[1] and g.box[3] <= top
+                for g in line
+            )
+            for g in line
+        }
+        glyphs = [g for g in glyphs if g.index not in excluded]
     if not glyphs:
         return ""
     width, _ = page.get_size()

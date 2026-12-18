@@ -288,3 +288,72 @@ def test_retrieved_resource_uses_cited_revision_and_title(inspector_browser, kin
                 assert detail.get_by_text("slide:4:text:2", exact=True).is_visible()
         if kind != "image":
             assert not originals
+
+
+@pytest.mark.parametrize("crop_available", [True, False])
+def test_retrieve_opens_cited_equation_with_full_page_fallback(inspector_browser, crop_available):
+    browser, url = inspector_browser
+    explanation = "The identity term preserves a direct gradient path."
+    images = []
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if request.path == "/v1/recall":
+            item = {
+                "unit_id": "equation-hit",
+                "kind": "resource_passage",
+                "text": explanation,
+                "citations": [
+                    {
+                        "source_id": "report",
+                        "source_version": 2,
+                        "page": 3,
+                        "figure": 1,
+                        "visual_kind": "equation",
+                    }
+                ],
+            }
+            route.fulfill(json={"items": [item], "context": explanation, "context_tokens": 10})
+        elif request.path.endswith("/resources/report"):
+            route.fulfill(
+                json={
+                    "resource_id": "report",
+                    "title": "Technical report",
+                    "active_version": 2,
+                    "media_type": "application/pdf",
+                }
+            )
+        elif request.path.endswith("/pages/3/image"):
+            query = parse_qs(request.query)
+            images.append(query)
+            if "figure" in query and not crop_available:
+                route.fulfill(status=404, json={})
+            else:
+                route.fulfill(content_type="image/png", body=PNG)
+        else:
+            route.fulfill(json={"items": []})
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="retrieve"]').click()
+        page.locator("#query").fill("gradient formula")
+        page.locator("#search-form button").click()
+        page.locator("#item-list .list-item").first.click()
+        detail = page.locator("#detail")
+        playwright.expect(detail.get_by_text(explanation, exact=True)).to_be_visible()
+        playwright.expect(
+            detail.get_by_text("Equation · Page 3 · From the original PDF")
+        ).to_be_visible()
+        if crop_available:
+            playwright.expect(detail.locator("img")).to_have_js_property("naturalWidth", 1)
+        else:
+            playwright.expect(detail.get_by_text("Unavailable", exact=True)).to_be_visible()
+        detail.get_by_role("button", name="Open original page").click()
+        playwright.expect(detail.locator("img")).to_have_js_property("naturalWidth", 1)
+        assert images == [{"version": ["2"], "figure": ["1"]}, {"version": ["2"]}]

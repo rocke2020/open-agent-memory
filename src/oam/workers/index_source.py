@@ -103,6 +103,7 @@ IMAGE_VISION_USER = (
 )
 PDF_NATIVE_PARSE_REVISION = 2
 PDF_VECTOR_FIGURE_PARSE_REVISION = 3
+PDF_VISUAL_PARSE_REVISION = 4
 LEGACY_RESOURCE_PARSE_REVISION = 1
 PASSAGE_EMBED_BATCH_SIZE = 16
 EXTRACTION_WINDOW_BATCHES = 2
@@ -1069,21 +1070,26 @@ def _resource(store, models):
             )
         resolved_pages = []
         native_blocks_by_page: dict[int, list[ParsedBlock]] = {}
+        known_bases = {
+            locator.split(":span:", 1)[0] for locator in (*saved_passages, *annotated_locators)
+        }
         for page in pages:
             body_locator = page.locator + ":body"
             figure_locator = page.locator + ":figure:1"
-            if page.vector_figure is None and any(
-                locator in (body_locator, figure_locator)
-                or locator.startswith((body_locator + ":span:", figure_locator + ":span:"))
-                for locator in saved_passages
+            prose_locator = page.locator + ":prose"
+            visual_locator = page.locator + ":visual:1"
+            legacy_figure = not known_bases.isdisjoint((body_locator, figure_locator))
+            saved_visual = not known_bases.isdisjoint((prose_locator, visual_locator))
+            if (legacy_figure and page.vector_figure is None) or (
+                saved_visual and page.vector_figure is None and page.equation is None
             ):
-                # Bulk inspection may omit optional figure data to stay within its transfer limit.
-                _, figure = inspect_page_figures(
+                # Bulk inspection may omit optional crop data to stay within its transfer limit.
+                _, figure, equation, _ = inspect_page_figures(
                     original, page.page_number, pdf_limits, include_text=True
                 )
-                if figure is None:
-                    raise ResourceParseError("published PDF figure text is unavailable")
-                page = replace(page, vector_figure=figure)
+                if figure is None and (legacy_figure or equation is None):
+                    raise ResourceParseError("published PDF crop text is unavailable")
+                page = replace(page, vector_figure=figure, equation=equation)
             resolved_pages.append(page)
             native_blocks: list[ParsedBlock] = []
             native_blocks_by_page[page.page_number] = native_blocks
@@ -1104,13 +1110,10 @@ def _resource(store, models):
                     }
                 else:
                     figure = page.vector_figure
-                    legacy_page = any(
-                        locator == page.locator or locator.startswith(page.locator + ":span:")
-                        for locator in (*saved_passages, *annotated_locators)
-                    )
+                    equation = page.equation
                     sections = [(page.locator, page.text, page_span, None)]
                     revision = PDF_NATIVE_PARSE_REVISION
-                    if figure is not None and not legacy_page:
+                    if page.locator not in known_bases and legacy_figure and figure is not None:
                         revision = PDF_VECTOR_FIGURE_PARSE_REVISION
                         sections = [
                             (body_locator, figure.body, page_span, None),
@@ -1119,6 +1122,34 @@ def _resource(store, models):
                                 figure.text,
                                 {**page_span, "figure": 1},
                                 figure.caption,
+                            ),
+                        ]
+                    elif page.locator not in known_bases and (
+                        equation is not None or (figure is not None and figure.prose is not None)
+                    ):
+                        revision = PDF_VISUAL_PARSE_REVISION
+                        if equation is not None:
+                            prose, visual, visual_kind, caption = (
+                                equation.body,
+                                equation.evidence,
+                                "equation",
+                                None,
+                            )
+                        else:
+                            assert figure is not None and figure.prose is not None
+                            prose, visual, visual_kind, caption = (
+                                figure.prose,
+                                figure.caption,
+                                "figure",
+                                figure.caption,
+                            )
+                        sections = [
+                            (prose_locator, prose, page_span, None),
+                            (
+                                visual_locator,
+                                visual,
+                                {**page_span, "figure": 1, "visual_kind": visual_kind},
+                                caption,
                             ),
                         ]
                     for base, text, span, caption in sections:
