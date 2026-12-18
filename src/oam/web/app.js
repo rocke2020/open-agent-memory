@@ -2781,6 +2781,26 @@
     }), "form-note"));
   }
 
+  function hasPdfCrop(item, locator) {
+    return isPdfResource(item) && locator && Number.isSafeInteger(locator.page) && locator.page >= 1 &&
+      Number.isSafeInteger(locator.figure) && locator.figure >= 1 && locator.figure <= 8;
+  }
+
+  function pdfVisualLabel(kind) {
+    return msg(kind === "equation" ? "Equation" : "Figure");
+  }
+
+  function appendCitedPdfCrop(detail, item, locator, previews) {
+    const base = `${resourcePath(item)}/pages/${locator.page}/image?version=${item.active_version}`;
+    const label = pdfVisualLabel(locator.visual_kind);
+    const note = msg("{type} · Page {page} · From the original PDF", { type: label, page: locator.page });
+    const slot = element("div");
+    const original = element("button", msg("Open original page"), "secondary");
+    original.type = "button";
+    detail.append(element("p", note, "form-note"), slot, original);
+    previews.set(slot, { slot, path: `${base}&figure=${locator.figure}`, text: note, original, fullPage: base });
+  }
+
   async function showRetrievedResource(item, generation, view, requestId) {
     const citation = item.citations?.[0];
     if (!citation?.source_id || !Number.isInteger(citation.source_version)) throw new Error("ResourceUnavailable");
@@ -2791,12 +2811,13 @@
     detail.replaceChildren(
       element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"),
     );
-    if (isPdfResource(resource)) {
+    const crop = hasPdfCrop(resource, citation);
+    if (isPdfResource(resource) && !crop) {
       const page = citation.page ?? 1;
       if (!Number.isSafeInteger(page) || page < 1) throw new Error("ResourceUnavailable");
       appendPdfReader(detail, resource, page);
     }
-    detail.append(element("h4", msg(citation.asset ? "Image" : "Paragraph")));
+    detail.append(element("h4", crop ? pdfVisualLabel(citation.visual_kind) : msg(citation.asset ? "Image" : "Paragraph")));
     if (citation.slide != null) detail.append(labelValue(msg("Slide"), citation.slide));
     if (citation.page != null) detail.append(labelValue(msg("Page"), citation.page));
     if (citation.asset) {
@@ -2811,6 +2832,11 @@
     } else {
       detail.append(element("p", item.text, "source-text"));
       appendExcerptNotice(detail, item.excerpt);
+      if (crop) {
+        const previews = new Map();
+        appendCitedPdfCrop(detail, resource, citation, previews);
+        disposePassageImages = observePassageImages(previews);
+      }
       for (const locator of item.citations) appendAudioClip(detail, resource, locator);
     }
     detail.append(labelValue(msg("Source"), citation.source_id), labelValue(msg("Version"), citation.source_version));
@@ -2891,8 +2917,15 @@
       if (!item.profile_data_id) detail.append(element("h4", msg("Abstract")));
       detail.append(element("p", item.abstract, "source-text"));
     }
-    if (pdf) appendPdfReader(detail, item, 1, () => byId("extracted-passages").focus());
-    if (item.markdown_images?.length) {
+    if (pdf) {
+      const passages = element("details");
+      appendPdfReader(detail, item, 1, () => {
+        passages.open = true;
+        passages.firstElementChild.focus();
+      });
+      appendResourcePassages(passages, item);
+      detail.append(passages);
+    } else if (item.markdown_images?.length) {
       const reader = element("article", msg("Loading details…"), "pdf-page-body");
       detail.append(reader);
       if (item.passages?.length) {
@@ -2902,7 +2935,7 @@
         detail.append(passages);
       }
       loadMarkdownReader(reader, item);
-    } else if (pdf || item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
+    } else if (item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
     const actions = element("div", undefined, "actions");
     if (!pdf) {
       actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
@@ -2978,17 +3011,18 @@
         renderPdfMarkdown(reader, text.slice(offset, start));
         const slot = element("div", alt || path);
         reader.append(slot);
-        previews.set(slot, { slot, asset: "markdown:" + path, text: alt });
+        const asset = "markdown:" + path;
+        previews.set(slot, { slot, asset, path: originalPath(item, { asset }), text: alt });
         offset = end;
       }
       renderPdfMarkdown(reader, text.slice(offset));
-      if (previews.size) disposePassageImages = observePassageImages(item, previews);
+      if (previews.size) disposePassageImages = observePassageImages(previews);
     } catch (error) {
       if (!controller.signal.aborted && reader.isConnected) setText(reader, errorMessage(error));
     }
   }
 
-  function observePassageImages(item, previews) {
+  function observePassageImages(previews) {
     const controller = new AbortController();
     const { signal } = controller;
     const urls = new Set();
@@ -3005,7 +3039,14 @@
       }
       loadVisible();
     }, { rootMargin: "200px" });
-    for (const row of previews.keys()) observer.observe(row);
+    for (const [row, preview] of previews) {
+      observer.observe(row);
+      preview.original?.addEventListener("click", () => {
+        preview.original.disabled = true;
+        preview.showOriginal = true;
+        loadImage(preview, true);
+      });
+    }
 
     function loadVisible() {
       while (!signal.aborted && inFlight < maxConcurrent && visible.size) {
@@ -3024,27 +3065,34 @@
 
     // Repeated Markdown references share the download and object URL for this reader.
     const downloads = new Map();
-    async function imageURL(asset) {
-      const response = await request(route(originalPath(item, { asset })), { signal });
+    async function imageURL(path, asset) {
+      const response = await request(route(path), { signal });
       const blob = await response.blob();
-      const allowed = asset.startsWith("markdown:") ? ["image/png", "image/jpeg", "image/gif", "image/webp"] : ["image/png"];
+      const allowed = asset?.startsWith("markdown:") ? ["image/png", "image/jpeg", "image/gif", "image/webp"] : ["image/png"];
       if (signal.aborted || !allowed.includes(blob.type) || !blob.size) return;
       const url = URL.createObjectURL(blob);
       urls.add(url);
       return url;
     }
 
-    async function loadImage({ slot, asset, text }) {
+    async function loadImage(preview, original = false) {
+      const { slot, asset, text } = preview;
+      const path = original ? preview.fullPage : preview.path;
+      const active = () => !signal.aborted && Boolean(preview.showOriginal) === original;
       const unavailable = () => {
-        if (!signal.aborted) slot.replaceChildren(element("p", msg("Unavailable"), "form-note"));
+        if (!active()) return;
+        downloads.delete(path);
+        slot.replaceChildren(element("p", msg("Unavailable"), "form-note"));
+        if (original) preview.original.disabled = false;
       };
+      if (!active()) return;
       try {
-        if (!downloads.has(asset)) downloads.set(asset, imageURL(asset));
-        const url = await downloads.get(asset);
-        if (signal.aborted) return;
+        if (!downloads.has(path)) downloads.set(path, imageURL(path, asset));
+        const url = await downloads.get(path);
+        if (!active()) return;
         if (!url) return unavailable();
         const image = element("img", undefined, "retrieved-image");
-        image.alt = text;
+        setAttribute(image, "alt", original ? msg("Original page") : text);
         image.addEventListener("error", unavailable, { once: true });
         image.src = url;
         slot.replaceChildren(image);
@@ -3080,22 +3128,23 @@
         if (asset) {
           const slot = element("div");
           row.append(slot);
-          previews.set(row, { slot, asset, text: passage.text });
+          previews.set(row, { slot, asset, path: originalPath(item, { asset }), text: passage.text });
         }
         row.append(element("p", passage.text, "source-text"), labelValue(msg("Locator"), JSON.stringify(passage.locator)));
+        if (hasPdfCrop(item, passage.locator)) appendCitedPdfCrop(row, item, passage.locator, previews);
         appendAudioClip(row, item, passage.locator);
         if (asset) row.append(button(msg("Download cited image"), () => downloadOriginal(item, asset)));
         results.append(row);
       }
-      if (previews.size) disposePassageImages = observePassageImages(item, previews);
+      if (previews.size) disposePassageImages = observePassageImages(previews);
       if (!passages.length) results.append(element("p", msg("No matching items.")));
       if (passages_truncated) results.append(element("p", msg("More passages exist than this detail view displays.")));
     }
 
-    const heading = element("h4", msg("Extracted passages"));
+    const heading = element(isPdfResource(item) ? "summary" : "h4", msg("Extracted passages"));
     heading.id = "extracted-passages";
     heading.tabIndex = -1;
-    if (!item.markdown_images?.length) detail.append(heading);
+    if (isPdfResource(item) || !item.markdown_images?.length) detail.append(heading);
     if (Number.isInteger(item.page_count)) {
       detail.append(labelValue(msg(pageKey === "page" ? "Total pages" : "Total slides"), item.page_count));
     }
@@ -3328,7 +3377,7 @@
       }) ? lines.length : 0;
     }
 
-    async function showFigure(selection, number, loaded) {
+    async function showFigure(selection, number, kind, loaded) {
       const slot = element("figure", undefined, "pdf-inline-figure");
       const available = () => active(selection) && slot.isConnected;
       const failed = () => slot.replaceChildren(element("span", msg("Unavailable")));
@@ -3339,7 +3388,11 @@
         const url = URL.createObjectURL(blob);
         figureUrls.add(url);
         const image = element("img");
-        image.alt = `${translate(msg("Image"))} ${number}`;
+        if (kind === "equation" || kind === "figure") {
+          const note = msg("{type} · Page {page} · From the original PDF", { type: pdfVisualLabel(kind), page: selection.page });
+          setAttribute(image, "alt", note);
+          slot.append(element("figcaption", note));
+        } else image.alt = `${translate(msg("Image"))} ${number}`;
         image.addEventListener("error", () => {
           if (!available()) return;
           URL.revokeObjectURL(url);
@@ -3364,6 +3417,7 @@
       imageUrl = null;
       preview.replaceChildren();
       preview.hidden = true;
+      body.hidden = false;
       original.setAttribute("aria-expanded", "false");
     }
 
@@ -3377,9 +3431,11 @@
         if (!currentImage()) return;
         if (imageUrl) URL.revokeObjectURL(imageUrl);
         imageUrl = null;
+        body.hidden = false;
         preview.replaceChildren(element("p", msg("The original page preview is unavailable. Use Download original.")));
       };
       preview.hidden = false;
+      body.hidden = selection.preferOriginal === true;
       original.setAttribute("aria-expanded", "true");
       preview.replaceChildren(element("p", msg("Loading original page…")));
       try {
@@ -3524,16 +3580,23 @@
       }[result.content_origin];
       updateText(origin, retained ? msg(retained) : "");
       if (result.state === "ready") {
-        updateText(notice, result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
+        selection.preferOriginal = result.prefer_original_page === true;
+        if (!selection.preferOriginal) body.hidden = false;
+        updateText(notice, selection.preferOriginal ? msg("The original page preserves the PDF layout.") :
+          result.passages_truncated ? msg("More passages exist than this detail view displays.") : "");
+        if (selection.preferOriginal && !selection.showedOriginal) {
+          selection.showedOriginal = true;
+          showImage(selection);
+        }
         const figures = figureCount(selection, result);
         const display = figures === 1 && typeof result.display_markdown === "string"
           ? result.display_markdown : "";
         if (selection.markdown !== result.markdown || selection.retained !== retained ||
-            selection.figures !== figures || selection.display !== display) {
+            selection.figures !== figures || selection.display !== display || selection.visualKind !== result.visual_kind) {
           clearPageBody();
           const text = element("div");
           for (let figure = 1; figure <= figures; figure++) {
-            showFigure(selection, figure, display ? () => {
+            showFigure(selection, figure, result.visual_kind, display ? () => {
               if (!text.isConnected) return;
               text.replaceChildren();
               renderPdfMarkdown(text, display);
@@ -3546,6 +3609,7 @@
           selection.retained = retained;
           selection.figures = figures;
           selection.display = display;
+          selection.visualKind = result.visual_kind;
         }
         return;
       }

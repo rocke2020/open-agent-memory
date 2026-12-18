@@ -870,7 +870,6 @@ class DatabaseRuntime:
     def read_pdf_page(self, actor, user_id, resource_id, page, version) -> dict:
         from oam.resources.pdf_isolated import inspect_page_figures
         from oam.resources.pdf_markdown import read_local_page
-        from oam.resources.pdf_markdown_format import literal_markdown
         from oam.resources.types import PdfPageOutOfRange, ResourceParseError
 
         state, methods = self._pdf_state(actor, user_id, resource_id, version, page)
@@ -937,17 +936,25 @@ class DatabaseRuntime:
         }
         if status == "ready":
             original = original or self._pdf_original(actor, user_id, resource_id, version)
-            figures, figure_text = 0, None
+            figures, figure_text, equation, prefer_original = 0, None, None, False
+            local_native = method == "local" and origin in ("native_text", "native_layout")
             with suppress(ResourceParseError, OSError):
-                figures, figure_text = inspect_page_figures(
+                figures, figure_text, equation, prefer_original = inspect_page_figures(
                     original,
                     page,
                     self.config.resource,
-                    include_text=method == "local" and origin == "native_text",
+                    include_text=local_native,
                 )
             self._require_active_pdf(actor, user_id, resource_id, version)
+            if prefer_original:
+                result["prefer_original_page"] = True
             if figure_text is not None:
-                result["display_markdown"] = literal_markdown(figure_text.body)
+                result["visual_kind"] = "figure"
+                result["display_markdown"] = figure_text.display
+            elif equation is not None:
+                result["visual_kind"] = "equation"
+                if local_native:
+                    result["display_markdown"] = equation.display
             if figures:
                 result["reading_markdown"] = "\n\n".join(
                     (

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 from contextlib import suppress
+from dataclasses import replace
 from io import BytesIO
 
 from pypdf import PageObject, PdfReader, PdfWriter
@@ -14,6 +15,7 @@ from oam.resources.originals import OriginalDescriptor
 from oam.resources.types import (
     PageRenderingMetadata,
     ParsedPdfPage,
+    PdfEquation,
     PdfFigureOutOfRange,
     PdfPageOutOfRange,
     PdfParseResult,
@@ -145,7 +147,7 @@ def render_pdf_page(
                 crop = (0.0, 0.0, 0.0, 0.0)
                 pixel_limit = limits.max_pixels_per_image
                 if figure is not None:
-                    crops, _ = page_figures(page)
+                    crops, _, _ = page_figures(page)
                     if not 1 <= figure <= len(crops):
                         raise PdfFigureOutOfRange("PDF figure is out of range")
                     crop = crops[figure - 1]
@@ -190,7 +192,7 @@ def render_pdf_page(
         raise ResourceParseError("PDF page rendering failed") from exc
 
 
-def page_figures(page) -> tuple[tuple[PdfRegion, ...], PdfRegion | None]:
+def page_figures(page) -> tuple[tuple[PdfRegion, ...], PdfRegion | None, PdfEquation | None]:
     import pypdfium2 as pdfium
 
     page_left, page_bottom, page_right, page_top = page.get_bbox()
@@ -215,35 +217,71 @@ def page_figures(page) -> tuple[tuple[PdfRegion, ...], PdfRegion | None]:
         if len(crops) == PDF_READER_MAX_FIGURES:
             break
     region = None
+    equation = None
     if not crops and not quarter_turns:
-        from oam.resources.pdf_layout import captioned_vector_figure
+        from oam.resources.pdf_layout import captioned_vector_figure, displayed_equation
 
         region = captioned_vector_figure(page, (page_left, page_bottom, page_right, page_top))
-        if region is not None:
-            left, bottom, right, top = region
+        if region is None:
+            equation = displayed_equation(page)
+        bounds = region if equation is None else equation.region
+        if bounds is not None:
+            left, bottom, right, top = bounds
             crops.append(
                 (left - page_left, bottom - page_bottom, page_right - right, page_top - top)
             )
-    return tuple(crops), region
+    return tuple(crops), region, equation
 
 
 def inspect_pdf_page_figures(
     original: OriginalDescriptor, page_number: int, limits: ResourceConfig, *, include_text: bool
-) -> tuple[int, PdfVectorFigure | None]:
+) -> tuple[int, PdfVectorFigure | None, PdfEquation | None, bool]:
     import pypdfium2 as pdfium
 
-    from oam.resources.pdf_layout import vector_figure_text
+    from oam.resources.pdf_layout import (
+        extract_pdf_reading_markdown,
+        has_figure_caption,
+        has_numbered_layout_caption,
+        has_unrendered_math,
+        vector_figure_text,
+    )
+    from oam.resources.pdf_markdown_format import literal_markdown
 
     select_pdf_page(original, page_number, limits)
     with pdfium.PdfDocument(original.content) as document:
         page = document[page_number - 1]
         try:
-            crops, region = page_figures(page)
+            crops, region, equation = page_figures(page)
             figure = None
             if region is not None and include_text:
                 with suppress(OSError, RuntimeError, ValueError):
                     figure = vector_figure_text(page, region)
-            return len(crops), figure
+            prefer_original = False
+            if include_text:
+                textpage = page.get_textpage()
+                try:
+                    native = textpage.get_text_bounded(errors="replace")
+                    prefer_original = (
+                        (not crops and has_figure_caption(native))
+                        or (region is not None and figure is None)
+                        or has_numbered_layout_caption(native)
+                        or has_unrendered_math(textpage, equation.region if equation else region)
+                    )
+                    if figure or equation:
+                        display = extract_pdf_reading_markdown(
+                            page,
+                            textpage,
+                            without_region=figure.region if figure else equation.region,
+                        )
+                    if figure:
+                        figure = replace(figure, display=display or literal_markdown(figure.body))
+                    if equation:
+                        equation = replace(
+                            equation, display=display or literal_markdown(equation.display)
+                        )
+                finally:
+                    textpage.close()
+            return len(crops), figure, equation, prefer_original
         finally:
             page.close()
 

@@ -133,10 +133,13 @@ def index_resource_page_embeddings(
     prefix = document_prefix(title) if passage_prefix is None else passage_prefix
     fallback_text: dict[int, list[str]] = defaultdict(list)
     figure_text: dict[int, list[str]] = defaultdict(list)
+    visual_kinds: dict[int, str] = {}
     for block in blocks:
         span = spans[block.locator]
         target = figure_text if span.get("figure") else fallback_text
         target[span["page"]].append(block.text)
+        if span.get("visual_kind"):
+            visual_kinds[span["page"]] = span["visual_kind"]
 
     for page in pages:
         number = page.page_number
@@ -167,10 +170,19 @@ def index_resource_page_embeddings(
         metadata = {}
         units: list[str] = []
         figure = page.vector_figure if figure_text[number] else None
-        needs_fallback = not page.layout_blocks
-        for block in page.layout_blocks:
-            if figure:
-                left, bottom, right, top = figure.region
+        visual_kind = visual_kinds.get(number)
+        visual = page.equation if visual_kind == "equation" else figure
+        # Keep independent table evidence alongside the exact native passages on
+        # pages where the ordinary prose was split around a visual.
+        layout_blocks = (
+            tuple(block for block in page.layout_blocks if block.kind == "table_row")
+            if visual_kind
+            else page.layout_blocks
+        )
+        needs_fallback = bool(visual_kind) or not layout_blocks
+        for block in layout_blocks:
+            if visual:
+                left, bottom, right, top = visual.region
                 if any(
                     x0 < right and left < x1 and y0 < top and bottom < y1
                     for x0, y0, x1, y1 in block.regions
@@ -183,13 +195,19 @@ def index_resource_page_embeddings(
                 metadata[len(units)] = part
                 units.append(part.text)
         if needs_fallback:
-            text = figure.body if figure else page.text or "\n".join(fallback_text[number])
+            if visual_kind:
+                text = "\n".join(fallback_text[number])
+            else:
+                text = figure.body if figure else page.text or "\n".join(fallback_text[number])
             fallback = _pdf_text_units(text)
             units.extend(unit for unit in fallback if admission.fits(prefix + unit))
-        if figure:
-            for unit in _pdf_text_units(figure.text):
+        if visual:
+            content = figure.text if not visual_kind and figure else "\n".join(figure_text[number])
+            for unit in _pdf_text_units(content):
                 if admission.fits(prefix + unit):
-                    metadata[len(units)] = PdfLayoutBlock("figure", "", unit, (figure.region,))
+                    metadata[len(units)] = PdfLayoutBlock(
+                        visual_kind or "figure", "", unit, (visual.region,)
+                    )
                     units.append(unit)
         vectors = [("image", 0, image)]
         if units:

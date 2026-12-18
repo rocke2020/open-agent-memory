@@ -57,10 +57,20 @@ class PdfVectorFigure:
     caption: str
     labels: str
     region: PdfRegion
+    prose: str | None = None
+    display: str | None = None
 
     @property
     def text(self) -> str:
         return f"{self.caption}\n\n{self.labels}"
+
+
+@dataclass(frozen=True, slots=True)
+class PdfEquation:
+    body: str
+    evidence: str
+    display: str
+    region: PdfRegion
 
 
 @dataclass(frozen=True, slots=True)

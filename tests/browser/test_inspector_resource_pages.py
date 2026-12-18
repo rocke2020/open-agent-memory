@@ -223,6 +223,46 @@ def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browse
         playwright.expect(page.locator("#workspace")).to_be_visible()
 
 
+def test_markdown_reader_keeps_inline_assets_when_pdf_crops_are_supported(inspector_browser):
+    browser, url = inspector_browser
+    resource = {
+        "resource_id": "sample",
+        "title": "Illustrated note",
+        "media_type": "text/plain",
+        "active_version": 1,
+        "markdown_images": ["fig/diagram.png"],
+        "passages": [],
+    }
+
+    def respond(route):
+        request = urlsplit(route.request.url)
+        if request.path.endswith("/sample/original"):
+            if parse_qs(request.query).get("asset") == ["markdown:fig/diagram.png"]:
+                route.fulfill(content_type="image/png", body=PNG)
+            else:
+                route.fulfill(
+                    content_type="text/plain",
+                    body="Supporting prose.\n\n![Diagram](fig/diagram.png)",
+                )
+        elif request.path.endswith("/resources/sample"):
+            route.fulfill(json=resource)
+        else:
+            route.fulfill(json={"items": [resource] if request.path.endswith("/resources") else []})
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.route("**/v1/**", respond)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="resources"]').click()
+        detail = page.locator("#detail")
+        playwright.expect(detail.get_by_text("Supporting prose.", exact=True)).to_be_visible()
+        playwright.expect(detail.get_by_alt_text("Diagram", exact=True)).to_have_js_property(
+            "naturalWidth", 1
+        )
+
+
 @pytest.mark.parametrize(
     ("media_type", "locator_key", "label"),
     [
@@ -282,6 +322,8 @@ def test_resource_details_filter_by_physical_number(
         page.locator('#item-list [data-unit-id="handbook"]').click()
 
         details = page.locator("#detail")
+        if media_type == "application/pdf":
+            details.get_by_role("button", name="Extracted passages", exact=True).click()
         playwright.expect(details.get_by_text("Maintenance", exact=True)).to_be_visible()
         total = details.get_by_text(f"Total {label.lower()}s", exact=True).locator("..").last
         playwright.expect(total).to_contain_text("24")

@@ -550,8 +550,8 @@ def test_native_pdf_resource_indexes_page_text_with_page_citation():
     assert models.generated_roles == ["abstract"]
 
 
-@pytest.mark.parametrize("mode", ["layout", "missing_on_resume", "legacy"])
-def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mode, monkeypatch):
+@pytest.mark.parametrize("mode", ["layout", "missing_on_resume", "legacy", "legacy_figure"])
+def test_vector_figure_indexes_the_caption_once_and_preserves_prior_passages(mode, monkeypatch):
     from oam.resources import pdf_isolated
     from oam.resources.originals import OriginalDescriptor
     from oam.resources.pdf import parse_pdf
@@ -601,6 +601,12 @@ def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mo
     if mode == "legacy":
         [legacy] = parse_pdf(original, store.config.resource).pages
         store.resource_passages = lambda: {legacy.locator: legacy.text}
+    if mode == "legacy_figure":
+        prior_body = (
+            "Queue traffic is metered.\nFigure 1: Service topology.\n"
+            "Three nodes share the request load.\nEvery node has a timeout."
+        )
+        store.resource_passages = lambda: {"pdf:page:0001:body": prior_body}
 
     index_source._resource(store, models)
 
@@ -611,16 +617,21 @@ def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mo
         return
 
     body, figure = store.units
+    if mode == "legacy_figure":
+        assert body["text"] == prior_body and body["locator"]["parse_revision"] == 3
+        assert figure["locator"]["block"] == "pdf:page:0001:figure:1"
+        assert "Queue label" in figure["text"]
+        return
     assert "Queue traffic is metered." in body["text"]
     assert "Every node has a timeout." in body["text"]
     assert "Queue label" not in body["text"]
     assert "Dispatcher" not in body["text"]
+    assert "Figure 1: Service topology." not in body["text"]
     assert "Figure 1: Service topology." in figure["text"]
     assert "Three nodes share the request load." in figure["text"]
-    assert "Queue label" in figure["text"] and "Dispatcher" in figure["text"]
-    assert "++" in figure["text"]
-    assert figure["text"].count("Queue label") == 1
+    assert figure["text"] == "Figure 1: Service topology. Three nodes share the request load."
     assert figure["locator"]["page"] == 1 and figure["locator"]["figure"] == 1
+    assert figure["locator"]["visual_kind"] == "figure"
     assert figure["text"] in models.embedded and body["text"] in models.embedded
 
     if mode == "layout":
@@ -630,7 +641,7 @@ def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mo
         assert any(
             block.kind == "figure"
             and "Figure 1: Service topology." in block.text
-            and "Dispatcher" in block.text
+            and "Dispatcher" not in block.text
             and block.regions
             and any(kind == "unit" and ordinal == index for kind, ordinal, _ in vectors)
             for index, block in layout.items()
@@ -648,6 +659,33 @@ def test_vector_figure_caption_and_labels_are_searchable_as_separate_evidence(mo
         monkeypatch.setattr(pdf_isolated, "inspect_pdf", inspect_without_optional_geometry)
     index_source._resource(store, models)
     assert {unit["locator"]["block"]: unit["text"] for unit in store.units} == saved
+
+
+def test_equation_citation_recovers_same_crop_when_bulk_geometry_is_omitted(monkeypatch):
+    from test_pdf_layout import fraction_document
+
+    from oam.resources import pdf_isolated
+
+    store = MemoryStore(content=fraction_document().content, media_type="application/pdf")
+    models = LocalModels()
+    index_source._resource(store, models)
+    body, equation = store.units
+    assert "dh1" not in body["text"] and "dh2" not in equation["text"]
+    assert "identity term preserves a direct gradient path" in equation["text"]
+    assert equation["locator"]["page"] == equation["locator"]["figure"] == 1
+    assert equation["locator"]["visual_kind"] == "equation"
+
+    initial = {unit["locator"]["block"]: unit["text"] for unit in store.units}
+    store.resource_passages = lambda: {body["locator"]["block"]: body["text"]}
+    store.units.clear()
+    initial_inspect = pdf_isolated.inspect_pdf
+
+    def without_equation(*args, **kwargs):
+        return tuple(replace(page, equation=None) for page in initial_inspect(*args, **kwargs))
+
+    monkeypatch.setattr(pdf_isolated, "inspect_pdf", without_equation)
+    index_source._resource(store, models)
+    assert {unit["locator"]["block"]: unit["text"] for unit in store.units} == initial
 
 
 @pytest.mark.parametrize("valid_page_index", [True, False])

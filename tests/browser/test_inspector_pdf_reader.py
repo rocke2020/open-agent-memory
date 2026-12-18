@@ -111,6 +111,41 @@ def test_pdf_reader_hides_figure_labels_only_after_crop_decodes(inspector_browse
             playwright.expect(reader.get_by_text(label)).to_be_visible()
 
 
+def test_pdf_reader_shows_original_for_unreliable_math_and_keeps_passages_available(
+    inspector_browser,
+):
+    browser, url = inspector_browser
+    fragment = "Saved formula fragments"
+    details = {**RESOURCE, "passages": [{"text": fragment, "locator": {"page": 1}}]}
+
+    def respond(route):
+        path = urlsplit(route.request.url).path
+        if path.endswith("/pages/1/image"):
+            route.fulfill(content_type="image/png", body=PNG)
+        elif path.endswith("/pages/1"):
+            route.fulfill(json={**rendition(1), "prefer_original_page": True})
+        elif path.endswith("/resources/handbook"):
+            route.fulfill(json=details)
+        elif path.endswith("/resources"):
+            route.fulfill(json={"items": [RESOURCE]})
+        else:
+            route.fulfill(json={"items": []})
+
+    with browser.new_context(locale="en-US") as context:
+        page = open_inspector(context, url, respond)
+        page.locator('[data-view="resources"]').click()
+        reader = page.get_by_role("region", name="PDF reader")
+        playwright.expect(
+            reader.get_by_role("img", name="Original PDF page 1")
+        ).to_have_js_property("naturalWidth", 1)
+        playwright.expect(reader.get_by_text("Follow the steps below.")).to_be_hidden()
+        playwright.expect(page.get_by_text(fragment)).to_be_hidden()
+        reader.get_by_role("button", name="Original page", exact=True).click()
+        playwright.expect(reader.get_by_text("Follow the steps below.")).to_be_visible()
+        reader.get_by_role("button", name="Extracted passages").click()
+        playwright.expect(page.get_by_text(fragment)).to_be_visible()
+
+
 def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspector_browser):
     browser, url = inspector_browser
     reads = []
