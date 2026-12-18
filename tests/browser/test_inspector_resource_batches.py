@@ -20,6 +20,7 @@ class ResourceRuntime:
     members = ()
     unavailable = None
     import_status = "succeeded"
+    metadata = {"filename": "../笔记.txt", "file_upload": True}
 
     def list_memories(self, actor, user_id, **options):
         self.check_scope(actor, user_id)
@@ -46,7 +47,7 @@ class ResourceRuntime:
 
     def get_resource(self, actor, user_id, resource_id, **options):
         self.check_scope(actor, user_id)
-        return {**self.item(resource_id), "metadata": {"filename": "../笔记.txt"}, "passages": []}
+        return {**self.item(resource_id), "metadata": self.metadata, "passages": []}
 
     def get_resource_original(self, actor, user_id, resource_id, *, version):
         self.check_scope(actor, user_id)
@@ -263,6 +264,44 @@ def test_import_refresh_preserves_pending_pagination(resources_page):
     page.get_by_role("button", name="Second resource", exact=False).wait_for(timeout=1500)
 
 
+def test_library_download_is_a_quiet_action_beside_edit_title(resources_page):
+    page, _ = resources_page
+    page.get_by_role("button", name="First resource", exact=False).click()
+    edit = page.get_by_text("Edit title", exact=True)
+    download = page.get_by_role("button", name="Download original", exact=True)
+    edit_box, button_box = edit.bounding_box(), download.bounding_box()
+    assert button_box["x"] >= edit_box["x"] + edit_box["width"]
+    assert (
+        edit_box["y"]
+        <= button_box["y"] + button_box["height"] / 2
+        <= edit_box["y"] + edit_box["height"]
+    )
+    playwright.expect(download).to_have_css("border-top-width", "0px")
+    edit.focus()
+    page.keyboard.press("Tab")
+    playwright.expect(download).to_be_focused()
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"filename": "folder/笔记.txt", "file_upload": True}, "笔记.txt"),
+        ({"filename": "README", "file_upload": True}, "README"),
+        ({"filename": "document"}, "document.txt"),
+    ],
+)
+def test_library_download_preserves_uploaded_names_and_pasted_text(
+    resources_page, metadata, expected
+):
+    page, runtime = resources_page
+    runtime.metadata = metadata
+    page.get_by_role("button", name="First resource", exact=False).click()
+    with page.expect_download() as saved:
+        page.get_by_role("button", name="Download original", exact=True).click()
+    assert saved.value.suggested_filename == expected
+    assert saved.value.path().read_bytes() == ORIGINALS["first"]
+
+
 def test_batch_export_downloads_selected_versioned_originals_across_pages(resources_page):
     page, runtime = resources_page
     downloads = []
@@ -286,6 +325,6 @@ def test_batch_export_downloads_selected_versioned_originals_across_pages(resour
         download.click()
     assert saved.value.suggested_filename == "resource-originals.zip"
     with ZipFile(saved.value.path()) as zipped:
-        assert zipped.namelist() == ["笔记.txt", "笔记 (2).txt"]
+        assert zipped.namelist() == ["笔记.txt", "笔记 (1).txt"]
         assert zipped.read("笔记.txt") == ORIGINALS["first"]
-        assert zipped.read("笔记 (2).txt") == ORIGINALS["second"]
+        assert zipped.read("笔记 (1).txt") == ORIGINALS["second"]

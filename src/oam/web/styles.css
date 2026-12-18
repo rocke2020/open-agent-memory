@@ -1128,7 +1128,22 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
 
 .resource-title { white-space: pre-wrap; overflow-wrap: anywhere; }
 .resource-title-editor { margin-block: 0.65rem; }
+.actions > .resource-title-editor { margin-block: 0; min-width: 0; }
+.actions > .resource-title-editor[open] { flex-basis: 100%; }
 .resource-title-editor summary { width: fit-content; cursor: pointer; }
+button.original-download {
+  background: transparent;
+  border: 0;
+  color: var(--muted);
+  font-size: .875rem;
+  font-weight: 400;
+  min-height: 2rem;
+  padding: .25rem;
+}
+button.original-download:is(:hover, :focus-visible) {
+  color: var(--accent);
+  text-decoration: underline;
+}
 .resource-metadata-editor { align-items: end; max-width: 36rem; margin-block: 0.65rem; }
 .resource-title-editor .resource-metadata-editor { max-width: 40rem; }
 .resource-metadata-editor label {

@@ -409,13 +409,13 @@ def test_browser_uploads_and_displays_relative_markdown_images(core_database, tm
     from PIL import Image
 
     _, _, root_headers = core_database
-    original = tmp_path / "report.md"
+    original = tmp_path / "报告 v1.2.md"
     original.write_bytes(
         b"![literal](figures/100%.png)\n![encoded](./figures/100%25.png)\n"
-        b"~~~\r![example](figures/100%.png)\r~~~\r![chart](figures/chart.png)\r"
+        b"~~~\r![example](figures/100%.png)\r~~~\r![chart](figures/chart.jpg)\r"
         b"![external](https://unused.example.test/chart.png)"
     )
-    images = [tmp_path / "100%.png", tmp_path / "chart.png"]
+    images = [tmp_path / "100%.png", tmp_path / "chart.jpg"]
     for width, image in enumerate(images, start=2):
         Image.new("RGB", (width, 3)).save(image)
 
@@ -465,6 +465,19 @@ def test_browser_uploads_and_displays_relative_markdown_images(core_database, tm
                     playwright.expect(image).to_have_js_property("naturalWidth", width)
                 assert len([url for url in downloads if "asset=" in url]) == 2
                 assert not any("unused.example.test" in url for url in downloads)
+                page.get_by_text("Edit title", exact=True).click()
+                page.get_by_label("Resource title", exact=True).fill("Quarterly report")
+                page.get_by_role("button", name="Save title", exact=True).click()
+                page.locator("#detail").get_by_role("heading", name="Quarterly report").wait_for()
+                for file, label in [
+                    (original, "Download original"),
+                    (images[0], "Download original · figures/100%.png"),
+                    (images[1], "Download original · figures/chart.jpg"),
+                ]:
+                    with page.expect_download() as saved:
+                        page.get_by_role("button", name=label, exact=True).click()
+                    assert saved.value.suggested_filename == file.name
+                    assert saved.value.path().read_bytes() == file.read_bytes()
                 assert errors == []
         finally:
             server.should_exit = True
