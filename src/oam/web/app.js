@@ -2968,7 +2968,15 @@
     const heading = element("h3", title, "resource-title");
     const pdfPassages = pdf && element("details");
     if (!pdf) detail.replaceChildren(element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"), heading);
-    if (!item.profile_data_id && !cited) detail.append(resourceTitleEditor(item, heading));
+    if (!item.profile_data_id && !cited) {
+      const editor = resourceTitleEditor(item, heading);
+      if (pdf) detail.append(editor);
+      else {
+        const tools = element("div", undefined, "actions");
+        tools.append(editor, originalDownloadButton(item));
+        detail.append(tools);
+      }
+    }
     if (item.profile_data_id) {
       detail.append(...metadata, labelValue(msg("Subtype"), item.subtype), element("h4", msg("Exact Profile fields")));
       for (const value of item.mapped_fields || []) {
@@ -2987,6 +2995,12 @@
     } else if (item.markdown_images?.length) {
       const reader = element("article", msg("Loading details…"), "pdf-page-body");
       detail.append(reader);
+      const attachments = element("div", undefined, "actions");
+      for (const path of item.markdown_images) {
+        attachments.append(button(() => translate(msg("Download original")) + " · " + path,
+          () => downloadOriginal(item, "markdown:" + path), "original-download"));
+      }
+      detail.append(attachments);
       if (item.passages?.length) {
         const passages = element("details");
         passages.append(element("summary", msg("Extracted passages")));
@@ -2997,7 +3011,7 @@
     } else if (item.passages?.length || Number.isInteger(item.page_count)) appendResourcePassages(detail, item);
     const actions = element("div", undefined, "actions");
     if (!pdf) actions.append(button(msg("Inspect original"), () => inspectOriginal(item)));
-    actions.append(button(msg("Download original"), () => downloadOriginal(item)));
+    if (item.profile_data_id) actions.append(button(msg("Download original"), () => downloadOriginal(item)));
     if (!cited) {
       actions.append(button(msg("Revise"), () => showResourceForm(item)));
       actions.append(button(msg(item.profile_data_id ? "Delete Profile Data" : "Delete Resource"), () => deleteSource(resourceId(item), item.profile_data_id ? "profile-data" : "resources", resourceTitle(item))));
@@ -3404,7 +3418,7 @@
     const grid = element("ol", undefined, "pdf-grid");
     grid.hidden = true;
     const controls = element("div", undefined, "pdf-controls");
-    toolbar.append(returnButton, heading, button(msg("Open original"), () => openOriginalPdf(item)), toggle);
+    toolbar.append(returnButton, heading, button(msg("Open original"), () => openOriginalPdf(item)), originalDownloadButton(item), toggle);
     controls.append(allPages, position, navigation);
     header.append(toolbar, controls);
     if (cited) {
@@ -3933,6 +3947,16 @@
     } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
   }
 
+  function originalDownloadButton(item) {
+    const download = button(msg("Download original"), () => downloadOriginal(item), "original-download");
+    if (item.metadata?.filename) download.title = filenameLeaf(item.metadata.filename);
+    return download;
+  }
+
+  function filenameLeaf(path) {
+    return path?.split(/[\\/]/).at(-1) || "original";
+  }
+
   async function downloadOriginal(item, asset = null) {
     const generation = state.generation;
     const view = state.view;
@@ -3943,7 +3967,13 @@
       });
       const blob = await response.blob();
       if (!currentDetail(generation, view, requestId)) return;
-      saveDownload(blob, asset ? "figure.png" : (item.metadata?.filename || "original"));
+      const name = asset?.startsWith("markdown:") ? asset.slice("markdown:".length)
+        : asset ? "figure.png" : item.metadata?.filename;
+      const filename = filenameLeaf(name);
+      // A media type such as text/plain can make the browser append .txt to README.
+      const pastedText = item.media_type === "text/plain" && !item.metadata?.file_upload;
+      const extensionless = name && !pastedText && filename.lastIndexOf(".") <= 0;
+      saveDownload(extensionless ? blob.slice(0, blob.size, "application/octet-stream") : blob, filename);
       status(msg("Original download started."));
     } catch (error) { if (currentDetail(generation, view, requestId)) originalReadFailed(item, error); }
   }
@@ -4014,7 +4044,7 @@
 
   function exportFilename(item, names) {
     const fallback = `${item.resource_id}.${item.media_type === "application/pdf" ? "pdf" : item.media_type === "text/html" ? "html" : item.media_type === "text/plain" ? "txt" : "bin"}`;
-    const leaf = (item.metadata?.filename || fallback).split(/[\\/]/).at(-1);
+    const leaf = filenameLeaf(item.metadata?.filename || fallback);
     const cleaned = leaf.replace(/[<>:"|?*\u0000-\u001f]/g, "_").trim().replace(/[. ]+$/, "");
     const filename = cleaned || "original";
     const dot = filename.lastIndexOf(".");
@@ -4022,7 +4052,7 @@
     const extension = dot > 0 ? filename.slice(dot) : "";
     const key = (name) => name.normalize("NFC").toLowerCase();
     let unique = filename;
-    for (let suffix = 2; names.has(key(unique)); suffix += 1) unique = `${stem} (${suffix})${extension}`;
+    for (let suffix = 1; names.has(key(unique)); suffix += 1) unique = `${stem} (${suffix})${extension}`;
     names.add(key(unique));
     return unique;
   }

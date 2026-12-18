@@ -186,7 +186,7 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
             originals.append(query)
             route.fulfill(content_type="application/pdf", body=b"%PDF-1.4\n%%EOF")
         elif request.path.endswith("/resources/handbook"):
-            route.fulfill(json=RESOURCE)
+            route.fulfill(json={**RESOURCE, "metadata": {"filename": "手册 v1.2.pdf"}})
         elif request.path.endswith("/resources"):
             route.fulfill(json={"items": [RESOURCE]})
         else:
@@ -205,6 +205,11 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         context.on("page", lambda page: page.on("pageerror", lambda error: errors.append(error)))
         page = open_inspector(context, url, respond)
         reader = open_pdf(page, details=False)
+        download = reader.get_by_role("button", name="Download original", exact=True)
+        with page.expect_download() as saved:
+            download.click()
+        assert saved.value.suggested_filename == "手册 v1.2.pdf"
+        assert saved.value.path().read_bytes() == b"%PDF-1.4\n%%EOF"
         reader.get_by_role("button", name="Page 1", exact=True).click()
         reader.get_by_role("button", name="Details", exact=True).click()
         playwright.expect(reader.get_by_role("heading", name="Operating procedure")).to_be_visible()
@@ -268,7 +273,7 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         with page.expect_download() as download:
             reader.get_by_role("button", name="Download original", exact=True).click()
         assert download.value.failure() is None
-        assert originals == [{"version": ["2"]}]
+        assert originals == [{"version": ["2"]}, {"version": ["2"]}]
         assert images == [(2, {"figure": ["1"]}), (2, {}), (3, {})]
         assert errors == []
 
