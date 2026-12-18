@@ -9,9 +9,8 @@ from typing import TYPE_CHECKING, Any, cast
 import psycopg
 from psycopg.types.json import Jsonb
 
-from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
-from oam.models.protocols import generation_request
+from oam.models.protocols import generation_request, provider_output_bound
 from oam.models.runtime import (
     UNDISPATCHED_USAGE,
     ModelDispatchUnavailable,
@@ -77,10 +76,16 @@ def _known_tokens(usage: Any) -> int:
 
 
 def _request_upper_tokens(
-    binding: ResolvedModelBinding, kwargs: dict[str, Any], max_output_tokens: int
+    binding: ResolvedModelBinding, kwargs: dict[str, Any], max_output_tokens: int | None
 ) -> int:
+    bound = provider_output_bound(binding.protocol, binding.provider_output_token_bound)
+    if bound is None:
+        raise GenerationBudgetUnavailable(
+            "strict indexing requires an output bound. Set models.vlm.provider_output_token_bound"
+            " for Chat"
+        )
     _, _, payload = generation_request(binding, kwargs["system"], kwargs["user"], max_output_tokens)
-    return len(json.dumps(payload, ensure_ascii=False).encode()) + max_output_tokens
+    return len(json.dumps(payload, ensure_ascii=False).encode()) + bound
 
 
 class SourceBudgetModels:
@@ -176,12 +181,8 @@ class SourceBudgetModels:
             binding = resolve_model_binding(
                 store.config.models, role, getattr(self._models, "_environment", os.environ)
             )
-            if binding is None or binding.protocol not in {"openai_chat", "anthropic_messages"}:
-                raise GenerationBudgetUnavailable(
-                    "bounded generation requires a text protocol output ceiling"
-                )
-            if kwargs["max_output_tokens"] is None:
-                kwargs["max_output_tokens"] = DEFAULT_INDEXING_COMPLETION_TOKENS
+            if binding is None:
+                raise GenerationBudgetUnavailable("bounded generation requires a model binding")
             allowance = _request_upper_tokens(binding, kwargs, kwargs["max_output_tokens"])
             rejected = reserved + allowance > limit
             if not rejected:
@@ -309,30 +310,6 @@ def _batch_budget_owner(store, connection, member):
         "ORDER BY o.accepted_seq,o.created_at,o.operation_id LIMIT 1",
         (*store.key, *member, store.generation_id),
     ).fetchone()
-
-
-def batch_sources_with_implicit_chat_cap(store, connection, config, members):
-    from oam.db.memory_settings import apply_indexing_snapshot
-
-    if (
-        config.index.insight_max_output_tokens is not None
-        or config.models.vlm is None
-        or config.models.vlm.protocol != "openai_chat"
-    ):
-        return set()
-    capped = set()
-    for member in sorted(set(members)):
-        owner = _batch_budget_owner(store, connection, member)
-        if owner is None:
-            continue  # Dispatch reports missing owners before any model call.
-        state = owner[1]
-        if (
-            state.get("index_generation_budget") is not None
-            or apply_indexing_snapshot(store.config, state).index.generation_token_budget
-            is not None
-        ):
-            capped.add(member)
-    return capped
 
 
 def _historical_batch_tokens(store: Any, connection: Any, member: tuple[str, int]) -> int:
@@ -473,29 +450,22 @@ class BatchBudgetModels:
                     "batch source budget owner is unavailable", unavailable
                 )
             limited_members = [member for member, (_, state) in owners.items() if state is not None]
-            max_output_tokens = kwargs["max_output_tokens"]
-            if limited_members and max_output_tokens is None:
-                max_output_tokens = DEFAULT_INDEXING_COMPLETION_TOKENS
-                kwargs["max_output_tokens"] = max_output_tokens
             allowance = None
             try:
-                if max_output_tokens is not None:
-                    binding = resolve_model_binding(
-                        store.config.models, role, getattr(self._models, "_environment", os.environ)
-                    )
-                    if binding is not None and binding.protocol in {
-                        "openai_chat",
-                        "anthropic_messages",
-                    }:
-                        allowance = _request_upper_tokens(binding, kwargs, max_output_tokens)
+                binding = resolve_model_binding(
+                    store.config.models, role, getattr(self._models, "_environment", os.environ)
+                )
+                if binding is not None:
+                    allowance = _request_upper_tokens(binding, kwargs, kwargs["max_output_tokens"])
             except ValueError as error:
                 if limited_members:
                     raise BatchGenerationBudgetUnavailable(
-                        "bounded generation model binding is unavailable", limited_members
+                        "bounded generation requires a binding with a provider output bound",
+                        limited_members,
                     ) from error
             if allowance is None and limited_members:
                 raise BatchGenerationBudgetUnavailable(
-                    "bounded generation requires a text protocol output ceiling", limited_members
+                    "bounded generation requires a model binding", limited_members
                 )
             shares = _batch_shares(allowance, weights) if allowance is not None else {}
             exhausted = [

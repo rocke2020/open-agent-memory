@@ -25,8 +25,10 @@ from psycopg_pool import ConnectionPool
 from oam.config import OAMConfig
 from oam.contracts.evidence import EvidenceAppendRequest, MessageRole
 from oam.governance.cleanup import cleanup_claim, cleanup_removal_claim
+from oam.indexing.assistant_recaps import select_assistant_facts
 from oam.indexing.budget import GenerationBudgetRejection
 from oam.indexing.chunker import resume_chunks
+from oam.indexing.entity_names import normalize_entity_text
 from oam.indexing.extraction import (
     OPTIONAL_ENTITY_DIAGNOSTICS,
     ExtractionError,
@@ -59,6 +61,7 @@ from oam.indexing.store import (
     input_digest,
     stable_id,
 )
+from oam.indexing.weekdays import resolve_weekdays
 from oam.models.embedding_inputs import configured_embedding_admission
 from oam.models.embedding_text import document_prefix
 from oam.models.protocols import system_for_generation_input
@@ -475,7 +478,12 @@ def _index_interaction(config, store, models, request):
             # Offer identity context using existing passage vectors; recall ranking
             # and answer-context assembly are separate consumers of stored evidence.
             references = freeze_extraction_references(
-                store, group_id, vector, extraction_input, **options
+                store,
+                group_id,
+                vector,
+                extraction_input,
+                (members[0][4]["message_index"], members[0][4]["passage_index"]),
+                **options,
             )
             extraction_input["reference_facts"] = references
         if len(members) == 1:
@@ -507,8 +515,15 @@ def _index_interaction(config, store, models, request):
                 )
 
         def produce_with_passages(produce=produce, passages=passages):
+            owners = {
+                p.passage_id if len(passages) > 1 else None: request.messages[p.message_index]
+                for p in passages
+                if p.complete_message
+            }
+            result = resolve_weekdays(produce(), owners, request.reference_timezone)
+            result = select_assistant_facts(result, owners, references)
             return {
-                **produce().model_dump(mode="json"),
+                **result.model_dump(mode="json"),
                 "_passage_ids": [passage.passage_id for passage in passages],
             }
 
@@ -562,19 +577,49 @@ def _index_interaction(config, store, models, request):
         fact_ids.extend(published_ids)
         return published_ids
 
+    def claims_earlier_name(output, earlier):
+        # An earlier user may have declared a name that a later response echoes.
+        # This is only a publication dependency. The repository still decides identity.
+        if not earlier:
+            return False
+        names = {
+            normalize_entity_text(m["name"])
+            for fact in output["facts"]
+            for m in fact.get("entity_mentions", ())
+            if m["decision"] == "new"
+        }
+        return bool(names) and any(
+            name in text
+            for members, _, _ in earlier
+            for _, chunk, message, *_ in members
+            if message.role == MessageRole.USER
+            for text in (normalize_entity_text(chunk.text),)
+            for name in names
+        )
+
     def publish_extractions(*, wait_for_one=False):
-        if not pending_extractions:
-            return
-        completed = [item for item in pending_extractions if item[2].done()]
-        if not completed and wait_for_one:
-            wait(
-                [item[2] for item in pending_extractions],
-                return_when=FIRST_COMPLETED,
-            )
-            completed = [item for item in pending_extractions if item[2].done()]
-        ready = completed[:capacity]
-        if not ready:
-            return
+        while True:
+            ready = []
+            deferred = []
+            waiting = []
+            for item in pending_extractions:
+                future = item[2]
+                if not future.done():
+                    waiting.append(future)
+                elif future.exception() is not None or not claims_earlier_name(
+                    future.result(), deferred
+                ):
+                    ready.append(item)
+                    if len(ready) == capacity:
+                        break
+                    continue
+                deferred.append(item)
+            if ready:
+                break
+            if not wait_for_one or not waiting:
+                return
+            # Waiting on an already complete dependent would spin.
+            wait(waiting, return_when=FIRST_COMPLETED)
         ready_futures = {item[2] for item in ready}
         pending_extractions[:] = [
             item for item in pending_extractions if item[2] not in ready_futures
@@ -676,6 +721,7 @@ def _index_interaction(config, store, models, request):
         )
         for item in prepared
     }
+    replays = {}
     if unfinished:
         from oam.indexing.store import StaleIndexWork
 
@@ -687,6 +733,15 @@ def _index_interaction(config, store, models, request):
         for saved in unfinished:
             if not set(saved.members) <= prepared_owners.keys():
                 raise StaleIndexWork("saved extraction passage is incompatible with its source")
+            replays.setdefault(saved.members[0], []).append(saved)
+            for passage in saved.members:
+                saved_facts.setdefault(passage, set())
+
+    def publish_replays(passage_id):
+        # Checkpoints are read by stage key, which carries no source ordering.
+        for saved in replays.pop(passage_id, ()):
+            while claims_earlier_name(saved.output, pending_extractions):
+                publish_extractions(wait_for_one=True)
             owners = {passage: prepared_owners[passage] for passage in saved.members}
             result = FactExtraction.model_validate(
                 {key: value for key, value in saved.output.items() if key != "_passage_ids"}
@@ -695,8 +750,7 @@ def _index_interaction(config, store, models, request):
             active_ids.update(
                 publish_group(group_id, owners, result, replay=saved, already_published=active_ids)
             )
-            for passage in saved.members:
-                saved_facts.setdefault(passage, set())
+
     # Checkpoint keys include the original group membership. Removing completed passages
     # before planning can change the boundaries of wholly unfinished groups.
     groups = plan_extraction_groups(tuple(by_passage.values()), config, request.reference_timezone)
@@ -720,6 +774,8 @@ def _index_interaction(config, store, models, request):
         for offset in range(0, len(prepared), PASSAGE_EMBED_BATCH_SIZE):
             batch = prepared[offset : offset + PASSAGE_EMBED_BATCH_SIZE]
             if all(item[0] in saved_facts for item in batch):
+                for item in batch:
+                    publish_replays(item[0])
                 continue
             texts = tuple(prefix + chunk.text for _, chunk, _, _, _, _ in batch)
             batch_id = stable_id("passage_batch", [item[0] for item in batch])
@@ -739,6 +795,7 @@ def _index_interaction(config, store, models, request):
                 passage_index,
             ), vector in zip(batch, embedded["vectors"], strict=True):
                 if passage_id in saved_facts:
+                    publish_replays(passage_id)
                     continue
                 locator = passage_locator(message, message_index, passage_index)
                 with store.transaction() as connection:
@@ -1680,6 +1737,15 @@ def _visual_blocks(content: str, prefix: str, base_locator: dict):
     return tuple(blocks), spans
 
 
+def _fact_search_locator(support: dict, references: tuple[str, ...], eligible: set[str]) -> dict:
+    """Keep reference candidates off the public citation and out of the entity graph."""
+    if references and support.get("role") == "user":
+        related = [key for key in references if key in eligible]
+        if related:
+            return {**support, "related_existing_ids": related}
+    return support
+
+
 def _publish_facts(
     store,
     owners,
@@ -1780,7 +1846,9 @@ def _publish_facts(
                 kind="fact",
                 text=text,
                 vector=vector,
-                locator=support_locator,
+                locator=_fact_search_locator(
+                    support_locator, fact.related_existing_ids, eligible_ids
+                ),
                 evidence_id=evidence_id,
                 memory_id=memory_id,
                 mentioned_at=message.event_time,
@@ -1805,6 +1873,7 @@ def _publish_facts(
                     if fact.entity_mentions is not None
                     else None,
                     objects=objects,
+                    name_change=fact.name_change.model_dump() if fact.name_change else None,
                     candidates=tuple(
                         candidate
                         for candidate in result.entity_candidates

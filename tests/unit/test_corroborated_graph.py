@@ -143,6 +143,153 @@ def test_corroboration_keeps_direct_order_and_adds_only_the_later_pair(level):
     assert result["diagnostics"]["generative_calls"] == 0
 
 
+@pytest.mark.parametrize("passage_first", [False, True])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "supported",
+        "gated",
+        "competition",
+        "weak",
+        "overlap",
+        "earlier",
+        "assistant",
+        "ranked",
+        "unrelated",
+    ],
+)
+def test_explicit_follow_up_only_adds_one_grounded_later_original(case, passage_first):
+    first, later = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z"
+    subject = "OpenAI研究院" if case == "overlap" else "ferry permit"
+    rows = [
+        *user_pair("plan", f"Requested {subject}.", first),
+        *user_pair("other", "Unrelated report.", first),
+        *user_pair("reply", f"Granted {subject}.", first if case == "earlier" else later),
+        *user_pair("second", f"Renewed {subject}.", later),
+    ]
+    if case == "assistant":
+        rows[4]["citations"][0]["span"]["role"] = rows[5]["citations"][0]["role"] = "assistant"
+    if case == "overlap":
+        rows[4]["text"] = "研究院获批"
+
+    class Referenced(Repository):
+        dense_ids = (
+            ("plan-source", "plan", "other") if passage_first else ("plan", "plan-source", "other")
+        )
+        if case == "unrelated":
+            dense_ids = (
+                ("plan-source", "other", "plan")
+                if passage_first
+                else ("other", "plan-source", "plan")
+            )
+        lexical_ids = (
+            ("plan", "other", "plan-source") if passage_first else ("other", "plan-source", "plan")
+        )
+        if case == "weak":
+            lexical_ids = ("other", "plan-source")
+        if case == "ranked":
+            lexical_ids = (*lexical_ids, "reply-source")
+
+        def related_user_fact(self, unit_ids):
+            if case == "gated":
+                return dict(seed_id="plan", unit_id="reply", source_id="reply", source_version=1)
+            return None
+
+        def later_user_original(self, seed_id, passage_id):
+            return None
+
+        def referencing_user_facts(self, seed):
+            assert seed == "plan" and case not in ("weak", "unrelated")
+            pairs = [("reply", "reply-source")]
+            return pairs + [("second", "second-source")] if case == "competition" else pairs
+
+    service = Service(rows)
+    service.repository = Referenced
+    settings = dict(partial_match_gate="user_fact_exchange")
+    direct = recall(service, "off", **settings)
+    baseline = service.trace
+    result = recall(service, **settings)
+    assert baseline["fusion"] == service.trace["fusion"]
+    assert baseline["arms"] == service.trace["arms"]
+    assert result["context_tokens"] == context_token_count(result["context"])
+    assert result["context_tokens"] <= result["diagnostics"]["context_budget"]["limit"]
+    if case in ("supported", "gated"):
+        assert "reply-source" not in [row["unit_id"] for row in direct["items"]]
+        ids = [item["unit_id"] for item in result["items"]]
+        assert "reply-source" in ids and "reply" not in ids
+        assert ids.index("reply-source") == ids.index("plan-source") + 1
+        assert result["items"][ids.index("reply-source")]["paths"] == []
+        assert result["context"] == render_context(result["items"])
+    else:
+        assert result["items"] == direct["items"]
+
+
+@pytest.mark.parametrize("level", ["fast", "normal"])
+@pytest.mark.parametrize(
+    "case",
+    ["supported", "low_dense", "ambiguous", "no_original_hit", "weak", "competing", "unlinked"],
+)
+def test_unique_entity_recovers_an_indirect_update_outside_dense_search(level, case):
+    first, later = "2026-03-01T00:00:00Z", "2026-03-04T00:00:00Z"
+    rows = [
+        *user_pair("plan", "For Atlas the shipyard still owes a survey.", first),
+        *user_pair("other", "Delivery progress report.", first),
+        *user_pair("reply", "The shipyard sent the survey. Hold repairs.", later),
+        *user_pair("second", "The shipyard sent a survey for Vega.", later),
+    ]
+    if case == "weak":
+        rows[4]["citations"][0]["span"]["quote"] = "the survey"
+
+    class Named(Repository):
+        dense_ids = (
+            ("other", "other-source", "plan") if case == "low_dense" else ("other", "other-source")
+        )
+
+        def lexical(self, query, limit):
+            hits = [dict(unit_id="other"), dict(unit_id="plan", entity_match=True)]
+            if case != "ambiguous":
+                hits[1]["sole_entity_fact"] = "plan"
+            if case != "no_original_hit":
+                hits.append(dict(unit_id="plan-source"))
+            return hits
+
+        def referencing_user_facts(self, seed, *, single_reference=False):
+            if case == "unlinked":
+                return []
+            pairs = [("reply", "reply-source")]
+            return pairs + [("second", "second-source")] if case == "competing" else pairs
+
+    service = Service(rows)
+    service.repository = Named
+    direct = recall(service, "off", level=level, query="Atlas progress")
+    baseline = service.trace
+    result = recall(service, level=level, query="Atlas progress")
+    assert service.trace["fusion"] == baseline["fusion"]
+    assert service.trace["arms"] == baseline["arms"]
+    original = [i["unit_id"] for i in direct["items"]]
+    assert "plan-source" in original and "reply-source" not in original
+    if case in ("supported", "low_dense"):
+        original.insert(original.index("plan-source") + 1, "reply-source")
+        assert "Hold repairs." in result["context"]
+    assert [i["unit_id"] for i in result["items"]] == original
+
+
+def test_passage_led_pair_keeps_higher_priority_sibling_original():
+    class Sibling(Repository):
+        lexical_ids = ("plan", "other", "plan-source")
+
+        def later_user_original(self, seed_id, passage_id):
+            assert (seed_id, passage_id) == ("seed", "plan-source")
+            return "reply-source"
+
+        def referencing_user_facts(self, seed):
+            pytest.fail("the sibling original already qualified")
+
+    service = Service(evidence())
+    service.repository = Sibling
+    assert "reply-source" in {item["unit_id"] for item in recall(service)["items"]}
+
+
 def test_earlier_direct_groups_keep_their_position_when_dense_leader_ranks_lower():
     class Fused(Repository):
         dense_ids = ("plan-source", "other", "plan")
@@ -705,3 +852,181 @@ def test_omitted_insight_cannot_lend_its_provenance_to_a_later_original():
     by_id = {r["unit_id"]: r for r in result["items"]}
     assert "insight" not in by_id
     assert by_id["change-source"]["paths"] == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "missing",
+        "earlier",
+        "weak_anchor",
+        "competing_path",
+        "already_ranked",
+        "truncated",
+        "superseded",
+    ],
+)
+def test_user_original_can_supply_a_follow_up_when_split_facts_lack_links(case):
+    rows = evidence()
+    if case == "earlier":
+        rows[-1]["time_evidence"][0]["at"] = "2026-01-01T00:00:00Z"
+    if case == "truncated":
+        rows[-1]["truncated"] = True
+
+    class FollowUpRepository(Repository):
+        def user_state(self):
+            return {**super().user_state(), "has_name_changes": case == "superseded"}
+
+        def name_change_pairs(self, ids, generation):
+            if "reply-source" in ids:
+                return [dict(seed="reply-source", unit_id="current-name", partner="reply")]
+            return []
+
+        def lexical(self, query, limit):
+            if case == "weak_anchor":
+                return [dict(unit_id="other")]
+            return super().lexical(query, limit)
+
+        def later_user_original(self, seed_id, passage_id):
+            assert (seed_id, passage_id) == ("seed", "plan-source")
+            assert case not in {"weak_anchor", "competing_path"}
+            return "other-source" if case == "already_ranked" else "reply-source"
+
+    svc = Service(rows, graph_paths={"reply": links()[:1]} if case == "competing_path" else {})
+    svc.repository = FollowUpRepository
+    direct = recall(svc, "off")
+    result = recall(svc)
+    if case == "missing":
+        ids = [i["unit_id"] for i in result["items"]]
+        assert ids == ["plan", "plan-source", "reply-source", "other", "other-source"]
+        assert result["items"][2]["paths"] == []
+        assert result["context"] == render_context(result["items"])
+    else:
+        assert result["items"] == direct["items"]
+
+
+@pytest.mark.parametrize("level", ["fast", "normal"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "prior",
+        "dense_original",
+        "changed",
+        "superseded",
+        "tight",
+        "ambiguous",
+        "weak",
+        "assistant",
+        "later",
+        "no_parent",
+    ],
+)
+def test_personal_reminder_recovers_one_dated_user_original(level, case):
+    first = "2026-01-02T02:00:00Z"
+    recent = "2026-03-09T04:00:00Z"
+    rows = [
+        *user_pair(
+            "early", "Route invoices through finance.", first if case != "later" else recent
+        ),
+        *user_pair("repeat", "Please route invoices through finance again.", recent),
+        *user_pair("other", "Use freight on weekends.", recent),
+        *user_pair("extra", "Use freight on weekends.", first),
+    ]
+    rows[0]["text"] = "The user asks to route invoices through finance."
+    if case == "changed":
+        rows[2], rows[3] = user_pair("repeat", "Stop routing invoices through finance.", recent)
+    if case == "weak":
+        rows[0]["text"] = "What about finance?"
+    if case == "assistant":
+        rows[0]["citations"][0]["span"]["role"] = "assistant"
+        rows[1]["citations"][0]["role"] = "assistant"
+
+    class Reminders(Repository):
+        dense_ids = (
+            ("other", "repeat", "repeat-source")
+            if case == "dense_original"
+            else ("other", "repeat")
+        )
+        lexical_ids = ("other",)
+
+        def personal_evidence(self, vector, limit):
+            ids = ["other-source"]
+            if case != "no_parent":
+                ids.append("repeat-source")
+            return [dict(unit_id=k) for k in ids]
+
+        def user_state(self):
+            return {**super().user_state(), "has_name_changes": case == "superseded"}
+
+        def name_change_pairs(self, ids, generation):
+            if "early-source" in ids:
+                return [dict(seed="early-source", unit_id="current-name", partner="early")]
+            return []
+
+        def earlier_user_references(self, seeds):
+            pairs = {"repeat": ("early", "early-source")}
+            if case == "ambiguous":
+                pairs["other"] = ("extra", "extra-source")
+            return [(k, *pairs[k]) for k in seeds if k in pairs]
+
+    service = Service(rows)
+    service.repository = Reminders
+    options = dict(
+        level=level, personal_evidence_candidates=4, partial_match_gate="user_fact_exchange"
+    )
+    direct = recall(service, "off", **options)
+    if case == "tight":
+        rows[0]["text"] += "context " * 20000
+    result = recall(service, **options)
+    ids = [row["unit_id"] for row in result["items"]]
+    if case == "tight":
+        assert "early-source" in ids and "early" not in ids
+        assert "context context" not in result["context"]
+    elif case in ("prior", "changed", "dense_original"):
+        assert "early-source" in ids and "early" in ids
+        assert ids.index("early-source") < ids.index("repeat-source")
+        assert result["context"].index(rows[0]["text"]) < result["context"].index(rows[3]["text"])
+        assert all(
+            row["paths"] == []
+            for row in result["items"]
+            if row["unit_id"] in {"early-source", "early"}
+        )
+        assert "2026-01-02" in result["context"] and "2026-03-09" in result["context"]
+        assert "Route invoices through finance." in result["context"]
+        assert [node for node in ids if node not in ("early-source", "early")] == [
+            row["unit_id"] for row in direct["items"]
+        ]
+        assert result["context_tokens"] == context_token_count(result["context"])
+    else:
+        assert result["items"] == direct["items"]
+
+
+@pytest.mark.parametrize("at_fact_limit", [False, True])
+def test_prior_never_displaces_ranked_evidence_or_overflows_either_pool(at_fact_limit):
+    first = "2026-01-01T00:00:00Z"
+    prior, original = user_pair("prior", "Use the east entrance.", first)
+    center, passage = user_pair("reminder", "Still use the east entrance.", "2026-01-05T00:00:00Z")
+    items = [center, passage]
+    if at_fact_limit:
+        other = deepcopy(center)
+        other["unit_id"] = "other"
+        items.insert(1, other)
+    else:
+        items.append(user_pair("ranked", "Read the manual.", first)[1])
+    result = corroborated_pair(
+        items,
+        "reminder-source",
+        None,
+        prior,
+        original,
+        budget=12000,
+        limit=2,
+        supplemental=set(),
+        deadline=float("inf"),
+    )
+    if at_fact_limit:
+        assert result is not None
+        assert result[0] == [original, *items]
+        assert result[1] == render_context(result[0])
+    else:
+        assert result is None

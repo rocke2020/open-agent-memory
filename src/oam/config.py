@@ -448,6 +448,7 @@ class ModelBinding(FrozenModel):
 
 
 class VLMModelBinding(ModelBinding):
+    provider_output_token_bound: Annotated[int, Field(strict=True, ge=1024)] | None = None
     capabilities: frozenset[ModelCapability] = _VLM_CAPABILITIES
 
     @field_validator("capabilities")

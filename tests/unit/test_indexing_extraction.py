@@ -51,7 +51,7 @@ def test_default_extraction_enables_low_reasoning_on_the_wire():
 
 @pytest.mark.parametrize("grouped", [False, True])
 @pytest.mark.parametrize("output_cap", [None, 4096])
-def test_extraction_sends_completion_cap_only_when_configured(grouped, output_cap):
+def test_extraction_uses_optional_prompt_guidance_without_wire_caps(grouped, output_cap):
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
     if output_cap is not None:
         config = config.model_copy(
@@ -82,10 +82,9 @@ def test_extraction_sends_completion_cap_only_when_configured(grouped, output_ca
             )
         )
     assert result.outcome == "no_facts"
-    if output_cap is None:
-        assert "max_tokens" not in requests[0]
-    else:
-        assert requests[0]["max_tokens"] == output_cap
+    assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(requests[0])
+    system = requests[0]["messages"][0]["content"]
+    assert ("3481 tokens total" in system) == (output_cap is not None)
 
 
 @pytest.mark.parametrize("grouped", [False, True])
@@ -115,7 +114,7 @@ def test_extraction_requests_each_fact_in_its_own_source_language(grouped):
                 timeout_seconds=1,
             )
     system, _ = requests[0]["messages"]
-    assert "same language and script as its owning center" in system["content"]
+    assert "per fact in the source language" in system["content"]
     assert '"text":"用户的工作室是星河' in system["content"]
     if grouped:
         assert "Use that passage's language and script" in system["content"]
@@ -476,12 +475,10 @@ def test_extraction_keeps_grounded_records_and_original_reference_indices():
     assert envelope["mentioned_at"] is None
     assert envelope["center"] == {"text": "Rent rose. I moved because rent rose."}
     system = requests[0]["messages"][0]["content"]
-    assert "one concise, self-contained sentence" in " ".join(system.split())
-    assert "Keep a goal with its supporting action" in system
-    assert (
-        "Keep independently useful goals, decisions, events and actual state changes separate"
-        in (system)
-    )
+    assert "self-contained sentence" in system
+    assert "Separate independently useful claims" in system
+    assert "Keep each event intact" in system
+    assert "Keep actions with results, decisions with reasons" in system
 
 
 def test_valid_no_facts_is_distinct_from_malformed_or_empty_generation():
@@ -1294,7 +1291,9 @@ def test_extraction_prompt_is_selective_and_teaches_compact_grounded_relations()
     from oam.indexing.extraction import EXTRACTION_SYSTEM
 
     prompt = " ".join(EXTRACTION_SYSTEM.split())
-    assert "acknowledgment-only promises" in prompt
+    assert "promises to remember or comply" in prompt
+    assert "reusable procedures with concrete steps" in prompt
+    assert "Only users prove adoption" in prompt
     assert "Be selective" in prompt
     assert "significant one-time events" in prompt
     assert "unique quote" in prompt

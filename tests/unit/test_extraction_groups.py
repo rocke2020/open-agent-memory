@@ -9,6 +9,140 @@ from test_indexing_extraction import extraction_models
 from oam.indexing.chunker import TextChunk
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+def test_weekday_uses_owner_local_calendar_before_publication(grouped, monkeypatch):
+    from unittest.mock import Mock
+
+    from test_index_source_documents import LocalModels, MemoryStore
+
+    from oam.contracts.evidence import EvidenceAppendRequest
+    from oam.models.runtime import ModelResult, Usage
+    from oam.workers import index_source
+
+    source = "今天收到通知，上周四场馆正常开放。"
+    messages = [
+        dict(
+            message_id="first",
+            role="user",
+            content="其他消息",
+            event_time="2026-12-01T17:00:00Z",
+            learning_eligible=True,
+        ),
+        dict(
+            message_id="second",
+            role="user",
+            content=source,
+            event_time="2027-01-03T17:00:00Z",
+            learning_eligible=True,
+        ),
+    ]
+    request = EvidenceAppendRequest.model_validate(
+        dict(
+            source_id="document",
+            reference_timezone="Asia/Shanghai",
+            messages=messages if grouped else messages[1:],
+        )
+    )
+    fact = {
+        "text": "2027年1月4日收到通知，2027年1月7日场馆正常开放。",
+        "quote": source,
+        "annotations": [
+            dict(
+                role="event",
+                quote="今天",
+                start="2027-01-04T00:00:00+08:00",
+                end="2027-01-05T00:00:00+08:00",
+            ),
+            dict(
+                role="event",
+                quote="上周四",
+                start="2027-01-06T16:00:00Z",
+                end="2027-01-07T16:00:00Z",
+            ),
+        ],
+    }
+    if grouped:
+        fact["passage_id"] = "p1"
+
+    class Recorded(LocalModels):
+        def generate(self, role, **kwargs):
+            assert role == "extraction"
+            return ModelResult(
+                content=json.dumps({"outcome": "facts", "facts": [fact]}), usage=Usage()
+            )
+
+    store = MemoryStore(content=b"", input_role="interaction")
+    store.config = store.config.model_copy(
+        update={"extraction": store.config.extraction.model_copy(update={"reference_max_facts": 0})}
+    )
+    models = Recorded()
+    publish = Mock(return_value=["fact"])
+    monkeypatch.setattr(index_source, "_publish_facts", publish)
+    index_source._index_interaction(store.config, store, models, request)
+    publish.assert_called_once()
+    (saved,) = publish.call_args.args[2].facts
+    assert publish.call_args.kwargs["texts"] == (saved.text,)
+    assert saved.text in models.embedded
+    assert saved.quote == source
+    assert saved.text == "2027年1月4日收到通知，2026年12月31日场馆正常开放。"
+    today, day = saved.annotations
+    assert today.start.isoformat() == "2027-01-04T00:00:00+08:00"
+    assert day.start == datetime.fromisoformat("2026-12-31T00:00:00+08:00")
+    assert day.end == datetime.fromisoformat("2027-01-01T00:00:00+08:00")
+
+
+@pytest.mark.parametrize(
+    "source, claim, expected",
+    [
+        ("下星期天开放", "下星期天开放", "2026-03-08"),
+        ("他说“好”。下星期天开放", "下星期天开放", "2026-03-08"),
+        ("下星期天开放", "2026-03-01开放", "2026-03-08"),
+        ("下下星期天开放", "2026-03-01开放", None),
+        ("下星期天至周三开放", "2026-03-01开放", None),
+        ("下星期天或上周三开放", "2026-03-01开放", None),
+        ("旧信上说“下星期天开放”", "2026-03-01开放", None),
+        ("下星期天（3月1日）开放", "2026-03-01开放", None),
+        ("下星期天开放", "下星期天（2026-03-01）开放", None),
+        ("下星期天开放", "2026-03-01开放，2026-03-01关闭", None),
+        ("下星期天开放", "日期不定", None),
+    ],
+)
+def test_relative_weekday_evidence_and_daylight_saving(source, claim, expected):
+    from oam.contracts.evidence import EvidenceMessage, TemporalAnnotation
+    from oam.indexing.extraction import Fact, FactExtraction
+    from oam.indexing.weekdays import resolve_weekdays
+    from oam.models.runtime import UNDISPATCHED_USAGE
+
+    message = EvidenceMessage.model_validate(
+        dict(message_id="report", role="user", content=source, event_time="2026-02-27T01:00:00Z")
+    )
+    day = TemporalAnnotation.model_validate(
+        dict(
+            role="event",
+            quote="下星期天",
+            start="2026-03-01T00:00:00-05:00",
+            end="2026-03-02T00:00:00-05:00",
+        )
+    )
+    fact = Fact(output_index=0, text=claim, quote=source, annotations=(day,))
+    result = FactExtraction(outcome="facts", facts=(fact,), usage=UNDISPATCHED_USAGE)
+    zone = "America/New_York"
+    (saved,) = resolve_weekdays(result, {None: message}, zone).facts
+    if not expected:
+        assert saved == fact
+        return
+    assert saved.text == claim.replace("2026-03-01", expected)
+    assert saved.annotations[0].start.isoformat() == expected + "T00:00:00-05:00"
+    assert saved.annotations[0].end.isoformat() == "2026-03-09T00:00:00-04:00"
+    assert resolve_weekdays(result, {}, zone) == result
+    assert resolve_weekdays(result, {None: message}, None) == result
+    authoritative = message.model_copy(update={"temporal_annotations": [day]})
+    assert resolve_weekdays(result, {None: authoritative}, zone) == result
+    assert resolve_weekdays(
+        result.model_copy(update={"facts": (saved,)}), {None: message}, zone
+    ).facts == (saved,)
+
+
 def passage(identifier, text, index, role="user", *, estimated_tokens=4):
     from oam.indexing.grouping import ExtractionPassage
 

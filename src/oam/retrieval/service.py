@@ -55,10 +55,10 @@ from oam.retrieval.context import (
     source_window_ids,
     supported_user_original,
 )
-from oam.retrieval.local_context import local_evidence_ids
+from oam.retrieval.local_context import local_evidence_ids, matched_reply_original
 from oam.retrieval.pdf_companion import PdfCompanionWork
 from oam.retrieval.query_time import infer_query_time
-from oam.retrieval.repository import RecallRepository, has_literal_anchor
+from oam.retrieval.repository import RecallRepository, has_literal_anchor, separate_shared_terms
 from oam.retrieval.resource_ranking import (
     MARKDOWN_COMPANION_CANDIDATES,
     PAGE_COMPANION_SECONDS,
@@ -167,10 +167,10 @@ def _resource_rerank_slate(read, query, generation, arms, global_ids, limit):
 
 
 def _corroborated_candidate(read, passage_id, since, seeds, vector, minimum, excluded):
-    """Look up one sibling topic only after the direct results have been packed."""
+    """Return a supported pair, or the sibling seed only when it has no neighbors."""
     extra = read("supported_fact_ids", (passage_id,), vector, 1, seeds)
     if not (extra and extra[0]["score"] >= minimum):
-        return None
+        return None, None
     seed = extra[0]["unit_id"]
     ranked, evidence = read(
         "ordinary",
@@ -180,6 +180,8 @@ def _corroborated_candidate(read, passage_id, since, seeds, vector, minimum, exc
         include_entities=True,
         include_causal=False,
     )
+    if not ranked:
+        return None, seed
 
     def both_relations(paths):
         return {"entity", "semantic"} <= {path["relation"] for path in paths}
@@ -196,10 +198,33 @@ def _corroborated_candidate(read, passage_id, since, seeds, vector, minimum, exc
         if both_relations(paths):
             candidates[node] = paths
     if not candidates:
-        return None
+        return None, None
     valid = read("valid_paths", candidates, vector)
     targets = tuple(node for node in candidates if both_relations(valid.get(node, ())))
-    return _user_pair(read, passage_id, seed, valid, targets, excluded, since=since)
+    return _user_pair(read, passage_id, seed, valid, targets, excluded, since=since), None
+
+
+def _later_original(read, items, arms, limit, passage_id, seed, excluded):
+    """Use the original alone when both direct arms point to the same user message."""
+    if not arms.get("lexical") or arms["lexical"][0] not in arms["dense"][:limit]:
+        return None
+    selected = {item["unit_id"]: item for item in items}
+    anchor = selected.get(arms["lexical"][0])
+    if not anchor or anchor["kind"] != "fact":
+        return None
+    source = supported_user_original(anchor, selected)
+    if not source or source["unit_id"] != passage_id:
+        return None
+    target = read("later_user_original", seed, passage_id)
+    if not target or target in excluded:
+        return None
+    rows = read("hydrate", (target,))
+    when = corroboration_anchor(rows, target, limit)
+    if not when or when <= mentioned_time(source):
+        return None
+    original = {k: v for k, v in rows[0].items() if k != "locator"}
+    original["paths"] = []
+    return passage_id, None, None, original
 
 
 def _user_pair(read, passage_id, seed, valid, targets, excluded, *, since=None):
@@ -260,6 +285,96 @@ def _alias_pair(read, items, lexical, arms, limit, vector, excluded):
             return None
         return _user_pair(read, original["unit_id"], seed, valid, (target,), excluded)
     return None
+
+
+def _referenced_original(read, items, arms, limit, excluded, *, entity_seed=None):
+    """An explicit reference can locate an original, never prove a state change."""
+    prefix = arms.get("lexical", ())[:limit]
+    leaders = arms["dense"][:2]
+    selected = {item["unit_id"]: item for item in items}
+    if entity_seed is None:
+        if len(leaders) != 2:
+            return None
+        fact_id = next(
+            (uid for uid in leaders if selected.get(uid, {}).get("kind") == "fact"), None
+        )
+    else:
+        fact_id = entity_seed
+    anchor = selected.get(fact_id)
+    if not anchor or not (source := supported_user_original(anchor, selected)):
+        return None
+    pair = {fact_id, source["unit_id"]}
+    if not pair.issubset(prefix):
+        return None
+    if entity_seed is None:
+        if pair != set(leaders):
+            return None
+        pairs = read("referencing_user_facts", fact_id)
+    else:
+        if pair == set(leaders):  # Already checked with the stronger dense witness.
+            return None
+        pairs = read("referencing_user_facts", fact_id, single_reference=True)
+    return _reference_passage(
+        read, selected, [(fact_id, node, passage) for node, passage in pairs], excluded
+    )
+
+
+def _earlier_reference(read, items, arms, excluded, personal):
+    """Look back one hop when a selected dense fact and personal original agree."""
+    if not personal:
+        return None
+    selected = {item["unit_id"]: item for item in items}
+    seeds = [
+        node
+        for node in arms["dense"]
+        if node in selected
+        and (original := supported_user_original(selected[node], selected))
+        and original["unit_id"] in personal
+    ]
+    if not seeds:
+        return None
+    pairs = read("earlier_user_references", seeds)
+    return _reference_passage(read, selected, pairs, excluded, earlier=True)
+
+
+def _reference_passage(read, selected, pairs, excluded, *, earlier=False):
+    """Use only explicit, source-backed references with an unambiguous destination."""
+    if not pairs:
+        return None
+    ids = tuple(dict.fromkeys(node for _, *targets in pairs for node in targets))
+    rows = {row["unit_id"]: row for row in read("hydrate", ids)}
+    matches = set()
+    for seed, node, passage in pairs:
+        anchor = selected[seed]
+        source = supported_user_original(anchor, selected)
+        fact = rows.get(node)
+        if not source or not fact or not (original := supported_user_original(fact, rows)):
+            continue
+        first, last = (original, source) if earlier else (source, original)
+        if (
+            original["unit_id"] == passage
+            and original["citations"][0]["source_id"] != source["citations"][0]["source_id"]
+            and mentioned_time(first) < mentioned_time(last)
+            and separate_shared_terms(
+                anchor["text"],
+                anchor["citations"][0]["span"]["quote"],
+                fact["text"],
+                fact["citations"][0]["span"]["quote"],
+            )
+        ):
+            if node in excluded or passage in excluded:
+                return None
+            matches.add((seed, node, passage) if earlier else (seed, None, passage))
+    if len(matches) != 1:
+        return None
+    seed, node, passage = matches.pop()
+    anchor_id = selected[seed]["citations"][0]["passage_id"]
+    prior = None
+    if node is not None:
+        prior = {key: value for key, value in rows[node].items() if key != "locator"}
+        prior["paths"] = []
+    original = {key: value for key, value in rows[passage].items() if key != "locator"}
+    return anchor_id, None, prior, {**original, "paths": []}
 
 
 def _related_original(read, query, generation, items, arms, limit, gated):
@@ -855,6 +970,7 @@ class RecallService:
             row["unit_id"] for row in lexical if row.get("strict_match")
         }
         query_entity_ids = {row["unit_id"] for row in lexical if row.get("entity_match")}
+        personal_hits: set[str] = set()
         dense_pool = []
         if embedding is not None:
             usage["embedding"] = embedding.usage.model_dump(mode="json")
@@ -907,6 +1023,8 @@ class RecallService:
                     ),
                 )
                 if personal:
+                    # Keep independent evidence even when fusion already has the passage.
+                    personal_hits = {row["unit_id"] for row in personal}
                     dense_ids = set(arms["dense"])
                     novel = tuple(
                         row["unit_id"] for row in personal if row["unit_id"] not in dense_ids
@@ -2159,12 +2277,35 @@ class RecallService:
         source_passages = [
             item for item in source_passages if item["unit_id"] in original_detail_set
         ]
+        change_pairs = []
+        change_facts = []
+        if index_state.get("has_name_changes"):
+            seeds_for_changes = [
+                item["unit_id"]
+                for item in (*candidates, *source_passages)
+                if item["kind"] == "fact" or (chunks and item["kind"] == "passage")
+            ]
+            if seeds_for_changes:
+                change_pairs = (
+                    stage(
+                        "name_changes",
+                        lambda: read("name_change_pairs", seeds_for_changes, generation_id),
+                    )
+                    or []
+                )
+            missing_changes = set(
+                node for pair in change_pairs for node in (pair["unit_id"], pair["partner"]) if node
+            ).difference(seeds_for_changes)
+            if missing_changes:
+                for row in read("hydrate", sorted(missing_changes)):
+                    row.pop("locator")
+                    change_facts.append({**row, "paths": []})
+        all_facts = [item for item in candidates if item["kind"] == "fact"] + change_facts
         # Companion facts can be discovered after the initial bounded source window.
         late_sources = tuple(
             dict.fromkeys(
                 citation["source_id"]
-                for fact in candidates
-                if fact["kind"] == "fact"
+                for fact in all_facts
                 for citation in fact["citations"]
                 if isinstance(citation.get("source_id"), str)
                 and citation["source_id"] not in source_ids
@@ -2176,8 +2317,7 @@ class RecallService:
         required_ids = tuple(
             dict.fromkeys(
                 locator["unit_id"]
-                for fact in candidates
-                if fact["kind"] == "fact"
+                for fact in all_facts
                 for citation in fact["citations"]
                 if (
                     locator := by_citation.get(
@@ -2205,9 +2345,7 @@ class RecallService:
                     "paths": paths.get(identity, []),
                 }
         source_omissions = []
-        for fact in candidates:
-            if fact["kind"] != "fact":
-                continue
+        for fact in all_facts:
             required = []
             for citation in fact["citations"]:
                 locator = by_citation.get(
@@ -2271,6 +2409,11 @@ class RecallService:
             for item in (*packing_candidates, *source_passages)
             if item["kind"] in ORIGINAL_KINDS
         }
+        change_groups = {
+            group[0]["unit_id"]: group
+            for group in evidence_groups
+            if change_pairs and group[0]["kind"] == "fact"
+        }
         gate_omissions = []
         gated_user_pairs = []
         if gate_active:
@@ -2279,6 +2422,7 @@ class RecallService:
                 dense_facts,
                 independent_ids,
                 lexical_seed_ids=frozenset(arms.get("lexical", ())[:seed_limit]),
+                lexical_hits=arms.get("lexical", ()),
                 reply_fact_ids={
                     row["unit_id"]
                     for row in dense_pool[: min(seed_limit, tier.channel_candidates)]
@@ -2290,6 +2434,15 @@ class RecallService:
                     if row["kind"] == "passage"
                 },
             )
+            # A matched exchange admits only its exact reply, never a new witness.
+            if reply := matched_reply_original(
+                evidence_groups,
+                available_originals,
+                set(arms["dense"]).union(arms.get("personal_evidence", ())),
+                arms["lexical"],
+                seed_limit,
+            ):
+                allowed_ids.add(reply)
             # Preserve the lexical arm's leading original without a dense witness.
             # Weaker assistant matches still need their local user-fact evidence.
             lexical_original = next(
@@ -2384,6 +2537,36 @@ class RecallService:
             source_passages = []
             optional_context = {}
 
+        required_changes: dict[str, set[str]] = defaultdict(set)
+        if change_pairs:
+            # Only surviving matches can supply a rank. Each companion must pass
+            # ordinary citation checks, and compete under the same rendered cap.
+            companions = defaultdict(list)
+            for pair in change_pairs:
+                current, partner = pair["unit_id"], pair["partner"]
+                if current in change_groups:
+                    companions[pair["seed"]].append(current)
+                    if partner in change_groups:
+                        companions[pair["seed"]].append(partner)
+                        current_ids = {row["unit_id"] for row in change_groups[current]}
+                        for row in change_groups[partner]:
+                            if row["unit_id"] not in current_ids:
+                                required_changes[row["unit_id"]].add(current)
+            paired = {}
+            matched_passages = [item for item in source_passages if item["unit_id"] in companions]
+            for item in (*packing_candidates, *matched_passages):
+                node = item["unit_id"]
+                for partner in companions.get(node, []):
+                    paired.setdefault(partner, change_groups[partner][0])
+                paired.setdefault(node, item)
+            packing_candidates = list(paired.values())
+            retained = {group[0]["unit_id"] for group in evidence_groups}
+            evidence_groups.extend(
+                group
+                for node, group in change_groups.items()
+                if node in paired and node not in retained
+            )
+
         def load_resource_windows(unit_ids):
             neighbors = None
             if neighbor_future is not None:
@@ -2423,6 +2606,29 @@ class RecallService:
         ):
             related_fact_pair = related_seed_id, related["unit_id"]
 
+        shared_original_ids: frozenset[str] = frozenset()
+        if (
+            mode in ("fast", "normal")
+            and fact_source_bodies == "required"
+            and any(optional_context.values())
+        ):
+            # Separate facts from one passage can split the two channels' votes.
+            # Require the original itself to rank in a source prefix as well.
+            dense_hits = frozenset(arms.get("dense", ())[:seed_limit])
+            lexical_hits = frozenset(arms.get("lexical", ())[:seed_limit])
+            direct = (dense_hits | lexical_hits).intersection(final_ids)
+            source_for_fact = {
+                fact["unit_id"]: original["unit_id"]
+                for fact, *_ in evidence_groups
+                if fact["kind"] == "fact"
+                and fact["unit_id"] in direct
+                and (original := supported_user_original(fact, available_originals))
+            }
+            shared_original_ids = direct.intersection(
+                (source_for_fact[node] for node in dense_hits & source_for_fact.keys()),
+                (source_for_fact[node] for node in lexical_hits & source_for_fact.keys()),
+            )
+
         def pack_context(ordered_candidates):
             return assemble_context(
                 ordered_candidates,
@@ -2440,7 +2646,9 @@ class RecallService:
                     if mode == "normal" and fact_source_bodies == "required"
                     else frozenset()
                 ),
+                shared_original_ids=shared_original_ids,
                 related_user_fact=related_fact_pair,
+                required_changes=required_changes,
                 deadline=deadline,
             )
 
@@ -2877,19 +3085,30 @@ class RecallService:
                     deadline=deadline,
                 )
                 timing["context_packing"] += (time.monotonic() - packing_started) * 1000
+                if addition and index_state.get("has_name_changes"):
+                    # Late additions bypass the main correction-aware packer.
+                    # Check exactly what fit, including passage-only fallbacks.
+                    retained = {item["unit_id"] for item in addition[0]}
+                    extra = retained.difference(item["unit_id"] for item in items)
+                    changes = read("name_change_pairs", sorted(extra), generation_id)
+                    if any(pair["unit_id"] not in retained for pair in changes):
+                        return None
                 return addition
 
             def corroborate():
                 lead = dense_pool[0]
-                excluded = {item["unit_id"] for item in items}.union(
-                    final_ids, *arms.values(), budget_omissions, source_omissions, gate_omissions
+                unlinked = None
+                protected = {item["unit_id"] for item in items}.union(
+                    *arms.values(), budget_omissions, source_omissions
                 )
+                protected.update(node for node in final_ids if node != related_tail_id)
+                excluded = protected.union(final_ids, gate_omissions)
                 if (
                     seeds
                     and lead["kind"] == "passage"
                     and (since := corroboration_anchor(items, lead["unit_id"], tier.max_results))
                 ):
-                    pair = _corroborated_candidate(
+                    pair, unlinked = _corroborated_candidate(
                         read,
                         lead["unit_id"],
                         since,
@@ -2920,7 +3139,39 @@ class RecallService:
                     and sum(i["kind"] == "passage" for i in items) < tier.max_results
                 ):
                     pair = _alias_pair(read, items, lexical, arms, seed_limit, vector, excluded)
-                    return try_supplement(pair, exchange=False)
+                    if addition := try_supplement(pair, exchange=False):
+                        return addition
+                if unlinked and time.monotonic() < deadline:
+                    candidate = _later_original(
+                        read, items, arms, seed_limit, lead["unit_id"], unlinked, excluded
+                    )
+                    if candidate is not None:
+                        return try_supplement(candidate)
+                if time.monotonic() < deadline:
+                    # The nearest related fact can have failed the local witness
+                    # check. A validated reference can admit its original alone.
+                    later = _referenced_original(read, items, arms, seed_limit, protected)
+                    if later is not None:
+                        return try_supplement(later)
+                if time.monotonic() < deadline:
+                    earlier = try_supplement(
+                        _earlier_reference(read, items, arms, excluded, personal_hits),
+                        exchange=False,
+                    )
+                    if earlier is not None:
+                        return earlier
+                # A named subject may be absent from dense search. Only a single
+                # binding established before lexical truncation can substitute.
+                if len(query_entity_ids) == 1 and time.monotonic() < deadline:
+                    (seed,) = query_entity_ids
+                    if any(
+                        hit.get("sole_entity_fact") == hit["unit_id"] == seed for hit in lexical
+                    ):
+                        return try_supplement(
+                            _referenced_original(
+                                read, items, arms, seed_limit, protected, entity_seed=seed
+                            )
+                        )
                 return None
 
             prior_packing = timing["context_packing"]

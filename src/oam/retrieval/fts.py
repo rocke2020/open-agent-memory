@@ -50,6 +50,20 @@ def _parts(text: str):
         yield part, pairs, extra
 
 
+def separate_matches(text: str, words: set[str]) -> bool:
+    """Count distinct starts of matching runs, keeping overlapping CJK pairs together."""
+    starts: set[str] = set()
+    for part, pairs, _ in _parts(text):
+        matched = False
+        for word in pairs or (part,):
+            if not matched and word in words:
+                starts.add(word)
+                if len(starts) > 1:
+                    return True
+            matched = word in words
+    return False
+
+
 def index_streams(text: str) -> IndexStreams:
     """Route each original source field once; retain query stop words in evidence."""
     english: list[str] = []

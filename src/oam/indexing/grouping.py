@@ -169,7 +169,9 @@ def extract_group(
             error,
             check_retry_claim,
         )
-        return validate_passage_support(result, {p.passage_id: p.chunk for p in passages})
+        return validate_passage_support(
+            result, {p.passage_id: p.chunk for p in passages}, references=references
+        )
     passages_by_alias = {f"p{index}": passage for index, passage in enumerate(passages)}
     result = validate_fact_output(
         body,

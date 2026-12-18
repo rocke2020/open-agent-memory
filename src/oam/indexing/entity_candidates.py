@@ -24,6 +24,22 @@ _MAX_HAN_NAME_WORDS = 5
 _QUOTE_PAIRS = {"《": "》", "〈": "〉", "「": "」", "『": "』", "“": "”", "‘": "’"}
 
 
+def history_cte(history: dict | None) -> str:
+    """Restrict all unit reads, including nested alias proofs, before ranking.
+
+    Inline this view so scoped point lookups and the ANN index remain available.
+    Position is source order, independent of event time and publication order.
+    """
+    if not history:
+        return ""
+    return """search_units AS NOT MATERIALIZED (
+        SELECT * FROM search_units
+        WHERE (source_id, source_version) <> (%(history_source)s, %(history_version)s)
+           OR ((locator->>'message_index')::int, (locator->>'passage_index')::int)
+                < (%(history_message)s, %(history_passage)s)
+    ), """
+
+
 def source_query_text(inputs: dict) -> str:
     """Use owned source text, preserving grouped order and excluding context-only text."""
     if "passages" in inputs:
@@ -43,7 +59,13 @@ def merge_reference_ids(candidates: list[dict], dense_ids: list[str], limit: int
         name = candidate["names"][0]
         pool = preferred if name.get("whole_han") else others
         pool[name["memory_id"]] = None
-    selected = list(preferred)[:limit]
+    # Reserve identifying witnesses across scripts before generic activity.
+    selected = list(
+        dict.fromkeys(
+            n["memory_id"] for c in candidates for n in c["names"] if n.get("owners", 1) > 1
+        )
+    )
+    selected = list(dict.fromkeys([*selected, *preferred]))[:limit]
     if len(selected) == limit:
         return selected
     names = (mid for mid in others if mid not in preferred)
@@ -125,11 +147,12 @@ def eligible_entity_name_candidates(
     generation_id: str,
     text: str,
     excluded_source_id: str,
+    history: dict | None = None,
 ) -> list[dict[str, Any]]:
     """Names rank candidates; only later source-backed references resolve identity."""
     parameters: dict[str, Any] = {
         "generation": generation_id,
-        "excluded": excluded_source_id,
+        **(history or {}),
         "normalization": config.index.entity_search_rank_normalization,
         "entities": config.index.entity_resolution_candidates,
         "names": config.index.entity_search_names_per_entity,
@@ -142,34 +165,51 @@ def eligible_entity_name_candidates(
         keys.extend(_han_name_keys(text))
     query = _tsquery(terms, "||", parameters, "entity_term")
     match = f"n.lexical @@ {query}"
-    literal = whole_han = "false"
+    parameters["source_text"] = normalize_entity_text(text)
+    literal = "strpos(%(source_text)s,n.name_key)>0"
+    whole_han = "false"
     if keys:
-        parameters.update(han_keys=keys, source_text=normalize_entity_text(text))
+        parameters.update(han_keys=keys)
         whole_han = "n.name_key=ANY(%(han_keys)s::text[])"
         match = f"({match} OR {whole_han})"
-        # A key-only hit has lexical rank zero. Keep literal names ahead of partial matches.
-        literal = "strpos(%(source_text)s,n.name_key)>0"
+
     with connection.cursor(row_factory=dict_row) as cursor:
         cursor.execute(
-            "WITH name_support AS NOT MATERIALIZED ("
+            "WITH "
+            + history_cte(history)
+            + "name_support AS NOT MATERIALIZED ("
             + ELIGIBLE_ENTITY_NAME_SUPPORT
             + "), matched_names AS MATERIALIZED ("
-            "SELECT n.entity_id,n.name_id,n.name_text,s.memory_id,s.quote,"
+            # For names with multiple eligible owners, favor introductions over
+            # recent activity that can repeat a mistaken identity assignment.
+            "SELECT n.entity_id,n.name_id,n.name_text,count(*) OVER spelling AS owners,"
+            "CASE WHEN count(*) OVER spelling>1 THEN s.witness_id ELSE s.memory_id END memory_id,"
+            "CASE WHEN count(*) OVER spelling>1 THEN s.witness_quote ELSE s.quote END AS quote,"
             f"{whole_han} AS whole_han,"
             f"{literal} AS direct,ts_rank_cd(n.lexical,{query},%(normalization)s) AS rank "
             "FROM entity_names n CROSS JOIN LATERAL ("
-            # An arbitrary old example can hide the latest change to this same
-            # object. Prefer the user's latest witness without reordering names.
-            "SELECT s.memory_id,s.quote FROM name_support s JOIN search_units w ON "
+            "SELECT s.memory_id,s.quote,first_value(s.memory_id) OVER identifying AS witness_id,"
+            "first_value(s.locator->>'quote') OVER identifying AS witness_quote "
+            "FROM name_support s JOIN search_units w ON "
             "(w.tenant_id,w.user_id,w.memory_id,w.generation_id)="
             "(s.tenant_id,s.user_id,s.memory_id,s.generation_id) AND w.kind='fact' WHERE "
             "(s.tenant_id,s.user_id,s.entity_id,s.name_id)="
             "(n.tenant_id,n.user_id,n.entity_id,n.name_id) "
+            "WINDOW identifying AS (ORDER BY (s.locator->>'role'='user') DESC NULLS LAST,"
+            # A source-stated distinction is a better witness than an earlier
+            # vague mention. This is a ranking hint, never an identity decision.
+            r"(s.locator->>'quote' ~* '([^不]是[^。！？；]+[，,]不是|"
+            r"\m(is|was|means)\M[^.!?;]+[,—]\s*not\M)') DESC NULLS LAST,"
+            # Prefer a direct first-person identification over routine activity.
+            "(strpos(lower(s.locator->>'quote'),lower(n.name_text)||' is my ')>0 OR "
+            "strpos(s.locator->>'quote',n.name_text||'是我')>0) DESC NULLS LAST,"
+            "w.mentioned_at ASC NULLS LAST,s.support_id) "
             "ORDER BY (s.locator->>'role'='user') DESC NULLS LAST,"
             "w.mentioned_at DESC NULLS LAST,s.support_id LIMIT 1) s "
             "WHERE n.tenant_id=current_setting('oam.tenant_id',true) "
             "AND n.user_id=current_setting('oam.user_id',true) "
-            f"AND {match}), entities AS MATERIALIZED ("
+            f"AND {match} WINDOW spelling AS (PARTITION BY n.name_key)), "
+            "entities AS MATERIALIZED ("
             "SELECT entity_id,bool_or(whole_han) AS whole_han,bool_or(direct) AS direct,"
             "max(rank) AS rank "
             "FROM matched_names GROUP BY entity_id "
@@ -181,7 +221,7 @@ def eligible_entity_name_candidates(
             "FROM matched_names "
             "JOIN entities USING(entity_id)) "
             "SELECT e.entity_id,e.rank,jsonb_agg(jsonb_build_object("
-            "'whole_han',n.whole_han,"
+            "'whole_han',n.whole_han,'owners',CASE WHEN n.direct THEN n.owners ELSE 1 END,"
             "'name_id',n.name_id,'name',n.name_text,'memory_id',n.memory_id,'quote',n.quote) "
             "ORDER BY n.name_rank) AS names FROM entities e "
             "JOIN ranked_names n USING(entity_id) WHERE n.name_rank<=%(names)s "

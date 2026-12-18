@@ -530,30 +530,45 @@ def test_uncached_success_cannot_be_settled_by_a_sibling_timeout(case):
 
 
 @pytest.mark.parametrize(
-    ("failure", "sibling", "retryable", "delay", "claims_remaining"),
+    ("failure", "sibling", "auto_retry", "retryable", "delay", "claims_remaining"),
     [
-        (429, None, True, 180, False),
-        (503, None, True, 180, False),
-        (503, None, True, 180, True),
-        (400, None, False, None, False),
-        (503, "unknown", False, None, False),
-        (503, "read", False, None, False),
-        ("connect", None, True, 0, False),
-        ("read", None, False, None, False),
-        ("empty_output", None, True, 0, False),
-        ("invalid_output", None, True, 0, False),
-        ("nontransient_extraction", None, False, None, False),
+        (429, None, True, True, 180, False),
+        (500, None, True, True, 0, True),
+        (503, None, True, True, 180, False),
+        (503, None, True, True, 180, True),
+        (599, None, True, True, 0, True),
+        (400, None, False, False, None, False),
+        (401, None, False, False, None, False),
+        (408, None, False, False, None, False),
+        (422, None, False, False, None, False),
+        (503, "unknown", False, False, None, False),
+        (503, "read", True, False, None, False),
+        (503, "nontransient_extraction", False, False, None, False),
+        ("connect", None, True, True, 0, False),
+        ("read", None, True, False, None, True),
+        ("empty_output", None, True, True, 0, True),
+        ("broken_envelope", None, True, True, 0, True),
+        ("broken_envelope", "invalid_output", False, True, 0, False),
+        ("broken_envelope", "unknown", False, False, None, False),
+        ("invalid_output", None, False, True, 0, False),
+        ("transient_extraction", None, True, True, 0, True),
+        ("nontransient_extraction", None, False, False, None, False),
     ],
 )
 def test_source_model_failure_records_safe_retry_details(
-    failure, sibling, retryable, delay, claims_remaining
+    failure, sibling, auto_retry, retryable, delay, claims_remaining
 ):
     from contextlib import contextmanager
 
     import httpx
 
     from oam.indexing.extraction import ExtractionError
-    from oam.models.runtime import ModelEmptyContentError, ModelOutputError, Usage
+    from oam.models.runtime import (
+        ModelEmptyContentError,
+        ModelEnvelopeError,
+        ModelOutputError,
+        Usage,
+    )
 
     statements = []
 
@@ -574,7 +589,9 @@ def test_source_model_failure_records_safe_retry_details(
         "read": httpx.ReadTimeout("private timeout", request=request),
         "connect": httpx.ConnectError("private connection error", request=request),
         "empty_output": ModelEmptyContentError("no visible output", usage=usage),
+        "broken_envelope": ModelEnvelopeError("missing choice", usage=Usage()),
         "invalid_output": ModelOutputError("invalid output", usage=usage),
+        "transient_extraction": ExtractionError("invalid JSON", usage=usage, retryable=True),
         "nontransient_extraction": ExtractionError("deterministic failure", usage=usage),
     }
     status = failure if isinstance(failure, int) else None
@@ -598,6 +615,8 @@ def test_source_model_failure_records_safe_retry_details(
 
     store.fail(error)
 
+    requeue = next(params[0] for sql, params in statements if sql.startswith("UPDATE work_units"))
+    assert requeue is auto_retry
     state = next(params[1].obj for sql, params in statements if sql.startswith("UPDATE operations"))
     assert state["error"] == type(error).__name__
     if claims_remaining:

@@ -51,7 +51,7 @@ def _binding(effort="low", *, role="extraction"):
 
 
 @pytest.mark.parametrize("effort", ["none", "low", "high", "max"])
-def test_openai_compatible_client_uses_visible_chat_content_and_output_limit(effort) -> None:
+def test_openai_compatible_client_uses_visible_chat_content_and_prompt_guidance(effort) -> None:
     seen_payload: dict[str, object] = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -80,7 +80,7 @@ def test_openai_compatible_client_uses_visible_chat_content_and_output_limit(eff
 
     assert result.content == '{"ok":true,"message":"visible"}'
     assert result.reasoning_content == "hidden"
-    assert seen_payload["max_tokens"] == 1_024
+    assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(seen_payload)
     assert seen_payload["model"] == "synthetic-model"
     if effort == "none":
         assert "reasoning_effort" not in seen_payload
@@ -142,7 +142,7 @@ def test_openai_compatible_vision_probe_sends_a_real_image_part() -> None:
         assert "right" in content[0]["text"]
         assert "red" not in content[0]["text"].lower()
         assert "blue" not in content[0]["text"].lower()
-        assert payload["max_tokens"] >= 1_024
+        assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(payload)
         return httpx.Response(
             200,
             json={

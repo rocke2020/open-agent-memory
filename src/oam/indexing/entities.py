@@ -1,5 +1,6 @@
 """Source-supported entity identity and names, resolved only during indexing."""
 
+import re
 from typing import Any
 
 from psycopg import Connection
@@ -14,6 +15,8 @@ from oam.db.entity_eligibility import (
     REFERENCE_NAME_SUPPORT,
     scoped_graph_facts,
 )
+from oam.db.entity_name_changes import ENTITY_NAME_CHANGES
+from oam.indexing.entity_candidates import history_cte
 from oam.indexing.entity_names import entity_name_key
 from oam.indexing.store import stable_id
 from oam.retrieval.fts import index_streams
@@ -31,6 +34,10 @@ _SUPPORTED_NAME_EXISTS = (
     "(binding.tenant_id,binding.user_id,binding.name_id)="
     "(n.tenant_id,n.user_id,n.name_id) OFFSET 0)"
 )
+
+
+# retry_split_extractions qualifies every local handle with its call path.
+_SPLIT_PATH = re.compile(r"^(?:split-[0-9]+:)*")
 
 
 class EntityRepository:
@@ -100,16 +107,24 @@ class EntityRepository:
         return result
 
     def reference_entities(
-        self, ids: list[str], *, preferred_name_ids: tuple[str, ...] = ()
+        self,
+        ids: list[str],
+        *,
+        preferred_name_ids: tuple[str, ...] = (),
+        history: dict | None = None,
     ) -> dict[str, list[dict]]:
         if not ids:
             return {}
         rows = self._rows(
-            scoped_graph_facts(
+            "WITH "
+            + history_cte(history)
+            + scoped_graph_facts(
                 include_semantic=False, include_causal=False, require_nonseed_fact=False
-            )
+            ).removeprefix("WITH ")
             + ENTITY_PROJECTIONS_FROM_SEED_ENTITIES
-            + " SELECT member.unit_id,names.name_text,names.quote,names.name_id,names.name_kind "
+            + ENTITY_NAME_CHANGES
+            + " SELECT member.unit_id,names.name_text,names.quote,names.name_id,names.name_kind,"
+            "former.kind AS former_kind,latest.new_name AS replacement "
             "FROM memberships member CROSS JOIN LATERAL "
             "(SELECT distinct_names.* FROM (SELECT DISTINCT ON (binding.name_id) binding.* "
             "FROM name_support binding "
@@ -117,9 +132,17 @@ class EntityRepository:
             "(member.tenant_id,member.user_id,member.entity_id) "
             "ORDER BY binding.name_id,binding.support_id) distinct_names "
             "ORDER BY (distinct_names.name_id=ANY(%(preferred)s)) DESC,distinct_names.name_id "
-            "LIMIT %(limit)s) names WHERE member.unit_id=ANY(%(seeds)s) "
+            "LIMIT %(limit)s) names "
+            "LEFT JOIN former_names former ON "
+            "(former.tenant_id,former.user_id,former.generation_id,former.entity_id,former.name_id)="
+            "(names.tenant_id,names.user_id,names.generation_id,names.entity_id,names.name_id) "
+            "LEFT JOIN current_name_changes latest ON "
+            "(latest.tenant_id,latest.user_id,latest.generation_id,latest.entity_id)="
+            "(former.tenant_id,former.user_id,former.generation_id,former.entity_id) "
+            "WHERE member.unit_id=ANY(%(seeds)s) "
             "ORDER BY member.unit_id,names.name_kind,names.name_id",
             {
+                **(history or {}),
                 "seeds": ids,
                 "preferred": list(preferred_name_ids),
                 "limit": self.config.index.entity_search_names_per_entity,
@@ -128,6 +151,9 @@ class EntityRepository:
         output: dict[str, list[dict]] = {}
         for row in rows:
             metadata = {"name": row["name_text"], "quote": row["quote"], "name_id": row["name_id"]}
+            if row.get("former_kind") and row["replacement"] != row["name_text"]:
+                key = "corrected_to" if row["former_kind"] == "correction" else "renamed_to"
+                metadata[key] = row["replacement"]
             target = output.setdefault(row["unit_id"], [])
             if (
                 metadata not in target
@@ -287,6 +313,116 @@ class EntityRepository:
             (*self.key, self._name_key(name), self.config.index.entity_resolution_candidates + 1),
         )
 
+    def _independent_references(self, group, matches):
+        """A role and a name can have distinct owners on the same prior fact."""
+        if len(group) < 2 or len({m.get("reference_id") for m in group}) != 1:
+            return False
+        seen = set()
+        owners = set()
+        end = 0
+        for mention in sorted(group, key=lambda m: m.get("span") or (-1, -1)):
+            key = self._name_key(mention["name"])
+            if (
+                mention["decision"] != "same"
+                or not mention.get("reference_id")
+                or not mention.get("reference_name_id")
+                or not mention.get("span")
+                or mention["span"][0] < end
+                or key in seen
+            ):
+                return False
+            end = mention["span"][1]
+            seen.add(key)
+            owners.update(
+                row["entity_id"]
+                for row in matches[mention["name"]]
+                if row["name_id"] == mention["reference_name_id"]
+            )
+        return len(owners) == len(group)
+
+    def _publish_name_change(self, memory_id, change, group, objects, candidates):
+        """Bind a correction to an actual earlier user assertion, never just a spelling."""
+        handle = change["object"]
+        old, new = change["old"], change["new"]
+        prior = next((m for m in group if m["name"] == old and m["decision"] == "same"), None)
+        replacement = next((m for m in group if m["name"] == new), None)
+        if not prior or not replacement or change["kind"] not in {"correction", "rename"}:
+            return None
+        offered = tuple(
+            c
+            for c in candidates
+            if c["reference_id"] == prior.get("reference_id")
+            and c.get("name_id") == prior.get("reference_name_id")
+            and c["name"] == old
+        )
+        owner = self._reference(old, offered)
+        # A namesake may have appeared since the reference snapshot was frozen.
+        if not owner or self._exact(old) != [owner] or self._exact(new):
+            return None
+        entity = owner["entity_id"]
+        if handle in objects and objects[handle]["entity_id"] != entity:
+            return None
+        # A reference may describe a later event about the same entity. Choose
+        # the old name's own user witness, even if another fact was offered.
+        supports = self._rows(
+            f"SELECT b.memory_id FROM ({REFERENCE_NAME_SUPPORT}) b "
+            "JOIN search_units original USING(tenant_id,user_id,generation_id,memory_id) "
+            "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
+            "JOIN search_units revised ON "
+            "(revised.tenant_id,revised.user_id,revised.generation_id)="
+            "(b.tenant_id,b.user_id,b.generation_id) AND revised.unit_id=%s "
+            "JOIN evidence r ON (r.tenant_id,r.user_id,r.evidence_id)="
+            "(revised.tenant_id,revised.user_id,revised.evidence_id) "
+            "WHERE (b.tenant_id,b.user_id,b.generation_id,b.entity_id,b.name_id)=(%s,%s,%s,%s,%s) "
+            "AND b.locator->>'role'='user' AND revised.locator->>'role'='user' "
+            "AND original.kind='fact' AND revised.kind='fact' "
+            "AND (e.accepted_seq,(b.locator->>'message_index')::int,"
+            "(b.locator->>'passage_index')::int)"
+            "<(r.accepted_seq,(revised.locator->>'message_index')::int,"
+            "(revised.locator->>'passage_index')::int) "
+            "ORDER BY (b.memory_id=%s) DESC,e.accepted_seq,b.memory_id LIMIT 1",
+            (
+                memory_id,
+                *self.key,
+                self.generation_id,
+                entity,
+                owner["name_id"],
+                prior["reference_id"],
+            ),
+        )
+        if not supports:
+            return None
+        previous = supports[0]["memory_id"]
+        # A replacement owns its own canonical support. An ordinary alias would
+        # incorrectly require the mistaken name to stay valid as its anchor.
+        name_id = self._add_name(entity, new, "canonical")
+        self._support(name_id, memory_id, replacement["quote"])
+        metadata = dict(
+            kind=change["kind"],
+            old=old,
+            new=new,
+            entity_id=entity,
+            old_name_id=owner["name_id"],
+            new_name_id=name_id,
+            prior_memory_id=previous,
+        )
+        self.connection.execute(
+            "UPDATE search_units SET locator=locator||%s WHERE tenant_id=%s AND user_id=%s "
+            "AND unit_id=%s AND generation_id=%s AND kind='fact'",
+            (Jsonb({"name_change": metadata}), *self.key, memory_id, self.generation_id),
+        )
+        self.connection.execute(
+            "INSERT INTO unit_links VALUES (%s,%s,%s,%s,'updates',1) ON CONFLICT DO NOTHING",
+            (*self.key, memory_id, previous),
+        )
+        objects[handle] = dict(
+            entity_id=entity,
+            name_id=name_id,
+            name_kind="canonical",
+            local_names={name_id, owner["name_id"]},
+        )
+        return replacement
+
     def _publish_resolved(self, memory_id, mentions, aliases, objects, candidates):
         published = []
         for object_key in dict.fromkeys(mention["object"] for mention in mentions):
@@ -294,6 +430,20 @@ class EntityRepository:
             first = group[0]
             resolved = objects.get(object_key)
             matches = {name: self._exact(name) for name in dict.fromkeys(m["name"] for m in group)}
+            if (
+                resolved is None
+                and not any(a.get("object") in (None, object_key) for a in aliases)
+                and self._independent_references(group, matches)
+            ):
+                # Recheck each offered pair independently. Do not carry an
+                # ambiguous handle into later claims or infer an alias.
+                for mention in group:
+                    for owner in self._publish_resolved(
+                        memory_id, (mention,), (), objects.copy(), candidates
+                    ):
+                        if owner not in published:
+                            published.append(owner)
+                continue
             inherited = resolved is not None and any(
                 row["entity_id"] == resolved["entity_id"] for row in matches[first["name"]]
             )
@@ -329,7 +479,7 @@ class EntityRepository:
                 if first["name"] in (a["canonical_name"], a["alias"]) and name != first["name"]
             }
             all_exact = {
-                row["entity_id"]
+                row["name_id"]
                 for m in group
                 if m["name"] not in alternates
                 or m["decision"] not in {"new", "same"}
@@ -340,7 +490,15 @@ class EntityRepository:
             if len(exact) > self.config.index.entity_resolution_candidates:
                 self.diagnostics.append("incomplete_entity_candidates")
                 continue
-            known = {binding["entity_id"] for binding in objects.values() if binding}
+            # An earlier split can publish before this one without having
+            # supplied any evidence to this extraction call.
+            scope = _SPLIT_PATH.findall(object_key)[0]
+            known = {
+                name_id
+                for key, binding in objects.items()
+                if binding and _SPLIT_PATH.findall(key)[0] == scope
+                for name_id in binding.get("local_names", (binding["name_id"],))
+            }
             offered: dict[tuple[str, str], set[str]] = {}
             spellings = {self._name_key(m["name"]) for m in group}
             for candidate in candidates:
@@ -348,7 +506,7 @@ class EntityRepository:
                 if spelling in spellings:
                     binding = self._reference(candidate["name"], (candidate,))
                     if binding:
-                        known.add(binding["entity_id"])
+                        known.add(binding["name_id"])
                         offered.setdefault((candidate["reference_id"], spelling), set()).add(
                             binding["name_id"]
                         )
@@ -457,7 +615,6 @@ class EntityRepository:
                 if accepted:
                     self.diagnostics.append("unresolved_entity")
                 continue
-            objects[object_key] = resolved
             for assertion in aliases:
                 if assertion.get("object") not in (None, object_key):
                     continue
@@ -524,6 +681,14 @@ class EntityRepository:
                         "name_id": name_id,
                         "name_kind": "alias",
                     }
+            # Only spellings actually grounded on this local handle can count
+            # toward coverage. Seeing its owner via another alias is insufficient.
+            prior = objects.get(object_key) or {}
+            objects[object_key] = {
+                **resolved,
+                "local_names": set(prior.get("local_names", ()))
+                | {b["name_id"] for b in bindings.values()},
+            }
             source_mentions = [
                 {
                     "name": m["name"],
@@ -584,15 +749,29 @@ class EntityRepository:
         entity_mentions: tuple[dict, ...] | None = None,
         objects: dict | None = None,
         candidates: tuple[dict, ...] = (),
+        name_change: dict | None = None,
     ) -> tuple[str, ...]:
         selected: dict[str, dict] = {}
         self.diagnostics: list[str] = []
         if entity_mentions is not None:
+            if objects is None:
+                objects = {}
+            if name_change:
+                handle = name_change["object"]
+                group = tuple(m for m in entity_mentions if m["object"] == handle)
+                replacement = self._publish_name_change(
+                    memory_id, name_change, group, objects, candidates
+                )
+                entity_mentions = tuple(m for m in entity_mentions if m["object"] != handle)
+                if replacement is None:
+                    self.diagnostics.append("unresolved_name_change")
+                else:
+                    entity_mentions = (replacement, *entity_mentions)
             return self._publish_resolved(
                 memory_id,
                 entity_mentions,
                 aliases,
-                objects if objects is not None else {},
+                objects,
                 candidates,
             )
         valid_mentions = []

@@ -30,9 +30,10 @@ async def test_l2_index_reuses_original_l1_and_does_not_duplicate_jobs(
     budget_limit = 100_000 if budget_exhausted else 200_000
     off_path.write_text(
         f"index:\n  insights_enabled: false\n  generation_token_budget: {budget_limit}\n"
+        "models:\n  vlm:\n    provider_output_token_bound: 64000\n"
     )
     on_path = tmp_path / "on.yaml"
-    on_path.write_text("{}\n")
+    on_path.write_text("models:\n  vlm:\n    provider_output_token_bound: 64000\n")
     off = load_config(off_path).config
     on = load_config(on_path).config
     models = SyntheticIndexModels()
@@ -193,7 +194,10 @@ async def test_split_retry_reserves_each_call_and_retains_known_failed_usage(
     dsn, _, headers = core_database
     path = tmp_path / "budget.yaml"
     budget = 100000 if child_failure == "budget" else 200000
-    path.write_text(f"index:\n  generation_token_budget: {budget}\n")
+    path.write_text(
+        f"index:\n  generation_token_budget: {budget}\n"
+        "models:\n  vlm:\n    provider_output_token_bound: 64000\n"
+    )
     config = load_config(path).config
 
     class OverflowModels(SyntheticIndexModels):

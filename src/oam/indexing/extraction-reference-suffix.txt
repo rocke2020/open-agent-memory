@@ -1,6 +1,6 @@
 
-Keep repeated user assertions, new actions, results, commitments and corrections. Skip an assistant recap.
-A product category need not identify one item. Use different for a type if all offers are instances. Generic absence names no instance. Subtypes alone prove no alias.
-Use same with matching spelling and both offered IDs reference_id (fact id) and reference_name_id (entities name_id). Use separate handles unless proven aliases. text_truncated=true leaves omitted qualifiers and negation unknown. Text alone offers no name ID. New labels need not mean new items. Compare speaker, scope and sequence, never candidate order. Plans alone cannot identify items.
-When owner and relationship prove continuity, use the offered role beside an unlisted name. In 我哥明朗, tag only 哥 (same, both IDs). Keep 明朗 in claim and quote. Distinguish multiple holders by evidence.
-With proven continuity reuse the offered whole noun (那条红围巾 → 围巾, same, both IDs). A generic reference with no shared name uses related_existing_ids, no entity_mentions. Never clip names or infer aliases.
+Keep repeated user claims, actions, results, commitments and corrections. Skip assistant recaps.
+For a product category use different for a type if all offers are instances. Generic absence names no instance. Subtypes prove no alias.
+same requires matching spelling and offered reference_id (fact id), reference_name_id (name_id). Text alone lacks IDs. Compare speaker, scope, order, never candidate order. text_truncated may hide negation. Plans prove no identity.
+With proven continuity reuse the whole noun (红围巾→围巾). Incidental 我哥明朗: tag offered role 哥 only if owner and relationship match. Keep 明朗 in text. Distinguish multiple holders. A generic reference (no shared name): related_existing_ids only.
+User correction (A wrong) or rename (A once valid): "name_change":{"kind":"correction","old":"A","new":"B","object":"x","quote":"full declaration"} (kind "rename" for renames). On x: A same (both IDs from user fact), B new (no IDs). No alias, updates, guesses or namesakes.

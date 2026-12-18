@@ -31,7 +31,7 @@ resource:
   page_reranker_mode: text
   # Defer optional PDF companion reranking until image agreement is checked.
   pdf_visual_rerank_gate: false
-  # Optional per-call completion cap for Resource abstracts and vision.
+  # Optional prompt guidance for Resource abstracts and vision.
   max_output_tokens: null
   # Maximum original file size per Resource: 100 MB, combined when there are multiple images.
   max_bytes: 104857600
@@ -83,7 +83,7 @@ extraction:
   # Group planning estimates output as 3 * source tokens + 128 * passage count.
   # Multi-passage groups must fit this estimate and max_input_tokens; size is not fixed.
   group_max_estimated_output_tokens: 4096
-  # Optional per-call extraction cap, including reasoning and visible JSON.
+  # Optional extraction prompt guidance for reasoning and visible JSON.
   # Runtime minimum is 1024. This is separate from the group-planning estimate above.
   max_output_tokens: null
   # Shared fact cap per grouped L1 response. Also bounds the input facts for L2 synthesis.
@@ -116,8 +116,8 @@ search:
   # Shared by all recall presets and applied after successful dense retrieval. "off" disables it.
   # In a matched 13-question Fast test, filtering weaker conversation matches
   # with user_fact_exchange reduced rendered context tokens by 34.1% versus "off".
-  # Indirect assistant originals need a user-backed fact and its exact cited user passage
-  # among the first source_seed_results dense hits. Independently eligible hits can pass directly.
+  # Bound dense exchange witnesses by source_seed_results. A leading lexical user fact
+  # can also support a directly matched reply in the same exchange.
   partial_match_gate: user_fact_exchange
   # Include eligible neighboring user excerpts when chunks are requested and source packing is required-style.
   adjacent_user_context: true
@@ -240,7 +240,8 @@ index:
   # Related groups preserve cosine clustering; source batches protect ranked targets per seed.
   insight_seed_policy: related
   # Optional per-interaction-source/version/generation allowance for L1 and L2 together.
-  # Reservations use full text-request UTF-8 bytes plus the output ceiling.
+  # Reserve request bytes plus the provider output bound. Strict Chat requires
+  # models.vlm.provider_output_token_bound. Prompt guidance cannot guarantee a ceiling.
   # A live single-source claim can refund a reservation only after confirmed non-dispatch.
   # Profile, embeddings and document Resources are separate; null leaves the guard disabled.
   generation_token_budget: null
@@ -252,7 +253,7 @@ index:
   insight_seed_max: 8
   # Default cap on existing Insight candidates for one L2 request.
   insight_candidate_max: 8
-  # Optional per-call completion cap for L2 consolidation, including reasoning.
+  # Optional prompt guidance for L2 consolidation, including reasoning.
   insight_max_output_tokens: null
   # Vector length required from the embedding model; must match the database schema.
   embedding_dimensions: 1024
@@ -288,7 +289,7 @@ profile:
   max_response_tokens: 18000
   # Maximum accepted UTF-8 Profile content: 16 KB; separate from the model's token cap.
   max_content_bytes: 16384
-  # Per-call completion cap for Profile refresh and transient generation where supported.
+  # Soft guidance only. Profile also targets at most 3,300 tokens.
   max_output_tokens: 4096
   # Timeout for refresh model calls and total deadline for transient Profile generation.
   attempt_timeout_seconds: 180
@@ -320,7 +321,7 @@ model:
 
 retry:
   # Total durable work attempts, including the first attempt; not extra retries per model call.
-  max_attempts: 3
+  max_attempts: 4
 
 worker:
   # Run a worker inside the API process when enabled.
@@ -432,6 +433,9 @@ models:
   vlm:
     # Generative protocol: openai_chat, openai_responses or anthropic_messages.
     protocol: openai_chat
+    # Maximum output enforced by the endpoint, including reasoning. For strict Chat
+    # this is accounting only. Messages requires max_tokens and defaults to 128,000.
+    provider_output_token_bound: null
     # legacy_chat preserves existing requests; effort sends protocol-native effort; provider_default omits controls.
     reasoning_mode: legacy_chat
     # Chat-only extension: null omits it; true and false are sent exactly.

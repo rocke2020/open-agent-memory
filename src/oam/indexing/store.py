@@ -1240,6 +1240,7 @@ class IndexStore:
         from oam.models.runtime import (
             ModelDispatchUnavailable,
             ModelEmptyContentError,
+            ModelEnvelopeError,
             ModelOutputError,
             Usage,
             retry_after_seconds,
@@ -1284,28 +1285,22 @@ class IndexStore:
             )
         if retryable_http and not not_dispatched:
             known_usage = Usage(coverage="partial")
-        retryable = (
-            retryable_http
-            or known_usage is not None
-            and (
-                isinstance(error, ModelEmptyContentError)
-                or isinstance(error, ExtractionError)
-                and error.retryable
-            )
-        )
         inputs_changed = (
             isinstance(error, StaleConsolidationInputs) and not self._unsettled_model_stages
         )
 
         def retryable_model_error(value):
+            """Allowlist for both individual and concurrent indexing failures."""
             return (
                 retryable_model_http_error(value)
-                or isinstance(value, ModelEmptyContentError)
+                or isinstance(value, (ModelEmptyContentError, ModelEnvelopeError))
                 or isinstance(value, ExtractionError)
                 and value.retryable
             )
 
-        retryable = retryable or inputs_changed
+        retryable = inputs_changed or (
+            (retryable_http or known_usage is not None) and retryable_model_error(error)
+        )
         failures = getattr(self, "_model_stage_failures", {})
         model_errors = error.errors if isinstance(error, SourceStageFailures) else (error,)
         unresolved_batch = bool(failures and self._unsettled_model_stages - failures.keys())

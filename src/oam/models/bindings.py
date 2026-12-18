@@ -25,6 +25,7 @@ class ResolvedModelBinding:
     reasoning_split: bool | None = None
     reasoning_mode: str = "legacy_chat"
     _api_key: str | None = field(default=None, repr=False, compare=False)
+    provider_output_token_bound: int | None = None
 
     @property
     def thinking(self) -> str | None:
@@ -132,4 +133,5 @@ def resolve_model_binding(
             else getattr(models.reasoning_effort, role)
         ),
         _api_key=api_key,
+        provider_output_token_bound=getattr(binding, "provider_output_token_bound", None),
     )

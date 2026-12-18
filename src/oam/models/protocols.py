@@ -11,28 +11,35 @@ from oam.config import (
 )
 from oam.models.bindings import ResolvedModelBinding
 
+DEFAULT_MESSAGES_OUTPUT_BOUND = 128_000
 DEFAULT_ANTHROPIC_COMPLETION_TOKENS = 8192
 DEFAULT_ANTHROPIC_PROFILE_COMPLETION_TOKENS = 4096
 OUTPUT_TARGET_PERCENT = 85
 PROFILE_OUTPUT_TARGET_TOKENS = 3300
 
 
-def _generation_output_cap(
-    protocol: str, role: str, max_tokens: int | None, *, vision: bool = False
+def provider_output_bound(protocol: str, declared: int | None) -> int | None:
+    """Upper bound for reservations, independent of the workload's prompt target."""
+    if protocol == "anthropic_messages":
+        return declared or DEFAULT_MESSAGES_OUTPUT_BOUND
+    return declared if protocol == "openai_chat" else None
+
+
+def _guidance_limit(
+    protocol: str, role: str, workload: int | None, declared: int | None, *, vision: bool = False
 ) -> int | None:
-    if protocol == "openai_chat":
-        return max_tokens
     if protocol != "anthropic_messages":
-        return None
-    if max_tokens is not None:
-        return max_tokens
-    if role == "planner":
-        return MIN_GENERATION_OUTPUT_TOKENS
-    if role == "profile":
-        return DEFAULT_ANTHROPIC_PROFILE_COMPLETION_TOKENS
-    if not vision and role in {"extraction", "insights"}:
-        return DEFAULT_INDEXING_COMPLETION_TOKENS
-    return DEFAULT_ANTHROPIC_COMPLETION_TOKENS
+        return workload
+    if workload is None:
+        if role == "planner":
+            workload = MIN_GENERATION_OUTPUT_TOKENS
+        elif role == "profile":
+            workload = DEFAULT_ANTHROPIC_PROFILE_COMPLETION_TOKENS
+        elif not vision and role in {"extraction", "insights"}:
+            workload = DEFAULT_INDEXING_COMPLETION_TOKENS
+        else:
+            workload = DEFAULT_ANTHROPIC_COMPLETION_TOKENS
+    return min(workload, declared or DEFAULT_MESSAGES_OUTPUT_BOUND)
 
 
 def _generation_system(system: str, role: str, cap: int | None) -> str:
@@ -56,7 +63,11 @@ def system_for_generation_input(
     if models.vlm is None:
         return system
     return _generation_system(
-        system, role, _generation_output_cap(models.vlm.protocol, role, max_output_tokens)
+        system,
+        role,
+        _guidance_limit(
+            models.vlm.protocol, role, max_output_tokens, models.vlm.provider_output_token_bound
+        ),
     )
 
 
@@ -91,10 +102,14 @@ def generation_request(
     image_url: str | None = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     headers = {"content-type": "application/json"}
-    max_tokens = _generation_output_cap(
-        binding.protocol, binding.role, max_tokens, vision=image_url is not None
+    guidance = _guidance_limit(
+        binding.protocol,
+        binding.role,
+        max_tokens,
+        binding.provider_output_token_bound,
+        vision=image_url is not None,
     )
-    system = _generation_system(system, binding.role, max_tokens)
+    system = _generation_system(system, binding.role, guidance)
     if binding.protocol == "anthropic_messages":
         if binding._api_key is not None:
             headers["x-api-key"] = binding._api_key
@@ -116,7 +131,9 @@ def generation_request(
             "model": binding.model,
             "system": system,
             "messages": [{"role": "user", "content": content}],
-            "max_tokens": max_tokens,
+            "max_tokens": provider_output_bound(
+                binding.protocol, binding.provider_output_token_bound
+            ),
         }
         if binding.reasoning_mode == "effort":
             if binding.reasoning_effort == "none":
@@ -154,8 +171,6 @@ def generation_request(
         "response_format": {"type": "json_object"},
         **binding.chat_parameters(),
     }
-    if max_tokens is not None:
-        body["max_tokens"] = max_tokens
     return "/chat/completions", headers, body
 
 
@@ -188,8 +203,13 @@ def normalize_generation(binding: ResolvedModelBinding, body: dict[str, Any]) ->
     try:
         if binding.protocol == "anthropic_messages":
             normalized = {**body, "usage": _messages_usage(body.get("usage"))}
+        if body.get("error") is not None:
+            raise ValueError("provider reported a generation error")
         return _normalize_generation(binding, normalized)
-    except (TypeError, AttributeError, ValueError):
+    except ValueError:
+        # A rejected output must not look like an accidentally missing choice.
+        return {"error": True, "choices": [], "usage": normalized.get("usage")}
+    except (KeyError, TypeError, AttributeError):
         return {"choices": [], "usage": normalized.get("usage")}
 
 
@@ -210,67 +230,74 @@ def _normalize_generation(binding: ResolvedModelBinding, body: dict[str, Any]) -
         if end < 0 or "<think>" in chat_content[len("<think>") : end]:
             raise ValueError("malformed reasoning prefix")
         answer = chat_content[end + len("</think>") :]
-        if not answer.strip():
-            raise ValueError("reasoning-only content")
         message = {**message, "content": answer}
         return {**body, "choices": [{**choices[0], "message": message}]}
     usage = body.get("usage")
     if binding.protocol == "openai_responses":
+        # Check all explicit refusals before reporting missing status, role or
+        # malformed siblings. Those structural failures would otherwise retry.
+        output = body.get("output")
+        if isinstance(output, list) and any(
+            isinstance(part, dict) and part.get("type") == "refusal"
+            for item in output
+            if isinstance(item, dict) and isinstance(item.get("content"), list)
+            for part in item["content"]
+        ):
+            raise ValueError("provider refused generation")
         status = body.get("status")
+        if status is None or (status == "completed" and not isinstance(body.get("output"), list)):
+            raise TypeError("missing response status or output")
+        if status not in ("completed", "incomplete"):
+            raise ValueError("response did not complete")
         details = body.get("incomplete_details") or {}
-        reason = (
-            "stop"
-            if status == "completed"
-            else "length"
-            if status == "incomplete" and details.get("reason") == "max_output_tokens"
-            else "error"
-        )
+        if status == "incomplete":
+            if details.get("reason") != "max_output_tokens":
+                raise ValueError("incomplete response")
+            return {"choices": [{"finish_reason": "length", "message": {}}], "usage": usage}
         content: list[str] = []
-        refused = False
         reasoning = any(
             isinstance(item, dict) and item.get("type") == "reasoning"
             for item in body.get("output", [])
         )
         for item in body.get("output", []):
-            if item.get("type") not in {"reasoning", "message"}:
+            if item["type"] not in {"reasoning", "message"}:
                 raise ValueError("unexpected response output")
             if item.get("type") == "message":
-                if (
-                    item.get("role") != "assistant"
-                    or item.get("status", "completed") != "completed"
-                ):
+                if item["role"] != "assistant" or item.get("status", "completed") != "completed":
                     raise ValueError("response message is not final assistant output")
                 for part in item.get("content", []):
-                    if part.get("type") not in {"output_text", "refusal"}:
+                    if part["type"] != "output_text":
                         raise ValueError("unexpected response content")
-                    if part.get("type") == "output_text":
-                        content.append(part.get("text", ""))
-                    if part.get("type") == "refusal":
-                        refused = True
+                    content.append(part.get("text", ""))
     else:
+        stop = body.get("stop_reason")
+        if stop is None:
+            raise TypeError("missing messages stop reason")
+        if stop == "max_tokens":
+            return {"choices": [{"finish_reason": "length", "message": {}}], "usage": usage}
+        if stop != "end_turn":
+            raise ValueError("messages generation did not complete")
+        if not isinstance(body.get("content"), list):
+            raise TypeError("missing messages content")
         reasoning = any(
             isinstance(part, dict) and part.get("type") in {"thinking", "redacted_thinking"}
             for part in body.get("content", [])
         )
         if any(
-            not isinstance(part, dict)
-            or part.get("type") not in {"text", "thinking", "redacted_thinking"}
+            part["type"] not in {"text", "thinking", "redacted_thinking"}
             for part in body.get("content", [])
         ):
             raise ValueError("unexpected messages content")
-        stop = body.get("stop_reason")
-        reason = "stop" if stop == "end_turn" else "length" if stop == "max_tokens" else "error"
         content = [
             part.get("text", "") for part in body.get("content", []) if part.get("type") == "text"
         ]
-        refused = stop == "refusal"
     return {
         "choices": [
             {
-                "finish_reason": reason,
+                "finish_reason": "stop",
                 "message": {
                     "content": "".join(content),
-                    "refusal": refused,
+                    "refusal": False,
                     "reasoning_content": "present" if reasoning else None,
                 },
             }

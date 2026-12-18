@@ -14,7 +14,7 @@
 2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
 4. `resource.enable_img_embedding` 默认为 true。当 `models.embedding.capabilities` 包含 `image_embeddings` 时生效，为上传图像建立像素索引，并允许在符合条件的代次中建立 Resource 页面投影。纯文本开头及 PDF 版面分组各有独立开关。
-5. 通过 `index.generation_token_budget` 限定 L1/L2 索引的生成预算，`null` 表示禁用。按对话来源、版本和索引代次预留额度，计算依据是完整文本请求的 UTF-8 字节数加输出上限。任务未配置上限时，受预算约束的 Chat 或 Messages 索引请求发送并预留 64,000 个输出 token。请求已发出或发出状态不明时，保留预留额度。仍持有单来源任务执行权时，只有确认 HTTP 请求从未开始，才可释放额度。准入额度采用保守估算，实际 token 用量单独计量。Profile、向量和文档 Resource 的用量独立计算。
+5. 设置 `index.generation_token_budget` 可限制每个来源、版本与代次的 L1/L2 生成预算。Chat 必须在 `models.vlm.provider_output_token_bound` 声明省略输出限制时服务商保证的最大生成量，包含推理。该值仅用于本地预留。请求已发出或结果未知时保留预留额度，实际用量单独计量。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
 
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
@@ -27,7 +27,7 @@
 
 | 协议 | 端点环境变量的值 | 追加路径 | 请求格式与输出上限 |
 | --- | --- | --- | --- |
-| `openai_chat` | API 基础 URL，通常以 `/v1` 结尾 | `/chat/completions` | 使用 Chat 消息与 JSON 对象格式。显式配置输出上限、启用严格索引预算或执行带上限的探测时发送 `max_tokens`。 |
+| `openai_chat` | API 基础 URL，通常以 `/v1` 结尾 | `/chat/completions` | 使用 Chat 消息与 JSON 对象格式。请求省略所有输出限制字段。 |
 | `openai_responses` | API 基础 URL，通常以 `/v1` 结尾 | `/responses` | 指令与带类型的输入、JSON 对象格式及 `store: false`。省略输出 token 上限。 |
 | `anthropic_messages` | 源站或基础 URL，避免重复 `/v1` | `/v1/messages` | 使用系统指令、Messages 内容、`anthropic-version: 2023-06-01` 和协议必需的 `max_tokens`。 |
 
@@ -112,7 +112,7 @@ models:
 | `resource.page_reranker_enabled` | 布尔值 | `false` | 在 Normal 召回中，使用 `models.reranker` 为符合条件的 Resource 页面排序。页面决策评分未启用时提供主排序，启用时可辅助调整决策排序。 |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | 控制 Resource 重排的输入。 `text` 仅发送文本，`text_image` 通过 DashScope 发送文本及选定的 PDF 页面图像。 |
 | `resource.pdf_visual_rerank_gate` | 布尔值 | `false` | 同时启用决策评分和 `text_image` 辅助重排时，先检查图像排序的一致性，再决定是否发送 PDF 辅助重排请求。 |
-| `resource.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | Resource 摘要及视觉处理的可选单次调用上限。设为 null 时，Chat 省略上限，Messages 使用 8,192 token。Responses 省略上限。 |
+| `resource.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | Resource 摘要与视觉生成的提示词长度参考值。 |
 | `resource.max_bytes` | 整数 > 0 | `104857600` | 每个 Resource 的原始文件大小上限为 100 MB，多图合计。 |
 | `resource.url_fetch_timeout_seconds` | 整数 > 0 | `30` | URL 获取的总超时秒数，包含 DNS、连接和响应体。 |
 | `resource.pdf_child_timeout_seconds` | 整数 > 0 | `30` | 独立 PDF 检查、渲染或 MinerU 进程各自的实际耗时上限。召回期间的渲染还受请求剩余时间限制。 |
@@ -163,7 +163,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `extraction` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `extraction.max_input_tokens` | 整数 > 0 | `8192` | L1 提取与 L2 生成或修复的默认输入估算上限，计入系统指令和序列化输入。source 策略的 L2 批处理可改用 `index.insight_source_batch.input_max_tokens`。 |
 | `extraction.group_max_estimated_output_tokens` | 整数 > 0 | `4096` | 分组规划的输出估算为 `3 × 来源 token 数 + 128 × 段落数`。多段组成的分组同时受此估算上限和 `max_input_tokens` 限制，段落数可变。 |
-| `extraction.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L1 提取和 L2 修复的可选上限，计入适用的推理 token。设为 null 时，普通 Chat 调用省略上限。Messages 和受预算约束的 Chat 索引使用 64,000 token。Responses 省略上限。分组规划使用独立的估算值。 |
+| `extraction.max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L1 提取及 L2 修复的提示词长度参考值，包含推理和可见输出。 |
 | `extraction.max_facts_per_group` | 整数 > 0 | `64` | 每个 L1 分组响应的提取事实总上限，由组内段落共享。也限制 L2 生成的输入事实数量。 |
 | `extraction.group_max_passages` | 整数 > 0 | `64` | 默认将同一来源内相邻的合格段落合并到一次有上限的调用中。上限按段落数计算，设为 1 时每段调用一次。 |
 | `extraction.reference_max_facts` | 整数 ≥ 0 | `10` | 用作上下文的既有记忆事实数上限。默认启用，设为 0 时禁用。 |
@@ -181,7 +181,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.rrf_k` | 整数 > 0 | `60` | RRF 融合分母偏移。通道贡献为 weight / (rrf_k + rank)。 |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | `whole_query` 在各预设中为完整查询生成并排序一个全文候选列表。`per_term` 融合各词项的列表。 |
 | `search.resource_document_guidance` | 布尔值 | `false` | 在普通 Normal 重排中优先选取符合条件的纯文本 Resource 段落及其上下文。要求配置重排器、请求 chunks 或 ranked_pages，且没有时间窗口。 |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文要求前 `source_seed_results` 条向量结果同时包含一条由用户原文支持的事实及该事实引用的确切用户原文。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文可使用前 `source_seed_results` 条向量结果作为依据，开发版还支持通过词法匹配核实完整问答。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
 | `search.adjacent_user_context` | 布尔值 | `true` | 请求 chunks 且来源正文策略按 required 方式准入时，附加符合条件的相邻用户原文节选。 |
 | `search.adjacent_user_context_max_chars` | 整数 > 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
 | `search.causal_graph` | 布尔值 | `false` | 独立于 `entity_semantic_graph` 沿结果到原因的方向展开。图谱检索分支最多两跳。时间遍历采用独立限制。 |
@@ -252,7 +252,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `index.insight_source_batch.target_max` | 整数 > 0 ≤ 128 | 配置父项时必填 | source 批次的 L2 合并目标数上限，1–128。单种子目标查找另有上限。 |
 | `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | 每次 L2 请求的种子事实数量默认上限。source 策略可通过 `index.insight_source_batch` 覆盖此值。 |
 | `index.insight_candidate_max` | 整数 > 0 ≤ 64 | `8` | 每个 L2 请求可作为候选提交的既有 Insight 完整正文的数量上限。 |
-| `index.insight_max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L2 巩固的可选上限，计入适用的推理 token。设为 null 时，普通 Chat 调用省略上限。Messages 和受预算约束的 Chat 索引使用 64,000 token。Responses 省略上限。L2 修复使用 `extraction.max_output_tokens`。 |
+| `index.insight_max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L2 巩固的提示词长度参考值，包含推理。 |
 | `index.embedding_dimensions` | 整数 > 0 ≤ 2000 | `1024` | 嵌入模型输出的向量长度，必须与数据库模式一致。 |
 | `index.semantic_link_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.7` | 索引时生成语义链接所需的最低余弦相似度，相似度还必须为正。 |
 | `index.semantic_link_max_neighbors` | 整数 > 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
@@ -291,7 +291,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
 | `profile.max_response_tokens` | 整数 > 0 | `18000` | Profile 读取和无需更新的刷新结果中，返回正文的估算 token 上限。正文超限时省略正文，仍返回元数据。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |
-| `profile.max_output_tokens` | 整数 ≥ 1024 或 null | `4096` | Chat 和 Messages 用于 Profile 刷新及临时生成的硬性输出上限。设为 null 时，Chat 省略上限，Messages 使用 4,096 token。Responses 省略上限。提示词以最多 3,300 token 为目标；若硬上限的 85% 更低，则使用更低的目标并向下取整。 |
+| `profile.max_output_tokens` | 整数 ≥ 1024 或 null | `4096` | 画像刷新和临时生成仅使用提示词控制长度，目标最多为 3,300 个 token。 |
 | `profile.attempt_timeout_seconds` | 数值 > 0 | `180.0` | Profile 刷新的模型调用超时，包括查询向量调用。也是同步 `/profile/generate` 的总时间上限。 |
 
 全局 `profile` 设置是自动策略的默认值。用户级 `/profile/policy` 及画像级 `/profiles/{profile_id}/policy` 可逐层覆盖，响应区分生效 `policy` 和显式 `overrides`。PATCH 省略字段保留，`null` 清除覆盖，`false` 和 `0` 保留显式含义；空 cron 字符串关闭继承计划。较窄层级启用普通 cron 或整合后刷新时，会优先于继承的另一触发。默认持久化画像 ID 为 `user`，其他具名画像拥有各自指令和刷新状态；见[画像指南](../docs/zh/profiles.md)。
@@ -323,7 +323,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `retry` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `retry.max_attempts` | 整数 > 0 | `3` | 持久化工作项的尝试总次数，包含首次尝试。该限制以工作项为单位。 |
+| `retry.max_attempts` | 整数 > 0 | `4` | 每个持久化工作项的尝试总次数，包含首次尝试及最多三次符合条件的重试。 |
 
 ### `worker` 字段
 
@@ -432,6 +432,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `models.vlm` | 对象 或 null | 映射 | 所有生成式角色共用此 VLM 绑定。 |
 | `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages" | `"openai_chat"` | 生成协议支持 `openai_chat`、`openai_responses` 和 `anthropic_messages`。 |
+| `models.vlm.provider_output_token_bound` | 整数 ≥ 1024 或 null | `null` | Chat 严格预算要求声明服务商保证的输出上限，仅做本地预留。Messages 将其作为必填 `max_tokens`，默认 128,000。请根据服务商与模型支持的上限设置。 |
 | `models.vlm.reasoning_split` | 布尔值 或 null | `null` | 仅 Chat 协议支持此扩展。`null` 时省略，`true` 和 `false` 原样发送。 |
 | `models.vlm.reasoning_mode` | "legacy_chat", "effort", "provider_default" | `"legacy_chat"` | `legacy_chat` 沿用现有请求方式，`effort` 发送协议原生的推理强度设置，`provider_default` 省略推理控制参数。 |
 | `models.vlm.model` | 字符串长度 ≥ 1 或 null | `null` | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |
@@ -481,7 +482,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 
-启用生成预算时，协议必须能限制输出上限。Responses 当前请求格式省略该上限，因此无法用于受预算限制的生成。来源操作会固定自身额度，修改 YAML 不会重新定义现有来源操作的预算。预算不足而拒绝生成时，已完成的检查点会保留。
+工作负载中的 `max_output_tokens` 只用于提示词，目标为参考值的 85%，向下取整，保留更短的任务要求。Chat 与 Responses 不发送输出长度参数。Messages 使用单独的服务端上限。严格索引预算按请求字节数和服务端上限预留，Chat 未声明上限或使用 Responses 时拒绝派发。预算不足时保留已完成的检查点。
 
 从 `GET /v1/capabilities` 可查看生效模式 `none`、`shared_key` 或 `api_key`。无密钥服务仅限私有环境访问。共享根密钥可访问所属租户内的用户，个人密钥仅绑定一个用户。详见[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)。
 
@@ -513,7 +514,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 | `full` | 启用 | 启用 |
 | `corroborated` | 排序后核实共同实体或唯一的别名关联 | 补入后续事实时核实同一种子事实的语义链接 |
 
-开发版中，三种模式均可通过预设或 `overrides.entity_semantic_graph` 选择 `corroborated`。该选项保留直接排序，最多补充一处有独立依据的后续用户原文或别名关联原文。需要返回原文，且 `fact_source_bodies` 为 `required`。时间窗口、因果遍历、页面排序或包含其他结果类型时跳过补充。启用 `query_entity_boost` 后，唯一且无歧义的别名命中可利用剩余预算。需要更广泛的别名扩展时可选择 `light`。[证据选择规则](../docs/zh/indexing-retrieval.md)
+开发版中，三种模式均可通过预设或 `overrides.entity_semantic_graph` 选择 `corroborated`。该选项保留直接排序，最多补充一处有独立依据的后续用户原文、别名关联原文或明确引用的早期用户陈述。需要返回原文，且 `fact_source_bodies` 为 `required`。时间窗口、因果遍历、页面排序或包含其他结果类型时跳过补充。启用 `query_entity_boost` 后，唯一且无歧义的别名命中可利用剩余预算。需要更广泛的别名扩展时可选择 `light`。[证据选择规则](../docs/zh/indexing-retrieval.md)
 
 实体图扩展查找与已召回事实共享同一已存储实体 ID 的其他事实，包括有来源支持的该实体别名。各模式的设置键为 `entity_semantic_graph`。未知键无法通过校验。
 
@@ -653,7 +654,7 @@ Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact
 
 假设查询是“我付过研讨会的费用吗？”。一条排名靠后的助手回复讲的是如何报名，也可能因为包含“研讨会”而被召回。如果这条回复仅属于部分词项匹配，并且向量检索没有找到引用同一对话版本中紧邻其前的那条用户消息的事实，筛选就可以将它排除，为付款证据留出空间。筛除一条派生事实，还可能省下该事实所需来源原文占用的空间。
 
-筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。若向量检索命中用户事实，且词法种子前缀同时包含该事实及其引用的原文，对应的助手事实也可以通过。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
+筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。若向量检索命中用户事实，且词法种子前缀同时包含该事实及其引用的原文，对应的助手事实也可以通过。开发版还支持回复本身有词法匹配事实的情况。词法排名第一的用户事实必须引用词法来源候选前列的用户原文，且该原文还需命中向量检索或个人证据通道。紧随该用户消息的助手原文及引用它的事实都要命中词法检索，且只能有一个符合条件的回复段落。为减少话题切换造成的误召回，用户消息紧前方的助手原文须同时命中向量和词法检索。回复事实的一条已核验引文须与该原文的同一段落有两处独立的词项匹配。三条消息须属于同一来源的同一版本。回复原文仍按自身排名参与装配。该规则不会额外放行助手事实或相邻回复。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
 
 此前对同一组 13 道题进行 Fast 对照测试时，开启筛选后，渲染后的上下文 token 数减少了 34.1%，保留的跟踪证据段落从 9/16 增至 12/16。平均检索延迟接近，开启时约为 410 毫秒，关闭时约为 412 毫秒。单次请求可查看 `diagnostics.local_context.gate_status` 和 `diagnostics.local_context.filtered_roots`，确认筛选是否执行以及移除了多少候选。
 

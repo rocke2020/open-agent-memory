@@ -7,23 +7,30 @@ from psycopg.rows import dict_row
 from oam.contracts.memory import MEMORY_TYPE_BY_KIND
 from oam.db.eligibility import ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
 from oam.db.entity_eligibility import ENTITY_PROJECTIONS_FROM_FILTERED_FACTS
+from oam.db.entity_name_changes import ENTITY_NAME_CHANGES
 from oam.db.inspection import _MEMORY_ITEMS, INSPECTION_PAGE_SIZE, SourceInspector
 
 _PROJECTIONS = (
     f"WITH filtered AS MATERIALIZED ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS})"
     + ENTITY_PROJECTIONS_FROM_FILTERED_FACTS
+    + ENTITY_NAME_CHANGES
     + ", canonical AS MATERIALIZED ("
-    "SELECT DISTINCT ON (n.tenant_id,n.user_id,n.entity_id) "
-    "n.tenant_id,n.user_id,n.entity_id,"
-    "CASE WHEN e.canonical_key IS NOT NULL AND e.canonical_base_key=n.name_key "
-    "THEN e.canonical_name ELSE n.name_text END AS name "
+    "SELECT DISTINCT ON (n.tenant_id,n.user_id,n.entity_id,n.generation_id) "
+    "n.tenant_id,n.user_id,n.entity_id,n.generation_id,"
+    "COALESCE(ch.new_name,CASE WHEN e.canonical_key IS NOT NULL "
+    "AND e.canonical_base_key=n.name_key "
+    "THEN e.canonical_name ELSE n.name_text END) AS name "
+    # The identity may predate this generation. Only the support, current
+    # label and its members must come from the same generation.
     "FROM name_support n JOIN entity_units e USING(tenant_id,user_id,entity_id) "
+    "LEFT JOIN current_name_changes ch ON (ch.tenant_id,ch.user_id,ch.entity_id,ch.generation_id)="
+    "(n.tenant_id,n.user_id,n.entity_id,n.generation_id) "
     "WHERE n.support_kind='canonical' "
-    "ORDER BY n.tenant_id,n.user_id,n.entity_id,"
+    "ORDER BY n.tenant_id,n.user_id,n.entity_id,n.generation_id,"
     "(n.name_key=e.canonical_base_key) DESC,n.name_text,n.name_id), "
     "entity_facts AS MATERIALIZED ("
     "SELECT DISTINCT c.entity_id,c.name,f.* FROM canonical c "
-    "JOIN memberships m USING(tenant_id,user_id,entity_id) "
+    "JOIN memberships m USING(tenant_id,user_id,entity_id,generation_id) "
     "JOIN filtered f USING(tenant_id,user_id,unit_id,generation_id) "
     "WHERE f.kind='fact') "
 )
@@ -220,14 +227,18 @@ def _entity_names(cursor, entity_id, after):
         except (ValueError, TypeError) as error:
             raise ValueError("invalid names cursor") from error
     cursor.execute(
-        _PROJECTIONS + ", names AS MATERIALIZED ("
+        _PROJECTIONS + ", active_names AS MATERIALIZED ("
+        "SELECT n.entity_id,n.name_id,n.name_kind,n.name_text FROM name_support n "
+        "LEFT JOIN former_names f "
+        "USING(tenant_id,user_id,generation_id,entity_id,name_id) WHERE f.name_id IS NULL), "
+        "names AS MATERIALIZED ("
         "SELECT DISTINCT CASE WHEN name_kind='alias' THEN 'alias' ELSE 'original' END AS kind,"
-        "name_text AS name FROM name_support WHERE entity_id=%s UNION "
+        "name_text AS name FROM active_names WHERE entity_id=%s UNION "
         "SELECT CASE WHEN mention->>'kind'='alias' THEN 'alias' ELSE 'original' END,"
         "mention->>'name' FROM memberships m "
         "JOIN unit_entities raw USING(tenant_id,user_id,unit_id,entity_key) "
         "CROSS JOIN LATERAL jsonb_array_elements(raw.source_mentions) mention "
-        "WHERE m.entity_id=%s AND EXISTS (SELECT 1 FROM name_support ns "
+        "WHERE m.entity_id=%s AND EXISTS (SELECT 1 FROM active_names ns "
         "WHERE ns.entity_id=m.entity_id AND ns.name_id=mention->>'name_id')), totals AS ("
         "SELECT count(*) FILTER(WHERE kind='original') AS original_names_total,"
         "count(*) FILTER(WHERE kind='alias') AS aliases_total FROM names), page AS ("

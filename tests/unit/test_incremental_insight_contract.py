@@ -552,9 +552,10 @@ def test_label_budget_matches_dispatch_and_ignores_private_source_metadata(share
         update={"extraction": CONFIG.extraction.model_copy(update={"max_input_tokens": bound})}
     )
     assert _pack_facts(facts, ("new",), (target,), config) == facts
-    if shared_batch:
-        assert _pack_facts(facts, ("new",), (target,), config, capped_batch_seeds=set()) == facts
-        assert _pack_facts(facts, ("new",), (target,), config, capped_batch_seeds={"new"}) != facts
+    config = config.model_copy(
+        update={"index": config.index.model_copy(update={"generation_token_budget": 100000})}
+    )
+    assert _pack_facts(facts, ("new",), (target,), config) == facts
     model = Reply([update()])
 
     def synthesize_facts():

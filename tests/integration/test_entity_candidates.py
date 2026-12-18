@@ -384,3 +384,291 @@ def test_unchanged_unfinished_freeze_keeps_selected_name_preference(recall_datab
     assert original[0]["entities"][0]["name"] == chosen
 
     assert freeze_extraction_references(store, "new-source", vector, inputs) == original
+
+
+@pytest.mark.parametrize("name", ["Alex", "小满"])
+def test_homonyms_offer_first_user_witness_without_changing_unique_latest(recall_database, name):
+    from oam.indexing.entity_candidates import eligible_entity_name_candidates
+    from oam.indexing.extraction import pack_reference_facts
+    from oam.indexing.references import freeze_extraction_references
+
+    connection, authority = recall_database
+    config, entities, _ = candidate_history(connection, authority)
+    objects = {}
+
+    def witnesses():
+        rows = eligible_entity_name_candidates(
+            connection,
+            config,
+            generation_id="generation",
+            text=name,
+            excluded_source_id="new-source",
+        )
+        return {row["entity_id"]: row["names"][0]["memory_id"] for row in rows}
+
+    for day, (memory, owner, detail) in enumerate(
+        (
+            ("guess", "one", "might visit"),
+            ("teacher", "one", "teaches swimming"),
+            ("visit", "one", "visited yesterday"),
+            ("chef", "two", "is the new chef"),
+            *((f"call-{i}", "two", f"called at {i}") for i in range(20)),
+        ),
+        1,
+    ):
+        text = f"{name} {detail}."
+        add_fact(
+            connection,
+            authority,
+            memory,
+            text,
+            direction=-1.0 if memory in {"teacher", "chef"} else 1.0,
+        )
+        connection.execute(
+            "UPDATE search_units SET mentioned_at=%s, "
+            "locator=locator || jsonb_build_object('role',%s::text) WHERE unit_id=%s",
+            (f"2026-01-{day:02d}", "assistant" if day == 1 else "user", memory),
+        )
+        [identity] = entities.publish_fact(
+            memory,
+            (),
+            text,
+            entity_mentions=(
+                {
+                    "name": name,
+                    "quote": text,
+                    "object": owner,
+                    "span": [0, len(name)],
+                    "decision": "different" if memory == "chef" else "new",
+                    "different_from": ["one"] if memory == "chef" else [],
+                },
+            ),
+            objects=objects,
+        )
+        if memory == "visit":
+            first = identity
+            assert witnesses() == {first: "visit"}
+    assert first != identity
+    expected = {first: "teacher", identity: "chef"}
+    assert witnesses() == expected
+
+    # Saturate dense proposals with plausible recent activity, including each
+    # name's latest witness. Both older introductions must still reach the model.
+    text = "Ａｌｅｘ called." if name == "Alex" else "小满来电了。"
+    store = extraction_store(connection, authority, config, text, max_facts=3)
+    inputs = {"center": {"text": text}}
+    vector = (1.0,) + (0.0,) * (config.index.embedding_dimensions - 1)
+    references = freeze_extraction_references(store, "new-source", vector, inputs)
+    packed = pack_reference_facts(tuple(references), inputs, store.config)
+    assert len(packed) == 3
+    introductions = [r for r in packed if r["id"] in {"teacher", "chef"}]
+    assert [r["id"] for r in introductions] == [expected[key] for key in sorted(expected)]
+    assert len({r["entities"][0]["name_id"] for r in introductions}) == 2
+    assert sum(len(r.get("entities", ())) for r in packed) == 2
+    retry = freeze_extraction_references(store, "new-source", vector, inputs)
+    assert pack_reference_facts(tuple(retry), inputs, store.config) == packed
+
+
+def _namesake_history(connection, authority, name, statements):
+    config, entities, _ = candidate_history(connection, authority)
+    objects = {}
+    for day, (memory, owner, text) in enumerate(statements, 1):
+        add_fact(connection, authority, memory, text, direction=-1.0)
+        connection.execute(
+            "UPDATE search_units SET mentioned_at=%s, "
+            "locator=locator || jsonb_build_object('role','user') WHERE unit_id=%s",
+            (f"2026-04-{day:02d}", memory),
+        )
+        decision = "same" if owner in objects else "different" if objects else "new"
+        offset = text.index(name)
+        [identity] = entities.publish_fact(
+            memory,
+            (),
+            text,
+            objects=objects,
+            entity_mentions=(
+                dict(
+                    name=name,
+                    quote=name,
+                    object=owner,
+                    decision=decision,
+                    span=[offset, offset + len(name)],
+                ),
+            ),
+        )
+        assert objects[owner]["entity_id"] == identity
+    return config, entities, objects
+
+
+@pytest.mark.parametrize(
+    "name,detail",
+    [
+        ("Rory", "Rory is my architect, not my physician."),
+        ("小满", "小满是我妹妹，不是我的同事。"),
+    ],
+)
+def test_distinguishing_source_precedes_earlier_vague_and_later_mislinked_activity(
+    recall_database, name, detail
+):
+    from oam.indexing.extraction import pack_reference_facts
+    from oam.indexing.references import freeze_extraction_references
+
+    connection, authority = recall_database
+    config, _, owners = _namesake_history(
+        connection,
+        authority,
+        name,
+        [
+            ("early", "a", f"{name} called."),
+            ("other", "b", f"{name} works at the clinic."),
+            ("distinction", "a", detail),
+            ("mistake", "a", f"{name} visited the clinic."),
+        ],
+    )
+    text = f"{name} called again."
+    store = extraction_store(connection, authority, config, text, max_facts=2)
+    vector = (1.0,) + (0.0,) * (config.index.embedding_dimensions - 1)
+    inputs = {"center": {"text": text}}
+
+    def select():
+        refs = freeze_extraction_references(store, "group", vector, inputs)
+        return pack_reference_facts(tuple(refs), inputs, store.config)
+
+    offers = select()
+    assert {ref["id"]: ref["entities"][0]["name_id"] for ref in offers} == {
+        "distinction": owners["a"]["name_id"],
+        "other": owners["b"]["name_id"],
+    }
+    assert next(ref["text"] for ref in offers if ref["id"] == "distinction") == detail
+    assert select() == offers
+
+
+@pytest.mark.parametrize("resume", [False, True])
+def test_same_revision_reference_cutoff_includes_earlier_chunk_only(recall_database, resume):
+    from oam.indexing.references import freeze_extraction_references
+
+    connection, authority = recall_database
+    config, entities, _ = candidate_history(connection, authority)
+    for memory, text in (
+        ("earlier", "Nova Research moved."),
+        ("current", "Pilot called."),
+        ("future", "Pilot moved."),
+    ):
+        add_fact(connection, authority, memory, text)
+        if memory == "earlier":
+            entities.publish_fact(
+                memory,
+                ("Nova Research",),
+                text,
+                references=(
+                    {"name": "Nova Research", "reference_id": "definition", "quote": text},
+                ),
+            )
+        else:
+            entities.publish_fact(memory, ("Pilot",), text)
+    store = extraction_store(connection, authority, config, "Pilot met NR.", max_facts=8)
+    for mid, msg, chunk in [
+        ("earlier", 2, 0),
+        ("current", 2, 1),
+        ("future", 3, 0),
+        ("definition", 4, 0),
+    ]:
+        connection.execute(
+            "UPDATE search_units SET source_id='new-source',locator=locator || "
+            "jsonb_build_object('message_index',%s::int,'passage_index',%s::int) WHERE unit_id=%s",
+            (msg, chunk, mid),
+        )
+    inputs = {"text": "Pilot met NR."}
+    vector = (1.0,) + (0.0,) * (config.index.embedding_dimensions - 1)
+    if resume:
+        old = freeze_extraction_references(store, "group", vector, inputs)
+        assert "future" in {ref["id"] for ref in old}
+    for _ in range(2):
+        refs = freeze_extraction_references(store, "group", vector, inputs, before=(2, 1))
+        assert [r["id"] for r in refs] == ["earlier"]
+        assert [n["name"] for n in refs[0]["entities"]] == ["Nova Research"]
+
+
+@pytest.mark.parametrize("cap", ["entity", "fact", "neither"])
+def test_only_complete_identity_choices_are_exposed_even_on_dense_activity(recall_database, cap):
+    from oam.indexing.extraction import pack_reference_facts
+    from oam.indexing.references import freeze_extraction_references
+
+    connection, authority = recall_database
+    detail = "Robin is the surgeon, not my landlord."
+    config, _, owners = _namesake_history(
+        connection,
+        authority,
+        "Robin",
+        [
+            ("early", "a", "Robin called."),
+            ("landlord", "b", "Robin owns my flat."),
+            ("clarified", "a", detail),
+            ("mislinked", "a", "Robin collected my rent."),
+        ],
+    )
+    if cap == "entity":
+        config = config.model_copy(
+            update={"index": config.index.model_copy(update={"entity_resolution_candidates": 1})}
+        )
+    inputs = {"text": "Robin visited the flat."}
+    store = extraction_store(
+        connection, authority, config, inputs["text"], max_facts=1 if cap == "fact" else 8
+    )
+    vector = (-1.0,) + (0.0,) * (config.index.embedding_dimensions - 1)
+    for _ in range(2):
+        refs = freeze_extraction_references(store, "group", vector, inputs)
+        packed = pack_reference_facts(tuple(refs), {"center": inputs}, store.config)
+        observed = {
+            r["id"]: n["name_id"]
+            for r in packed
+            for n in r.get("entities", ())
+            if n["name"] == "Robin"
+        }
+        if cap == "neither":
+            assert {"mislinked", "early"} <= {r["id"] for r in packed}
+            assert observed == {
+                "landlord": owners["b"]["name_id"],
+                "clarified": owners["a"]["name_id"],
+            }
+        else:
+            assert not observed
+
+
+@pytest.mark.parametrize(
+    "detail,expected",
+    [
+        ("Kim is my partner, not my agent.", "later"),
+        ("Kim is not visiting today.", "intro"),
+        ("Kim is my sister.", "later"),
+        ("小河是我弟弟。", "later"),
+        ("小河今天不是来开会的。", "intro"),
+    ],
+)
+def test_rank_identifying_quote_even_when_summary_omits_it(recall_database, detail, expected):
+    from oam.indexing.extraction import pack_reference_facts
+    from oam.indexing.references import freeze_extraction_references
+
+    connection, authority = recall_database
+    name = "Kim" if detail.startswith("Kim") else "小河"
+    first = f"{name} called."
+    config, _, owners = _namesake_history(
+        connection,
+        authority,
+        name,
+        [("intro", "a", first), ("other", "b", f"{name} collects stamps."), ("later", "a", detail)],
+    )
+    connection.execute(
+        "UPDATE search_units SET content_text=%s WHERE unit_id='later'", (name + " called again.",)
+    )
+    store = extraction_store(connection, authority, config, name, max_facts=2)
+    inputs = {"center": {"text": name}}
+    refs = freeze_extraction_references(store, "group", None, inputs, vectors=())
+    offers = pack_reference_facts(tuple(refs), inputs, store.config)
+    pair = [
+        (r["id"], n["quote"])
+        for r in offers
+        for n in r.get("entities", ())
+        if n["name_id"] == owners["a"]["name_id"]
+    ]
+    assert pair == [(expected, detail if expected == "later" else first)]

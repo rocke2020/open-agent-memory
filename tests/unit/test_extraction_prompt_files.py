@@ -20,8 +20,20 @@ def test_grouped_extraction_instructions_and_claims(causal):
     config = config.model_copy(
         update={"index": config.index.model_copy(update={"enable_causal_graph": causal})}
     )
+    without_references = config.model_copy(
+        update={"extraction": config.extraction.model_copy(update={"reference_max_facts": 0})}
+    )
     assert len(group_system(config)) < 10_000
-    for instructions in (extraction_system(config), group_system(config)):
+    for instructions in (
+        extraction_system(config),
+        group_system(without_references),
+        extraction_system(config, with_references=True),
+        group_system(config),
+    ):
+        # Multiple newly named subjects can appear before any prior facts exist.
+        assert instructions.count("TWO entity_aliases") == 1
+        assert "separate handles per pair" in instructions
+        assert "Explicit naming, even in fiction" in instructions
         assert "Co-mention, order or repetition alone" in instructions
         assert "cause, change or correction" in instructions
         assert "explicit reasons" in instructions
@@ -62,9 +74,10 @@ def test_grouped_extraction_instructions_and_claims(causal):
         assert "never whole clauses" in instructions
     for instructions in (extraction_system(config, with_references=True), group_system(config)):
         assert "With proven continuity" in instructions
-        assert "separate handles" in instructions
         assert "Text alone" in instructions
         assert "candidate order" in instructions
+        assert "Incidental 我哥明朗" in instructions
+        assert "name_change" in instructions
 
 
 def test_fresh_process_uses_prompt_files_for_all_extraction_variants(tmp_path):

@@ -14,7 +14,7 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Live settings can override the YAML recall mode and three rendered-context budgets. Explicit request options take precedence. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
 4. `resource.enable_img_embedding` defaults to true and takes effect when `models.embedding.capabilities` includes `image_embeddings`. This enables pixel indexing for image uploads and permits Resource page projections in a suitable generation. The plain-text opening recipe and PDF layout grouping have separate switches.
-5. Set `index.generation_token_budget` for bounded L1/L2 indexing. Null disables it. Reservations count full text-request UTF-8 bytes plus output ceilings per interaction source/version/generation. If the workload ceiling is unset, bounded indexing sends and reserves 64,000 output tokens on Chat or Messages. Dispatched or uncertain calls keep their reservation. A live single-source claim can release an allowance only after confirming HTTP never started. This conservative admission allowance differs from measured token usage. Profile, embeddings and document Resources are separate.
+5. Set `index.generation_token_budget` for bounded L1/L2 indexing. For Chat, declare the maximum output the provider enforces when no output limit is sent, including reasoning, in `models.vlm.provider_output_token_bound`. OAM uses it only for local reservations. Dispatched and uncertain calls keep their reservation. Report measured usage separately.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
 
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
@@ -27,7 +27,7 @@ The five generative **roles** are extraction, insights, abstract, profile and pl
 
 | Protocol | Endpoint environment value | Appended path | Wire format / output ceiling |
 | --- | --- | --- | --- |
-| `openai_chat` | API base, commonly ending in `/v1` | `/chat/completions` | Chat messages and JSON-object format. Sends `max_tokens` for a configured ceiling, bounded indexing, or an explicitly bounded probe. |
+| `openai_chat` | API base, commonly ending in `/v1` | `/chat/completions` | Chat messages and JSON-object format. The request omits all output-limit fields. |
 | `openai_responses` | API base, commonly ending in `/v1` | `/responses` | Instructions plus typed input, JSON-object format, `store: false`. No output-token ceiling is sent. |
 | `anthropic_messages` | Origin/base without duplicate `/v1` | `/v1/messages` | System and Messages content, `anthropic-version: 2023-06-01`, and the required `max_tokens`. |
 
@@ -112,7 +112,7 @@ Existing YAML can still use `resource.index_page_embeddings` for `resource.enabl
 | `resource.page_reranker_enabled` | boolean | `false` | Use `models.reranker` to rank eligible Resource pages in Normal recall. It supplies the primary order when page decision scoring is inactive and may refine the decision order when it is active. |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | Resource reranker input: text only, or text plus selected PDF page images with DashScope. |
 | `resource.pdf_visual_rerank_gate` | boolean | `false` | With decision scoring and the `text_image` companion reranker active, check image-ranking agreement before dispatching the optional PDF companion request. |
-| `resource.max_output_tokens` | integer ≥ 1024 or null | `null` | Optional per-call ceiling for Resource abstracts and vision. With null, Chat omits the ceiling and Messages uses 8,192 tokens. Responses omits it. |
+| `resource.max_output_tokens` | integer ≥ 1024 or null | `null` | Soft guidance for Resource abstracts and vision. |
 | `resource.max_bytes` | integer > 0 | `104857600` | Maximum original file size per Resource: 100 MB, combined when there are multiple images. |
 | `resource.url_fetch_timeout_seconds` | integer > 0 | `30` | Total URL-fetch deadline, including DNS, connection and body transfer. |
 | `resource.pdf_child_timeout_seconds` | integer > 0 | `30` | Wall-clock limit per isolated PDF inspection, rendering, or MinerU process. Rendering during recall is also bounded by the time remaining in the request. |
@@ -163,7 +163,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `extraction` | object | mapping | Nested settings. Child fields follow. |
 | `extraction.max_input_tokens` | integer > 0 | `8192` | Default estimated input ceiling for L1 extraction and L2 synthesis or repair, including system instructions and serialized input. Source-policy L2 packing may use `index.insight_source_batch.input_max_tokens`. |
 | `extraction.group_max_estimated_output_tokens` | integer > 0 | `4096` | Group planning estimates output as 3 * source tokens + 128 * passage count. Multi-passage groups must fit this estimate and max_input_tokens. Size is not fixed. |
-| `extraction.max_output_tokens` | integer ≥ 1024 or null | `null` | Optional ceiling for L1 extraction and L2 repair, including reasoning where applicable. With null, ordinary Chat omits the ceiling. Messages and bounded Chat indexing use 64,000 tokens. Responses omits it. Group planning uses its separate estimate. |
+| `extraction.max_output_tokens` | integer ≥ 1024 or null | `null` | Soft guidance for L1 extraction and L2 repair, including reasoning and visible output. |
 | `extraction.max_facts_per_group` | integer > 0 | `64` | Maximum extracted facts per grouped L1 response, shared across its passages. Also caps the input fact count for L2 synthesis. |
 | `extraction.group_max_passages` | integer > 0 | `64` | Adjacent eligible passages within one source share a bounded call by default. This is a passage cap, not a turn count. 1 restores one call per passage. |
 | `extraction.reference_max_facts` | integer ≥ 0 | `10` | Existing-memory context is enabled by default. Zero disables it. |
@@ -181,7 +181,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `search.rrf_k` | integer > 0 | `60` | Rank-fusion denominator offset: each arm contributes weight / (rrf_k + rank). |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | Rank one full-text candidate list in every preset. per_term fuses term lists. |
 | `search.resource_document_guidance` | boolean | `false` | Guide ordinary Normal reranking toward eligible plain-text Resource passages and their surrounding context. Requires a reranker, chunks or ranked pages, and no time window. |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | Shared across recall presets. `"off"` disables the filter. With successful dense retrieval, `user_fact_exchange` filters weak conversation matches while preserving independently eligible hits. Indirect assistant originals require both a user-backed fact and its exact cited user passage among the first `source_seed_results` dense hits. In a matched 13-question Fast test, the filter reduced rendered context tokens by 34.1%. |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | Shared across recall presets. `"off"` disables the filter. With successful dense retrieval, `user_fact_exchange` filters weak conversation matches while preserving independently eligible hits. The dense witness for an indirect assistant reply uses the first `source_seed_results` hits. The development version also supports matched lexical exchanges. In a matched 13-question Fast test, the filter reduced rendered context tokens by 34.1%. |
 | `search.adjacent_user_context` | boolean | `true` | Include eligible neighboring user excerpts when chunks are requested and the source packing policy uses required-style admission. |
 | `search.adjacent_user_context_max_chars` | integer > 0 | `1000` | Per-neighbor character cap. Keep the previous passage's tail or the next passage's head. |
 | `search.causal_graph` | boolean | `false` | Follow outgoing effect-to-cause edges independently of `entity_semantic_graph`. The graph arm follows at most two hops. Temporal traversal uses its own limits. |
@@ -252,7 +252,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `index.insight_source_batch.target_max` | integer > 0 ≤ 128 | required when parent is configured | Source-policy combined L2 target cap, 1–128. Individual target lookups retain their own caps. |
 | `index.insight_seed_max` | integer > 0 ≤ 64 | `8` | Default maximum seed facts per L2 request. `index.insight_source_batch` can override it for the source policy. |
 | `index.insight_candidate_max` | integer > 0 ≤ 64 | `8` | Maximum existing complete Insight bodies proposed per L2 request. |
-| `index.insight_max_output_tokens` | integer ≥ 1024 or null | `null` | Optional ceiling for L2 consolidation, including reasoning where applicable. With null, ordinary Chat omits the ceiling. Messages and bounded Chat indexing use 64,000 tokens. Responses omits it. L2 repair uses `extraction.max_output_tokens`. |
+| `index.insight_max_output_tokens` | integer ≥ 1024 or null | `null` | Soft guidance for L2 consolidation, including reasoning. |
 | `index.embedding_dimensions` | integer > 0 ≤ 2000 | `1024` | Vector length required from the embedding model. Must match the database schema. |
 | `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Minimum cosine similarity for index-time semantic links. Similarity must also be positive. |
 | `index.semantic_link_max_neighbors` | integer > 0 | `20` | Maximum outgoing semantic neighbors stored per fact, including existing links. |
@@ -291,7 +291,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
 | `profile.max_response_tokens` | integer > 0 | `18000` | Estimated content limit for Profile reads and unchanged refresh results. Oversized content is omitted and metadata is still returned. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |
-| `profile.max_output_tokens` | integer ≥ 1024 or null | `4096` | Hard output ceiling for Profile refresh and transient generation on Chat and Messages. With null, Chat omits the ceiling and Messages uses 4,096 tokens. Responses omits the ceiling. The system prompt targets at most 3,300 tokens, reduced to 85% of any lower ceiling when that produces a smaller target. |
+| `profile.max_output_tokens` | integer ≥ 1024 or null | `4096` | Profile refresh and transient generation use soft guidance with a target of at most 3,300 tokens. |
 | `profile.attempt_timeout_seconds` | number > 0 | `180.0` | Timeout for refresh model calls, including query embedding, and total deadline for synchronous `/profile/generate`. |
 
 Global `profile` settings provide automatic-policy defaults. User `/profile/policy` and saved-Profile `/profiles/{profile_id}/policy` overrides inherit in that order; responses distinguish effective `policy` from explicit `overrides`. PATCH omission retains a field, `null` clears its override, and `false` and `0` remain explicit; an empty cron string disables an inherited schedule. Activating ordinary cron or consolidation refresh at a narrower level takes precedence over the inherited alternative. The default saved Profile ID is `user`; other named Profiles have separate instructions and refresh state. See the [Profile guide](../docs/profiles.md).
@@ -323,7 +323,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `retry` | object | mapping | Nested settings. Child fields follow. |
-| `retry.max_attempts` | integer > 0 | `3` | Total durable work attempts, including the first attempt. Not extra retries per model call. |
+| `retry.max_attempts` | integer > 0 | `4` | Total attempts per durable work item, including the initial attempt and up to three retries for eligible failures. |
 
 ### `worker` fields
 
@@ -432,6 +432,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models` | object | mapping | Nested settings. Child fields follow. |
 | `models.vlm` | object or null | mapping | Every generative role uses this shared VLM binding. |
 | `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages" | `"openai_chat"` | Generative protocol: openai_chat, openai_responses or anthropic_messages. |
+| `models.vlm.provider_output_token_bound` | integer ≥ 1024 or null | `null` | Strict Chat indexing requires a provider-enforced bound for accounting only. Messages sends this as the required `max_tokens`, defaulting to 128,000. Set it to a supported value for the selected endpoint and model. |
 | `models.vlm.reasoning_split` | boolean or null | `null` | Chat-only extension: null omits it. True and false are sent exactly. |
 | `models.vlm.reasoning_mode` | "legacy_chat", "effort", "provider_default" | `"legacy_chat"` | legacy_chat preserves existing requests. Effort sends protocol-native effort. Provider_default omits controls. |
 | `models.vlm.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
@@ -481,7 +482,7 @@ For EmbeddingGemma 2, use a 768-dimensional compatible index. Its model defaults
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
-Bounded generation budgeting requires an enforceable output ceiling and rejects Responses generation, whose current wire path omits that ceiling. The source operation pins its limit. Changing YAML does not redefine existing source-operation budgets. Budget refusals preserve completed checkpoints.
+Workload `max_output_tokens` settings guide the prompt at 85% of the value, rounded down. Shorter task targets still apply. Chat and Responses omit hard output limits. Messages uses its separate provider bound. Strict indexing reserves request bytes plus the provider bound, rejects Chat without a declared bound and does not support Responses. The source operation pins its budget and preserves completed checkpoints on refusal.
 
 The API reports `none`, `shared_key` or `api_key` in `GET /v1/capabilities`. Keep keyless access private. Shared root credentials authorize access within their tenant. Personal keys bind a single user. See [bootstrap and authentication](../docs/operations.md#3-bootstrap-and-credentials).
 
@@ -513,7 +514,7 @@ All three recall modes use direct dense search when query embedding succeeds, in
 | `full` | Enabled | Enabled |
 | `corroborated` | Verify a shared entity or a unique alias match after ranking | Check for a semantic link from the same seed for a later fact |
 
-In the development version, every mode accepts `corroborated` in the preset or `overrides.entity_semantic_graph`. It preserves direct ranking and can add one user source with a supported update or a verified alias match. It requires chunks and `fact_source_bodies: required`. Time windows, causal traversal, ranked pages or result types beyond memory facts and passages disable the supplement. With `query_entity_boost` enabled, one unambiguous alias match can use spare capacity. Select `light` for broader alias expansion. [Evidence selection](../docs/indexing-retrieval.md)
+In the development version, every mode accepts `corroborated` in the preset or `overrides.entity_semantic_graph`. It preserves direct ranking and can add one user source with a supported update, a verified alias match or an explicitly referenced earlier statement. It requires chunks and `fact_source_bodies: required`. Time windows, causal traversal, ranked pages or result types beyond memory facts and passages disable the supplement. With `query_entity_boost` enabled, one unambiguous alias match can use spare capacity. Select `light` for broader alias expansion. [Evidence selection](../docs/indexing-retrieval.md)
 
 Entity graph expansion finds other facts sharing a stored entity ID with a retrieved fact, including supported aliases of that entity. The per-mode key is `entity_semantic_graph`; unknown keys are rejected.
 
@@ -653,7 +654,7 @@ Fast, Normal and Deep share `search.partial_match_gate`. The default `user_fact_
 
 Suppose the query is “Did I pay for the workshop?” A lower-ranked assistant reply about registration can match the word “workshop.” If the reply has only a partial lexical match and dense retrieval found no fact citing the exact preceding user message in the same conversation revision, the gate can drop it. This leaves room for payment evidence. Filtering a derived fact can also save the space its required source passages would occupy.
 
-The filter runs after successful dense retrieval. An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. An assistant fact can also qualify if the user fact is a dense hit and both it and its cited passage appear in the lexical seed prefix. Direct dense, strict lexical, graph and entity-name hits can pass independently, as can eligible lexical, personal-evidence or recovered user originals and the first eligible lexical conversation original. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
+The filter runs after successful dense retrieval. An indirectly matched assistant original can qualify through the exchange when the bounded dense results contain both the user-backed fact and the exact user passage it cites. An assistant fact can also qualify if the user fact is a dense hit and both it and its cited passage appear in the lexical seed prefix. In the development version the leading lexical user fact can support the next reply in the same source revision when its cited user passage is in the lexical seed prefix and matches dense search or personal evidence. This route requires lexical matches for one unambiguous reply and a fact citing it. The immediately preceding assistant message before the user turn must match both dense and lexical search in that same source revision. One verified quote from the reply must share two separate term matches with a passage of that earlier message. Direct dense, strict lexical, graph and entity-name hits can pass independently, as can eligible lexical, personal-evidence or recovered user originals and the first eligible lexical conversation original. The context budget and required support rules still apply. [Local evidence logic](../src/oam/retrieval/local_context.py) · [Recall selection](../src/oam/retrieval/service.py)
 
 In an earlier matched 13-question Fast comparison, enabling it reduced rendered context tokens by 34.1% and retained 12 of 16 tracked evidence passages, up from 9 of 16. Mean retrieval latency was roughly the same at 410 ms with the gate enabled and 412 ms with it off. For an individual request, check `diagnostics.local_context.gate_status` and `diagnostics.local_context.filtered_roots` to see whether the gate ran and how many candidates it removed.
 

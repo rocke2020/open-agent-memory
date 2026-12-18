@@ -23,6 +23,70 @@ def extract(source, mentions, references=()):
     )
 
 
+@pytest.mark.parametrize(
+    "source, name, risk",
+    [
+        ("连长风也来了。", "长风", None),
+        ("问明月也来了。", "明月", None),
+        ("花生米也来了。", "生米", "inside"),
+        ("南京市长江大桥", "市长", "both-edges"),
+        ("我住在南京市长达十年。", "市长", "clipped-city"),
+        ("连长风也来了。", "长风", "overlap"),
+        ("连长风也来了。", "长风", "truncated"),
+        ("连长风也来了。", "长风", "homonym"),
+        ("连长风也来了。", "长风", "longer"),
+        ("连长风也来了。", "长风", "same-source"),
+        ("连长风也来了。", "长风", "claim"),
+        ("连长风也来了。", "长风", "occurrence"),
+    ],
+)
+def test_registered_name_with_an_alternative_dictionary_boundary(source, name, risk):
+    from oam.indexing.extraction import validate_passage_support
+
+    refs = [
+        dict(
+            id=k,
+            role="user",
+            text=name + suffix,
+            entities=[dict(name=name, name_id="n", quote=name)],
+        )
+        for k, suffix in (("r", "，晚上见。"), ("s", "，早上好。"))
+    ]
+    if risk == "truncated":
+        refs[1]["text_truncated"] = True
+    if risk == "homonym":
+        refs[1]["entities"][0]["name_id"] = "other"
+    if risk == "longer":
+        refs[1]["entities"].append(dict(name="连长风", name_id="another"))
+    if risk == "overlap":
+        refs[1]["entities"].append(dict(name="连长", name_id="a-title"))
+    if risk == "same-source":
+        refs[1]["id"] = "r"
+    tag = dict(
+        name=name, quote=name, object="x", decision="same", reference_id="r", reference_name_id="n"
+    )
+    if risk == "occurrence":
+        tag["occurrence"] = 2
+    chunk = TextChunk(source, 0, len(source), "", 10)
+    text = source if risk == "claim" else name + "也来了。"
+    result = validate_fact_output(
+        dict(outcome="facts", facts=[dict(text=text, quote=source, entity_mentions=[tag])]),
+        Usage(coverage="unavailable"),
+        load_config(default_config_path()).config,
+        {None: chunk},
+        {"r", "s"},
+        reference_facts=refs,
+    )
+    if risk:
+        assert result.outcome == "partial" and not result.facts[0].entity_mentions
+        return
+    assert result.outcome == "facts"
+    (m,) = result.facts[0].entity_mentions
+    assert m.span == (1, 3) and m.reference_name_id == "n" and m.decision == "same"
+    replay = validate_passage_support(result, {None: chunk}, references=refs)
+    assert replay.facts == result.facts
+
+
 def test_two_namesake_mentions_keep_original_spelling_and_distinct_spans():
     source = "Alex introduced another Alex."
     result = extract(
@@ -710,3 +774,122 @@ def test_explicit_alias_survives_later_spelling_and_split_offsets():
     assert [(d.output_index, d.code) for d in merged.entity_omissions] == [
         (2, "omitted_word_fragment")
     ]
+
+
+def test_ambiguous_short_quote_preserves_unresolved_occurrence_only():
+    source = "Sam kept a picture of Jo but cannot tell which Jo it shows."
+    who = dict(name="Jo", quote="Jo", object="which", decision="unresolved")
+    result = extract(source, [dict(name="Sam", quote="Sam", object="s", decision="new"), who])
+    assert not result.diagnostics
+    sam, jo = result.facts[0].entity_mentions
+    assert sam.decision == "new" and jo.decision == "unresolved"
+    assert jo.quote == source and jo.span == (source.index("Jo"), source.index("Jo") + 2)
+    invalid = extract(source, [dict(who, decision="new")])
+    assert invalid.facts[0].entity_mentions == ()
+    assert extract(source, [dict(who, occurrence=3)]).facts[0].entity_mentions == ()
+
+
+@pytest.mark.parametrize(
+    ("text", "span"),
+    [
+        ("《远方的灯塔》里，灯塔亮了。", (9, 11)),
+        ("灯塔出现在《远方的灯塔》里。", (0, 2)),
+    ],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+def test_distinct_registered_title_leaves_one_standalone_name(text, span, reverse):
+    from oam.indexing.extraction import validate_passage_support
+
+    names = [("《远方的灯塔》", "title"), ("灯塔", "building")]
+    ref = dict(id="r", entities=[dict(name=n, name_id=k) for n, k in names])
+    mentions = [
+        dict(name=n, quote=n, object=k, decision="same", reference_id="r", reference_name_id=k)
+        for n, k in names
+    ]
+    if reverse:
+        mentions.reverse()
+    result = extract(text, mentions, [ref])
+    assert not result.diagnostics
+    assert result.facts[0].quote == text
+    by_id = {m.reference_name_id: m for m in result.facts[0].entity_mentions}
+    assert by_id["building"].span == span
+    assert by_id["title"].quote == names[0][0]
+    assert by_id["building"].object == "building"
+    assert by_id["building"].decision == "same"
+    passage = "题记。" + text
+    checked = validate_passage_support(result, {None: TextChunk(passage, 0, len(passage), "", 20)})
+    assert not checked.diagnostics
+    assert next(m.span for m in checked.facts[0].entity_mentions if m.name == "灯塔") == (
+        span[0] + 3,
+        span[1] + 3,
+    )
+
+
+@pytest.mark.parametrize("case", ["unregistered", "wrong_id", "same_object", "explicit", "third"])
+def test_repeated_name_stays_ambiguous_without_one_independent_occurrence(case):
+    text = "《远方的灯塔》里，灯塔亮了。" + ("还有一座灯塔。" if case == "third" else "")
+    ref = dict(
+        id="r",
+        entities=[
+            dict(name="《远方的灯塔》", name_id="title"),
+            dict(name="灯塔", name_id="building"),
+        ],
+    )
+    longer = dict(
+        name="《远方的灯塔》",
+        quote="《远方的灯塔》",
+        object="a",
+        decision="same",
+        reference_id="r",
+        reference_name_id="title",
+    )
+    shorter = dict(
+        name="灯塔",
+        quote="灯塔",
+        object="b",
+        decision="same",
+        reference_id="r",
+        reference_name_id="building",
+    )
+    if case == "wrong_id":
+        longer["reference_name_id"] = "other"
+    if case == "same_object":
+        shorter["object"] = "a"
+    if case == "explicit":
+        shorter["occurrence"] = 1
+    result = extract(text, [shorter] if case == "unregistered" else [longer, shorter], [ref])
+    assert any(d.code == "invalid_entity_mention" for d in result.diagnostics)
+    assert not any(m.name == "灯塔" for m in result.facts[0].entity_mentions)
+
+
+def test_longer_names_covering_both_hits_do_not_authorize_a_standalone_name():
+    text = "Alex White met Alex Green."
+    ref = dict(
+        id="r",
+        entities=[dict(name="Alex White", name_id="full"), dict(name="Alex", name_id="short")],
+    )
+    result = extract(
+        text,
+        [
+            dict(
+                name="Alex White",
+                quote="Alex White",
+                object="a",
+                decision="same",
+                reference_id="r",
+                reference_name_id="full",
+            ),
+            dict(
+                name="Alex",
+                quote="Alex",
+                object="b",
+                decision="same",
+                reference_id="r",
+                reference_name_id="short",
+            ),
+            dict(name="Alex Green", quote="Alex Green", object="c", decision="new"),
+        ],
+        [ref],
+    )
+    assert [d.code for d in result.diagnostics] == ["invalid_entity_mention"]
+    assert [m.name for m in result.facts[0].entity_mentions] == ["Alex White", "Alex Green"]

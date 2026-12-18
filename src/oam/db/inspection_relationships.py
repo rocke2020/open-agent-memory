@@ -8,12 +8,14 @@ from oam.db.entity_eligibility import (
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
     fact_only_eligible,
 )
+from oam.db.entity_name_changes import ENTITY_NAME_CHANGES
 
 RELATIONSHIP_LIMIT = 50
 
 _SEED_ENTITY_MEMBERSHIPS = """
 FROM seeds s JOIN memberships m USING(tenant_id,user_id,unit_id,generation_id)
 JOIN entity_units e USING(tenant_id,user_id,entity_id,generation_id)
+LEFT JOIN current_name_changes ch USING(tenant_id,user_id,entity_id,generation_id)
 """
 
 
@@ -24,10 +26,11 @@ def list_memory_entities(connection, unit_ids: list[str]) -> dict[str, list[dict
         fact_only_eligible()
         + ", seeds AS MATERIALIZED (SELECT * FROM filtered WHERE unit_id=ANY(%s))"
         + ENTITY_PROJECTIONS_FOR_SEED_MEMBERSHIPS
-        + "SELECT m.unit_id,m.entity_id,e.canonical_name AS name,"
+        + ENTITY_NAME_CHANGES
+        + "SELECT m.unit_id,m.entity_id,COALESCE(ch.new_name,e.canonical_name) AS name,"
         "min(m.observed_mention) AS mention "
         + _SEED_ENTITY_MEMBERSHIPS
-        + "GROUP BY m.unit_id,m.entity_id,e.canonical_name ORDER BY name,m.entity_id"
+        + "GROUP BY m.unit_id,m.entity_id,e.canonical_name,ch.new_name ORDER BY name,m.entity_id"
     )
     by_unit: dict[str, list[dict]] = {}
     with connection.cursor(row_factory=dict_row) as cursor:
@@ -48,11 +51,13 @@ def memory_connections(connection, item: dict) -> dict:
         "filtered AS MATERIALIZED (SELECT * FROM eligible WHERE kind='fact'),"
         "seeds AS MATERIALIZED (SELECT * FROM filtered WHERE memory_id=ANY(%(supports)s))"
         + ENTITY_PROJECTIONS_FROM_SEED_ENTITIES
+        + ENTITY_NAME_CHANGES
         + f"""
         , entities AS (
-            SELECT m.entity_id,e.canonical_name AS name,min(m.observed_mention) AS mention
+            SELECT m.entity_id,COALESCE(ch.new_name,e.canonical_name) AS name,
+                   min(m.observed_mention) AS mention
             {_SEED_ENTITY_MEMBERSHIPS}
-            GROUP BY m.entity_id,e.canonical_name
+            GROUP BY m.entity_id,e.canonical_name,ch.new_name
         ), connections AS (
             SELECT l.kind,
                    CASE WHEN l.source_id=%(unit)s THEN 'outgoing' ELSE 'incoming' END
@@ -102,10 +107,10 @@ def memory_connections(connection, item: dict) -> dict:
               AND (t.left_id=%(unit)s OR t.right_id=%(unit)s)
             UNION ALL
             SELECT DISTINCT 'shared_entity','undirected',peer.unit_id,
-                   seed.entity_id,e.canonical_name,NULL::text,NULL::double precision,NULL::jsonb
+                   seed.entity_id,e.name,NULL::text,NULL::double precision,NULL::jsonb
             FROM memberships seed JOIN memberships peer
                 USING(tenant_id,user_id,entity_id,generation_id)
-            JOIN entity_units e USING(tenant_id,user_id,entity_id,generation_id)
+            JOIN entities e USING(entity_id)
             WHERE seed.unit_id=%(unit)s AND peer.unit_id<>seed.unit_id
         ), related AS (
             SELECT c.*,p.memory_id,p.insight_id,p.kind AS memory_kind,

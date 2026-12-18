@@ -12,6 +12,7 @@ from importlib.resources import files
 from itertools import pairwise
 from typing import Annotated, Literal
 
+import jieba  # type: ignore[import-untyped]
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -23,7 +24,7 @@ from pydantic import (
     model_validator,
 )
 
-from oam.config import DEFAULT_INDEXING_COMPLETION_TOKENS, OAMConfig
+from oam.config import OAMConfig
 from oam.contracts.evidence import MessageRole, TemporalAnnotation
 from oam.contracts.memory import MAX_INSIGHT_TITLE_CHARS, insight_title
 from oam.indexing.chunker import TextChunk, split_chunk_for_output_retry
@@ -142,6 +143,14 @@ class EntityReference(FrozenProjection):
     quote: str = Field(strict=True, min_length=1)
 
 
+class NameChange(FrozenProjection):
+    kind: Literal["correction", "rename"]
+    old: str = Field(min_length=1)
+    new: str = Field(min_length=1)
+    object: NonBlank
+    quote: str = Field(min_length=1)
+
+
 class Fact(FrozenProjection):
     output_index: Offset
     text: NonBlank
@@ -149,6 +158,7 @@ class Fact(FrozenProjection):
     quote: str = Field(min_length=1)
     entities: tuple[NonBlank, ...] = ()
     entity_aliases: tuple[EntityAlias, ...] = ()
+    name_change: NameChange | None = None
     entity_references: tuple[EntityReference, ...] = ()
     entity_mentions: tuple[EntityMention, ...] | None = None
     caused_by: tuple[Offset, ...] = ()
@@ -160,6 +170,8 @@ class Fact(FrozenProjection):
     @model_serializer(mode="wrap")
     def omit_absent_identifiers(self, serialize):
         output = serialize(self)
+        if self.name_change is None:
+            output.pop("name_change", None)
         if not self.entity_aliases:
             output.pop("entity_aliases", None)
         if not self.entity_references:
@@ -186,6 +198,7 @@ OPTIONAL_ENTITY_DIAGNOSTICS = frozenset(
         ("entity_mentions", OMITTED_FRAGMENT),
         ("entity_mentions", OMITTED_SPELLING),
         ("entity_aliases", "invalid_alias"),
+        ("name_change", "invalid_name_change"),
     }
 )
 
@@ -416,7 +429,6 @@ def consolidate_insights(
         config,
         timeout_seconds,
         max_output_tokens=config.index.insight_max_output_tokens,
-        shared_batch=captured_request is not None and "batch_config" in captured_request,
     )
     try:
         result = InsightDecisions.model_validate(body)
@@ -500,12 +512,7 @@ def indexing_input_system(
     role: str,
     system: str,
     max_output_tokens: int | None,
-    *,
-    shared_batch: bool = False,
 ) -> str:
-    # Shared batches resolve the cap from their members, separately from the worker's defaults.
-    if max_output_tokens is None and not shared_batch and config.index.generation_token_budget:
-        max_output_tokens = DEFAULT_INDEXING_COMPLETION_TOKENS
     return system_for_generation_input(config.models, role, system, max_output_tokens)
 
 
@@ -622,6 +629,21 @@ def pack_reference_facts(
     system = indexing_input_system(
         config, "extraction", system, config.extraction.max_output_tokens
     )
+    centers = (
+        [normalize_entity_text(p["center"]["text"]) for p in envelope.get("passages", (envelope,))]
+        if any(ref.get("entities") for ref in references)
+        else []
+    )
+    owners: dict[str, set[str]] = {}
+    for ref in references:
+        for label in ref.get("entities", ()):
+            key = normalize_entity_text(label["name"])
+            if label.get("name_id") and any(key in text for text in centers):
+                owners.setdefault(key, set()).add(label["name_id"])
+    competing = [ids for ids in owners.values() if len(ids) > 1]
+    if competing:
+        return _pack_competing(references, centers, competing, system, envelope, config)
+
     selected = references[: config.extraction.reference_max_facts]
     metadata = [{**reference, "text": ""} for reference in selected]
     metadata_units = estimate_units(json.dumps(metadata, ensure_ascii=False, separators=(",", ":")))
@@ -656,10 +678,6 @@ def pack_reference_facts(
     # Filter only after budgeting so that previews and fact selection stay unchanged.
     # A spelling can propose multiple identities, but cannot span passage boundaries.
     if any(ref.get("entities") for ref in packed):
-        centers = [
-            normalize_entity_text(p["center"]["text"])
-            for p in envelope.get("passages", (envelope,))
-        ]
         for ref in packed:
             offered = [
                 name
@@ -670,6 +688,76 @@ def pack_reference_facts(
             if offered:
                 ref["entities"] = offered
     return packed
+
+
+def _pack_competing(references, centers, competing, system, envelope, config):
+    """Reserve full identifying facts as a set. Never cut off a qualifier."""
+    limit = config.extraction.reference_max_facts
+    budget = config.extraction.reference_max_input_tokens * UNITS_PER_TOKEN
+
+    def fits(rows, context):
+        return (
+            len(rows) <= limit
+            and estimate_units(json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
+            <= budget
+            and model_input_tokens(system, {**context, "reference_facts": rows})
+            <= config.extraction.max_input_tokens
+        )
+
+    # The selector normally supplies one label per owner. Direct callers can
+    # also supply duplicate labels. Prefer the earlier user witness in scope.
+    witnesses = {}
+    by_id = {}
+    shared = set.union(*competing)
+    for ref in sorted(
+        references,
+        key=lambda r: (r.get("role") != "user", not r.get("mentioned_at"), r.get("mentioned_at")),
+    ):
+        for name in ref.get("entities", ()):
+            if name.get("name_id") in shared:
+                witnesses.setdefault(name["name_id"], ref["id"])
+    for ref in references:
+        row = dict(ref)
+        labels = [
+            n
+            for n in row.pop("entities", ())
+            if (
+                not n.get("name_id")
+                or any(normalize_entity_text(n["name"]) in text for text in centers)
+            )
+            and witnesses.get(n.get("name_id"), ref["id"]) == ref["id"]
+        ]
+        if labels:
+            row["entities"] = labels
+        by_id[row["id"]] = row
+
+    required: set[str] = set()
+    for ids in competing:
+        wanted = required | {witnesses[i] for i in ids}
+        rows = [r for mid, r in by_id.items() if mid in wanted]
+        if fits(rows, envelope):
+            required = wanted
+        elif envelope.get("previous_context_only") and fits(
+            rows, {**envelope, "previous_context_only": ""}
+        ):
+            # Both single and grouped calls own this envelope, separate from
+            # the immutable passage centers and frozen reference checkpoint.
+            envelope["previous_context_only"] = ""
+            required = wanted
+        else:
+            for mid in wanted:
+                row = by_id[mid]
+                labels = [n for n in row.pop("entities", ()) if n.get("name_id") not in ids]
+                if labels:
+                    row["entities"] = labels
+    for mid in by_id:
+        if len(required) >= limit:
+            break
+        if mid not in required and fits(
+            [r for k, r in by_id.items() if k in required or k == mid], envelope
+        ):
+            required.add(mid)
+    return [r for mid, r in by_id.items() if mid in required]
 
 
 def _reference_text_prefix(text: str, target_units: int) -> str:
@@ -766,7 +854,7 @@ def extract_facts(
             error,
             check_retry_claim,
         )
-        return validate_passage_support(result, {None: chunk})
+        return validate_passage_support(result, {None: chunk}, references=references)
     return validate_fact_output(
         body,
         usage,
@@ -837,6 +925,11 @@ def retry_split_extractions(
                         for mention in fact.entity_mentions
                     )
                     if fact.entity_mentions is not None
+                    else None,
+                    "name_change": fact.name_change.model_copy(
+                        update={"object": prefix + fact.name_change.object}
+                    )
+                    if fact.name_change
                     else None,
                     "entity_aliases": tuple(
                         alias.model_copy(update={"object": prefix + alias.object})
@@ -932,12 +1025,51 @@ def _complete_declaration_quotes(source: str, aliases: list[EntityAlias]) -> set
     return complete
 
 
+def _han_alias_span(
+    source: str, fact: Fact, alias: EntityAlias, mention: EntityMention
+) -> tuple[int, int] | None:
+    """A two-character token can straddle the name and its one-character separator."""
+    name = mention.name
+    other = alias.alias if alias.canonical_name == name else alias.canonical_name
+    if (
+        name not in (alias.canonical_name, alias.alias)
+        or mention.object != alias.object
+        or mention.decision != "new"
+        or mention.quote != name
+        or mention.occurrence != 1
+        or alias.canonical_occurrence != 1
+        or alias.alias_occurrence != 1
+        or not re.fullmatch(r"[\u4e00-\u9fff]{2,}", name)
+        or not re.fullmatch(r"[\u4e00-\u9fff]{2,}", other)
+        or not unique_quote(source, name)
+        or not unique_quote(source, other)
+        or not unique_quote(fact.quote, alias.quote)
+        or name not in fact.text
+        or other not in fact.text
+    ):
+        return None
+    start = source.index(name)
+    end = start + len(name)
+    stop = end + 1 + len(other)
+    if (
+        source.index(other) != end + 1
+        or not re.fullmatch(r"[\u4e00-\u9fff]", source[end])
+        or source[start:stop] not in alias.quote
+        or (start and source[start - 1] not in _SENTENCE_END + ",，")
+        or (stop < len(source) and source[stop] not in _SENTENCE_END + ",，")
+        or not any(a == end - 1 and b == end + 1 for _, a, b in jieba.tokenize(source, HMM=False))
+    ):
+        return None
+    return start, end
+
+
 def _check_declaration(
     alias: EntityAlias,
     fact: Fact,
     source: str,
     offered: dict[str, set[str]],
     owners: dict[str, set[str]],
+    recovered: EntityMention | None = None,
 ) -> EntityAlias:
     """Check the primary model's evidence. Never derive a link from nearby names."""
     if not alias.object or not unique_quote(source, alias.quote):
@@ -947,12 +1079,17 @@ def _check_declaration(
         (alias.canonical_name, alias.canonical_occurrence),
         (alias.alias, alias.alias_occurrence),
     ):
-        span = entity_mention_span(source, fact, name, alias.quote, occurrence)
-        match = [m for m in fact.entity_mentions or () if m.name == name and m.span == span]
         key = normalize_entity_text(name)
-        if len(match) != 1 or owners[key] != {alias.object}:
-            raise ValueError("ambiguous alias owner")
-        mention = match[0]
+        if recovered and recovered.name == name and recovered.span:
+            if key in owners or key in offered:
+                raise ValueError("disputed new spelling")
+            mention, span = recovered, recovered.span
+        else:
+            span = entity_mention_span(source, fact, name, alias.quote, occurrence)
+            match = [m for m in fact.entity_mentions or () if m.name == name and m.span == span]
+            if len(match) != 1 or owners[key] != {alias.object}:
+                raise ValueError("ambiguous alias owner")
+            mention = match[0]
         if offered.get(key):
             if (
                 mention.decision != "same"
@@ -1045,9 +1182,7 @@ def _declaration_mentions(mentions, raw_aliases, accepted, rejected, prior, prov
     return tuple(ordered)
 
 
-def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, config, diagnostics):
-    if not pending:
-        return ()
+def _declaration_context(facts, reference_facts):
     owners: dict[str, set[str]] = {}
     offered: dict[str, set[str]] = {}
     for ref in reference_facts:
@@ -1059,6 +1194,46 @@ def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, co
     for fact in facts:
         for m in fact.entity_mentions or ():
             owners.setdefault(normalize_entity_text(m.name), set()).add(m.object)
+    return owners, offered
+
+
+def _recover_declared_mention(source, fact, alias, fragments, records, facts, offered):
+    """Reconsider only an otherwise valid fresh tag. Keep it provisional until acceptance."""
+    names = (alias.canonical_name, alias.alias)
+    (tag,) = (m for idx, m in fragments if idx == fact.output_index and m.name in names)
+    span = _han_alias_span(source, fact, alias, tag)
+    if span is None:
+        raise ValueError("unsupported alias boundary")
+
+    # Even a discarded tag can show that the proposed split has competing owners.
+    labels = set(offered)
+    for sibling in facts:
+        if sibling.passage_id != fact.passage_id:
+            continue
+        raw = records[sibling.output_index]
+        labels.update(raw.get("entities", ()))
+        for m in raw.get("entity_mentions", ()):
+            if not isinstance(m, dict) or not isinstance(m.get("name"), str):
+                continue
+            if m["name"] in names and m.get("object") != alias.object:
+                raise ValueError("conflicting alias owner")
+            labels.add(m["name"])
+    start = span[0]
+    stop = start + 1 + sum(map(len, names))
+    for label in labels.difference(names):
+        if label and any(
+            m.start() < stop and m.end() > start for m in re.finditer(re.escape(label), source)
+        ):
+            raise ValueError("overlapping spelling in declaration")
+    return tag, tag.model_copy(update={"span": span})
+
+
+def _validate_aliases(
+    facts, pending, chunks, alias_sources, reference_facts, config, diagnostics, fragments, records
+):
+    if not pending:
+        return ()
+    owners, offered = _declaration_context(facts, reference_facts)
     warnings = []
     prior = {}
     proven = set()
@@ -1073,6 +1248,7 @@ def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, co
         aliases = pending[fact.output_index]
         structured = fact.entity_mentions is not None
         checked = []
+        restored = {}
         rejected = False
         invalid = ExtractionDiagnostic(
             output_index=fact.output_index, field="entity_aliases", code="invalid_alias"
@@ -1084,17 +1260,28 @@ def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, co
                 keys = {
                     entity_name_key(n, max_bytes=config.index.entity_name_max_bytes) for n in names
                 }
+                recovered = None
                 if not _grounded_source_names(source, fact, alias.quote, names):
-                    raise ValueError("alias needs both whole names within fact support")
+                    if (
+                        not structured
+                        or alias_sources is None
+                        or fact.passage_id not in alias_sources
+                    ):
+                        raise ValueError("alias needs both whole names within fact support")
+                    tag, recovered = _recover_declared_mention(
+                        source, fact, alias, fragments, records, facts, offered
+                    )
                 if len(keys) == 1:
                     continue
                 if structured:
                     if alias_sources is not None and fact.passage_id not in alias_sources:
                         raise ValueError("alias needs a complete user message")
-                    alias = _check_declaration(alias, fact, source, offered, owners)
+                    alias = _check_declaration(alias, fact, source, offered, owners, recovered)
                 elif alias.object:
                     raise ValueError("missing object owner")
                 checked.append(alias)
+                if recovered:
+                    restored[alias] = (tag, recovered)
             except ValueError:
                 rejected = True
                 (warnings if structured else diagnostics).append(invalid)
@@ -1111,6 +1298,14 @@ def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, co
                     rejected = True
                 else:
                     accepted.append(alias)
+        # Several valid quotes can attest the same tag. Consume it exactly once.
+        newly_grounded = dict(restored[a] for a in accepted if a in restored)
+        if newly_grounded:
+            for tag in newly_grounded:
+                fragments.remove((fact.output_index, tag))
+            fact = fact.model_copy(
+                update={"entity_mentions": (*fact.entity_mentions, *newly_grounded.values())}
+            )
         # Rejecting a new declaration must not drop an earlier proven spelling.
         proven.update((a.object, a.alias) for a in accepted)
         mentions = _declaration_mentions(
@@ -1120,6 +1315,102 @@ def _validate_aliases(facts, pending, chunks, alias_sources, reference_facts, co
             update={"entity_aliases": tuple(accepted), "entity_mentions": mentions}
         )
     return tuple(warnings)
+
+
+def _checked_change(raw, fact, source, references, owners, offered):
+    """The model identifies the event. Verify its direction and both source bindings."""
+    if not isinstance(raw, dict):
+        raise ValueError("expected a single declaration")
+    mentions = fact.entity_mentions or ()
+    (old,) = (m for m in mentions if m.name == raw.get("old"))
+    (new,) = (m for m in mentions if m.name == raw.get("new"))
+    change = NameChange.model_validate({"object": old.object, "quote": fact.quote, **raw})
+    if (
+        not old.reference_name_id
+        or not any(
+            ref["id"] == old.reference_id
+            and ref.get("role") == "user"
+            # Only the preview text can be shortened. The publisher rechecks
+            # the exact ID against the full eligible user name support.
+            and any(
+                n.get("name_id") == old.reference_name_id and n["name"] == old.name
+                for n in ref.get("entities", ())
+            )
+            for ref in references
+        )
+        or normalize_entity_text(new.name) in offered
+        or any(a.object == change.object for a in fact.entity_aliases)
+        or not all(unique_quote(change.quote, name) for name in (old.name, new.name))
+    ):
+        raise ValueError("missing user anchor or disputed spelling")
+    # Reuse the full declaration and occurrence checks without publishing an alias.
+    pair = EntityAlias(
+        canonical_name=old.name, alias=new.name, object=change.object, quote=change.quote
+    )
+    _check_declaration(pair, fact, source, offered, owners)
+    # The quote can omit trailing punctuation. Check the source as well so
+    # an interrogative cannot be turned into a declaration by clipping it.
+    trailing = source.partition(change.quote)[2].lstrip()
+    if (
+        not _complete_declaration_quotes(source, [pair])
+        or any(mark in change.quote for mark in "?？")
+        or trailing.startswith(("?", "？"))
+    ):
+        raise ValueError("missing affirmative statement")
+    return change, (old, new.model_copy(update={"decision": "new"}))
+
+
+def _validate_name_changes(facts, pending, chunks, user_sources, references):
+    if not pending:
+        return ()
+    owners, offered = _declaration_context(facts, references)
+    omissions = []
+    for i, fact in enumerate(facts):
+        if fact.output_index not in pending:
+            continue
+        raw = pending[fact.output_index]
+        mentions = fact.entity_mentions or ()
+        try:
+            if not user_sources or fact.passage_id not in user_sources:
+                raise ValueError("a complete user message is required")
+            change, pair = _checked_change(
+                raw, fact, chunks[fact.passage_id].text, references, owners, offered
+            )
+            affected = {change.object}
+        except ValueError:
+            change, pair = None, ()
+            omissions.append(
+                ExtractionDiagnostic(
+                    output_index=fact.output_index, field="name_change", code="invalid_name_change"
+                )
+            )
+            fields = raw if isinstance(raw, dict) else {}
+            names = (fields.get("old"), fields.get("new"))
+            affected = {
+                m.object for m in mentions if m.name in names or m.object == fields.get("object")
+            }
+            if not affected:
+                # Even an unreadable declaration must not create a multi-name binding.
+                counts = Counter(m.object for m in mentions)
+                affected = {key for key, count in counts.items() if count > 1} or set(counts)
+        # Only the verified pair can write this handle. Other labels may be
+        # descriptors backed by unrelated name IDs. Preserve them in the claim.
+        kept = tuple(m for m in mentions if m.object not in affected)
+        independent = {m.name for m in kept}
+        facts[i] = fact.model_copy(
+            update={
+                "name_change": change,
+                "entity_mentions": pair + kept,
+                "entity_aliases": tuple(
+                    a for a in fact.entity_aliases if a.object and a.object not in affected
+                ),
+                "entities": tuple(n for n in fact.entities if n in independent),
+                "entity_references": tuple(
+                    r for r in fact.entity_references if r.name in independent
+                ),
+            }
+        )
+    return tuple(omissions)
 
 
 def _optional_mentions(
@@ -1220,6 +1511,130 @@ def _optional_mentions(
     return tuple(omissions)
 
 
+def _standalone_mention(
+    content: str, fact: Fact, mention: EntityMention, tags: list, references, max_bytes: int
+) -> EntityMention:
+    """Exclude one separately bound longer name from an ambiguous bare quote."""
+    name = mention.name
+    if (
+        mention.decision != "same"
+        or not mention.reference_id
+        or not mention.reference_name_id
+        or mention.different_from
+        or "occurrence" in mention.model_fields_set
+        or mention.quote != name
+        or unique_quote(fact.quote, name)
+    ):
+        return mention
+    # Count overlapping spellings too. Neither occurrence may straddle the longer name.
+    first = fact.quote.find(name)
+    second = fact.quote.find(name, first + 1)
+    if first < 0 or second < first + len(name) or fact.quote.find(name, second + 1) >= 0:
+        return mention
+    longer = [
+        tag
+        for tag in tags
+        if isinstance(tag, dict)
+        and isinstance(label := tag.get("name"), str)
+        and label != name
+        and name in label
+        and label in fact.quote
+    ]
+    if len(longer) != 1 or "span" in longer[0]:
+        return mention
+    peer = EntityMention.model_validate(longer[0])
+    if (
+        peer.decision != "same"
+        or peer.object == mention.object
+        or peer.reference_id != mention.reference_id
+        or not peer.reference_name_id
+        or peer.reference_name_id == mention.reference_name_id
+        or peer.different_from
+        or peer.quote != peer.name
+        or not unique_quote(peer.name, name)
+        or not any(
+            entry["name"] == peer.name and entry.get("name_id") == peer.reference_name_id
+            for ref in references
+            if ref["id"] == peer.reference_id
+            for entry in ref.get("entities", ())
+        )
+    ):
+        return mention
+    entity_name_key(peer.name, max_bytes=max_bytes)
+    entity_mention_span(content, fact, peer.name, peer.quote, peer.occurrence)
+    before, _, after = fact.quote.partition(peer.name)
+    outside = before if name in before else after
+    if not unique_quote(outside, name):
+        return mention
+    # The regular span validator rechecks uniqueness and word boundaries on every replay.
+    return mention.model_copy(update={"quote": outside})
+
+
+def _bound_mention_span(
+    content: str, fact: Fact, mention: EntityMention, references, peers
+) -> tuple[int, int]:
+    """Recheck a registered name when the best segmentation absorbed its first Han character."""
+    name = mention.name
+    try:
+        return entity_mention_span(content, fact, name, mention.quote, mention.occurrence)
+    except ValueError:
+        for alias in fact.entity_aliases:
+            span = _han_alias_span(content, fact, alias, mention)
+            if span is not None:
+                return span
+        if (
+            mention.decision != "same"
+            or not mention.reference_id
+            or not mention.reference_name_id
+            or mention.different_from
+            or mention.occurrence != 1
+            or mention.quote != name
+            or not re.fullmatch(r"[\u4e00-\u9fff]{2}", name)
+            or not unique_quote(content, name)
+            or not unique_quote(fact.quote, name)
+            or not unique_quote(fact.text, name)
+            or not whole_source_mention(fact.text, name)
+        ):
+            raise
+        start = content.index(name)
+        end = start + len(name)
+        overlap = [
+            (a, b) for _, a, b in jieba.tokenize(content, HMM=False) if a < end and b > start
+        ]
+        if overlap != [(start - 1, start + 1), (start + 1, end)] or name not in jieba.cut(
+            content, cut_all=True, HMM=False
+        ):
+            raise
+        # A literal dictionary alternative by itself is insufficient. The offered
+        # spelling must have independent support under one and only one name ID.
+        supports = set()
+        labels = set(fact.entities) | set(peers)
+        for ref in references:
+            for entry in ref.get("entities", ()):
+                label = entry["name"]
+                labels.add(label)
+                if normalize_entity_text(label) != normalize_entity_text(name):
+                    continue
+                if label != name or entry.get("name_id") != mention.reference_name_id:
+                    raise
+                if (
+                    ref.get("role") == "user"
+                    and not ref.get("text_truncated")
+                    and entry.get("quote") == name
+                    and whole_source_mention(ref.get("text", ""), name)
+                ):
+                    supports.add(ref["id"])
+        if len(supports) < 2 or mention.reference_id not in supports:
+            raise
+        if any(
+            label != name and label and m.start() < end and m.end() > start
+            for label in labels
+            for m in re.finditer(re.escape(label), content)
+        ):
+            raise
+        return start, end
+
+
 def validate_fact_output(
     body: dict,
     usage: Usage,
@@ -1249,6 +1664,7 @@ def validate_fact_output(
     accepted_indices: set[int] = set()
     fragments: list[tuple[int, EntityMention]] = []
     pending_aliases = {}
+    pending_changes = {}
     handles: set[str] = set()
     bound_names = {}
     conflicts = set()
@@ -1307,6 +1723,8 @@ def validate_fact_output(
                 raw["related_existing_ids"] = valid_ids
             annotations = raw.pop("annotations", [])
             aliases = raw.pop("entity_aliases", [])
+            if "name_change" in raw:
+                pending_changes[index] = raw.pop("name_change")
             entity_references = raw.pop("entity_references", [])
             structured_mentions = "entity_mentions" in raw
             entity_mentions = raw.pop("entity_mentions", [])
@@ -1385,6 +1803,18 @@ def validate_fact_output(
                         raise ValueError("identity name handle was not offered")
                     if name_id is None and len(matching) == 1:
                         name_id = next(iter(matching))
+                if not aliases:
+                    mention = _standalone_mention(
+                        chunk.text, fact, mention, entity_mentions, reference_facts, max_bytes
+                    )
+                # A bare repeated name cannot bind an owner. For an explicit
+                # abstention keep the occurrence within the unique fact quote.
+                if (
+                    mention.decision == "unresolved"
+                    and mention.quote == mention.name
+                    and not unique_quote(fact.quote, mention.quote)
+                ):
+                    mention = mention.model_copy(update={"quote": fact.quote})
                 # A short spelling may also prefix another name in the same
                 # declaration. Widen its quote only for a unique whole occurrence.
                 if (
@@ -1409,8 +1839,16 @@ def validate_fact_output(
                     ):
                         mention = mention.model_copy(update={"quote": fact.quote})
                 try:
-                    span = entity_mention_span(
-                        chunk.text, fact, mention.name, mention.quote, mention.occurrence
+                    span = _bound_mention_span(
+                        chunk.text,
+                        fact,
+                        mention,
+                        () if aliases else reference_facts,
+                        (
+                            t["name"]
+                            for t in entity_mentions
+                            if isinstance(t, dict) and isinstance(t.get("name"), str)
+                        ),
                     )
                 except ValueError:
                     if (
@@ -1523,7 +1961,18 @@ def validate_fact_output(
                     )
                 )
     omissions = _validate_aliases(
-        accepted, pending_aliases, chunks, alias_sources, reference_facts, config, diagnostics
+        accepted,
+        pending_aliases,
+        chunks,
+        alias_sources,
+        reference_facts,
+        config,
+        diagnostics,
+        fragments,
+        records,
+    )
+    omissions += _validate_name_changes(
+        accepted, pending_changes, chunks, alias_sources, reference_facts
     )
     omissions += _optional_mentions(accepted, fragments, reference_facts, diagnostics)
     return FactExtraction(
@@ -1577,7 +2026,7 @@ def _grounded_source_names(content: str, fact: Fact, quote: str, names: tuple[st
 
 
 def validate_passage_support(
-    result: FactExtraction, chunks: dict[str | None, TextChunk]
+    result: FactExtraction, chunks: dict[str | None, TextChunk], *, references=()
 ) -> FactExtraction:
     """Recheck split results against their canonical passage rather than a retry child."""
     accepted = []
@@ -1606,8 +2055,12 @@ def validate_passage_support(
             relations["entity_mentions"] = tuple(
                 mention.model_copy(
                     update={
-                        "span": entity_mention_span(
-                            chunk.text, fact, mention.name, mention.quote, mention.occurrence
+                        "span": _bound_mention_span(
+                            chunk.text,
+                            fact,
+                            mention,
+                            () if fact.entity_aliases else references,
+                            (m.name for m in fact.entity_mentions),
                         ),
                     }
                 )
@@ -1633,12 +2086,9 @@ def _generate_json(
     timeout_seconds: float,
     *,
     max_output_tokens: int | None,
-    shared_batch: bool = False,
 ) -> tuple[dict, Usage]:
     user = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
-    input_system = indexing_input_system(
-        config, role, system, max_output_tokens, shared_batch=shared_batch
-    )
+    input_system = indexing_input_system(config, role, system, max_output_tokens)
     if model_input_tokens(input_system, envelope) > config.extraction.max_input_tokens:
         raise ExtractionInputTooLongError(
             "complete extraction input exceeds configured token bound"

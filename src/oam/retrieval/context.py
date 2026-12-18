@@ -540,14 +540,30 @@ def corroborated_pair(
     deadline: float,
 ):
     """Keep ranked results intact. Exchange at most two unranked user originals."""
-    if fact is None:
-        # A gated claim can supply its source, never a new graph path or witness.
+    if seed_id is None:
         groups = _source_groups(items)
         anchor = next(i for i, group in enumerate(groups) if group[-1]["unit_id"] == passage_id)
-        position = _after_source_group(items, groups, anchor)
+        if fact is None:
+            # A gated claim can supply its source, never a new graph path or witness.
+            position = _after_source_group(items, groups, anchor)
+        else:
+            # A prior reference precedes the reminder. Keep the dated quote even
+            # when there is no spare fact slot for the speaker-attributed claim.
+            if not supported_user_original(fact, {original["unit_id"]: original}):
+                return None
+            position = _after_source_group(items, groups, anchor - 1) if anchor else 0
+            passages = sum(row["kind"] == "passage" for row in items)
+            if passages >= limit or time.monotonic() >= deadline:
+                return None
+            if len(items) - passages < limit:
+                pair = [*items[:position], fact, original, *items[position:]]
+                rendered = render_context(pair)
+                tokens = context_token_count(rendered)
+                if tokens <= budget:
+                    return pair, rendered, tokens, ()
         ordered = [*items[:position], original, *items[position:]]
     else:
-        if not seed_id or not supported_user_original(fact, {original["unit_id"]: original}):
+        if not fact or not supported_user_original(fact, {original["unit_id"]: original}):
             return None
         ordered = adjacent_graph_evidence([*items, fact, original], passage_id, seed_id)
     passages = sum(row["kind"] == "passage" for row in ordered)
@@ -946,7 +962,9 @@ def assemble_context(
     fact_source_bodies: str = "required",
     compact_insights: bool = False,
     ranked_original_ids: frozenset[str] = frozenset(),
+    shared_original_ids: frozenset[str] = frozenset(),
     related_user_fact: tuple[str, str] | None = None,
+    required_changes: dict[str, set[str]] | None = None,
     deadline: float = float("inf"),
 ) -> tuple[list[dict], list[str], list[list[dict]], bool]:
     """Admit complete representations in root relevance order under one rendered cap."""
@@ -977,6 +995,12 @@ def assemble_context(
         # root cannot revive more FACTs than the configured pool permits.
         if fact_source_bodies == "ranked_deduplicated":
             tentative = bundle_items(bundles, fact_source_bodies=fact_source_bodies)
+        if required_changes:
+            # A correction ranked first can still exceed the budget. Do not
+            # admit its earlier assertion alone, even as an optional original.
+            visible = {row["unit_id"] for row in tentative}
+            if any(not required_changes[k] <= visible for k in required_changes.keys() & visible):
+                return tentative, pools_fit, False
         tokens_fit = (
             pools_fit and context_token_count(renderer.render(tentative)[0]) <= context_max_tokens
         )
@@ -1084,13 +1108,13 @@ def assemble_context(
     if (
         not optional_ids
         or fact_source_bodies != "required"
-        or (not ranked_original_ids and related_user_fact is None)
+        or (not ranked_original_ids and not shared_original_ids and related_user_fact is None)
     ):
         return selected, omissions, admitted, False
 
     ranks = {item["unit_id"]: rank for rank, item in enumerate(candidates)}
 
-    def exchange(target, max_slots, cutoff):
+    def exchange(target, max_slots, cutoff) -> bool:
         nonlocal selected, omissions, admitted
         # An optional singleton must disappear completely without touching a ranked root.
         target_ids = {row["unit_id"] for row in target}
@@ -1116,7 +1140,7 @@ def assemble_context(
         for count in range(1, max_slots + 1):
             for removed in combinations(latest, count):
                 if time.monotonic() >= cutoff:
-                    return
+                    return False
                 proposed = [group for i, group in enumerate(admitted) if i not in removed]
                 proposed.insert(next_root - sum(i < next_root for i in removed), target)
                 items, _, tokens_fit = selection(proposed)
@@ -1124,23 +1148,29 @@ def assemble_context(
                     omissions = [unit_id for unit_id in omissions if unit_id not in target_ids]
                     omissions.extend(admitted[i][0]["unit_id"] for i in removed)
                     selected, admitted = items, proposed
-                    return
+                    return True
+        return False
 
     selected_ids = {item["unit_id"] for item in selected}
-    omitted_originals = ranked_original_ids.intersection(omissions).difference(selected_ids)
-    target_original = next(
-        (
-            item
-            for item in candidates
-            if item["unit_id"] in omitted_originals
-            and item["kind"] == "passage"
-            and item["origin"] == "memory"
-            and any(citation.get("role") == "user" for citation in item["citations"])
-        ),
-        None,
-    )
-    if target_original is not None:
-        exchange([target_original], 1, deadline)
+    # Prefer a common source before the ordinary ranked fallback. Both share one slot.
+    missing = set(omissions) - selected_ids
+    for eligible in (shared_original_ids, ranked_original_ids - shared_original_ids):
+        targets = eligible & missing
+        if not targets:
+            continue
+        target = next(
+            (
+                item
+                for item in candidates
+                if item["unit_id"] in targets
+                and item["kind"] == "passage"
+                and item["origin"] == "memory"
+                and any(citation.get("role") == "user" for citation in item["citations"])
+            ),
+            None,
+        )
+        if target is not None and exchange([target], 1, deadline):
+            break
     if related_user_fact is not None:
         seed_id, target_id = related_user_fact
         seed = next(

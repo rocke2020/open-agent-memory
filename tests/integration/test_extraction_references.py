@@ -3,7 +3,7 @@
 import asyncio
 import json
 import socket
-from threading import Barrier, Thread
+from threading import Barrier, Event, Thread
 
 import httpx
 import psycopg
@@ -247,7 +247,11 @@ async def test_public_reference_path_preserves_occurrences_and_concurrent_suppor
         assert recall.status_code == 200, recall.text
         assert "I now prefer coffee." in recall.json()["context"]
         assert all(item["citations"] for item in recall.json()["items"])
+        assert "related_existing_ids" not in recall.text
         evidence["recalls"][mode] = recall.json()
+    inspected = await client.get("/v1/users/lin/memories")
+    assert inspected.status_code == 200 and "I now prefer coffee." in inspected.text
+    assert "related_existing_ids" not in inspected.text
     assert models.generation_calls == ["extraction", "extraction"]
     with psycopg.connect(dsn) as connection:
         rows = connection.execute(
@@ -261,6 +265,16 @@ async def test_public_reference_path_preserves_occurrences_and_concurrent_suppor
             (tenant,),
         ).fetchall()
         assert sum(bool(row[0]["facts"][0].get("related_existing_ids")) for row in stages) == 2
+        projected = connection.execute(
+            "SELECT u.locator->'related_existing_ids',sp.span FROM search_units u "
+            "JOIN support sp USING (tenant_id,user_id,memory_id) "
+            "WHERE u.tenant_id=%s AND u.kind='fact' AND u.locator ? 'related_existing_ids'",
+            (tenant,),
+        ).fetchall()
+        assert len(projected) == 2
+        for hints, span in projected:
+            assert hints == [models.inputs[0]["reference_facts"][0]["id"]]
+            assert "related_existing_ids" not in span
         assert (
             connection.execute(
                 "SELECT count(*) FROM unit_links WHERE tenant_id=%s "
@@ -308,6 +322,19 @@ async def test_retry_reuses_completed_extraction_and_revokes_only_unfinished_ref
 
     monkeypatch.setattr(index_source, "freeze_extraction_references", observe_local_freeze)
 
+    # Exercise revocation after publication. If both futures finish together
+    # the worker can see the error before publishing the successful sibling.
+    published = Event()
+    publish = index_source._publish_facts
+
+    def observe_publication(*args, **kwargs):
+        result = publish(*args, **kwargs)
+        if result:
+            published.set()
+        return result
+
+    monkeypatch.setattr(index_source, "_publish_facts", observe_publication)
+
     class FailedOnce(ReferenceModels):
         failed = False
 
@@ -318,6 +345,7 @@ async def test_retry_reuses_completed_extraction_and_revokes_only_unfinished_ref
                 and json.loads(kwargs["user"])["center"]["text"] == "I now prefer coffee."
                 and not self.failed
             ):
+                assert published.wait(timeout=5), "first extraction did not publish"
                 self.failed = True
                 raise ExtractionError("known invalid reply", usage=result.usage, retryable=True)
             return result

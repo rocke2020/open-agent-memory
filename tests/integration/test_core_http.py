@@ -1485,7 +1485,10 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
             "AND operation_id=%s AND stage='index_source'",
             (core_database[1], uploaded.json()["operation_id"]),
         ).fetchone()
-        assert work == ("failed_terminal" if failure_kind == "invalid" else "queued", 2)
+        assert work == (
+            "failed_terminal" if failure_kind == "invalid" else "queued",
+            config.retry.max_attempts - 1,
+        )
 
 
 @pytest.mark.parametrize(

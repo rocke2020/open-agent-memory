@@ -324,6 +324,90 @@ def test_normal_prefers_a_primary_user_original_to_optional_neighbor_text(
     assert omissions["neighbor" if expected == "direct" else "direct"] == "context_or_result_limit"
 
 
+@pytest.mark.parametrize(
+    "mode,case,recover",
+    [
+        ("fast", "split", True),
+        ("fast", "reverse", True),
+        ("normal", "split", True),
+        ("normal", "competing", True),
+        ("fast", "one_channel", False),
+        ("fast", "different_passages", False),
+        ("fast", "weak_original", False),
+        ("fast", "assistant", False),
+        ("fast", "oversized", False),
+    ],
+)
+def test_ranked_original_can_reunite_fact_hits_across_channels(mode, case, recover):
+    source, neighbor = original("source", 4), original("neighbor", 2)
+    source["text"] = "The first train departs at nine."
+    neighbor["text"] = ("We discussed our packing list. " * 10).strip()
+    root = fact("root", source)
+    update = original("update", 10, "assistant" if case == "assistant" else "user")
+    update["text"] = "The train was delayed. Departure moved to ten."
+    if case == "oversized":
+        update["text"] += " More details." * 200
+    other = original("other", 12)
+    other["text"] = "Departure moved to ten."
+    for row in (update, other):
+        row["citations"][0].update(source_id="schedule", message_id=row["unit_id"])
+    for row in (source, neighbor, update, other):
+        row["locator"] = row["citations"][0]
+    delay = fact("delay", update)
+    time = fact("time", other if case == "different_passages" else update)
+    delay["citations"][0]["span"]["quote"] = "The train was delayed."
+    time["citations"][0]["span"]["quote"] = "Departure moved to ten."
+    for row in (update, other, delay, time):
+        row["time_evidence"] = [{"role": "mentioned", "at": "2026-05-02T08:00:00+00:00"}]
+    cap = context_token_count(render_context([root, source, neighbor]))
+
+    # Each channel finds a different fact. The original itself has only one vote.
+    lexical = ("root", "time", "update")
+    dense = ("root", "delay") if case != "one_channel" else ("root",)
+    if case == "reverse":
+        lexical, dense = dense, lexical
+    if case == "competing":
+        # An earlier direct hit lacks matching facts from both channels.
+        dense = ("root", "other", "delay")
+
+    class Repository(SourceRepository):
+        def lexical(self, query, limit):
+            return [{"unit_id": node, "strict_match": True} for node in lexical]
+
+        def dense(self, vector, limit):
+            return [
+                {
+                    "unit_id": node,
+                    "kind": self.rows[node]["kind"],
+                    "source_id": self.rows[node]["citations"][0]["source_id"],
+                    "source_version": 1,
+                    "passage_id": node if self.rows[node]["kind"] == "passage" else None,
+                    "score": 0.9,
+                }
+                for node in dense
+            ]
+
+    class Service(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield Repository(request, self.rows, {})
+
+    values = CONFIG.model_dump(mode="json")
+    values["search"]["adjacent_user_context"] = True
+    values["search"][mode].update(
+        context_max_tokens=cap, source_seed_results=2 if case == "weak_original" else 3
+    )
+    rows = [root, source, neighbor, update, delay, time, other]
+    result = Service(rows, config=type(CONFIG).model_validate(values)).search(
+        object(), SearchRequest(query="When does the train depart?", recall_level=mode)
+    )
+    expected, omitted = ("update", "neighbor") if recover else ("neighbor", "update")
+    assert {row["unit_id"] for row in result["items"]} == {"root", "source", expected}
+    assert (update["text"] in result["context"]) == recover
+    assert context_token_count(result["context"]) == result["context_tokens"] <= cap
+    assert omitted in result["diagnostics"]["context_budget"]["omitted_ids"]
+
+
 def test_ranked_original_replacement_stops_at_request_deadline():
     support = original("support", 4)
     root = fact("root", support)
@@ -1450,3 +1534,191 @@ def test_recovery_shares_one_ranked_cap_and_reuses_cached_originals(gate):
     assert "extra-37" not in selected
     assert max(Counter(hydration_ids).values()) == 1
     assert result["context_tokens"] <= 18000
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize("case", ["paired", "weaker", "missing_parent", "unranked_reply"])
+def test_leading_edit_fact_can_witness_its_lexical_reply_without_an_assistant_fact(mode, case):
+    user = original("request", 4)
+    reply = original("revision", 5, "assistant")
+    reply["text"] = "The instructions now begin with two folds before cutting."
+    wrong = original("other_reply", 7, "assistant")
+    old = original("old_reply", 5, "assistant", version=2)
+    change = fact("edit", user)
+    others = [original("first", 8), original("second", 10)]
+    for row in (user, reply, wrong, old, *others):
+        row["locator"] = row["citations"][0]
+
+    class MatchedRepository(SourceRepository):
+        def dense(self, vector, limit):
+            return [
+                dict(
+                    unit_id=row["unit_id"],
+                    kind="passage",
+                    score=0.85,
+                    source_id="conversation",
+                    source_version=1,
+                    passage_id=row["unit_id"],
+                )
+                for row in others
+            ] + [dict(unit_id="edit", kind="fact", score=0.7)]
+
+        def lexical(self, query, limit):
+            ids = ["edit", "request", "first", "revision", "other_reply", "old_reply"]
+            if case == "weaker":
+                ids[:2] = ["request", "edit"]
+            if case == "missing_parent":
+                ids[1:3] = ["first", "request"]
+            if case == "unranked_reply":
+                ids.remove("revision")
+            return [dict(unit_id=key, strict_match=False) for key in ids]
+
+    class MatchedService(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield MatchedRepository(request, self.rows, {})
+
+    config = GATED_CONFIG.model_dump(mode="json")
+    config["search"][mode]["source_seed_results"] = 2
+    config["search"]["adjacent_user_context"] = False
+    service = MatchedService(
+        [user, reply, wrong, old, change, *others], config=type(GATED_CONFIG).model_validate(config)
+    )
+    result = service.search(
+        object(), SearchRequest(query="How did we edit the folds?", recall_level=mode)
+    )
+    ids = {item["unit_id"] for item in result["items"]}
+    assert ("revision" in ids) == (case == "paired")
+    assert (reply["text"] in result["context"]) == (case == "paired")
+    assert {"old_reply", "other_reply"}.isdisjoint(ids)
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "paired",
+        "personal",
+        "chinese",
+        "topic_change",
+        "generic_overlap",
+        "one_term",
+        "outside_quote",
+        "prior_user",
+        "prior_turn",
+        "prior_version",
+        "prior_source",
+        "prior_dense_only",
+        "prior_lexical_only",
+        "ambiguous",
+        "bad_quote",
+        "wrong_turn",
+        "wrong_version",
+        "no_fact",
+        "weak",
+        "no_dense",
+        "no_reply",
+    ],
+)
+def test_direct_user_source_can_witness_its_lexically_matched_reply(mode, case):
+    request = original("request", 4)
+    reply = original(
+        "proposal",
+        7 if case == "wrong_turn" else 5,
+        "assistant",
+        version=2 if case == "wrong_version" else 1,
+    )
+    reply["text"] = "Move the second rest until after the last fold."
+    sibling = original("other_fragment", 5, "assistant")
+    sibling["citations"][0]["passage_index"] = 1
+    extra = original(
+        "other",
+        1 if case == "prior_turn" else 3,
+        "user" if case == "prior_user" else "assistant",
+        version=2 if case == "prior_version" else 1,
+    )
+    extra["text"] = "Rest the dough for ten minutes before each fold."
+    if case == "prior_source":
+        extra["citations"][0]["source_id"] = "another"
+    if case == "chinese":
+        extra["text"] = "先装支架，再校准镜头。"
+        reply["text"] = "校准完成以后，把支架固定在桌面。"
+    if case == "topic_change":
+        reply["text"] = "I will send the revised itinerary tomorrow."
+    if case == "generic_overlap":
+        reply["text"] = "现在我把这几份合同发给你。"
+    if case == "one_term":
+        reply["text"] = "Fold the invoice in half."
+    if case == "outside_quote":
+        reply["text"] += " I'll book the tickets."
+    for row in (request, reply, sibling, extra):
+        row["locator"] = row["citations"][0]
+    edit = fact("edit", request)
+    suggestion = fact("revision", reply)
+
+    other_fact = fact("other_fact", sibling)
+    if case == "bad_quote":
+        suggestion["citations"][0]["span"]["quote"] = "A different suggestion."
+    if case == "outside_quote":
+        suggestion["citations"][0]["span"]["quote"] = "I'll book the tickets."
+
+    class MatchedRepository(SourceRepository):
+        def personal_evidence(self, vector, limit):
+            return [{"unit_id": "request"}] if case == "personal" else []
+
+        def dense(self, vector, limit):
+            nodes = ["other"] if case in ("no_dense", "personal") else ["other", "request"]
+            if case == "prior_lexical_only":
+                nodes.remove("other")
+            return [
+                dict(
+                    unit_id=node,
+                    kind="passage",
+                    score=0.8,
+                    source_id="conversation",
+                    source_version=1,
+                    passage_id=node,
+                )
+                for node in nodes
+            ]
+
+        def lexical(self, query, limit):
+            ids = ["edit", "request", "revision", "proposal", "other_fragment"]
+            if case != "prior_dense_only":
+                ids.append("other")
+            if case == "ambiguous":
+                ids.append("other_fact")
+            if case == "weak":
+                ids[:2] = ["request", "edit"]
+            if case == "no_fact":
+                ids.remove("revision")
+            if case == "no_reply":
+                ids.remove("proposal")
+            return [
+                dict(unit_id=key, strict_match=case == "no_dense" and key == "request")
+                for key in ids
+            ]
+
+    class MatchedService(SourceService):
+        @contextmanager
+        def _repository(self, authority, request, deadline):
+            yield MatchedRepository(request, self.rows, {})
+
+    service = MatchedService(
+        [request, reply, sibling, extra, edit, suggestion, other_fact], config=GATED_CONFIG
+    )
+    result = service.search(
+        object(),
+        SearchRequest(
+            query="现在是谁交给你钥匙？"
+            if case == "generic_overlap"
+            else "Which steps did we change?",
+            recall_level=mode,
+            overrides={"adjacent_user_context": False, "personal_evidence_candidates": 4},
+        ),
+    )
+    ids = {row["unit_id"] for row in result["items"]}
+    expected = case in ("paired", "personal", "chinese")
+    assert ("proposal" in ids) == expected
+    assert (reply["text"] in result["context"]) == expected
+    assert {"other_fragment", "revision", "edit"}.isdisjoint(ids)

@@ -739,3 +739,164 @@ def test_late_conflict_over_a_fresh_spelling_keeps_registered_anchor(recall_data
         "SELECT count(*) FROM entity_names WHERE name_kind='alias'"
     ).fetchone() == (0,)
     assert "entity_identity_conflict" in repo.diagnostics
+
+
+def test_incomplete_namesake_coverage_cannot_borrow_a_prior_split_handle(recall_database):
+    connection, authority = recall_database
+    entities = repository(connection, authority)
+    quote = "Morgan called."
+    objects = {}
+    for memory, decision in (("teacher", "new"), ("chef", "different")):
+        add_fact(connection, authority, memory, quote)
+        assert entities.publish_fact(
+            memory,
+            (),
+            quote,
+            objects=objects,
+            entity_mentions=(
+                dict(
+                    name="Morgan",
+                    quote="Morgan",
+                    span=[0, 6],
+                    object="split-0:" + memory,
+                    decision=decision,
+                ),
+            ),
+        )
+    text = "Morgan called Lee."
+    add_fact(connection, authority, "later", text)
+    known = entities.reference_entities(["teacher"])["teacher"][0]
+    result = entities.publish_fact(
+        "later",
+        (),
+        text,
+        objects=objects,
+        entity_mentions=(
+            dict(
+                name="Morgan", quote="Morgan", span=[0, 6], object="split-1:m", decision="different"
+            ),
+            dict(name="Lee", quote="Lee", span=[14, 17], object="split-1:l", decision="new"),
+        ),
+        candidates=(dict(name="Morgan", reference_id="teacher", name_id=known["name_id"]),),
+    )
+    assert len(entities._exact("Morgan")) == 2
+    assert result == (entities._exact("Lee")[0]["entity_id"],)
+    assert entities.diagnostics == ["incomplete_entity_candidates"]
+
+
+def test_other_spellings_cannot_mask_missing_namesake_candidates(recall_database):
+    connection, authority = recall_database
+    entities = repository(connection, authority)
+    objects = {}
+    for alias in ("Brook", "Lake"):
+        text = f"Morgan is also called {alias}."
+        add_fact(connection, authority, alias, text)
+        entities.publish_fact(
+            alias,
+            ("Morgan",),
+            text,
+            aliases=(dict(canonical_name="Morgan", alias=alias, quote=text),),
+        )
+        [owner] = entities._exact(alias)
+        activity = f"{alias} called."
+        add_fact(connection, authority, alias + "-call", activity)
+        result = entities.publish_fact(
+            alias + "-call",
+            (),
+            activity,
+            objects=objects,
+            entity_mentions=(
+                dict(
+                    name=alias,
+                    quote=alias,
+                    span=[0, len(alias)],
+                    object=alias,
+                    decision="same",
+                    reference_id=alias,
+                    reference_name_id=owner["name_id"],
+                ),
+            ),
+            candidates=(dict(name=alias, reference_id=alias, name_id=owner["name_id"]),),
+        )
+        assert result == (owner["entity_id"],)
+    assert len(entities._exact("Morgan")) == 2
+    text = "A different Morgan called."
+    add_fact(connection, authority, "later", text)
+    assert (
+        entities.publish_fact(
+            "later",
+            (),
+            text,
+            objects=objects,
+            entity_mentions=(
+                dict(
+                    name="Morgan",
+                    quote="Morgan",
+                    span=[12, 18],
+                    object="another",
+                    decision="different",
+                ),
+            ),
+        )
+        == ()
+    )
+    assert entities.diagnostics == ["incomplete_entity_candidates"]
+    assert len(entities._exact("Morgan")) == 2
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_distinct_members_on_one_prior_fact_survive_reused_handle(recall_database, reverse):
+    connection, authority = recall_database
+    entities = repository(connection, authority)
+    for mid, text, names in [
+        ("start", "The architect Kim called.", ("architect", "Kim")),
+        ("other", "The violinist Kim left.", ("Kim",)),
+    ]:
+        add_fact(connection, authority, mid, text)
+        entities.publish_fact(mid, names, text)
+    labels = entities.reference_entities(["start", "other"])
+    candidates = tuple(
+        dict(name=n["name"], reference_id=mid, name_id=n["name_id"])
+        for mid, row in labels.items()
+        for n in row
+    )
+    text = "The architect Kim submitted a proposal."
+    add_fact(connection, authority, "proposal", text)
+    mentions = []
+    for n in labels["start"]:
+        pos = text.index(n["name"])
+        mentions.append(
+            dict(
+                name=n["name"],
+                quote=n["name"],
+                span=[pos, pos + len(n["name"])],
+                object="o",
+                decision="same",
+                reference_id="start",
+                reference_name_id=n["name_id"],
+            )
+        )
+    if reverse:
+        mentions.reverse()
+    objects = {}
+    result = entities.publish_fact(
+        "proposal",
+        (),
+        text,
+        objects=objects,
+        entity_mentions=tuple(mentions),
+        candidates=candidates,
+    )
+
+    def memberships(mid):
+        return set(
+            connection.execute(
+                "SELECT entity_id,name_id FROM unit_entities WHERE unit_id=%s", (mid,)
+            ).fetchall()
+        )
+
+    assert len(result) == 2
+    assert memberships("proposal") == memberships("start")
+    assert not memberships("proposal") & memberships("other")
+    assert len(entities._exact("Kim")) == 2
+    assert not objects

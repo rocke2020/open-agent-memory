@@ -48,7 +48,7 @@ from oam.retrieval.algorithms import (
     ordinary_graph_activation,
     reciprocal_rank_fusion,
 )
-from oam.retrieval.fts import CJK, HAN, QueryTerms, query_terms
+from oam.retrieval.fts import CJK, HAN, QueryTerms, query_terms, separate_matches
 
 
 def _causal_ctes() -> str:
@@ -140,6 +140,29 @@ def _informative_terms(terms: tuple[tuple[str, str], ...]) -> tuple[tuple[str, s
         for configuration, word in terms
         if configuration != "english" or word not in _QUERY_FUNCTION_WORDS
     )
+
+
+def separate_shared_terms(*texts: str) -> bool:
+    """Require distinct matching runs in every claim and its actual evidence."""
+    shared = set.intersection(
+        *({word for _, word in _informative_terms(query_terms(t).primary)} for t in texts)
+    )
+    return len(shared) >= 2 and all(separate_matches(text, shared) for text in texts)
+
+
+_SHARED_POSTINGS = """
+    matched AS MATERIALIZED (
+        SELECT b.unit_id
+        FROM bm25_postings a CROSS JOIN LATERAL (
+            SELECT p.unit_id,p.term_key FROM bm25_postings p
+            WHERE (p.tenant_id,p.user_id,p.term_key,p.field) =
+                  (a.tenant_id,a.user_id,a.term_key,a.field)
+            OFFSET 0
+        ) b
+        WHERE (a.tenant_id,a.user_id,a.unit_id)=(%(ann_tenant)s,%(ann_user)s,%(seed)s)
+        GROUP BY b.unit_id HAVING count(DISTINCT b.term_key)>=2
+    )
+"""
 
 
 def _terms_by_language(terms: tuple[tuple[str, str], ...]) -> dict[str, str]:
@@ -241,8 +264,9 @@ def _bm25_candidate_ctes(
             WHERE (t.tenant_id,t.user_id)=(%(ann_tenant)s,%(ann_user)s)
         ), bm25_hits AS MATERIALIZED (
             SELECT p.unit_id,{matched}
-                sum(w.weight * p.tf * 2.2 / (p.tf + 1.2 * (0.25 + 0.75*p.length/w.avgdl)))
-                    AS score
+                -- Keep floating-point accumulation independent of the join plan.
+                sum(w.weight * p.tf * 2.2 / (p.tf + 1.2 * (0.25 + 0.75*p.length/w.avgdl))
+                    ORDER BY w.term_key, w.field) AS score
             FROM term_weights w JOIN bm25_postings p
               ON (p.tenant_id,p.user_id,p.term_key,p.field)
                = (%(ann_tenant)s,%(ann_user)s,w.term_key,w.field)
@@ -440,6 +464,11 @@ class RecallRepository:
             "ORDER BY o.tenant_id,o.user_id,o.source_id,o.source_version,"
             "o.created_at DESC,o.operation_id DESC) "
             "SELECT sc.index_generation_id,sc.policy_epoch,sc.accepted_seq,"
+            "EXISTS (SELECT 1 FROM search_units u WHERE "
+            "u.tenant_id=current_setting('oam.tenant_id',true) AND "
+            "u.user_id=current_setting('oam.user_id',true) "
+            "AND u.generation_id=sc.index_generation_id "
+            "AND u.kind='fact' AND u.locator ? 'name_change') AS has_name_changes,"
             "COALESCE(bool_or(base.stage_state->>'parse_coverage'='partial'),false) "
             "AS parse_partial,CASE "
             "WHEN bool_or(base.status IN ('partial_failed','failed_terminal','cancelled') "
@@ -458,6 +487,59 @@ class RecallRepository:
         if not rows:
             raise PermissionError("active user is unavailable")
         return rows[0]
+
+    def name_change_pairs(self, ids: Sequence[str], generation: str) -> list[dict]:
+        """Map each matched fact or supporting passage to the latest eligible name and history."""
+        return self._execute(
+            self._eligible(temporal=True, candidate_facts=True)
+            + """
+            , changes AS MATERIALIZED (
+                SELECT c.unit_id, a.unit_id AS anchor,
+                       c.locator->'name_change'->>'entity_id' AS entity_id,
+                       c.locator->'name_change'->>'old_name_id' AS old_name,
+                       e.accepted_seq, c.locator->'message_index' AS message_index,
+                       c.locator->'passage_index' AS passage_index, c.ordinal
+                FROM filtered c
+                JOIN unit_links l ON (l.tenant_id,l.user_id,l.source_id)=
+                                      (c.tenant_id,c.user_id,c.unit_id)
+                LEFT JOIN filtered a ON (a.tenant_id,a.user_id,a.unit_id,a.generation_id)=
+                                        (l.tenant_id,l.user_id,l.target_id,c.generation_id)
+                                    AND a.kind='fact'
+                JOIN evidence e ON (e.tenant_id,e.user_id,e.evidence_id)=
+                                   (c.tenant_id,c.user_id,c.evidence_id)
+                WHERE c.generation_id=%(generation)s AND c.kind='fact'
+                  AND c.locator ? 'name_change' AND l.kind='updates'
+                  AND c.locator->'name_change'->>'prior_memory_id'=l.target_id
+                  AND c.locator->'name_change'->>'kind' IN ('correction','rename')
+            ), latest AS (
+                SELECT DISTINCT ON (entity_id) entity_id, unit_id FROM changes
+                ORDER BY entity_id, accepted_seq DESC, message_index DESC NULLS LAST,
+                         passage_index DESC NULLS LAST,
+                         ordinal DESC, unit_id DESC
+            ), seeds AS MATERIALIZED (
+                SELECT tenant_id,user_id,generation_id,unit_id,kind,evidence_id,passage_id
+                FROM filtered WHERE unit_id=ANY(%(ids)s) AND generation_id=%(generation)s
+            ), facts AS (
+                SELECT unit_id AS seed, unit_id FROM seeds WHERE kind='fact'
+                UNION ALL
+                SELECT s.unit_id, f.unit_id FROM seeds s JOIN support sp
+                  USING(tenant_id,user_id,evidence_id,passage_id)
+                JOIN filtered f ON (f.tenant_id,f.user_id,f.memory_id,f.generation_id)=
+                                   (sp.tenant_id,sp.user_id,sp.memory_id,s.generation_id)
+                WHERE s.kind='passage' AND f.kind='fact'
+            )
+            SELECT DISTINCT f.seed, n.unit_id,
+                   CASE WHEN f.unit_id=c.unit_id THEN c.anchor ELSE f.unit_id END AS partner
+            FROM facts f LEFT JOIN unit_entities m ON m.tenant_id=%(ann_tenant)s
+              AND m.user_id=%(ann_user)s AND m.generation_id=%(generation)s AND m.unit_id=f.unit_id
+            JOIN changes c ON f.unit_id IN (c.anchor,c.unit_id)
+              OR (m.entity_id=c.entity_id AND (m.name_id=c.old_name OR
+                m.source_mentions @> jsonb_build_array(jsonb_build_object('name_id',c.old_name))))
+            JOIN latest n ON n.entity_id=c.entity_id
+            ORDER BY f.seed,n.unit_id,partner
+            """,
+            {"ids": list(ids), "generation": generation},
+        )
 
     def _query_entity_names(self, query: str) -> list[dict]:
         terms = query_terms(query, max_terms=None)
@@ -565,7 +647,7 @@ class RecallRepository:
         score_query = "bm.matched" if matched_terms else "q.candidate"
         bm25_score = "bm.score"
         entity_prefix = ""
-        alias_target = ""
+        entity_hints = ""
         entity_match = "false"
         hits_predicate = f"{lexical_vector} @@ {score_query}"
         hits_source = "search_units u"
@@ -594,10 +676,18 @@ class RecallRepository:
                     normalize_entity_text(query), normalize_entity_text(matched["name_text"])
                 )
             ):
-                # Reuse the eligible memberships before the lexical cut. A second
-                # alternate-name fact proves ambiguity even if only one hit fits.
+                # Check uniqueness before the lexical cut. The only fact naming
+                # a subject can still describe a second subject's progress.
                 parameters.update(query_name=matched["name_id"])
-                alias_target = (
+                entity_hints = (
+                    ", (SELECT min(unit_id) FROM (SELECT m.unit_id,m.name_id,NOT EXISTS ("
+                    "SELECT 1 FROM unit_entities other WHERE "
+                    "(other.tenant_id,other.user_id,other.unit_id,other.generation_id)="
+                    "(m.tenant_id,m.user_id,m.unit_id,m.generation_id) "
+                    "AND other.entity_id IS DISTINCT FROM m.entity_id) AS sole_subject "
+                    "FROM memberships m LIMIT 2) hits HAVING count(*)=1 "
+                    "AND min(name_id)=%(query_name)s AND bool_and(sole_subject)) "
+                    "AS sole_entity_fact"
                     ", (SELECT jsonb_build_object('target',min(unit_id),'entity',min(entity_id),"
                     "'name_ids',ARRAY[%(query_name)s::text,min(name_id)]) FROM ("
                     "SELECT m.unit_id,m.entity_id,m.name_id FROM memberships m "
@@ -717,7 +807,7 @@ class RecallRepository:
                     "AND (SELECT count(*) FROM ordinary WHERE user_original)<4 "
                     f"ORDER BY {order} OFFSET 0) "
                     "SELECT unit_id,kind,score,entity_match,strict_match,branch"
-                    f"{alias_target} FROM ("
+                    f"{entity_hints} FROM ("
                     "SELECT * FROM ordinary UNION ALL "
                     f"(SELECT 1 AS branch,{fields} FROM ({eligible_user_originals}) u "
                     f"ORDER BY {order} LIMIT 4)) u ORDER BY branch,{order}",
@@ -736,7 +826,7 @@ class RecallRepository:
                 return ordinary[:limit]
             return self._execute(
                 ordered + "SELECT u.unit_id,u.kind,u.score,u.entity_match,"
-                f"(u.full_match OR u.primary_match) AS strict_match{alias_target} FROM ("
+                f"(u.full_match OR u.primary_match) AS strict_match{entity_hints} FROM ("
                 + eligible_ordered
                 + f") u ORDER BY {order} LIMIT %(limit)s",
                 parameters,
@@ -744,7 +834,7 @@ class RecallRepository:
         rows = self._execute(
             hits_sql + " "
             "SELECT t.term_order,hit.unit_id,hit.kind,hit.mentioned_at,hit.full_match,"
-            f"hit.primary_match,hit.entity_match{alias_target} "
+            f"hit.primary_match,hit.entity_match{entity_hints} "
             "FROM lexical_terms t "
             "CROSS JOIN LATERAL (WITH ordered AS (SELECT u.*,"
             f"{score} AS score "
@@ -761,6 +851,12 @@ class RecallRepository:
             "hit.mentioned_at DESC NULLS LAST,hit.unit_id",
             parameters,
         )
+
+        def hints(row):
+            if not entity_hints:
+                return {}
+            return {key: row[key] for key in ("alias_target", "sole_entity_fact")}
+
         arms = [[] for _ in candidates]
         evidence = {}
         tail = []
@@ -772,7 +868,7 @@ class RecallRepository:
                         "score": 0.0,
                         "strict_match": False,
                         "entity_match": True,
-                        **({"alias_target": row["alias_target"]} if alias_target else {}),
+                        **hints(row),
                     }
                 )
                 continue
@@ -804,9 +900,7 @@ class RecallRepository:
                 "kind": evidence[item.node_id]["kind"],
                 "score": boosted_scores[item.node_id],
                 "entity_match": evidence[item.node_id]["entity_match"],
-                **(
-                    {"alias_target": evidence[item.node_id]["alias_target"]} if alias_target else {}
-                ),
+                **hints(evidence[item.node_id]),
                 "strict_match": bool(
                     evidence[item.node_id]["full_match"] or evidence[item.node_id]["primary_match"]
                 ),
@@ -974,7 +1068,8 @@ class RecallRepository:
             "(seed.tenant_id,seed.user_id,seed.memory_id,seed.evidence_id,seed.passage_id) "
             "OFFSET 0) sp) "
             "SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,"
-            "u.origin,u.content_text AS text,u.locator, "
+            "u.origin,u.content_text AS text,"
+            "u.locator - 'related_existing_ids' - 'name_change' AS locator, "
             "u.mentioned_at,u.source_created_at,u.source_updated_at, "
             "(SELECT i.subtype FROM insights i WHERE "
             "(i.tenant_id,i.user_id,i.insight_id,i.revision)="
@@ -993,7 +1088,7 @@ class RecallRepository:
             "(isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision)="
             "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision)) "
             "ELSE ARRAY[u.memory_id] END)), "
-            "jsonb_build_array(u.locator)) AS citations, "
+            "jsonb_build_array(u.locator - 'related_existing_ids' - 'name_change')) AS citations, "
             "COALESCE((SELECT jsonb_agg(jsonb_build_object("
             "'role',ut.role,'range',ut.time_span::text,"
             "'detail',ut.detail) ORDER BY ut.annotation_id) FROM unit_times ut WHERE "
@@ -1374,6 +1469,116 @@ class RecallRepository:
                 "excluded": list(excluded_ids),
             },
         )
+
+    def earlier_user_references(self, seeds: Sequence[str]) -> list[tuple[str, str, str]]:
+        """Resolve single, explicit references to earlier user evidence in the same scope."""
+        rows = self._execute(
+            self._eligible(candidate_facts=True)
+            + """
+            , anchors AS MATERIALIZED (
+                SELECT unit_id AS seed, generation_id, source_id, mentioned_at,
+                       locator->'related_existing_ids'->>0 AS target
+                FROM filtered
+                WHERE unit_id=ANY(%(seeds)s) AND kind='fact' AND origin='memory'
+                  AND locator->>'role'='user'
+                  AND locator->'related_existing_ids' =
+                      jsonb_build_array(locator->'related_existing_ids'->>0)
+            ), refs AS MATERIALIZED (
+                SELECT s.seed, f.unit_id, f.tenant_id, f.user_id, f.generation_id,
+                       f.source_id, f.source_version, f.memory_id, f.evidence_id
+                FROM anchors s JOIN filtered f ON f.unit_id=s.target
+                                               AND f.generation_id=s.generation_id
+                WHERE f.unit_id=ANY(ARRAY(SELECT target FROM anchors))
+                  AND f.kind='fact' AND f.origin='memory' AND f.mentioned_at<s.mentioned_at
+                  AND f.locator->>'role'='user' AND f.source_id<>s.source_id
+            )
+            SELECT f.seed, f.unit_id, p.unit_id AS passage FROM refs f
+            JOIN support sp ON (sp.tenant_id,sp.user_id,sp.memory_id,sp.evidence_id) =
+                               (f.tenant_id,f.user_id,f.memory_id,f.evidence_id)
+            JOIN filtered p ON (p.tenant_id,p.user_id,p.generation_id,p.passage_id,p.evidence_id) =
+                               (f.tenant_id,f.user_id,f.generation_id,sp.passage_id,f.evidence_id)
+            WHERE sp.support_kind='source'
+              AND sp.span->>'role'='user' AND p.kind='passage' AND p.locator->>'role'='user'
+              AND p.source_id=f.source_id AND p.source_version=f.source_version
+            """,
+            {"seeds": list(seeds)},
+        )
+        return [(row["seed"], row["unit_id"], row["passage"]) for row in rows]
+
+    def referencing_user_facts(
+        self, seed: str, *, single_reference: bool = False
+    ) -> list[tuple[str, str]]:
+        """Find later user claims explicitly referring to one eligible earlier claim."""
+        limit = self.config.search.links_per_seed
+        rows = self._execute(
+            self._eligible(candidate_facts=True)
+            + ", "
+            + _SHARED_POSTINGS
+            + """
+            SELECT f.unit_id, p.unit_id AS passage_id,
+                   f.locator->'related_existing_ids'=jsonb_build_array(s.unit_id) AS sole_reference
+            FROM matched m JOIN filtered f ON f.unit_id=m.unit_id
+            JOIN filtered s USING (tenant_id,user_id,generation_id)
+            JOIN support sp ON (sp.tenant_id,sp.user_id,sp.memory_id,sp.evidence_id) =
+                               (f.tenant_id,f.user_id,f.memory_id,f.evidence_id)
+            JOIN filtered p ON (p.tenant_id,p.user_id,p.generation_id,p.passage_id,p.evidence_id) =
+                               (f.tenant_id,f.user_id,f.generation_id,sp.passage_id,f.evidence_id)
+            WHERE s.unit_id=%(seed)s AND s.kind='fact' AND s.origin='memory'
+              AND s.locator->>'role'='user' AND f.kind='fact' AND f.origin='memory'
+              AND f.locator->>'role'='user' AND f.source_id<>s.source_id
+              AND f.mentioned_at>s.mentioned_at AND sp.support_kind='source'
+              AND sp.span->>'role'='user' AND p.kind='passage' AND p.locator->>'role'='user'
+              AND p.source_id=f.source_id AND p.source_version=f.source_version
+              AND (f.locator->'related_existing_ids') ? s.unit_id
+            LIMIT %(overflow)s
+            """,
+            {"seed": seed, "overflow": limit + 1},
+        )
+        if len(rows) > limit or (single_reference and any(not r["sole_reference"] for r in rows)):
+            return []
+        return [(row["unit_id"], row["passage_id"]) for row in rows]
+
+    def later_user_original(self, seed_id: str, passage_id: str) -> str | None:
+        """Find a later user original with lexical and semantic support from a sibling fact."""
+        rows = self._execute(
+            self._eligible(candidate_facts=True)
+            + """
+            , seed AS MATERIALIZED (
+                SELECT f.embedding, f.content_text, sp.span->>'quote' AS quote,
+                       p.generation_id, p.source_id, p.mentioned_at
+                FROM filtered p
+                JOIN support sp USING (tenant_id,user_id,evidence_id,passage_id)
+                JOIN filtered f ON (f.tenant_id,f.user_id,f.memory_id,f.generation_id) =
+                    (sp.tenant_id,sp.user_id,sp.memory_id,p.generation_id)
+                WHERE p.unit_id=%(passage)s AND p.kind='passage' AND p.origin='memory'
+                  AND p.locator->>'role'='user' AND sp.span->>'role'='user'
+                  AND f.kind='fact' AND f.unit_id=%(seed)s AND f.embedding IS NOT NULL
+                  AND strpos(p.content_text,sp.span->>'quote')>0
+            ), """
+            + _SHARED_POSTINGS
+            + """
+            SELECT s.content_text AS claim,s.quote,u.unit_id,u.content_text
+            FROM matched JOIN filtered u USING (unit_id) CROSS JOIN seed s
+            WHERE u.kind='passage' AND u.origin='memory' AND u.locator->>'role'='user'
+              AND u.generation_id=s.generation_id AND u.source_id<>s.source_id
+              AND u.mentioned_at>s.mentioned_at AND u.embedding IS NOT NULL
+              AND 1-(u.embedding <=> s.embedding)>=%(minimum)s
+              AND 1-(u.embedding <=> s.embedding)>0
+            ORDER BY u.embedding <=> s.embedding,u.unit_id LIMIT %(limit)s
+            """,
+            {
+                "seed": seed_id,
+                "passage": passage_id,
+                "limit": self.config.search.links_per_seed,
+                "minimum": self.config.index.semantic_link_min_similarity,
+            },
+        )
+
+        matches = set()
+        for row in rows:
+            if separate_shared_terms(row["quote"], row["claim"], row["content_text"]):
+                matches.add(row["unit_id"])
+        return matches.pop() if len(matches) == 1 else None
 
     def fast_graph(
         self,

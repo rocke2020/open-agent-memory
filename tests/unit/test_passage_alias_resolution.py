@@ -149,11 +149,11 @@ def test_unoffered_reference_remains_an_extraction_error():
     assert not result.facts[0].entity_aliases
 
 
-def test_prompt_requests_one_declaration_before_splitting_facts():
+def test_prompt_keeps_the_alias_pair_on_one_fact_and_handle():
     from oam.indexing.extraction import EXTRACTION_SYSTEM, REFERENCE_EXTRACTION_SYSTEM
 
     for prompt in (EXTRACTION_SYSTEM, REFERENCE_EXTRACTION_SYSTEM):
-        assert "Before splitting" in prompt and "both mentions" in prompt
+        assert "both mentions on one fact and handle" in prompt
 
 
 def test_whole_short_spelling_is_unique_even_if_it_also_starts_a_longer_word():
@@ -368,3 +368,141 @@ def test_local_same_for_an_unclaimed_spelling_requires_a_proven_declaration(know
     row["entity_mentions"][0].pop("reference_name_id", None)
     unsupported = primary([row])
     assert not unsupported.facts[0].entity_aliases
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+@pytest.mark.parametrize("full_quote", [False, True])
+def test_fresh_han_declarations_survive_a_token_crossing_the_name_boundary(grouped, full_quote):
+    from oam.indexing.extraction import validate_passage_support
+
+    row = paired_declarations(
+        ("花狗叫麦芽", "麦芽", "花狗"), ("黄狗叫豆皮", "豆皮", "黄狗"), "，", "。"
+    )
+    text = row["quote"]
+    if full_quote:
+        for item in row["entity_aliases"]:
+            item["quote"] = text
+    row["quote"] = "我给两只小狗取好名字了。" + text
+    source = "接着说。" + row["quote"] + "周末去打疫苗。"
+    result = primary([row], source=source, grouped=grouped)
+    assert result.outcome == "facts" and not result.entity_omissions
+    assert {(a.canonical_name, a.alias) for a in result.facts[0].entity_aliases} == {
+        ("麦芽", "花狗"),
+        ("豆皮", "黄狗"),
+    }
+    mentions = result.facts[0].entity_mentions
+    assert len(mentions) == 4
+    for m in mentions:
+        assert source[slice(*m.span)] == m.name
+    owner = "source" if grouped else None
+    replay = validate_passage_support(result, {owner: TextChunk(source, 0, len(source), "", 40)})
+    assert replay == result
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_independent_han_declaration_works_with_either_anchor(reverse):
+    source = "红船名曙光。"
+    names = ("红船", "曙光")
+    row = declaration(source, *(names[::-1] if reverse else names))
+    result = primary([row], source=source)
+    assert result.outcome == "facts" and len(result.facts[0].entity_aliases) == 1
+    assert {m.name: m.span for m in result.facts[0].entity_mentions} == {
+        "红船": (0, 2),
+        "曙光": (3, 5),
+    }
+
+
+@pytest.mark.parametrize(
+    "risk",
+    [
+        "assistant",
+        "partial",
+        "occurrence",
+        "wrong-owner",
+        "unrelated",
+        "prefix",
+        "suffix",
+        "observed",
+        "offered",
+        "sibling",
+        "repeated",
+        "one-char",
+        "clipped",
+        "dialogue",
+        "conflict",
+    ],
+)
+def test_han_declaration_never_licenses_a_fragment_without_support(risk):
+    source = "红船名曙光。"
+    left, right = "红船", "曙光"
+    if risk == "prefix":
+        source = "假设" + source
+    elif risk == "suffix":
+        source = source[:-1] + "仅限剧中。"
+    elif risk == "repeated":
+        source = "红船来了。" + source
+    elif risk == "one-char":
+        source, left = "船名曙光。", "船"
+    elif risk == "clipped":
+        source, left, right = "张三丰小张。", "张三", "小张"
+    elif risk == "dialogue":
+        source = "“红船名曙光。”"
+    row = declaration("红船名曙光。" if risk == "repeated" else source, left, right)
+    refs = ()
+    if risk == "observed":
+        row["entities"] = ["红船名"]
+    elif risk == "offered":
+        refs = (dict(id="r", text="红船名", entities=[dict(name="红船名", name_id="n")]),)
+    elif risk == "sibling":
+        row["entity_mentions"].append(
+            dict(name="红船名", quote="红船名", object="x", decision="new")
+        )
+    elif risk == "occurrence":
+        row["entity_aliases"][0]["canonical_occurrence"] = 2
+    elif risk == "conflict":
+        row["entity_mentions"].append(dict(row["entity_mentions"][0], object="x"))
+    elif risk == "wrong-owner":
+        row["entity_mentions"][0]["object"] = "other"
+    elif risk == "unrelated":
+        row.pop("entity_aliases")
+    result = primary(
+        [row],
+        source=source,
+        role="assistant" if risk == "assistant" else "user",
+        complete=risk != "partial",
+        references=refs,
+    )
+    assert not result.facts[0].entity_aliases
+    assert left not in {m.name for m in result.facts[0].entity_mentions}
+
+
+def test_incomplete_parallel_declarations_cannot_rescue_a_han_fragment():
+    row = paired_declarations(
+        ("红船名曙光", "红船", "曙光"), ("白船名晨星", "白船", "晨星"), "，", "。"
+    )
+    row["entity_aliases"][0]["object"] = "wrong"
+    fact = primary([row], source=row["quote"]).facts[0]
+    assert not fact.entity_aliases and "红船" not in {m.name for m in fact.entity_mentions}
+
+
+def test_duplicate_declaration_with_and_without_punctuation_restores_one_mention():
+    row = declaration("红船名曙光。", "红船", "曙光")
+    row["entity_aliases"].append(dict(row["entity_aliases"][0], quote="红船名曙光"))
+    result = primary([row], source=row["quote"])
+    assert result.outcome == "facts"
+    assert [m.name for m in result.facts[0].entity_mentions] == ["红船", "曙光"]
+
+
+@pytest.mark.parametrize("label", ["红船", "红船名", "名曙光", "船名曙光", "船名"])
+@pytest.mark.parametrize("extra_fact", [False, True])
+def test_other_owner_or_longer_spelling_vetoes_han_fallback(label, extra_fact):
+    row = declaration("红船名曙光。", "红船", "曙光")
+    other = dict(name=label, quote=label, object="other", decision="unresolved")
+    rows = [row]
+    if extra_fact:
+        rows.append(dict(text=row["text"], quote=row["quote"], entity_mentions=[other]))
+    else:
+        row["entity_mentions"].append(other)
+    result = primary(rows, source=row["quote"])
+    assert not result.facts[0].entity_aliases
+    assert "红船" not in {m.name for m in result.facts[0].entity_mentions}

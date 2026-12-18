@@ -1,5 +1,3 @@
 
-Copy the owning passage_id as each fact's first field, e.g. "passage_id":"p0" for p0.
-Use that passage's language and script. Only its center supplies quotes, annotations and entity_mentions.
-Track subject changes within and across messages. Resolve pronouns in claims from the current exchange before older references. Leave ambiguous owners unnamed.
-Preserve roles, order and repeats. Update indices are group-wide and zero-based.
+Copy the owning "passage_id":"p0" as first field. Use that passage's language and script. Only its center supplies quotes, annotations and entity_mentions.
+Track subject changes across and within messages. Resolve pronouns from this exchange first. Omit ambiguous owners. Keep roles, order and repeats. Update indices are group-wide, zero-based.

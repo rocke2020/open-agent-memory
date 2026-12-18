@@ -37,7 +37,8 @@ RESOURCE_ORIGINAL_VERSION = """NOT EXISTS (
 
 _MEMORY_ITEMS = """
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
-       i.subtype,m.category,u.origin,u.content_text AS text,u.locator,u.created_at,
+       i.subtype,m.category,u.origin,u.content_text AS text,
+       u.locator - 'related_existing_ids' - 'name_change' AS locator,u.created_at,
        COALESCE((SELECT jsonb_agg(jsonb_build_object(
            'source_id',e.source_id,'source_version',e.source_version,
            'evidence_id',sp.evidence_id,'passage_id',sp.passage_id,'span',sp.span)

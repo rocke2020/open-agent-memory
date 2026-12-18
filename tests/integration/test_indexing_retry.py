@@ -29,12 +29,12 @@ pytestmark = pytest.mark.integration
 
 
 class IntermittentModels(SyntheticIndexModels):
-    def __init__(self, failures, *, timeout=False, overbound_records=0, empty_content=False):
+    def __init__(self, failures, *, timeout=False, overbound_records=0, empty_message=None):
         super().__init__()
         self.failures = failures
         self.timeout = timeout
         self.overbound_records = overbound_records
-        self.empty_content = empty_content
+        self.empty_message = empty_message
         self.first_calls = 0
 
     def generate(self, role, **kwargs):
@@ -47,13 +47,18 @@ class IntermittentModels(SyntheticIndexModels):
                 if self.timeout:
                     raise self.timeout("response outcome is unknown")
                 self.generation_calls.append(role)
-                if self.empty_content:
+                if self.empty_message is not None:
                     return _generation_result(
                         {
-                            "choices": [{"finish_reason": "stop", "message": {"content": ""}}],
+                            "choices": [{"finish_reason": "stop", "message": self.empty_message}],
                             "usage": {
                                 "prompt_tokens": 20,
                                 "completion_tokens": 10,
+                                "completion_tokens_details": {
+                                    "reasoning_tokens": 10
+                                    if self.empty_message.get("reasoning_content")
+                                    else 0
+                                },
                                 "total_tokens": 30,
                             },
                         }
@@ -128,6 +133,7 @@ class CompletedInvalidModels(SyntheticIndexModels):
 async def accepted_source(core_database, tmp_path):
     dsn, tenant, headers = core_database
     values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
+    values["models"]["vlm"]["provider_output_token_bound"] = 1024
     values["extraction"]["group_max_passages"] = 1
     values["index"]["insights_enabled"] = True
     path = tmp_path / "singleton.yaml"
@@ -1224,19 +1230,63 @@ async def test_failed_consolidation_keeps_completed_l1(accepted_source):
         )
 
 
-@pytest.mark.parametrize("failure_kind", ["empty_facts", "overbound", "empty_content"])
+async def test_invalid_http_body_retries_without_inventing_usage(accepted_source):
+    from oam.models.runtime import RuntimeModels
+
+    client, dsn, _, config, operation_id = accepted_source
+    sent = []
+
+    def respond(request):
+        sent.append(request)
+        return httpx.Response(200, text="<html>Gateway failure</html>")
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        runtime = RuntimeModels(config, os.environ, http)
+
+        class MalformedExtraction(SyntheticIndexModels):
+            def generate(self, role, **kwargs):
+                if role == "extraction" and "morning updates" in kwargs["user"]:
+                    return runtime.generate(role, **kwargs)
+                return super().generate(role, **kwargs)
+
+        with pytest.raises(ModelOutputError):
+            run_source(dsn, config, MalformedExtraction())
+    assert len(sent) == 1 and sent[0].url.path.endswith("/chat/completions")
+    url = f"/v1/users/lin/operations/{operation_id}"
+    pending = (await client.get(url)).json()
+    assert pending["status"] == "processing"
+    assert pending["stage_state"]["last_retry_error"]["error"] == "ModelEnvelopeError"
+    assert run_source(dsn, config, SyntheticIndexModels())
+    done = (await client.get(url)).json()
+    assert done["status"] == "succeeded"
+    assert done["usage"]["coverage"] == "partial"
+    assert done["stage_state"]["index_attempts"] == 2
+
+
+def invalid_response_models(config, failure_kind, failures):
+    return IntermittentModels(
+        failures,
+        overbound_records=config.extraction.max_facts_per_group + 1
+        if failure_kind == "overbound"
+        else 0,
+        empty_message={
+            "empty_content": {"content": ""},
+            "missing_content": {},
+            "reasoning_only": {"content": None, "reasoning_content": "private reasoning"},
+        }.get(failure_kind),
+    )
+
+
+@pytest.mark.parametrize(
+    "failure_kind",
+    ["empty_facts", "overbound", "empty_content", "reasoning_only", "missing_content"],
+)
 async def test_known_invalid_responses_reuse_completed_stages_and_meter_every_attempt(
     accepted_source, failure_kind
 ):
     client, dsn, tenant, config, operation_id = accepted_source
-    models = IntermittentModels(
-        2,
-        overbound_records=config.extraction.max_facts_per_group + 1
-        if failure_kind == "overbound"
-        else 0,
-        empty_content=failure_kind == "empty_content",
-    )
-    for _ in range(2):
+    models = invalid_response_models(config, failure_kind, 3)
+    for _ in range(3):
         with pytest.raises((ExtractionError, ModelOutputError)):
             run_source(dsn, config, models)
         operation = (await client.get(f"/v1/users/lin/operations/{operation_id}")).json()
@@ -1247,10 +1297,10 @@ async def test_known_invalid_responses_reuse_completed_stages_and_meter_every_at
     assert run_source(dsn, config, models) is False
     operation = (await client.get(f"/v1/users/lin/operations/{operation_id}")).json()
     assert operation["status"] == "succeeded"
-    assert operation["usage"]["total_tokens"] == 120
+    assert operation["usage"]["total_tokens"] == 150
     assert operation["usage"]["coverage"] == "complete"
     assert operation["embedding_usage"]["total_tokens"] == 4
-    assert operation["stage_state"]["index_attempts"] == 3
+    assert operation["stage_state"]["index_attempts"] == 4
     assert "error" not in operation["stage_state"]
     assert models.first_calls == 1
     with psycopg.connect(dsn) as connection:
@@ -1260,8 +1310,10 @@ async def test_known_invalid_responses_reuse_completed_stages_and_meter_every_at
             "AND w.stage='index_source' ORDER BY a.ordinal",
             (tenant,),
         ).fetchall()
-        assert [row[0] for row in attempts] == ["failed", "failed", "succeeded"]
-        assert [row[1]["total_tokens"] for row in attempts[:2]] == [30, 30]
+        assert [row[0] for row in attempts] == ["failed", "failed", "failed", "succeeded"]
+        assert [row[1]["total_tokens"] for row in attempts[:-1]] == [30, 30, 30]
+        if failure_kind == "reasoning_only":
+            assert [row[1]["reasoning_tokens"] for row in attempts[:-1]] == [10, 10, 10]
         assert (
             connection.execute(
                 "SELECT count(*) FROM memories WHERE tenant_id=%s", (tenant,)
@@ -1270,31 +1322,31 @@ async def test_known_invalid_responses_reuse_completed_stages_and_meter_every_at
         )
 
 
-@pytest.mark.parametrize("failure_kind", ["empty_facts", "overbound", "empty_content"])
+@pytest.mark.parametrize(
+    "failure_kind",
+    ["empty_facts", "overbound", "empty_content", "reasoning_only", "missing_content"],
+)
 async def test_known_invalid_responses_stop_at_the_existing_claim_budget(
     accepted_source, failure_kind
 ):
     client, dsn, tenant, config, operation_id = accepted_source
-    models = IntermittentModels(
-        10,
-        overbound_records=config.extraction.max_facts_per_group + 1
-        if failure_kind == "overbound"
-        else 0,
-        empty_content=failure_kind == "empty_content",
-    )
+    models = invalid_response_models(config, failure_kind, 10)
     for _ in range(config.retry.max_attempts):
         with pytest.raises((ExtractionError, ModelOutputError)):
             run_source(dsn, config, models)
     assert run_source(dsn, config, models) is False
     operation = (await client.get(f"/v1/users/lin/operations/{operation_id}")).json()
     assert operation["status"] == "partial"
-    assert operation["usage"]["total_tokens"] == 120
+    assert operation["usage"]["total_tokens"] == 150
     assert operation["usage"]["coverage"] == "complete"
     assert models.first_calls == 1
     with psycopg.connect(dsn) as connection:
         assert connection.execute(
             "SELECT status,attempts_remaining FROM work_units WHERE tenant_id=%s", (tenant,)
         ).fetchone() == ("failed_terminal", 0)
+        assert connection.execute(
+            "SELECT canonical_claim FROM memories WHERE tenant_id=%s", (tenant,)
+        ).fetchall() == [("Lin prefers concise updates.",)]
 
     retried = await client.post(
         f"/v1/users/lin/operations/{operation_id}/retry",
@@ -1400,7 +1452,7 @@ async def test_transport_timeout_stops_at_existing_claim_budget(accepted_source)
     operation = (await client.get(f"/v1/users/lin/operations/{operation_id}")).json()
     assert operation["status"] == "partial"
     assert operation["usage"]["coverage"] == "partial"
-    assert operation["stage_state"]["index_attempts"] == 3
+    assert operation["stage_state"]["index_attempts"] == config.retry.max_attempts
 
 
 @pytest.mark.parametrize("status", [429, 503, 401])
@@ -1883,8 +1935,8 @@ async def test_explicit_retry_reuses_partial_source_under_same_new_recipe(accept
             )
         }
     )
-    models = IntermittentModels(3)
-    for _ in range(3):
+    models = IntermittentModels(config.retry.max_attempts)
+    for _ in range(config.retry.max_attempts):
         with pytest.raises(ExtractionError):
             run_source(dsn, changed, models)
     retried = await client.post(

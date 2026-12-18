@@ -14,7 +14,14 @@ from PIL import Image
 from oam.config import ModelsConfig, load_config
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.protocols import generation_request, system_for_generation_input
-from oam.models.runtime import ModelOutputError, RuntimeModels, retry_after_seconds
+from oam.models.runtime import (
+    ModelEmptyContentError,
+    ModelEnvelopeError,
+    ModelOutputError,
+    ModelOutputTooLongError,
+    RuntimeModels,
+    retry_after_seconds,
+)
 
 
 def test_retry_after_accepts_legacy_http_date_as_utc(monkeypatch):
@@ -317,7 +324,7 @@ def test_runtime_generation_preserves_visible_content_and_does_not_add_reasoning
     assert "870 tokens total" in system["content"]
     assert user == {"role": "user", "content": "I prefer quiet rooms."}
     assert payload["model"] == "synthetic-chat"
-    assert payload["max_tokens"] == 1024
+    assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(payload)
     assert 0 < requests[0].extensions["timeout"]["read"] <= 4.5
     assert requests[0].headers["authorization"] == "Bearer synthetic-secret"
 
@@ -335,7 +342,7 @@ def test_runtime_vision_uses_extraction_binding_and_preserves_image_bytes(comple
             assert "max_tokens" not in payload
             assert system == "Extract cited details."
         else:
-            assert payload["max_tokens"] == completion_limit
+            assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(payload)
             assert "870 tokens total" in system
         content = payload["messages"][1]["content"]
         assert content[0] == {"type": "text", "text": "Read the report table."}
@@ -372,19 +379,19 @@ def test_runtime_vision_uses_extraction_binding_and_preserves_image_bytes(comple
 
 
 @pytest.mark.parametrize(
-    ("role", "image_url", "limit", "expected", "target"),
+    ("role", "image_url", "limit", "target"),
     [
-        ("extraction", None, None, 64000, 54400),
-        ("extraction", "data:image/png;base64,YQ==", None, 8192, 6963),
-        ("insights", None, None, 64000, 54400),
-        ("profile", None, None, 4096, 3300),
-        ("abstract", None, None, 8192, 6963),
-        ("planner", None, None, 1024, 870),
-        ("profile", None, 4096, 4096, 3300),
-        ("profile", None, 2048, 2048, 1740),
+        ("extraction", None, None, 54400),
+        ("extraction", "data:image/png;base64,YQ==", None, 6963),
+        ("insights", None, None, 54400),
+        ("profile", None, None, 3300),
+        ("abstract", None, None, 6963),
+        ("planner", None, None, 870),
+        ("profile", None, 4096, 3300),
+        ("profile", None, 2048, 1740),
     ],
 )
-def test_messages_supplies_required_completion_limit(role, image_url, limit, expected, target):
+def test_messages_keeps_long_allowance_independent_of_prompt(role, image_url, limit, target):
     binding = ResolvedModelBinding(
         role=role,
         alias="vlm",
@@ -395,9 +402,54 @@ def test_messages_supplies_required_completion_limit(role, image_url, limit, exp
         credential_configured=False,
     )
     _, _, payload = generation_request(binding, "Use concise JSON.", "Input", limit, image_url)
-    assert payload["max_tokens"] == expected
+    assert payload["max_tokens"] == 128_000
     assert payload["system"].startswith("Use concise JSON.\n\n")
     assert f"{target} tokens total" in payload["system"]
+
+
+@pytest.mark.parametrize("protocol", ["openai_chat", "anthropic_messages"])
+def test_local_reservation_uses_provider_bound_independent_of_prompt_guidance(protocol):
+    from oam.indexing.budget import _request_upper_tokens
+
+    base = runtime_config()
+    vlm = base.models.vlm.model_copy(
+        update={
+            "protocol": protocol,
+            "reasoning_mode": "provider_default",
+            "provider_output_token_bound": 65536,
+        }
+    )
+    models = base.models.model_copy(update={"vlm": vlm})
+    binding = resolve_model_binding(
+        models, "extraction", {"MODEL_URL": "https://model.test", "MODEL_KEY": "test"}
+    )
+    request = {"system": "Extract.", "user": "Input."}
+    _, _, body = generation_request(binding, **request, max_tokens=16384)
+    if protocol == "openai_chat":
+        assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(body)
+    else:
+        assert body["max_tokens"] == 65536
+    assert (
+        _request_upper_tokens(binding, request, 16384)
+        == len(json.dumps(body, ensure_ascii=False).encode()) + 65536
+    )
+
+
+@pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses"])
+def test_legacy_extraction_limit_only_guides_the_prompt(protocol):
+    config = runtime_config()
+    vlm = config.models.vlm.model_copy(
+        update={"protocol": protocol, "reasoning_mode": "provider_default"}
+    )
+    models = config.models.model_copy(update={"vlm": vlm})
+    binding = resolve_model_binding(
+        models, "extraction", {"MODEL_URL": "https://model.test", "MODEL_KEY": "test"}
+    )
+    _, _, body = generation_request(binding, "Extract.", "Input.", 16384)
+    assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(body)
+    system = body["messages"][0]["content"] if protocol == "openai_chat" else body["instructions"]
+    assert "13926 tokens total for reasoning and the final answer" in system
+    assert system == system_for_generation_input(models, "extraction", "Extract.", 16384)
 
 
 @pytest.mark.parametrize("protocol", ["openai_chat", "openai_responses"])
@@ -422,7 +474,7 @@ def test_profile_default_prompt_target_is_counted_and_sent(protocol):
     system = "Write a source-backed Profile."
     _, _, payload = generation_request(binding, system, "Profile evidence", cap)
     if protocol == "openai_chat":
-        assert payload["max_tokens"] == 4096
+        assert {"max_tokens", "max_completion_tokens", "max_output_tokens"}.isdisjoint(payload)
         sent_system = payload["messages"][0]["content"]
     else:
         assert "max_tokens" not in payload and "max_output_tokens" not in payload
@@ -473,18 +525,27 @@ def test_generation_rejects_unusable_or_nonterminal_visible_output(finish_reason
         }
 
 
-@pytest.mark.parametrize("content", ["", " \n\t", None])
-def test_completed_empty_generation_has_a_distinct_metered_error(content):
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"content": ""},
+        {"content": " \n\t"},
+        {"content": None},
+        {"content": "", "reasoning_content": "hidden only"},
+        {"content": None, "reasoning_content": "hidden only"},
+        {"reasoning_content": "hidden only"},
+    ],
+)
+def test_completed_empty_generation_has_a_distinct_metered_error(message):
     from oam.models.runtime import _generation_result
 
-    with pytest.raises(ModelOutputError) as captured:
+    with pytest.raises(ModelEmptyContentError) as captured:
         _generation_result(
             {
-                "choices": [{"finish_reason": "stop", "message": {"content": content}}],
+                "choices": [{"finish_reason": "stop", "message": message}],
                 "usage": {"prompt_tokens": 10, "completion_tokens": 0, "total_tokens": 10},
             }
         )
-    assert type(captured.value).__name__ == "ModelEmptyContentError"
     assert captured.value.usage.total_tokens == 10
     assert captured.value.usage.coverage == "complete"
 
@@ -493,7 +554,12 @@ def test_completed_empty_generation_has_a_distinct_metered_error(content):
     ("finish_reason", "message"),
     [
         ("stop", {"content": "", "refusal": "refused"}),
-        ("stop", {"content": "", "reasoning_content": "hidden only"}),
+        ("stop", {"content": "", "reasoning_content": "hidden", "refusal": "refused"}),
+        ("stop", {"content": "", "reasoning_content": {"invalid": True}}),
+        ("stop", {"content": "", "reasoning_content": []}),
+        ("stop", {"reasoning_content": "  "}),
+        ("stop", {"content": "", "reasoning_content": "hidden", "function_call": {"name": "f"}}),
+        ("stop", {"reasoning_content": "hidden", "tool_calls": [{"id": "call-1"}]}),
         ("stop", {"content": None, "tool_calls": [{"id": "call-1"}]}),
         ("stop", {}),
         ("stop", {"content": 0}),
@@ -506,7 +572,7 @@ def test_other_invalid_generation_is_not_classified_as_completed_empty(finish_re
 
     with pytest.raises(ModelOutputError) as captured:
         _generation_result({"choices": [{"finish_reason": finish_reason, "message": message}]})
-    assert type(captured.value).__name__ != "ModelEmptyContentError"
+    assert not isinstance(captured.value, ModelEmptyContentError)
 
 
 def test_generation_rejects_low_output_budget_and_invalid_deadline_before_dispatch():
@@ -557,7 +623,11 @@ def test_missing_usage_remains_unknown_and_http_errors_are_logged(caplog):
 
 @pytest.mark.parametrize(
     ("body", "message"),
-    [(b"not JSON", "invalid JSON"), (b"[]", "a non-object response")],
+    [
+        (b"not JSON", "invalid JSON"),
+        (b"<html>Gateway</html>", "invalid JSON"),
+        (b"[]", "a non-object response"),
+    ],
 )
 def test_generation_logs_unusable_http_response(body, message, caplog):
     with httpx.Client(
@@ -566,13 +636,56 @@ def test_generation_logs_unusable_http_response(body, message, caplog):
         runtime = RuntimeModels(
             runtime_config(), {"MODEL_URL": "http://model.test", "MODEL_KEY": "k"}, http
         )
-        with pytest.raises(ModelOutputError, match=message):
+        with pytest.raises(ModelEnvelopeError, match=message) as caught:
             runtime.generate(
                 "extraction", system="s", user="u", max_output_tokens=1024, timeout_seconds=1
             )
+    assert caught.value.usage.total_tokens is None
     assert f"role=extraction outcome=invalid_response reason=model endpoint returned {message}" in (
         caplog.text
     )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"choices": []},
+        {"choices": None},
+        {"choices": [None]},
+        {"choices": [{"finish_reason": "stop"}]},
+        {"choices": [{"finish_reason": "stop", "message": None}]},
+        {"choices": [{"message": {"content": "{}"}}]},
+        {"choices": [{"finish_reason": "stop", "message": {}}]},
+        {"choices": [{"finish_reason": "stop", "message": {"content": 0}}]},
+    ],
+)
+def test_broken_generation_envelope_retains_reported_usage(body):
+    from oam.models.runtime import _generation_result
+
+    with pytest.raises(ModelEnvelopeError) as caught:
+        _generation_result({**body, "usage": {"prompt_tokens": 10, "completion_tokens": 4}})
+    assert caught.value.usage.total_tokens == 14
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"error": {"message": "rejected"}},
+        {"choices": [{"finish_reason": "content_filter"}]},
+        {"choices": [{"finish_reason": "tool_calls", "message": {}}]},
+        {"choices": [{"finish_reason": "stop", "message": {"refusal": "no"}}]},
+        {"choices": [None, {"message": {"refusal": "no"}}]},
+        {"choices": [{"finish_reason": "stop", "message": {"tool_calls": [{"id": "x"}]}}]},
+        {"choices": [], "usage": {"prompt_tokens": -1}},
+    ],
+)
+def test_provider_rejection_and_invalid_accounting_are_not_envelope_retries(body):
+    from oam.models.runtime import _generation_result
+
+    with pytest.raises(ModelOutputError) as caught:
+        _generation_result(body)
+    assert type(caught.value) is ModelOutputError
 
 
 @pytest.mark.parametrize(
@@ -795,7 +908,7 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
         assert request.url.path == "/v1/messages"
         assert request.headers["x-api-key"] == "test"
         assert request.headers["anthropic-version"]
-        assert payload["max_tokens"] == (8192 if vision else 64000)
+        assert payload["max_tokens"] == 128_000
         return httpx.Response(
             200,
             json={
@@ -841,9 +954,69 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
 
 
 @pytest.mark.parametrize(
-    "protocol,body",
+    "protocol,body,expected_error",
     [
-        ("openai_responses", {"status": "completed", "output": [{"type": "reasoning"}]}),
+        (
+            "openai_responses",
+            {
+                "status": "incomplete",
+                "incomplete_details": {"reason": "max_output_tokens"},
+                "output": None,
+            },
+            ModelOutputTooLongError,
+        ),
+        (
+            "anthropic_messages",
+            {"stop_reason": "max_tokens", "content": None},
+            ModelOutputTooLongError,
+        ),
+        ("openai_chat", {"choices": []}, ModelEnvelopeError),
+        ("openai_chat", {"error": {"message": "rejected"}}, ModelOutputError),
+        ("anthropic_messages", {"stop_reason": "refusal", "content": None}, ModelOutputError),
+        (
+            "anthropic_messages",
+            {"stop_reason": "tool_use", "content": [{"type": "tool_use"}]},
+            ModelOutputError,
+        ),
+        ("openai_responses", {"status": "failed", "output": None}, ModelOutputError),
+        (
+            "openai_responses",
+            {
+                "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
+                "usage": {"input_tokens": 10, "output_tokens": 2},
+            },
+            ModelOutputError,
+        ),
+        (
+            "openai_responses",
+            {
+                "status": "completed",
+                "output": [
+                    None,
+                    {"type": "message", "content": [{"type": "refusal", "refusal": "no"}]},
+                ],
+            },
+            ModelOutputError,
+        ),
+        (
+            "openai_chat",
+            {
+                "choices": [
+                    {"finish_reason": "stop", "message": {"content": "<think>private</think> "}}
+                ]
+            },
+            ModelEmptyContentError,
+        ),
+        (
+            "openai_chat",
+            {"choices": [{"finish_reason": "stop", "message": {"content": "<think>unfinished"}}]},
+            ModelOutputError,
+        ),
+        (
+            "openai_responses",
+            {"status": "completed", "output": [{"type": "reasoning"}]},
+            ModelEmptyContentError,
+        ),
         (
             "openai_responses",
             {
@@ -851,6 +1024,7 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
                 "incomplete_details": {"reason": "max_output_tokens"},
                 "output": [],
             },
+            ModelOutputTooLongError,
         ),
         (
             "openai_responses",
@@ -858,14 +1032,17 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
                 "status": "completed",
                 "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "no"}]}],
             },
+            ModelOutputError,
         ),
         (
             "anthropic_messages",
             {"stop_reason": "refusal", "content": [{"type": "text", "text": "no"}]},
+            ModelOutputError,
         ),
         (
             "anthropic_messages",
             {"stop_reason": "max_tokens", "content": [{"type": "text", "text": "partial"}]},
+            ModelOutputTooLongError,
         ),
         (
             "anthropic_messages",
@@ -873,10 +1050,13 @@ def test_generation_protocol_wire_contract_and_visible_result(protocol, vision):
                 "stop_reason": "end_turn",
                 "content": [{"type": "thinking", "thinking": "not an answer"}],
             },
+            ModelEmptyContentError,
         ),
     ],
 )
-def test_new_protocols_reject_incomplete_refused_or_reasoning_only_output(protocol, body):
+def test_protocols_reject_incomplete_refused_or_reasoning_only_output(
+    protocol, body, expected_error
+):
     base = runtime_config()
     values = base.models.model_dump(mode="json")
     values["vlm"].update(protocol=protocol, reasoning_mode="provider_default")
@@ -885,7 +1065,7 @@ def test_new_protocols_reject_incomplete_refused_or_reasoning_only_output(protoc
         httpx.Client(
             transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
         ) as http,
-        pytest.raises(ModelOutputError),
+        pytest.raises(ModelOutputError) as captured,
     ):
         RuntimeModels(
             config, {"MODEL_URL": "https://model.example", "MODEL_KEY": "test"}, http
@@ -896,6 +1076,7 @@ def test_new_protocols_reject_incomplete_refused_or_reasoning_only_output(protoc
             max_output_tokens=1024,
             timeout_seconds=2,
         )
+    assert type(captured.value) is expected_error
 
 
 @pytest.mark.parametrize("split", [False, True])
@@ -913,7 +1094,18 @@ def test_chat_reasoning_split_changes_index_identity(split):
 @pytest.mark.parametrize(
     "protocol,body",
     [
+        (
+            "openai_responses",
+            {
+                "status": "completed",
+                "output": [{"type": "message", "content": [{"type": "output_text", "text": "{}"}]}],
+            },
+        ),
+        ("openai_responses", {"status": "completed", "output": [{}]}),
+        ("anthropic_messages", {"stop_reason": "end_turn", "content": [{}]}),
         ("openai_responses", {"status": "completed", "output": [None]}),
+        ("openai_responses", {"status": "completed"}),
+        ("anthropic_messages", {"stop_reason": "end_turn"}),
         (
             "openai_responses",
             {"status": "incomplete", "incomplete_details": "malformed", "output": []},
@@ -930,7 +1122,7 @@ def test_malformed_protocol_output_is_a_model_error(protocol, body):
         httpx.Client(
             transport=httpx.MockTransport(lambda _: httpx.Response(200, json=body))
         ) as http,
-        pytest.raises(ModelOutputError),
+        pytest.raises(ModelEnvelopeError),
     ):
         RuntimeModels(
             config, {"MODEL_URL": "https://model.example", "MODEL_KEY": "test"}, http

@@ -67,7 +67,11 @@ class ModelOutputTooLongError(ModelOutputError):
 
 
 class ModelEmptyContentError(ModelOutputError):
-    """Generation stopped without visible content, a refusal or another output."""
+    """Generation stopped with no visible answer, possibly after reasoning."""
+
+
+class ModelEnvelopeError(ModelOutputError):
+    """The provider returned a successful HTTP response with a broken JSON envelope."""
 
 
 class FrozenResult(BaseModel):
@@ -563,7 +567,7 @@ class RuntimeModels:
             reason,
             call_id,
         )
-        raise ModelOutputError(reason) from cause
+        raise ModelEnvelopeError(reason, usage=Usage()) from cause
 
     def _dispatch(
         self,
@@ -669,33 +673,44 @@ class RuntimeModels:
 
 def _generation_result(body: dict[str, Any]) -> ModelResult:
     usage = _usage(body.get("usage"))
-    try:
-        choices = body["choices"]
-        if not isinstance(choices, list) or len(choices) != 1:
-            raise ValueError
-        choice = choices[0]
-        message = choice["message"]
-        if choice.get("finish_reason") == "length":
-            raise ModelOutputTooLongError(
-                "generation reached its completion-token limit", usage=usage
-            )
-        if not isinstance(message, dict) or choice.get("finish_reason") != "stop":
-            raise ValueError
-        content = message["content"]
-        if message.get("refusal"):
-            raise ValueError
-        if content is None or (isinstance(content, str) and not content.strip()):
-            if message.get("reasoning_content") or message.get("tool_calls"):
-                raise ValueError
-            raise ModelEmptyContentError("generation stopped with empty content", usage=usage)
-        if not isinstance(content, str):
-            raise ValueError
-    except (ModelOutputTooLongError, ModelEmptyContentError):
-        raise
-    except (KeyError, TypeError, ValueError) as exc:
+    if body.get("error") is not None:
         raise ModelOutputError(
-            "generation requires nonempty, unrefused stop-only content", usage=usage
-        ) from exc
+            "provider rejected generation or returned unsupported output", usage=usage
+        )
+    choices = body.get("choices")
+    # A malformed sibling cannot turn an explicit rejection into a retry.
+    if isinstance(choices, list):
+        for item in choices:
+            if not isinstance(item, dict):
+                continue
+            message = item.get("message")
+            if isinstance(message, dict) and (
+                message.get("refusal") or message.get("tool_calls") or message.get("function_call")
+            ):
+                raise ModelOutputError("generation returned a refusal or tool call", usage=usage)
+            if item.get("finish_reason") not in (None, "stop", "length"):
+                raise ModelOutputError("generation did not stop normally", usage=usage)
+    if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
+        raise ModelEnvelopeError("generation requires one response choice", usage=usage)
+    choice = choices[0]
+    finish = choice.get("finish_reason")
+    if finish == "length":
+        raise ModelOutputTooLongError("generation reached its completion-token limit", usage=usage)
+    message = choice.get("message")
+    if not isinstance(message, dict):
+        raise ModelEnvelopeError("generation has no message object", usage=usage)
+    if finish is None:
+        raise ModelEnvelopeError("generation has no finish reason", usage=usage)
+    content = message.get("content")
+    if content is not None and not isinstance(content, str):
+        raise ModelEnvelopeError("generation content must be text or null", usage=usage)
+    if content is None or not content.strip():
+        reasoning = message.get("reasoning_content")
+        if reasoning is not None and not isinstance(reasoning, str):
+            raise ModelEnvelopeError("generation reasoning must be text or null", usage=usage)
+        if "content" not in message and not (reasoning or "").strip():
+            raise ModelEnvelopeError("generation message has no content field", usage=usage)
+        raise ModelEmptyContentError("generation stopped with empty content", usage=usage)
     return ModelResult(content=content, usage=usage)
 
 

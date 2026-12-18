@@ -2037,6 +2037,99 @@ def test_interaction_preserves_assistant_attribution_at_fact_publication(resume)
     assert models.generated_roles == ([] if resume else ["extraction"])
 
 
+@pytest.mark.parametrize("grouped", [False, True])
+def test_assistant_recap_stays_in_source_while_new_method_is_published(monkeypatch, grouped):
+    from oam.contracts.evidence import EvidenceAppendRequest
+    from oam.indexing.entities import EntityRepository
+
+    intro = "Lena volunteers with Omar at the library"
+    recap = intro + ", and she owns a cello."
+    method = "I sort the photos by date before renaming them."
+    passages = [("assistant", recap + " " + method)]
+    if grouped:
+        passages.insert(0, ("user", "What is your filing method?"))
+    request = EvidenceAppendRequest(
+        source_id="document",
+        messages=[
+            dict(
+                message_id=str(i),
+                role=role,
+                content=text,
+                learning_eligible=True,
+                event_time="2026-09-23T00:00:01Z",
+            )
+            for i, (role, text) in enumerate(passages)
+        ],
+    )
+    refs = [
+        dict(
+            id="r1",
+            role="user",
+            text="Lena asked about renting a cello.",
+            entities=[dict(name="Lena", name_id="n1")],
+        ),
+        dict(
+            id="r2",
+            role="user",
+            text="Lena volunteers with Omar at the library.",
+            entities=[dict(name="Omar", name_id="n2")],
+        ),
+    ]
+    mentions = [
+        dict(
+            name=name,
+            quote=name,
+            object=name,
+            decision="same",
+            reference_id=ref["id"],
+            reference_name_id=ref["entities"][0]["name_id"],
+        )
+        for name, ref in zip(("Lena", "Omar"), refs, strict=True)
+    ]
+    claims = [
+        dict(text="Lena volunteers with Omar.", quote=intro, entity_mentions=mentions),
+        dict(
+            text="Lena owns a cello.",
+            quote=recap,
+            entity_mentions=[
+                *mentions,
+                dict(name="cello", quote="cello", object="item", decision="new"),
+            ],
+        ),
+        dict(text=method, quote=method),
+    ]
+    if grouped:
+        for claim in claims:
+            claim["passage_id"] = "p1"
+
+    class Replies(LocalModels):
+        def generate(self, role, **kwargs):
+            self.generated_roles.append(role)
+            return ModelResult(
+                content=json.dumps(dict(outcome="facts", facts=claims)), usage=Usage()
+            )
+
+    monkeypatch.setattr(index_source, "freeze_extraction_references", lambda *a, **kw: refs)
+
+    def publish_without_database(repository, *args, **kwargs):
+        repository.diagnostics = []
+
+    monkeypatch.setattr(EntityRepository, "publish_fact", publish_without_database)
+    store = MemoryStore(content=b"", input_role="interaction")
+    models = Replies()
+    ids, diagnostics = index_source._index_interaction(store.config, store, models, request)
+    assert not diagnostics
+    assert models.generated_roles == ["extraction"]
+    assert [u["text"] for u in store.units if u["kind"] == "passage"] == [
+        text for _, text in passages
+    ]
+    facts = [u for u in store.units if u["kind"] == "fact"]
+    assert [u["text"] for u in facts] == ["Assistant: " + method]
+    assert facts[0]["ordinal"] == 2
+    assert ids == [facts[0]["memory_id"]]
+    assert list(models.embedding_batches[-1]) == ["Assistant: " + method]
+
+
 @pytest.mark.parametrize("broken_log", [False, True], ids=["logged", "broken-pipe"])
 def test_interaction_reports_contained_quotes_without_dropping_facts(
     capsys, monkeypatch, broken_log
@@ -2291,7 +2384,8 @@ def test_concurrent_extraction_refusals_report_zero_only_for_local_failures(sibl
         assert caught.value.usage.coverage == "complete"
 
 
-def test_fact_publication_persists_its_diagnostics_with_the_fact(monkeypatch):
+@pytest.mark.parametrize("role", ["user", "assistant"])
+def test_fact_publication_persists_its_diagnostics_with_the_fact(monkeypatch, role):
     from oam.indexing.chunker import TextChunk
     from oam.indexing.extraction import Fact, FactExtraction
 
@@ -2305,16 +2399,16 @@ def test_fact_publication_persists_its_diagnostics_with_the_fact(monkeypatch):
                 output_index=0,
                 text="A stored fact.",
                 quote="A stored fact.",
-                related_existing_ids=("unavailable",),
+                related_existing_ids=("unavailable", "prior"),
             ),
         ),
         usage=Usage(),
     )
-    monkeypatch.setattr(index_source, "eligible_reference_ids", lambda *args: set())
+    monkeypatch.setattr(index_source, "eligible_reference_ids", lambda *args: {"prior"})
     diagnostics = []
     index_source._publish_facts(
         store,
-        {"passage": (message, "evidence", {}, chunk)},
+        {"passage": (message, "evidence", {"role": role}, chunk)},
         result,
         ((1.0, 0.0),),
         texts=("A stored fact.",),
@@ -2323,6 +2417,10 @@ def test_fact_publication_persists_its_diagnostics_with_the_fact(monkeypatch):
     )
     assert diagnostics[0]["code"] == "ineligible_reference"
     assert store.stages["extraction_diagnostics"] == diagnostics
+    expected = ["prior"] if role == "user" else None
+    assert store.units[0]["locator"].get("related_existing_ids") == expected
+    support = next(p[-1].obj for sql, p in store.statements if "INSERT INTO support" in sql)
+    assert "related_existing_ids" not in support
 
 
 def test_extraction_sliding_window_embeds_ready_facts_before_slow_sibling_finishes(monkeypatch):

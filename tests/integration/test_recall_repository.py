@@ -176,6 +176,35 @@ def test_default_lexical_ranker_adds_owner_local_bm25_to_cover_density(recall_da
     )
 
 
+def test_bm25_uses_the_same_addition_order_across_join_plans(recall_database):
+    from oam.retrieval.repository import RecallRepository
+
+    db, auth = recall_database
+    query = "木材 运输 许可 轮船 港口 司机 仓库 报告 检查 交货"
+    words = query.split()
+    for i in range(36):
+        text = " ".join(word for j, word in enumerate(words) for _ in range((i + j) % (2 + j % 4)))
+        add_fact(db, auth, f"note-{i}", text or "unrelated")
+    db.execute("ANALYZE bm25_postings")
+    db.execute("ANALYZE bm25_term_stats")
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    db.execute("SET LOCAL ROLE oam_api")
+    repo = RecallRepository(
+        db,
+        auth,
+        config,
+        deadline=time.monotonic() + 5,
+        request=SearchRequest(query=query, recall_level="normal", include={"chunks": True}),
+    )
+    db.execute("SET LOCAL enable_nestloop = off")
+    db.execute("SET LOCAL enable_mergejoin = off")
+    baseline = repo.lexical(query, 24)
+    assert len(baseline) > 10
+    db.execute("SET LOCAL enable_hashjoin = off")
+    db.execute("SET LOCAL enable_mergejoin = on")
+    assert repo.lexical(query, 24) == baseline
+
+
 def add_user_passage(connection, authority, node_id, text, mentioned_at, *, direction=1.0):
     add_fact(connection, authority, node_id, text, direction=direction)
     connection.execute(
@@ -1116,6 +1145,7 @@ def test_readiness_selects_current_operations_without_rescanning_each_history(re
 
     repository._execute = explain
     assert repository.user_state() == {
+        "has_name_changes": False,
         "index_generation_id": "generation",
         "policy_epoch": 0,
         "accepted_seq": 0,
@@ -2051,3 +2081,217 @@ def test_empty_user_recall_returns_empty_result(recall_database):
     ).search(authority, SearchRequest(query="apple", recall_level="fast"))
     assert result["items"] == []
     assert result["context"] == ""
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "unique",
+        "ambiguous",
+        "stale_seed",
+        "one_term",
+        "outside_quote",
+        "common",
+        "overlap",
+        "repeated",
+        "prefix",
+    ],
+)
+def test_later_original_requires_semantic_and_grounded_lexical_support(recall_database, case):
+    from oam.retrieval.repository import RecallRepository
+
+    db, auth = recall_database
+    first, later = "2026-03-02T08:00:00Z", "2026-03-04T08:00:00Z"
+    anchor = {
+        "overlap": "王小明买了雨伞",
+        "repeated": "小满今天去了小满堂",
+        "prefix": "Snowfall changed the snow",
+    }.get(case, "Orchard fence survey is pending")
+    update = {
+        "one_term": "Another survey arrived",
+        "overlap": "王小明准备去游泳",
+        "repeated": "小满堂开门了",
+        "prefix": "Snowfall and snow",
+    }
+    add_user_passage(db, auth, "prior", anchor, first)
+    scope = auth.tenant_id, auth.user_id
+    db.execute(
+        "UPDATE support SET span=%s WHERE tenant_id=%s AND user_id=%s AND memory_id='prior'",
+        (Jsonb({"role": "user", "quote": "survey" if case == "outside_quote" else anchor}), *scope),
+    )
+    for uid, text, at, score in [
+        (
+            "answer",
+            update.get(case, "The fence survey arrived"),
+            later,
+            0.85,
+        ),
+        ("old", "Orchard fence survey", first, 0.99),
+        ("unrelated", "Orchard fence survey", later, 0.35),
+        ("wrong_speaker", "Orchard fence survey", later, 0.98),
+        ("revoked", "Orchard fence survey", later, 0.99),
+        ("other_generation", "Orchard fence survey", later, 0.96),
+    ]:
+        add_user_passage(db, auth, uid, text, at, direction=score)
+    if case == "ambiguous":
+        add_user_passage(db, auth, "rival", "Another fence survey arrived", later, direction=0.81)
+    if case == "common":
+        for i in range(24):
+            add_user_passage(db, auth, f"fence{i}", "Fence painting", later, direction=0.95)
+    db.execute(
+        "UPDATE evidence SET learning_eligible=false "
+        "WHERE tenant_id=%s AND user_id=%s AND evidence_id=%s",
+        (*scope, "prior" if case == "stale_seed" else "revoked"),
+    )
+    db.execute(
+        "UPDATE search_units SET locator=%s WHERE tenant_id=%s AND user_id=%s "
+        "AND unit_id='wrong_speaker_passage'",
+        (Jsonb({"role": "assistant"}), *scope),
+    )
+    db.execute(
+        "UPDATE search_units SET generation_id='other' WHERE tenant_id=%s AND user_id=%s "
+        "AND unit_id='other_generation_passage'",
+        scope,
+    )
+    db.execute(
+        "UPDATE passages SET generation_id='other' WHERE tenant_id=%s AND user_id=%s "
+        "AND passage_id='other_generation'",
+        scope,
+    )
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    db.execute("SET LOCAL ROLE oam_api")
+    repo = RecallRepository(db, auth, config, deadline=time.monotonic() + 5)
+    assert repo.later_user_original("prior", "prior_passage") == (
+        "answer_passage" if case in {"unique", "common", "prefix"} else None
+    )
+
+
+@pytest.mark.parametrize("overflow", [False, True])
+def test_reference_candidates_are_private_bounded_and_current(recall_database, overflow):
+    from oam.retrieval.repository import RecallRepository
+
+    db, auth = recall_database
+    scope = auth.tenant_id, auth.user_id
+    first, later = "2026-04-03T00:00:00Z", "2026-04-05T00:00:00Z"
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    names = ["prior", "later", "same_time", "assistant", "hidden", "different", "unlinked"]
+    if overflow:
+        names.extend(f"also-{i}" for i in range(config.search.links_per_seed))
+    for name in names:
+        when = first if name in {"prior", "same_time"} else later
+        add_user_passage(db, auth, name, "Harbor license paperwork", when)
+        private = {"role": "assistant" if name == "assistant" else "user"}
+        if name not in {"prior", "unlinked"}:
+            private["related_existing_ids"] = ["prior"]
+        db.execute(
+            "UPDATE search_units SET locator=locator||%s, mentioned_at=%s "
+            "WHERE tenant_id=%s AND user_id=%s AND unit_id=%s",
+            (Jsonb(private), when, *scope, name),
+        )
+    db.execute(
+        "UPDATE support SET support_kind='source',span=span||%s WHERE tenant_id=%s AND user_id=%s",
+        (Jsonb({"role": "user"}), *scope),
+    )
+    db.execute(
+        "UPDATE evidence SET learning_eligible=false WHERE tenant_id=%s AND user_id=%s "
+        "AND evidence_id='hidden'",
+        scope,
+    )
+    db.execute(
+        "UPDATE search_units SET generation_id='another' WHERE tenant_id=%s AND user_id=%s "
+        "AND source_id='different'",
+        scope,
+    )
+    db.execute("SET LOCAL ROLE oam_api")
+    repo = RecallRepository(db, auth, config, deadline=time.monotonic() + 5)
+    expected = [] if overflow else [("later", "later_passage")]
+    assert repo.referencing_user_facts("prior") == expected
+    assert "related_existing_ids" not in str(repo.hydrate(("later",)))
+    assert repo.referencing_user_facts("prior", single_reference=True) == expected
+    db.execute("RESET ROLE")
+    db.execute(
+        "UPDATE search_units SET locator=locator||%s "
+        "WHERE tenant_id=%s AND user_id=%s AND unit_id='later'",
+        (Jsonb({"related_existing_ids": ["prior", "another"]}), *scope),
+    )
+    db.execute("SET LOCAL ROLE oam_api")
+    assert repo.referencing_user_facts("prior", single_reference=True) == []
+    assert repo.referencing_user_facts("prior") == expected
+
+
+@pytest.mark.parametrize("ranking", ["whole_query", "per_term"])
+@pytest.mark.parametrize("multiple_subjects", [False, True])
+def test_entity_reference_requires_one_eligible_fact_before_lexical_limit(
+    recall_database, ranking, multiple_subjects
+):
+    from oam.indexing.entities import EntityRepository
+    from oam.retrieval.repository import RecallRepository
+
+    db, auth = recall_database
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    entities = EntityRepository(
+        db, config, generation_id="generation", key=(auth.tenant_id, auth.user_id)
+    )
+    request = SearchRequest(
+        query="Atlas survey",
+        recall_level="fast",
+        overrides={"entity_semantic_graph": "corroborated", "lexical_ranking": ranking},
+    )
+    repo = RecallRepository(db, auth, config, deadline=time.monotonic() + 5, request=request)
+    initial = "Atlas survey near Beacon Harbor" if multiple_subjects else "Atlas survey"
+    for node, text in [("port", initial), ("other", "Atlas passage")]:
+        add_fact(db, auth, node, text)
+        names = ("Atlas", "Beacon Harbor") if node == "port" and multiple_subjects else ("Atlas",)
+        entities.publish_fact(node, names, text)
+        db.execute("SET LOCAL ROLE oam_api")
+        hit = repo.lexical(request.query, 1)[0]
+        assert hit["unit_id"] == "port" and hit["entity_match"]
+        eligible = node == "port" and not multiple_subjects
+        assert hit.get("sole_entity_fact") == ("port" if eligible else None)
+        db.execute("RESET ROLE")
+
+
+def test_earlier_user_reference_needs_one_visible_direct_target(recall_database):
+    from oam.retrieval.repository import RecallRepository
+
+    db, auth = recall_database
+    scope = auth.tenant_id, auth.user_id
+    earlier = "2026-04-03T00:00:00Z"
+    later = "2026-04-05T00:00:00Z"
+    for name, refs in {
+        "prior": [],
+        "repeat": ["prior"],
+        "ambiguous": ["prior", "another"],
+        "self": ["self"],
+        "wrong": ["foreign"],
+        "assistant": ["prior"],
+    }.items():
+        when = earlier if name == "prior" else later
+        add_user_passage(db, auth, name, "Harbor license paperwork", when)
+        locator = {
+            "role": "assistant" if name == "assistant" else "user",
+            "related_existing_ids": refs,
+        }
+        db.execute(
+            "UPDATE search_units SET locator=locator||%s, mentioned_at=%s "
+            "WHERE tenant_id=%s AND user_id=%s AND unit_id=%s",
+            (Jsonb(locator), when, *scope, name),
+        )
+    db.execute(
+        "UPDATE support SET support_kind='source',span=span||%s WHERE tenant_id=%s AND user_id=%s",
+        (Jsonb({"role": "user"}), *scope),
+    )
+    db.execute("SET LOCAL ROLE oam_api")
+    config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    repo = RecallRepository(db, auth, config, deadline=time.monotonic() + 5)
+    seeds = ["prior", "repeat", "ambiguous", "self", "wrong", "assistant"]
+    assert repo.earlier_user_references(seeds) == [("repeat", "prior", "prior_passage")]
+    assert "related_existing_ids" not in str(repo.hydrate(("repeat",)))
+    db.execute("RESET ROLE")
+    db.execute(
+        "UPDATE evidence SET learning_eligible=false WHERE tenant_id=%s AND user_id=%s "
+        "AND evidence_id='prior'",
+        scope,
+    )
+    db.execute("SET LOCAL ROLE oam_api")
+    assert repo.earlier_user_references(seeds) == []

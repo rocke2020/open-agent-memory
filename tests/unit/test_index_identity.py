@@ -443,6 +443,18 @@ def test_selective_extraction_with_aliases_invalidates_prior_checkpoints(monkeyp
         "oam-source-fact-insight-v79",
         "oam-source-fact-insight-v80",
         "oam-source-fact-insight-v81",
+        "oam-source-fact-insight-v82",
+        "oam-source-fact-insight-v83",
+        "oam-source-fact-insight-v84",
+        "oam-source-fact-insight-v85",
+        "oam-source-fact-insight-v86",
+        "oam-source-fact-insight-v87",
+        "oam-source-fact-insight-v88",
+        "oam-source-fact-insight-v89",
+        "oam-source-fact-insight-v90",
+        "oam-source-fact-insight-v91",
+        "oam-source-fact-insight-v92",
+        "oam-source-fact-insight-v93",
     ):
         monkeypatch.setattr(identity, "INDEX_RECIPE", previous)
         assert identity.index_generation(config, {}) != current

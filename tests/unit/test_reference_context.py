@@ -178,3 +178,109 @@ def test_complete_input_limit_keeps_new_evidence_and_drops_whole_reference_recor
         <= budget
     )
     assert envelope["center"]["text"] == "New eligible evidence. " * 100
+
+
+def test_only_packed_competing_names_share_one_label_per_owner():
+    config = load_config(default_config_path()).config
+    coach = {"name_id": "coach", "name": "Alex", "quote": "Alex"}
+    chef = {"name_id": "chef", "name": "ＡＬＥＸ", "quote": "ＡＬＥＸ"}
+    alias = {"name_id": "alias", "name": "Lex", "quote": "Lex"}
+    refs = (
+        {
+            "id": "new",
+            "text": "Alex called",
+            "role": "user",
+            "mentioned_at": "2026-05-01",
+            "entities": [coach, alias],
+        },
+        {"id": "other", "text": "ＡＬＥＸ cooks", "role": "user", "entities": [chef]},
+        {
+            "id": "intro",
+            "text": "Alex teaches swimming",
+            "role": "user",
+            "mentioned_at": "2026-01-01",
+            "entities": [coach, alias],
+        },
+    )
+    original = deepcopy(refs)
+    envelope = {"center": {"text": "Alex, also known as Lex"}}
+    packed = pack_reference_facts(refs, envelope, config)
+    assert packed == [{**refs[0], "entities": [alias]}, refs[1], refs[2]]
+    limited = config.model_copy(
+        update={"extraction": config.extraction.model_copy(update={"reference_max_facts": 2})}
+    )
+    # Prefer the identifying introduction over recent activity when only two fit.
+    assert pack_reference_facts(refs, envelope, limited) == list(refs[1:])
+    assert pack_reference_facts(refs[::2], envelope, config) == list(refs[::2])
+    assert refs == original
+
+
+@pytest.mark.parametrize("budget", ["count", "tokens", "model", "cannot-fit"])
+def test_keep_complete_namesake_evidence_before_surplus_activity(budget):
+    config = load_config(default_config_path()).config
+    envelope = {"center": {"text": "Morgan spoke to Lee."}}
+    activity = {
+        "id": "activity",
+        "text": "They were in a meeting together. " * 120,
+        "entities": [dict(name="Lee", name_id="lee", quote="Lee")],
+    }
+    anchors = [
+        dict(
+            id="one",
+            text="Morgan arrived. Morgan is my cousin, not the pianist.",
+            entities=[dict(name="Morgan", name_id="family", quote="Morgan")],
+        ),
+        dict(
+            id="two",
+            text="Morgan is a pianist in the trio.",
+            entities=[dict(name="Morgan", name_id="music", quote="Morgan")],
+        ),
+    ]
+    refs = (activity, *anchors)
+    limit = model_input_tokens(
+        REFERENCE_EXTRACTION_SYSTEM, {**envelope, "reference_facts": anchors}
+    )
+    setting = {
+        "count": {"reference_max_facts": 2},
+        "tokens": {"reference_max_input_tokens": 145},
+        "model": {"max_input_tokens": limit},
+        "cannot-fit": {"max_input_tokens": limit - 5},
+    }[budget]
+    config = config.model_copy(update={"extraction": config.extraction.model_copy(update=setting)})
+    packed = pack_reference_facts(refs, envelope, config)
+    labelled = [r for r in packed if any(n["name"] == "Morgan" for n in r.get("entities", ()))]
+    assert labelled == ([] if budget == "cannot-fit" else anchors)
+    assert (
+        model_input_tokens(REFERENCE_EXTRACTION_SYSTEM, {**envelope, "reference_facts": packed})
+        <= config.extraction.max_input_tokens
+    )
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_optional_context_never_displaces_complete_namesake_pair(grouped):
+    config = load_config(default_config_path()).config
+    owner = {"center": {"text": "Sid brought a book."}}
+    envelope = {"passages": [owner]} if grouped else owner.copy()
+    envelope["previous_context_only"] = ""
+    refs = [
+        dict(
+            id="aa", text="Sid writes.", entities=[dict(name="Sid", quote="Sid", name_id="author")]
+        ),
+        dict(
+            id="bb", text="Sid drives.", entities=[dict(name="Sid", quote="Sid", name_id="driver")]
+        ),
+    ]
+    limit = model_input_tokens(REFERENCE_EXTRACTION_SYSTEM, {**envelope, "reference_facts": refs})
+    config = config.model_copy(
+        update={"extraction": config.extraction.model_copy(update={"max_input_tokens": limit})}
+    )
+    envelope["previous_context_only"] = "The weather was sunny. " * 5
+    packed = pack_reference_facts(tuple(refs), envelope, config)
+    assert packed == refs and envelope["previous_context_only"] == ""
+    assert (envelope["passages"][0] if grouped else envelope)["center"] == {
+        "text": "Sid brought a book."
+    }
+    assert (
+        model_input_tokens(REFERENCE_EXTRACTION_SYSTEM, {**envelope, "reference_facts": packed})
+        <= limit
+    )

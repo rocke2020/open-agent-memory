@@ -15,13 +15,15 @@ from oam.db.ann import configure_ann
 from oam.db.eligibility import ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
 from oam.indexing.entity_candidates import (
     eligible_entity_name_candidates,
+    history_cte,
     merge_reference_ids,
     source_query_text,
 )
+from oam.indexing.entity_names import normalize_entity_text
 from oam.indexing.store import IndexStore, input_digest
 
 
-def reference_candidate_ids(connection, authority, config, vectors):
+def reference_candidate_ids(connection, authority, config, vectors, *, history=None):
     """Merge at most K owner-qualified ANN results per query, before existing name fusion."""
     if not vectors or not config.extraction.reference_max_facts:
         return []
@@ -30,24 +32,26 @@ def reference_candidate_ids(connection, authority, config, vectors):
         "current_setting('plan_cache_mode')"
     ).fetchone()
     configure_ann(connection, config)
-    probes = ",".join("(%s::vector)" for _ in vectors)
+    bindings = {f"vector{i}": str(list(vector)) for i, vector in enumerate(vectors)}
+    probes = ",".join(f"(%({key})s::vector)" for key in bindings)
     rows = connection.execute(
-        f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}), "
+        f"WITH {history_cte(history)}eligible AS NOT MATERIALIZED "
+        f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}), "
         f"probes AS MATERIALIZED (SELECT * FROM (VALUES {probes}) v(embedding)) "
         "SELECT n.unit_id,min(n.distance) AS distance FROM probes p CROSS JOIN LATERAL ("
         "SELECT u.unit_id,u.embedding <=> p.embedding AS distance FROM search_units u "
-        "WHERE u.tenant_id=%s AND u.user_id=%s AND u.kind='fact' "
+        "WHERE u.tenant_id=%(tenant)s AND u.user_id=%(user)s AND u.kind='fact' "
         "AND (SELECT true FROM eligible f "
         "WHERE (f.tenant_id,f.user_id,f.unit_id)=(u.tenant_id,u.user_id,u.unit_id)) IS TRUE "
-        "ORDER BY u.embedding <=> p.embedding LIMIT %s) n "
-        "GROUP BY n.unit_id ORDER BY distance,n.unit_id LIMIT %s",
-        (
-            *(str(list(vector)) for vector in vectors),
-            authority.tenant_id,
-            authority.user_id,
-            config.extraction.reference_max_facts,
-            config.extraction.reference_max_facts,
-        ),
+        "ORDER BY u.embedding <=> p.embedding LIMIT %(limit)s) n "
+        "GROUP BY n.unit_id ORDER BY distance,n.unit_id LIMIT %(limit)s",
+        {
+            **bindings,
+            **(history or {}),
+            "tenant": authority.tenant_id,
+            "user": authority.user_id,
+            "limit": config.extraction.reference_max_facts,
+        },
         prepare=True,
     ).fetchall()
     # Vector planner preferences must not penalize the following entity queries.
@@ -60,15 +64,18 @@ def reference_candidate_ids(connection, authority, config, vectors):
     return [row[0] for row in rows]
 
 
-def eligible_reference_ids(connection, generation_id: str, ids: list[str]) -> set[str]:
+def eligible_reference_ids(
+    connection, generation_id: str, ids: list[str], *, history=None
+) -> set[str]:
     if not ids:
         return set()
     return {
         row[0]
         for row in connection.execute(
-            f"SELECT unit_id FROM ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) eligible "
-            "WHERE kind='fact' AND unit_id=ANY(%s)",
-            (ids,),
+            f"WITH {history_cte(history)}eligible AS NOT MATERIALIZED "
+            f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) "
+            "SELECT unit_id FROM eligible WHERE kind='fact' AND unit_id=ANY(%(ids)s)",
+            {**(history or {}), "ids": ids},
         ).fetchall()
     }
 
@@ -127,11 +134,32 @@ def _prioritize_name_coverage(
     return ranked
 
 
+def _restrict_witnesses(names: dict, witnesses: dict) -> None:
+    """Remove partial choices without losing activities or unrelated names."""
+    counts = {normalize_entity_text(n["name"]): n["owners"] for n in witnesses.values()}
+    offered = set()
+    for mid, labels in names.items():
+        for label in labels:
+            witness = witnesses.get(label["name_id"])
+            if witness and witness["memory_id"] == mid:
+                offered.add((mid, label["name_id"]))
+                label["quote"] = witness["quote"]
+                counts[normalize_entity_text(label["name"])] -= 1
+    for mid, labels in names.items():
+        names[mid] = [
+            label
+            for label in labels
+            if (key := normalize_entity_text(label["name"])) not in counts
+            or (not counts[key] and (mid, label["name_id"]) in offered)
+        ]
+
+
 def freeze_extraction_references(
     store: IndexStore,
     passage_id: str,
     vector,
     inputs: dict,
+    before: tuple[int, int] | None = None,
     *,
     vectors=None,
 ) -> list[dict]:
@@ -145,6 +173,16 @@ def freeze_extraction_references(
         store.source["source_id"],
         store.source["source_version"],
         store.generation_id,
+    )
+    history = (
+        {}
+        if before is None
+        else dict(
+            history_source=store.source["source_id"],
+            history_version=store.source["source_version"],
+            history_message=before[0],
+            history_passage=before[1],
+        )
     )
     stage = "references:" + passage_id
     digest = input_digest(inputs)
@@ -179,26 +217,35 @@ def freeze_extraction_references(
             if completed:
                 return references
             eligible = eligible_reference_ids(
-                connection, store.generation_id, [ref["id"] for ref in references]
+                connection, store.generation_id, [ref["id"] for ref in references], history=history
             )
             references = [
                 _restore_reference_order(ref) for ref in references if ref["id"] in eligible
             ]
-        else:
+
+        name_candidates = eligible_entity_name_candidates(
+            connection,
+            store.config,
+            generation_id=store.generation_id,
+            text=source_query_text(inputs),
+            excluded_source_id=store.source["source_id"],
+            history=history,
+        )
+        # The count precedes the SQL candidate and name caps. Only the
+        # nominated fact may carry a competing label, even on a dense hit.
+        witnesses = {
+            n["name_id"]: n for c in name_candidates for n in c["names"] if n["owners"] > 1
+        }
+        if not frozen:
             queries = vectors if vectors is not None else (vector,)
-            dense = reference_candidate_ids(connection, store.authority, store.config, queries)
-            name_candidates = eligible_entity_name_candidates(
-                connection,
-                store.config,
-                generation_id=store.generation_id,
-                text=source_query_text(inputs),
-                excluded_source_id=store.source["source_id"],
+            dense = reference_candidate_ids(
+                connection, store.authority, store.config, queries, history=history
             )
             # A single fact can support several names. Inspect the already
             # bounded whole-name pool before cutting it to the reference limit.
             whole = [c["names"][0] for c in name_candidates if c["names"][0].get("whole_han")]
             supports = list(dict.fromkeys(n["memory_id"] for n in whole))
-            if limit and len(supports) > limit:
+            if not witnesses and limit and len(supports) > limit:
                 selected_ids = supports
                 whole_ids = {n["name_id"] for n in whole}
             else:
@@ -246,7 +293,10 @@ def freeze_extraction_references(
         ).reference_entities(
             [reference["id"] for reference in references],
             preferred_name_ids=tuple(preferred_name_ids),
+            history=history,
         )
+        if witnesses:
+            _restrict_witnesses(names, witnesses)
         references = [
             {
                 **{key: value for key, value in reference.items() if key != "entities"},
