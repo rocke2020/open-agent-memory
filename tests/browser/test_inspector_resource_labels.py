@@ -4,7 +4,7 @@ import json
 from urllib.parse import parse_qs, urlparse
 
 from test_inspector_languages import inspector_browser as inspector_browser
-from test_inspector_ui import stub_operator_discovery
+from test_inspector_ui import playwright, stub_operator_discovery
 
 
 def test_resource_labels_and_filters(inspector_browser):
@@ -71,8 +71,8 @@ def test_resource_labels_and_filters(inspector_browser):
         assert page.locator("#detail h3").inner_text() == "Later report"
         assert any(query.get("after") == ["cursor-1"] for _, _, query, _ in calls)
         page.get_by_label("Filter labels (comma-separated)").fill("work，研究, annual")
-        content_or_passage = page.get_by_label("Passage text or ID", exact=True)
-        content_or_passage.fill("Revenue")
+        resource_filter = page.get_by_label("Content or filename", exact=True)
+        resource_filter.fill("Revenue")
         page.get_by_role("button", name="Apply filters", exact=True).click()
         page.wait_for_timeout(150)
         assert any(
@@ -80,12 +80,12 @@ def test_resource_labels_and_filters(inspector_browser):
             for _, path, query, _ in calls
             if path.endswith("/resources")
         )
-        content_or_passage.fill(" passage:source/001+2 ")
-        with page.expect_request("**/resources?*") as passage_filter:
+        resource_filter.fill(" Annual report + appendix.pdf ")
+        with page.expect_request("**/resources?*") as filename_filter:
             page.get_by_role("button", name="Apply filters", exact=True).click()
-        assert parse_qs(urlparse(passage_filter.value.url).query) == {
+        assert parse_qs(urlparse(filename_filter.value.url).query) == {
             "label": ["work，研究", "annual"],
-            "q": ["passage:source/001+2"],
+            "q": ["Annual report + appendix.pdf"],
         }
         page.get_by_label("Labels (comma-separated)", exact=True).wait_for()
         page.get_by_label("Labels (comma-separated)", exact=True).fill("reviewed, annual")
@@ -97,7 +97,7 @@ def test_resource_labels_and_filters(inspector_browser):
         assert page.locator("#item-list button").count() == 0
         page.locator("#language").select_option("zh-CN")
         assert page.get_by_label("筛选标签（逗号分隔）").input_value() == "work，研究, annual"
-        assert page.get_by_label("段落文本或 ID").input_value() == " passage:source/001+2 "
+        assert page.get_by_label("内容或文件名").input_value() == (" Annual report + appendix.pdf ")
         page.locator("#language").select_option("en")
         page.get_by_role("button", name="Add Resource", exact=True).click()
         assert page.get_by_label("Resource ID", exact=True).count() == 0
@@ -136,7 +136,80 @@ def test_resource_labels_and_filters(inspector_browser):
         page.locator("#connect-form button").click()
         page.locator('[data-view="resources"]').click()
         assert page.get_by_label("Filter labels (comma-separated)").input_value() == ""
-        assert content_or_passage.input_value() == ""
+        assert resource_filter.input_value() == ""
         assert not page_errors
     finally:
         context.close()
+
+
+def test_title_edit_rechecks_library_filter_membership(inspector_browser):
+    browser, url = inspector_browser
+    item = {
+        "resource_id": "report",
+        "title": "Annual report",
+        "media_type": "text/plain",
+        "active_version": 1,
+    }
+    filename = "notes.txt"
+    delayed_saves = []
+
+    def respond(route):
+        parsed = urlparse(route.request.url)
+        if parsed.path.endswith("/resources/report/title"):
+            item["title"] = route.request.post_data_json["title"]
+            if item["title"] == "Final title":
+                delayed_saves.append(route)
+                return
+            body = {"title": item["title"]}
+        elif parsed.path.endswith("/resources/report"):
+            body = item
+        elif parsed.path.endswith("/resources"):
+            query = parse_qs(parsed.query).get("q", [""])[0].lower()
+            body = {"items": [item] if query in item["title"].lower() or query in filename else []}
+        else:
+            body = {"items": []}
+        route.fulfill(json=body)
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3500)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="resources"]').click()
+        query = page.get_by_label("Content or filename", exact=True)
+        report = page.locator('#item-list [data-unit-id="report"]')
+        title_editor = page.locator("#detail .resource-title-editor")
+
+        query.fill("annual")
+        query.press("Enter")
+        report.click()
+        title_editor.get_by_text("Edit title", exact=True).click()
+        title_editor.get_by_label("Resource title").fill("Quarterly report")
+        title_editor.get_by_role("button", name="Save title").click()
+        playwright.expect(report).to_have_count(0)
+
+        query.fill(filename)
+        query.press("Enter")
+        report.click()
+        title_editor.get_by_text("Edit title", exact=True).click()
+        title_editor.get_by_label("Resource title").fill("Budget review")
+        title_editor.get_by_role("button", name="Save title").click()
+        playwright.expect(report).to_contain_text("Budget review")
+
+        query.fill("budget")
+        query.press("Enter")
+        report.click()
+        title_editor.get_by_text("Edit title", exact=True).click()
+        title_editor.get_by_label("Resource title").fill("Final title")
+        with page.expect_request("**/resources/report/title"):
+            title_editor.get_by_role("button", name="Save title").click()
+        page.get_by_role("button", name="Add Resource", exact=True).click()
+        draft = page.get_by_label("Original text", exact=True)
+        draft.fill("Unsaved notes")
+        [delayed] = delayed_saves
+        delayed.fulfill(json={"title": "Final title"})
+        playwright.expect(report).to_have_count(0)
+        playwright.expect(draft).to_have_value("Unsaved notes")

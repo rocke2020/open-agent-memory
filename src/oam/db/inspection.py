@@ -35,6 +35,11 @@ RESOURCE_ORIGINAL_VERSION = """NOT EXISTS (
           (v.tenant_id,v.user_id,v.source_id,v.source_version)
       AND archive.kind='import_collection')"""
 
+# The accepted Resource metadata is stored as evidence with no derived passages.
+RESOURCE_METADATA_EVIDENCE = """e.status='active' AND NOT EXISTS (
+    SELECT 1 FROM passages p WHERE (p.tenant_id,p.user_id,p.evidence_id)=
+    (e.tenant_id,e.user_id,e.evidence_id))"""
+
 _MEMORY_ITEMS = """
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
        i.subtype,m.category,u.origin,u.content_text AS text,
@@ -156,7 +161,14 @@ class SourceInspector:
                     "WHERE s.tenant_id=%s AND s.user_id=%s AND s.status='active' "
                     f"AND s.input_role=%s AND v.status='active' AND {RESOURCE_ORIGINAL_VERSION}),"
                     "filtered AS (SELECT a.* FROM available a WHERE a.labels @> %s::text[] "
-                    "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM passages p "
+                    "AND (%s::text IS NULL OR strpos(lower(a.title),lower(%s))>0 "
+                    "OR strpos(lower((SELECT CASE WHEN pg_input_is_valid(e.content_text,'jsonb') "
+                    "THEN e.content_text::jsonb->>'filename' END FROM evidence e "
+                    "WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)="
+                    "(a.tenant_id,a.user_id,a.resource_id,a.active_version) "
+                    f"AND {RESOURCE_METADATA_EVIDENCE} "
+                    "ORDER BY e.evidence_id LIMIT 1)),lower(%s))>0 "
+                    "OR EXISTS (SELECT 1 FROM passages p "
                     "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
                     "WHERE e.tenant_id=a.tenant_id AND e.user_id=a.user_id "
                     "AND e.source_id=a.resource_id AND e.source_version=a.active_version "
@@ -179,6 +191,8 @@ class SourceInspector:
                         authority.user_id,
                         input_role,
                         labels or [],
+                        query,
+                        query,
                         query,
                         query,
                         query,
@@ -303,9 +317,8 @@ class SourceInspector:
             details["passages_truncated"] = len(passages) > RESOURCE_PASSAGE_LIMIT
             metadata = connection.execute(
                 "SELECT e.content_text FROM evidence e WHERE e.tenant_id=%s AND e.user_id=%s "
-                "AND e.source_id=%s AND e.source_version=%s AND e.status='active' "
-                "AND NOT EXISTS (SELECT 1 FROM passages p WHERE p.tenant_id=e.tenant_id "
-                "AND p.user_id=e.user_id AND p.evidence_id=e.evidence_id) "
+                "AND e.source_id=%s AND e.source_version=%s "
+                f"AND {RESOURCE_METADATA_EVIDENCE} "
                 "ORDER BY e.evidence_id LIMIT 1",
                 (authority.tenant_id, authority.user_id, resource_id, version),
             ).fetchone()

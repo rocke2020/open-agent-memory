@@ -311,8 +311,13 @@ async def test_mixed_pdf_reading_markdown_links_original_figures_in_source_order
         assert (await http.get(PAGE + "/image?version=7&figure=1")).status_code == 404
 
 
-@pytest.mark.parametrize("origin", ["native_text", "native_layout"])
-async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatch, origin):
+@pytest.mark.parametrize(
+    ("origin", "rotated_stamp"),
+    [("native_text", False), ("native_layout", False), ("native_layout", True)],
+)
+async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(
+    monkeypatch, origin, rotated_stamp
+):
     from oam.db.pdf_renditions import PdfRendition, PdfRenditionRepository
 
     writer = PdfWriter()
@@ -340,7 +345,14 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
             )
             + b"BT /F1 12 Tf 65 385 Td (Queue traffic is metered.) Tj ET\n"
             b"BT /F1 12 Tf 352 330 Td (Queue label) Tj ET\n"
-            b"BT /F1 12 Tf 314 270 Td (" + caption + b") Tj ET"
+            b"BT /F1 12 Tf 314 270 Td ("
+            + caption
+            + b") Tj ET\n"
+            + (
+                b"BT /F1 22 Tf 0 1 -1 0 30 40 Tm (REPORT 8263 REV A) Tj ET"
+                if rotated_stamp
+                else b""
+            )
         )
         page[NameObject("/Contents")] = writer._add_object(stream)
     output = BytesIO()
@@ -370,6 +382,8 @@ async def test_pdf_reader_crops_captioned_vector_figure_in_its_column(monkeypatc
         assert "Queue traffic is metered." in page["display_markdown"]
         assert "Figure 1: Service topology." in page["display_markdown"]
         assert "Queue label" not in page["display_markdown"]
+        if rotated_stamp:
+            assert "REPORT 8263 REV A" in page["display_markdown"].splitlines()
         if origin == "native_layout":
             assert "## Section heading" in page["display_markdown"]
         image = await http.get(PAGE + "/image?version=7&figure=1")

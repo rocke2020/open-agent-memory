@@ -1,4 +1,5 @@
 import hashlib
+import json
 import os
 from dataclasses import replace
 from uuid import uuid4
@@ -562,6 +563,8 @@ def test_content_filter_is_literal_and_ignores_withdrawn_passages(source_databas
     )
     inspector = SourceInspector()
     assert inspector.list_resources(connection, authority, after=None, query="mixed 100%_")["items"]
+    assert inspector.list_resources(connection, authority, after=None, query="p")["items"]
+    assert inspector.list_resources(connection, authority, after=None, query="P")["items"] == []
     assert inspector.list_resources(connection, authority, after=None, query="100__")["items"] == []
     connection.execute(
         "UPDATE passages SET visible_to=2 WHERE tenant_id=%s", (authority.tenant_id,)
@@ -569,17 +572,81 @@ def test_content_filter_is_literal_and_ignores_withdrawn_passages(source_databas
     assert inspector.list_resources(connection, authority, after=None, query="mixed")["items"] == []
 
 
-def test_empty_content_filter_includes_unindexed_documents(source_database):
+@pytest.mark.parametrize(
+    ("old_query", "current_query"),
+    [("first DISPLAY", "revised DISPLAY"), ("old file", "LATEST %_.pdf")],
+)
+def test_resource_filter_matches_current_title_and_filename_before_indexing(
+    source_database, old_query, current_query
+):
+    connection, authority = source_database
+    repository = SourceRepository()
+    repository.accept(
+        connection,
+        authority,
+        document_command(
+            title="First display title",
+            labels=["research"],
+            content_text=json.dumps({"filename": "Old File.pdf"}),
+        ),
+    )
+    inspector = SourceInspector()
+    assert inspector.list_resources(connection, authority, after=None, query=old_query)["items"]
+
+    repository.accept(
+        connection,
+        authority,
+        document_command(
+            2,
+            expected_active_version=1,
+            content_text=json.dumps({"filename": "Latest %_.PDF"}),
+        ),
+    )
+    repository.set_resource_title(connection, authority, "source", "Revised display title")
+
+    connection.execute(
+        "INSERT INTO evidence(tenant_id,user_id,evidence_id,source_id,source_version,"
+        "accepted_seq,content_text,status) SELECT tenant_id,user_id,'derived','source',2,"
+        "accepted_seq,%s,'active' FROM evidence WHERE tenant_id=%s AND evidence_id='evidence2'",
+        ('{"filename":"Decoy.pdf"}', authority.tenant_id),
+    )
+    connection.execute(
+        "INSERT INTO passages(tenant_id,user_id,passage_id,evidence_id,parse_revision,"
+        "locator,normalized_text,generation_id,visible_from) "
+        "VALUES (%s,%s,'passage-2','derived',1,'{}','Published text','generation',2)",
+        (authority.tenant_id, authority.user_id),
+    )
+    matches = inspector.list_resources(
+        connection, authority, after=None, labels=["research"], query=current_query
+    )["items"]
+    assert [(item["resource_id"], item["active_version"]) for item in matches] == [("source", 2)]
+    assert not inspector.list_resources(connection, authority, after=None, query=old_query)["items"]
+    assert not inspector.list_resources(connection, authority, after=None, query="Decoy.pdf")[
+        "items"
+    ]
+    assert (
+        inspector.list_resources(
+            connection, authority, after=None, labels=["unrelated"], query=current_query
+        )["items"]
+        == []
+    )
+
+
+@pytest.mark.parametrize("metadata", [None, "unstructured metadata"])
+def test_content_filter_handles_unindexed_documents_without_filename(source_database, metadata):
     connection, authority = source_database
     SourceRepository().accept(
         connection,
         authority,
-        document_command(),
+        document_command(content_text=metadata),
     )
     for query in (None, "", "   "):
         assert SourceInspector().list_resources(connection, authority, after=None, query=query)[
             "items"
         ]
+    assert not SourceInspector().list_resources(connection, authority, after=None, query="missing")[
+        "items"
+    ]
 
 
 def test_label_update_rejects_missing_capability_and_other_user(source_database):
