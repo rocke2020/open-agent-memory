@@ -3948,7 +3948,8 @@
   }
 
   function originalDownloadButton(item) {
-    const download = button(msg("Download original"), () => downloadOriginal(item), "original-download");
+    const download = button(msg("Download original"), () => downloadOriginal(item),
+      isPdfResource(item) ? "secondary" : "original-download");
     if (item.metadata?.filename) download.title = filenameLeaf(item.metadata.filename);
     return download;
   }

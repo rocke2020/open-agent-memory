@@ -206,6 +206,12 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         page = open_inspector(context, url, respond)
         reader = open_pdf(page, details=False)
         download = reader.get_by_role("button", name="Download original", exact=True)
+        open_original = reader.get_by_role("button", name="Open original", exact=True)
+        style = """button => {
+            const {border, backgroundColor, color, fontWeight} = getComputedStyle(button);
+            return [border, backgroundColor, color, fontWeight];
+        }"""
+        assert download.evaluate(style) == open_original.evaluate(style)
         with page.expect_download() as saved:
             download.click()
         assert saved.value.suggested_filename == "手册 v1.2.pdf"
