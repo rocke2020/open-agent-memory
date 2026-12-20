@@ -402,6 +402,8 @@ def test_markdown_reader_shows_retained_images_in_source_order_only(inspector_br
         page.locator('[data-view="resources"]').click()
         # The Library automatically opens its first item. Count one reader session.
         detail = page.locator("#detail")
+        # Images load as the reader enters the viewport on narrow screens.
+        detail.get_by_role("article").scroll_into_view_if_needed()
         first = detail.get_by_role("img", name="First")
         second = detail.get_by_role("img", name="Second")
         for image in [first, second]:
