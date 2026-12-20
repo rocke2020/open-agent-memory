@@ -35,11 +35,11 @@ OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不�
 
 Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`partial_match_gate: user_fact_exchange`、`adjacent_user_context: true` 及 `adjacent_user_context_max_chars: 1000`。将 `search.partial_match_gate` 设为 `"off"` 可在三个模式中关闭筛选。来源种子上限也限制用于间接助手回复交叉验证的原始向量候选前缀，但不会将可选用户上下文限制为最早放入的事实。这些流程复用已有向量、词法和来源数据。Fast 始终跳过模型重排。直接词法用户原文，以及词法记忆候选中排名第一、已加载且保存为用户或助手角色的合格原文，可以无需另一个召回事实而通过局部证据检查。排名第一的用户原文会占用此例外；较弱的助手原文仍需既有的独立或局部证据。此资格不改变相关性顺序和预算，也不赋予见证或来源发现权限。启用筛选时，补充用户原文在独立用户事实的来源版本中发现，并共用全局来源种子上限；这些原文在所属事实之后竞争，不得为助手回复或进一步恢复提供资格。检查 `diagnostics.local_context`、`local_context_selection` 耗时及对应召回日志，可确认配置的筛选实际执行。`recovery_sources`、`recovered_user_originals`、`selected_recovered_user_originals` 和 `source_user_context` 分别标识合格来源、发现的完整原文、最终完整原文及所属事实；节选不计入完整原文数。向量检索不可用的部分召回报告 `dense_unavailable` 并保留词法结果。可选相邻用户上下文使用权威配置中的 `search.adjacent_user_context_max_chars` 字符上限，取前一用户段落的尾部及后一用户段落的头部。句子边界优先于分句，并防止错误处理数字或缩写；没有适合且可信的边界时省略可选内容。必需的被引用正文保持完整。节选携带字符范围元数据和可见上下文标记，共用已有条目和 token 上限；关闭 chunks 或节选放不下时跳过。诊断和关联召回日志报告生效字符上限。更改召回配置后应重启 API。修改这些检索字段不会重建或改写已有索引。[权威配置](../../configs/defaults.yaml)
 
-每个模式独立选择 `entity_semantic_graph`。Fast 默认为 `"off"`，跳过实体图扩展。当前源码中，Normal 和 Deep 默认使用 `corroborated`，在排序后核实补充证据。要在排序时通过共享的已存储实体 ID 扩展，请选择 `light`。任一模式均可选 `full`，额外沿已保存的语义链接扩展。共享的 `search.causal_graph` 默认为 `false`，控制普通及时间检索的出向因果链接。关闭两类图控制后，时间日期筛选和时间链接仍然有效。单请求可通过 `overrides.causal_graph` 更改因果遍历。旧的 Fast 专用 `fast_graph` 请求字段控制实体和语义扩展。比较配置时，检查 `diagnostics.graph`（选中的 `entity_semantic_graph` 值）、`diagnostics.causal_graph` 及关联召回日志。
+每个模式独立选择 `entity_semantic_graph`。Fast 默认为 `"off"`，跳过实体图扩展。Normal 和 Deep 默认使用 `corroborated`，在排序后核实补充证据。要在排序时通过共享的已存储实体 ID 扩展，请选择 `light`。任一模式均可选 `full`，额外沿已保存的语义链接扩展。共享的 `search.causal_graph` 默认为 `false`，控制普通及时间检索的出向因果链接。关闭两类图控制后，时间日期筛选和时间链接仍然有效。单请求可通过 `overrides.causal_graph` 更改因果遍历。旧的 Fast 专用 `fast_graph` 请求字段控制实体和语义扩展。比较配置时，检查 `diagnostics.graph`（选中的 `entity_semantic_graph` 值）、`diagnostics.causal_graph` 及关联召回日志。
 
 ## 1. 配置
 
-在 YAML 中设置 `search.default_recall_level` 和三种模式的 `search.<mode>.context_max_tokens`，重启 API 后生效。管理员可在 **Configuration（配置）** 中覆盖这四个部署默认值。`GET /v1/capabilities` 报告部署级设置。开发版中，用户可在 **OAM 配置** 中单独覆盖当前集合的检索设置。排查差异时，先查请求中的显式值，再查[集合设置](api.md#集合检索设置开发中)中的 `overrides` 和 `baseline`。保存的更改对各 API 副本上新的直接、批量和规划召回请求生效，无需重建索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
+在 YAML 中设置 `search.default_recall_level` 和三种模式的 `search.<mode>.context_max_tokens`，重启 API 后生效。管理员可在 **Configuration（配置）** 中覆盖这四个部署默认值。`GET /v1/capabilities` 报告部署级设置。用户可在 **OAM 配置** 中单独覆盖当前集合的检索设置。排查差异时，先查请求中的显式值，再查[集合设置](api.md#集合检索设置)中的 `overrides` 和 `baseline`。保存的更改对各 API 副本上新的直接、批量和规划召回请求生效，无需重建索引。[Inspector 配置](memory-web-ui.md#4-管理召回默认设置)
 
 ### 可选决策模型
 
@@ -71,7 +71,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 `chunk.ingestion` 将每条消息或文档切为段落，目标为估算 2,048 tokens，硬上限 4,096，归属内容不重叠，并保留前置 128 tokens 仅供上下文使用。单段和分组抽取均遵守这些限制。空行定义段落，普通换行不会强制切分。能够容纳时保留完整段落，否则依次按多语言句子标点、分句、空白及有界字符切分。贪心组装可以为完成一个单元超过软目标，但不能超过硬上限。分段器以连续、不重叠的区间覆盖每个输入字符；纯空白片段不进入模型输入，已接收的原文不变。溢出重试使用同一标点检测器在中点附近拆分，保留两个精确来源子串。修改分段设置不影响已有合格记录的读取。会话、纯文本资源及原生 PDF 的重试保留已发布的分段边界，并处理余下来源文本。资源重试拒绝与既有发布结果冲突的解析。每个召回模式共用一份完整渲染上限，`search.fast.context_max_tokens`、`search.normal.context_max_tokens`、`search.deep.context_max_tokens` 默认分别为 8,000、12,000、16,000。默认包含 chunks，严格布尔值 `include.chunks: false` 排除所有完整来源正文，但保留合格学习条目、必需支持事实和引用。两种表示均校验来源资格及完整支持。共享 chunks 只计一次，放不下的完整组直接省略，不裁剪。只有一个合格 L1 事实时，其完整支持也受该上限约束。省略过大的组后，后续较小的组仍可入选。`search.<mode>.max_results` 分别限制学习条目池和完整原文池。召回专用设置不影响索引。应移除旧 `context` 配置及 `chunk.recall` 设置；没有独立的召回分词器选项或文本预算默认值。能力接口公布各模式上下文上限，运行时在召回响应中标识计数实现，精确模型输入计数由调用方负责。画像预览使用独立的 `profile.max_response_tokens: 18000` 默认值及上限。`profile.max_memory_tokens: 32768` 独立限制序列化后的所选记忆及来源信息，不含系统提示词、精确字段和指令。`profile.max_input_tokens: 49152` 另用配置的分词器限制完整系统提示词及序列化请求。适用限制中更严格的一项决定候选能否放入；工作进程同时记录两种 token 数及上限。该计数未必与服务商模型相同，也不保证实际上下文一定容纳；运维方应选择适合的分词器和预算，并为输出和推理留出空间。
 
-消息分组通过 `extraction.group_max_passages: 64` 默认开启。短来源的完整序列化输入及估计输出在限制内时，一次调用完成抽取；较长来源按来源顺序分组，不跨越不合格消息。设为 1 可逐段抽取。`extraction.group_max_estimated_output_tokens: 4096` 独立限制分组规划估算。显式配置生成上限不会改变该估算。长度截断响应会触发递归拆分重试，先在段落边界，再在单个来源区间的句子边界附近拆分。被截断正文绝不发布。不可继续拆分的溢出仍失败；错误 JSON 和其他服务商失败不触发拆分。每个子调用重新检查取消、来源资格，并在发出前续租带栅栏的认领。子调用按来源顺序在现有外层检查点内执行，用量与溢出尝试汇总；不完整拆分树会整体重试。更改分组设置会改变新任务的索引方案。既有完成投影仍可读。默认设置减少短来源调用，但真实模型覆盖、生成 tokens 及第一阶段延迟仍需评测。
+消息分组通过 `extraction.group_max_passages: 64` 默认开启。短来源的完整序列化输入及估计输出在限制内时，一次调用完成抽取；较长来源按来源顺序分组，不跨越不合格消息。设为 1 可逐段抽取。`extraction.group_max_estimated_output_tokens: 4096` 独立限制分组规划估算。调整抽取提示词中的输出目标不会改变该估算。长度截断响应会触发递归拆分重试，先在段落边界，再在单个来源区间的句子边界附近拆分。被截断正文绝不发布。不可继续拆分的溢出仍失败；错误 JSON 和其他服务商失败不触发拆分。每个子调用重新检查取消、来源资格，并在发出前续租带栅栏的认领。子调用按来源顺序在现有外层检查点内执行，用量与溢出尝试汇总；不完整拆分树会整体重试。更改分组设置会改变新任务的索引方案。既有完成投影仍可读。默认设置减少短来源调用，但真实模型覆盖、生成 tokens 及第一阶段延迟仍需评测。
 
 抽取提示词选择重要且可复用的陈述，同时保留有实际影响的一次性事件、实体、状态更新链接、限定条件及日期证据，排除套话、通用建议和仅表示知悉的承诺。来源支持采用稳定的段落、来源和消息身份，以及一处未改动的唯一引文。分组抽取中，仅当未改动、非空的引文在所有提供段落正文中恰好出现一次时，才恢复缺失或无效的段落标识。仅供上下文的文本及既有事实引用不能确立归属；歧义匹配和与有效给定归属矛盾的引文仍拒绝。恢复保留输出下标并记录 `recovered_passage` 诊断，来源继续标记为部分完成，普通事实及元数据校验仍适用。抽取封装、调用方或模型产生的时间标注，以及存储的段落和事实定位符均不含字符坐标；引文有歧义时需要更长的精确上下文。时间标注共用角色、含时区的起止时间及精确引文。点或区间的范围包含规则及来源由服务端确定，参考时区由来源或请求元数据提供。精度、不确定性和持续时长保留在事实文字及引文中。版本化索引方案见[索引身份实现](../../src/oam/indexing/identity.py)。已有完成投影仍可读，启动不会改写或删除存储数据。升级前应按原契约处理完已接收的待处理任务。含已移除字符或时间分类、来源字段的原始标注封装不能由新严格契约回放；生成方案不会改写已接收的原文。既有数据不会自动迁移或删除。提示词示例和确定性测试不能证明完整历史质量或索引延迟一致。
 
@@ -87,7 +87,7 @@ API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL �
 
 默认配置要求抽取、洞察、向量、资源摘要及画像生成。将 `resource.generate_abstract` 设为 `false` 会关闭资源摘要生成，并将该角色移出启动要求。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`。Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址。Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat。`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容的响应判定为失败。Messages 响应报告的缓存和未缓存输入 token 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数。未知明细为 `null`，输入总量始终包含这些部分。OAM 不存储价格或计算费用。
 
-Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、视觉、预检、重试和严格预算路径。工作负载的 `max_output_tokens` 为提示词参考值，目标为该值的 85%，向下取整，包含推理和可见答案。任务另有更短要求时以更短要求为准，画像目标最多 3,300 个 token。Messages 协议要求发送 `max_tokens`，默认 128,000。请按实际服务端与模型支持的值设置 `models.vlm.provider_output_token_bound`，并保留各任务的简短提示。所有协议仍受请求截止时间约束。
+Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、视觉、预检、重试和严格预算路径。提示词要求模型将推理和可见答案的总长度控制在工作负载 `max_output_tokens` 设置值的 85% 以内，向下取整。任务另有更短要求时以更短要求为准，画像目标最多 3,300 个 token。Messages 协议要求发送 `max_tokens`，默认 128,000。请按实际服务端与模型支持的值设置 `models.vlm.provider_output_token_bound`，并保留各任务的简短提示。所有协议仍受请求截止时间约束。
 
 用 `models.embedding` 为 OpenAI 兼容向量模型配置模型标识、端点和可选密钥。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 
@@ -95,13 +95,13 @@ Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、�
 
 ### 升级运维 YAML
 
-升级至 v0.3.4 时，保留数据库卷、凭据和嵌入设置。先用原版本处理完已接收的任务，再停止所有 API 和工作进程副本。在[写入维护窗口](#3-初始化与凭据)内，使用 v0.3.4 的迁移命令应用截至 0062 的全部待处理迁移，成功后再启动新版副本。
+[资料和画像数据列表](api.md#3-保存与召回)需要 PostgreSQL 16 或更高版本。从 v0.3.4 升级前请先核对数据库版本并备份，保留原有数据库卷、凭据和嵌入设置。使用请求头身份认证或插件租户设置的部署，先按[认证升级步骤](#3-初始化与凭据)处理，再停旧服务。等待旧版本处理完已接收的任务，停止所有 API 和工作进程副本。检查[模型输出设置](#模型生成)，启用严格索引预算时尤其要核对 `models.vlm.provider_output_token_bound`。更新运维 YAML，使用 v0.3.5 执行 `oam migrate`，待截至 0066 的全部迁移成功后再启动新版副本。
 
-既有原件及已完成的 L1/L2 投影继续可读，无需重新生成。画像策略迁移保留已有用户配置，并提供默认及具名画像的继承设置。迁移后检查生效策略：打包默认在索引稳定后增量自动刷新，最短间隔 24 小时。新会话采集默认使用固定 180 秒窗口；`ingest.conversation_batching.enabled: true` 选择阈值策略，不是开启采集。已保存部署级覆盖设置优先于 YAML 基准。
+迁移 0063–0066 分别增加[集合检索设置](../../migrations/0063_user_retrieval_settings.sql)、[Markdown 图片存储](../../migrations/0064_resource_markdown_images.sql)、[中断推理恢复](../../migrations/0065_interrupted_inference.sql)及[有证据支持的名称变更索引](../../migrations/0066_entity_name_changes.sql)。已有原件和已完成的 L1/L2 仍可读取。迁移不会重跑抽取，也不会从历史段落中补推别名和名称更正。
 
 对于仍使用 v0.2.0 模式的运维 YAML，从各模式下移除原有的 `causal_graph`、`fact_source_bodies`、`lexical_ranking`、`partial_match_gate`、`adjacent_user_context` 和 `adjacent_user_context_max_chars`，然后在 `search` 下设置所需共享值。各进程应加载同一份运维配置。旧预设值不同时，可在需要不同共享值的请求中使用 `overrides`。`entity_semantic_graph` 和数值限制仍按模式设置。Fast 跳过模型评分，运维 YAML 和 Fast 请求覆盖不再接受 `search.fast.rerank_candidates`、`search.fast.rerank_min_score` 所对应的字段。Normal 和 Deep 分别接受 `rerank_candidates`，配置了 `models.reranker` 时可调用评分模型。[权威配置](../../configs/defaults.yaml)
 
-Fast、Normal、Deep 的标准上下文上限分别为 8,000、12,000、16,000 tokens。显式 Normal `max_results` 或 `rerank_candidates` 超过默认融合候选上限 128 时，提高 `search.normal.fused_candidates` 或降低相应覆盖值。若要保留以往省略模式时的选择，设置 `search.default_recall_level: normal`，再按需分别配置上下文与候选限制。Deep 默认为 16,000 tokens 和 154 个融合候选，排序与证据策略由 `search` 下的共享设置管理。
+比较召回结果前，请检查已保存的部署和集合覆盖值。Fast、Normal、Deep 的上下文预算默认分别为 8,000、12,000、16,000 个 token。Normal 和 Deep 默认每个通道最多 96 个候选，个人证据最多 16 个候选，时间遍历最多 200 个节点，均采用 `corroborated` 在排序后核实补充证据。要保留原来的实体扩展方式，请在这两种预设下分别设置 `entity_semantic_graph: light`。[预设上限](../../configs/README_CN.md#5-默认值与示例)
 
 ## 2. 命令
 
@@ -186,4 +186,4 @@ API 在返回操作回执前提交资源修订或来源全版本排除。删除�
 
 ## 5. 当前实现状态
 
-已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（打包默认：索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。本版变更与升级步骤见 [v0.3.4 发布记录（英文）](../releases/0.3.4.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。
+已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（打包默认：索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。本版变更与升级步骤见 [v0.3.5 发布记录（英文）](../releases/0.3.5.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。

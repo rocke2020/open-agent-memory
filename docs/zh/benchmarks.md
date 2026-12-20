@@ -9,7 +9,8 @@
 | 评测 | OAM 结果 | 报告 |
 | --- | --- | --- |
 | LongMemEval S | **476/500（95.2%）**，上下文上限 8,000 tokens | [11 月 22 日评测（英文）](../benchmarks/lme500-20261122.md) |
-| BEAM-10M | **平均评分 85.24%**，**通过 179/200 题**，上下文上限 12,000 tokens | [11 月 27 日评测（英文）](../benchmarks/beam10m-20261127.md) |
+| Chat Memory Benchmark 1.0（中文） | 原始评测 **663/714（92.86%）**，定向复测后增量结果为 **667/714（93.42%）** | [12 月 18 日评测及与 OpenViking、Hindsight 的对比（英文）](../benchmarks/chat-memory-20261218.md) |
+| BEAM-10M | Normal 模式上限 12,000 个 token，**平均评分 84.49%（178/200）**。评测程序辅助补充原文的实验结果为 **85.24%（179/200）** | [11 月 27 日评测（英文）](../benchmarks/beam10m-20261127.md) |
 | LegalBench-RAG mini | 在 776 条查询上达到 **88.45% 字符级 Recall@5** | [11 月 25 日评测（英文）](../benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | Markdown 的 nDCG@10 / Recall@10 为 **72.61% / 75.66%**，PDF 为 **74.77% / 79.10%** | [11 月 29 日评测（英文）](../benchmarks/vidore-v3-finance-en-20261129.md) |
 
@@ -44,7 +45,7 @@ BEAM-10M 报告包含 [11 月 27 日评测结果](../benchmarks/beam10m-20261127
 
 [OAMB 结果索引](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md)汇总每项评测的最终运行配置及可用证据。单项报告列明可用保存文件复算的结果，以及需要原运行环境或索引的部分。新评测应在 OAMB 记录实际使用的 OAM 提交或源码构建与生效配置。如果索引与召回使用了不同构建，应记录两者。OAMB 运行器、数据集、提示词及评分器的版本分别记录。
 
-在 OAMB 检出目录运行以下测试，复算已发布的最终评测结果。
+在 OAMB 检出目录运行以下测试，复算其中已归档的评测结果。中文对话评测及定向复测单独记录在报告中。
 
 ```bash
 git clone https://github.com/rocke2020/open-agent-memory-benchmark.git

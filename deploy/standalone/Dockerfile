@@ -1,4 +1,4 @@
-ARG OAM_IMAGE=open-agent-memory:0.3.4
+ARG OAM_IMAGE=open-agent-memory:0.3.5
 FROM ${OAM_IMAGE}
 
 ARG DEBIAN_MIRROR=https://deb.debian.org

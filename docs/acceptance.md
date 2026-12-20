@@ -155,7 +155,11 @@ Verify source-lease exhaustion settles operations, completed extraction/vector c
 - Search existing Chinese, Japanese and Korean text by adjacent characters, including a pair spanning a word boundary. Confirm the expected cited source and check an English query as a control.
 - In the Inspector, open **Library**, select **Add Resource** and verify that a saved document opens from the list and from a citation. Switch collections through the standalone directory and confirm that the prior user's content is cleared.
 
-## 18. Collection retrieval settings (in development)
+## 18. v0.3.5 changed-surface checks
+
+Upgrade an isolated populated v0.3.4 database. Check authentication and ownership, apply migrations 0063–0066 and verify a second run has no pending work. Use the same credentials to check original bytes, Resource IDs and citations.
 
 1. Run the same query in two collections. Save a mode, context budget and graph weight for one collection. Check effective values, returned mode and cited evidence on another API replica. Verify the other collection and deployment capabilities are unchanged. Reject writes with read-only credentials, stale revisions (`409`) and invalid combinations (`422`).
 2. Verify explicit requests take precedence, batch and planned recall split the effective budget, and ranked pages retain their separate default. In the Inspector, check that **Use collection default** omits `recall_level`. Save edits and repeat the same query. Test **Reset** and **Reset all** separately, saving each time to verify inheritance of current deployment values.
+3. Verify cited name corrections and distinguish unrelated people with the same name. Interrupt worker inference and check the retained checkpoints, remaining attempts and token budget.
+4. Open a cited PDF page in the Library, check thumbnails and original filenames, and verify revision-specific Markdown images. Exercise completed documents, receipt-only replies and excluded files for DSH and OpenClaw separately. Distinguish plugin tests from live host checks.

@@ -463,6 +463,7 @@ async def test_worker_loss_during_generation_resumes_on_another_process(
     config = provider_configuration(tmp_path / "restart.yaml", embedded=False)
     settings = yaml.safe_load(config.read_text())
     settings["provider"] = {"llm_concurrency": 1}
+    settings["models"]["vlm"]["provider_output_token_bound"] = 64_000
     settings["index"] = {"generation_token_budget": budget}
     settings["extraction"] = {"group_max_passages": 1}
     config.write_text(yaml.safe_dump(settings))

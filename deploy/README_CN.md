@@ -13,20 +13,20 @@
 | 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
 | --- | --- | --- | --- | --- |
 | `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector） | 单独配置向量服务 | 自行管理配套服务的部署 | [拉取镜像并用 Docker Compose 运行](#1-准备配置) |
-| `open-agent-memory-standalone` | 内置 PostgreSQL 18.7（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](#5-运行独立镜像) |
+| `open-agent-memory-standalone` | 内置 PostgreSQL 18（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](#5-运行独立镜像) |
 
 两种镜像都使用你配置的生成模型端点，该端点需支持文本和图片输入。
 
 ## 1. 准备配置
 
-使用镜像仓库安装时，在仓库根目录拉取 v0.3.4 多架构镜像。若该标签尚不可用，请使用下文的源码构建方式。
+使用镜像仓库安装时，在仓库根目录拉取 v0.3.5 多架构镜像。若该标签尚不可用，请使用下文的源码构建方式。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.4
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.5
 cp deploy/.env.example deploy/.env
 ```
 
-示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.4-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.4-candidate`。
+示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.5-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.5-candidate`。
 
 编辑 `deploy/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
@@ -51,11 +51,11 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 ### 升级现有部署
 
-保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.4`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
+保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.5`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
-从 v0.3.2 或 v0.3.3 升级时，在 0060 数据库模式上执行迁移 0061 和 0062。从 v0.3.1 升级时，0058–0060 添加 PDF 页面呈现、Markdown 转换及独立镜像的集合目录。从 v0.2.0 升级还会执行迁移 0040，从已有词法字段回填 BM25 投影，无需调用模型。这些迁移复用已有向量。
+从 v0.3.4 升级前请备份数据库。外部数据库需使用 PostgreSQL 16 或更新版本及 pgvector。若曾使用身份请求头、`dev` 或 `trusted` 模式，请先按[认证升级说明](../docs/zh/operations.md#3-初始化与凭据)确认集合归属。在旧插件和服务中发送完队列中按租户保存的对话，再移除租户配置。
 
-请为迁移 0061（假名和韩文）和 0062（汉字，包括汉字和假名混排的日文）安排写入维护窗口。先让旧版本完成已接收的任务，再停止旧版 API 和工作进程。v0.3.4 的迁移命令会刷新正文和实体名称的词法索引，无需调用模型。如需在标题、小标题或图表说明中使用新的匹配规则，请重新处理相应资源。启用新检索选项前，请核对其索引要求。在仓库根目录运行以下命令。迁移失败时请先解决报错并重新执行迁移，成功后再启动升级后的 API 和工作进程。[迁移详情](../docs/zh/operations.md#3-初始化与凭据)
+安排写入维护窗口，等待已接收的任务完成，再停止旧版 API 和工作进程。迁移 0063–0066 增加集合检索设置、Markdown 图片存储、中断推理恢复和姓名变更索引。原有向量仍可使用。从 v0.3.2 或 v0.3.3 升级还会执行迁移 0061 和 0062，刷新正文和实体名称的中日韩词法索引。请在仓库根目录运行以下命令。迁移失败时先解决报错并重新执行迁移，成功后再启动新版本。[迁移详情](../docs/zh/operations.md#升级运维-yaml)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
@@ -74,7 +74,7 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.replicas.yaml up -d --wait api worker gateway
 ```
 
-只有网关在宿主机的环回地址发布端口。API 副本通过网关访问，`X-OAM-Replica` 标识本次选中的上游。示例网关转发原始授权请求头，OAM 继续执行 `api_key` 认证。测试可信身份时，请使用隔离的后端网络和已认证的演示调用方。
+只有网关在宿主机的环回地址发布端口。API 副本通过网关访问，`X-OAM-Replica` 标识本次选中的上游。示例网关转发原始授权请求头，OAM 继续执行 `api_key` 认证。确认每个用户密钥只能访问其所属集合。
 
 滚动替换时至少保留一个就绪的 API 和一个就绪的工作进程。先启动新 API，等待就绪，再重载网关后停止旧 API，最后再次重载。上游设置 `max_fails=0`，避免短暂连接错误导致所有已解析的副本地址被临时移除。建立连接时，符合条件的请求可以尝试其他副本。模拟检查读取可用性。已发送的 POST/PATCH 和已经开始向客户端发送的响应没有透明重放。写入接收结果不明确时，客户端应复用原幂等键。用 `docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.replicas.yaml exec gateway nginx -s reload` 重载网关。故障模拟仅停止和启动本次测试的应用进程，保留持久卷。正常 `stop` 会保留容器和数据以供检查。
 
@@ -83,25 +83,25 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 Dockerfile 通过摘要固定多架构 Python 基础镜像。更新摘要后要重新检查两个架构。Mac 启用 Docker 模拟时可运行以下命令。
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.4-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.4-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.5-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.5-amd64 .
 ```
 
 记录每项检查运行于原生架构还是模拟环境。手动候选版本工作流导出 OCI 归档，发布是之后的独立操作。记录实际测试的产物标识，区分本地镜像 ID、OCI 清单摘要和已发布的仓库摘要。[候选版本验证记录（英文）](../docs/release-evidence.md)介绍证据和可选的公开 HTTP 探测。源码可见性变更、发布文件上传、镜像发布和触发发布的推送都在审查后手动执行。
 
 ## 5. 运行独立镜像
 
-独立镜像 `open-agent-memory-standalone` 在同一容器中提供 PostgreSQL 18.7（含 pgvector）、EmbeddingGemma 2 文本和图像向量、API、Memory Inspector 和内嵌工作进程，并在启动时初始化数据库和执行迁移。PostgreSQL 使用容器内的 Unix 套接字，向量服务仅在容器内监听。容器替换后数据保留在 Docker 命名卷中。每个卷只运行一个容器。
+独立镜像 `open-agent-memory-standalone` 在同一容器中提供 PostgreSQL 18（含 pgvector）、EmbeddingGemma 2 文本和图像向量、API、Memory Inspector 和内嵌工作进程，并在启动时初始化数据库和执行迁移。PostgreSQL 使用容器内的 Unix 套接字，向量服务仅在容器内监听。容器替换后数据保留在 Docker 命名卷中。每个卷只运行一个容器。
 
 本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.4 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.4 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.4 .
+docker build --target runtime -t open-agent-memory:0.3.5 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.5 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.5 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
-已验证的构建使用 PostgreSQL 18.7。源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
+源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
 
 填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需共享密钥，用 `openssl rand -hex 24` 生成密钥，在新数据库首次启动前将其设为 `OAM_ROOT_API_KEY`，并将同一密钥提供给各授权客户端。已有密钥的数据库继续进行 API 认证。
 
@@ -111,7 +111,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.4
+  open-agent-memory-standalone:0.3.5
 ```
 
 容器通过健康检查后，给 Agent 配置 `http://127.0.0.1:17333` 和用户 ID。首次保存会话或资源后，在 `http://127.0.0.1:17333/ui/` 查看对应集合。替换容器时继续使用同一个卷，并妥善保管已配置的密钥。
@@ -124,7 +124,12 @@ docker run -d --name oam-standalone --stop-timeout 120 \
 
 运行 `tests/release/verify_candidate.py` 时，使用单独的演示部署并应用下列显式运维覆盖。常规洞察延迟为 24 小时，与四分钟探测的时间范围不同。覆盖将演示任务的输出预留限制在 300,000 生成 tokens 预算内。这些限制仅针对演示任务；生产环境的调优需要单独考虑。保存演示数据前，把合并后的同一运维文件挂载到 API 和工作进程。将 `OAM_RELEASE_BASE_URL`、`OAM_RELEASE_ROOT_KEY` 和 `OAM_RELEASE_OUTPUT` 指向该隔离部署及私有产物目录，然后运行 `uv run python tests/release/verify_candidate.py`。只有演示输入字节和索引代次相同时才复用产物目录。
 
+以下示例假定 Chat 服务端保证每次最多输出 64,000 个 token。请按实际服务上限设置 `provider_output_token_bound`，并确认总预算足以覆盖各次预留。该值只用于预算计算，OAM 不向 Chat 接口发送输出上限。
+
 ```yaml
+models:
+  vlm:
+    provider_output_token_bound: 64000
 extraction:
   max_output_tokens: 16384
 index:

@@ -2,17 +2,17 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/dsh/README.md)
 
-Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.4 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
+Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.5 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
 
 ## 1. Install and connect
 
-Install DSH plugin 0.3.4 from npm.
+Install DSH plugin 0.3.5 from npm. Desktop and Web users can follow the [plugin manager installation and upgrade steps](../../integrations/dsh/README.md#install-the-dsh-plugin).
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.4
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
 ```
 
-Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, supply the shared bearer or user-scoped key through your secret manager.
+Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, supply the shared key for keyed standalone OAM or the personal user key for `api_key` mode through your secret manager.
 
 ```bash
 export OAM_DSH_URL=http://127.0.0.1:17333
@@ -25,7 +25,7 @@ Restart or reload an already running profile after installation or configuration
 
 ## 2. Choose when new memory becomes available
 
-With no `conversationBatching` setting, the 0.3.4 plugin uses server batching on OAM 0.3.4: the first accepted turn opens a fixed 180-second window; indexing follows window closure. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
+If you omit `conversationBatching` on OAM 0.3.5, the first accepted turn opens a fixed 180-second server window. Indexing starts after the window closes. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
 
 For optional client-side thresholds, merge this into the existing `oam-memory` entry in `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml`, preserve its other values, and restart the profile:
 
@@ -48,7 +48,7 @@ The first threshold sends the batch; each completed turn resets the idle timer. 
 3. Start a new owner session in the same profile, without the first session's history. Ask: “When is my Copper Finch project review? Cite the saved evidence.”
 4. Inspect the recalled context and follow its citation to the original human message. Pass only if the correct Thursday/15:20 detail and its source reach this fresh session. An unsupported correct guess is not a pass.
 
-Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default 18,000-token host limit covers the 16,000-token Deep preset in the server source tree. For the OAM 0.3.4 release used here, set `maxContextTokens: 24000` in the same plugin entry if the host can accept full Deep responses. Oversized responses are rejected, never truncated.
+Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default `maxContextTokens` of 18,000 covers the 16,000-token Deep preset in OAM 0.3.5. Oversized responses are rejected, never truncated.
 
 These steps perform real capture and may trigger paid indexing under your server configuration. They are a user-run acceptance recipe, not a claim of a live-host test here. Remove test data only through an explicitly authorized exact-target removal.
 

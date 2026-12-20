@@ -47,6 +47,8 @@ For v0.3.2, apply migrations 0058–0060 to an isolated populated v0.3.1 databas
 
 For v0.3.3, keep the populated v0.3.2 database at schema 0060 and use the [changed-surface checks](acceptance.md#16-v033-changed-surface-checks).
 
+For v0.3.5, review authentication and drain the old plugin queues. Stop old writers and apply migrations 0063–0066 to an isolated populated v0.3.4 database. Follow the [changed-surface checks](acceptance.md#18-v035-changed-surface-checks) for existing citations, collection settings and scheduled reports.
+
 For v0.3.4, stop old writers and run the candidate’s `oam migrate` on an isolated populated v0.3.3 database. Follow the [changed-surface checks](acceptance.md#17-v034-changed-surface-checks) for migrations 0061 and 0062, multilingual recall and the Inspector.
 
 For v0.2.1, apply the [changed-surface criteria](acceptance.md#12-v021-changed-surface-checks) and verify the [migration 0040 upgrade](operations.md#3-bootstrap-and-credentials) on existing indexed data. For the historical v0.1.0 release, use its [tagged acceptance criteria](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks) and [upgrade instructions](releases/0.1.0.md#upgrade).

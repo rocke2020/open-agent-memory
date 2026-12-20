@@ -4,11 +4,44 @@
 
 ## 概述
 
-此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 服务。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。连接启用认证的 OAM 时，还需提供共享 Bearer 密钥或用户级密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
+此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 服务。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。独立部署启用密钥时，请提供共享密钥。使用 `api_key` 模式时，请提供该 OAM 用户的个人密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
+
+## 安装或升级 OpenClaw 插件
+
+如果设置过 `plugins.entries.oam-openclaw.config.tenantId`，请暂停新对话，保持旧插件和旧服务运行，直到所有待发送的对话轮次都出现在原集合中。新插件无法续传该队列。确认目标集合后再移除租户设置并升级。
+
+首次安装 0.3.5 时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+```
+
+```bash
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.5 --force --accept-capabilities
+```
+
+**升级已锁定版本的 ClawHub 插件时**，`openclaw plugins update oam-openclaw` 会保留原有版本。运行以下命令可明确替换为新版本，并保留原有启用设置。
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --no-enable --accept-capabilities
+```
+
+已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.5，然后使用 `memory_search` 查询一条已知事实并核对引用。
+
+也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
+
+首次配置时，将占位符替换为 OpenClaw 报告的安装目录和你的 OAM 用户 ID。示例连接本机无需密钥的 OAM 服务（`http://127.0.0.1:17333`）。如果启用了认证，请在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 提供密钥。
+
+```bash
+node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
+openclaw gateway restart --safe
+```
+
+其他参数及已有配置切换到独立 OAM 的方法见[配置与会话准入](#从源码安装)。确认**已安装**列表中出现 **Open Agent Memory**。
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装本地 0.3.4 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
+先启动 OAM。在当前目录安装本地 0.3.5 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -23,34 +56,7 @@ npm run setup -- --user-id '<oam-user-id>'
 
 首次配置无密钥的独立部署时，请省略 `--key-env`。用户 ID 须适用于单个 URL 路径段。
 
-如果设置过 `plugins.entries.oam-openclaw.config.tenantId`，请暂停新对话，保持旧插件和旧服务运行，直到所有待发送的对话轮次都出现在原集合中。新插件无法续传该队列。确认目标集合后再移除租户设置并升级。
-
 本地接入支持所选 Agent 的默认 WebChat 会话、Dashboard 和 Responses 会话，以及所有者的其他 WebChat 会话键。OpenClaw 必须识别出调用者是所有者，才会向该本地会话开放两个记忆工具。自动召回需要绑定到当前轮次的工具授权，采集时会再次核对所有者身份和已完成轮次的完整纯文本用户提示。隐私会话、定时、内部、子 Agent、渠道来源、其他 Agent 和非所有者轮次均不走此本地路径。其他渠道必须明确批准一组私聊标识。个人部署时，让 Gateway 绑定到环回地址并启用 token 身份验证。若要新建单独的会话，请在每次 Responses 请求中提供 `user` 值。
-
-## 从注册源安装 OpenClaw 0.3.3 插件
-
-选择通过 ClawHub 或 npm 安装。
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
-```
-
-```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.3 --force --accept-capabilities
-```
-
-也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
-
-连接无需密钥的独立 OAM 时，使用你的 OAM 用户 ID 运行以下命令。示例使用默认插件目录和本机 OAM 地址（`http://127.0.0.1:17333`）。
-
-```bash
-node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
-openclaw gateway restart --safe
-```
-
-连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 提供共享 Bearer 密钥或用户级密钥。其他参数及已有配置切换到独立 OAM 的方法见[配置与会话准入](#从源码安装)。确认**已安装**列表中出现 **Open Agent Memory**。
-
-如果已配置过插件且安装时提示 `plugin already exists`，在上方命令行安装命令末尾加上 `--no-enable` 原位重装，然后刷新**插件**页。此操作保留现有启用状态和 OAM 配置。
 
 ## 会话批处理
 
@@ -76,7 +82,7 @@ openclaw gateway restart
 
 安装配置命令会为插件开启会话访问权限。插件将同一次隔离周期任务的 `agent_end` 完整最终回复与 `cron_changed` 结束状态配对。即使必需的渠道投递失败，已完成的回复仍可采集。
 
-使用当前源码构建插件后，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
+使用 0.3.5 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
 
 1. 使用 `memory_present_file` 明确标记的文件。
 2. 最终回复中通过 Markdown 本地链接指向、且已确认写入的文档。
@@ -84,19 +90,19 @@ openclaw gateway restart
 
 插件逐一核对所选文件的内容与写入时记录的 SHA-256 指纹，匹配时才保存正文和写入时间。文件丢失或内容改变时会跳过该文件，完成回执留在 OpenClaw 中。如果没有选中文件，插件保存最终回复。插件不会扫描目录，也不会从 Shell 命令中选择文档。如果任务还会写入草稿，可明确标记成品以便区分。
 
-对于选中的 `.md` 和 `.markdown` 文档，支持 Markdown 配图的 OAM 服务可以在资料库中按原文位置显示 `![图表](figures/chart.png)` 这类相对路径图片。插件会随文上传文档所在目录及其子目录中已存在的配图，包括保留旧时间戳的副本。建议将报告放在专用目录中，以免误传私人图片。插件会跳过绝对路径、指向上级目录的路径、远程网址和文件链接。插件将原文与最多 20 张 PNG、JPEG、GIF 或 WebP 图片一起上传，含正文共计最多 100 MiB。服务端的限制同样适用。没有符合条件的图片时，文档仍会以文本形式保存。如果带图上传返回 HTTP 400、413、415 或 422，插件会记录警告，并使用相同的幂等键尝试保存 Markdown 正文。
+对于选中的 `.md` 和 `.markdown` 文档，OAM 0.3.5 可以在资料库中按原文位置显示 `![图表](figures/chart.png)` 这类相对路径图片。插件会随文上传文档所在目录及其子目录中已存在的配图，包括保留旧时间戳的副本。建议将报告放在专用目录中，以免误传私人图片。插件会跳过绝对路径、指向上级目录的路径、远程网址和文件链接。插件将原文与最多 20 张 PNG、JPEG、GIF 或 WebP 图片一起上传，含正文共计最多 100 MiB。服务端的限制同样适用。没有符合条件的图片时，文档仍会以文本形式保存。如果带图上传返回 HTTP 400、413、415 或 422，插件会记录警告，并使用相同的幂等键尝试保存 Markdown 正文。
 
 标记文件时，先调用 `write`，再用同一绝对路径调用 `memory_present_file`。两次调用可以在同一批次内完成，也可以分步完成。重新写入后需要再次标记。如果宿主确认智能体在最终回复前出错，或调度器报告执行超时及超时所处的阶段，插件仅恢复已成功写入并标记的文件。
 
 已跳过或取消的任务、静默回复以及宿主无法明确判定原因的失败均不采集。任务提示词、执行日志、调度摘要和错误信息保留在 OpenClaw。证据资源不参与 Learned Memory 或 Profile 的生成。
 
-宿主必须提供上述两个钩子与匹配的隔离会话身份。自动选择文档还需要写入结果和智能体工作区信息，已在 OpenClaw 2026.12.10 上验证。插件跳过共享或身份不明的会话。未配对的观测在空闲十分钟后过期，已标记的文件可保留至较长任务结束。插件最多跟踪 128 个会话，停止时清空。启动时无法恢复遗漏的正文。请求使用稳定的幂等键，没有持久化队列或自动重试。接收成功不代表已可检索。开启采集不会授予定时任务个人召回或删除权限，也不会改变既有数据。
+宿主必须提供上述两个钩子与匹配的隔离会话身份。自动选择文档还需要写入结果和智能体工作区信息，已在 OpenClaw 2026.12.10 上验证。插件跳过共享或身份不明的会话。未配对的观测在空闲十分钟后过期，已标记的文件可保留至较长任务结束。插件最多跟踪 128 个会话，停止时清空。启动时无法恢复遗漏的正文。定时上传使用稳定的幂等键，没有持久化队列。网络故障后不会自动重试。接收成功不代表已可检索。开启采集不会授予定时任务个人召回或删除权限，也不会改变既有数据。
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。Deep 需要 OAM 0.2.1 或其他支持 Deep 的服务版本。当前服务端源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。OAM 0.3.4 发布版的上限分别为 8,000、16,000 和 24,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.5 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
 
-若宿主容量足够，请将 `maxContextTokens` 设为至少 16,000，以接收当前源码中默认的 Deep 完整响应。使用 OAM 0.3.4 发布版时，请设为至少 24,000。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
+若宿主容量足以接收完整的 Deep 响应，请运行 `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
 
 ## 响应与证据边界
 

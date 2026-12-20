@@ -13,20 +13,20 @@ For a first installation, [Your first useful memory](../docs/start-here.md) conn
 | Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
 | --- | --- | --- | --- | --- |
 | `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Deployments where you manage the supporting services | [Pull and run with Docker Compose](#1-prepare-configuration) |
-| `open-agent-memory-standalone` | Bundled PostgreSQL 18.7 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](#5-run-the-standalone-image) |
+| `open-agent-memory-standalone` | Bundled PostgreSQL 18 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](#5-run-the-standalone-image) |
 
 For either image, configure a generation endpoint that accepts text and image inputs.
 
 ## 1. Prepare configuration
 
-For the registry installation, pull the v0.3.4 multi-architecture image from the repository root. If the tag is unavailable, use the source build below.
+For the registry installation, pull the v0.3.5 multi-architecture image from the repository root. If the tag is unavailable, use the source build below.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.4
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.5
 cp deploy/.env.example deploy/.env
 ```
 
-The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.4-candidate .` and set `OAM_IMAGE=oam:0.3.4-candidate` in `deploy/.env`.
+The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.5-candidate .` and set `OAM_IMAGE=oam:0.3.5-candidate` in `deploy/.env`.
 
 Fill `deploy/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
@@ -51,11 +51,11 @@ Open `http://127.0.0.1:17333/ui/`. Use an administrator/root key to create a use
 
 ### Upgrade an existing deployment
 
-Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.4` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
+Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.5` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
 
-From v0.3.2 or v0.3.3, apply migrations 0061 and 0062 to schema 0060. From v0.3.1, migrations 0058–0060 add PDF page renditions, Markdown conversion and the standalone collection directory. Upgrading from v0.2.0 also applies migration 0040, which backfills the BM25 projection from stored lexical fields without model calls. These migrations reuse existing embeddings.
+Back up the database before upgrading from v0.3.4. Use PostgreSQL 16 or later with pgvector for external databases. If you used identity headers, `dev` or `trusted`, verify collection ownership using the [authentication upgrade instructions](../docs/operations.md#3-bootstrap-and-credentials). Let the old plugins and service finish delivering tenant-specific queued turns before removing tenant settings.
 
-Schedule a write maintenance window for migrations 0061 (kana and Hangul) and 0062 (Han, including mixed Japanese text). Drain accepted work before stopping the old API and workers. The v0.3.4 migration command refreshes the lexical index for body text and entity names without model calls. Reprocess affected Resources if titles, headings or captions need the new matching rules. Check the indexing requirements before enabling new retrieval options. Run the following from the repository root. If migration fails, resolve the error and rerun the migration before starting the upgraded API and workers. [Migration details](../docs/operations.md#3-bootstrap-and-credentials)
+Schedule a write maintenance window. Drain accepted work and stop old API and worker replicas. Migrations 0063–0066 add collection retrieval settings, Markdown image storage, interrupted inference recovery and a name-change index. Existing embeddings remain usable. Upgrades from v0.3.2 or v0.3.3 also run 0061 and 0062 to refresh Chinese, Japanese and Korean lexical terms in bodies and entity names. Run the following from the repository root. If migration fails, resolve the error and rerun it before starting the new version. [Migration details](../docs/operations.md#upgrading-an-operator-yaml)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
@@ -74,7 +74,7 @@ Initialize the database as above, then use both Compose files consistently:
 docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.replicas.yaml up -d --wait api worker gateway
 ```
 
-Only the gateway publishes a loopback host port; neither API replica publishes a separate port. `X-OAM-Replica` identifies the selected upstream for local verification. Caller authentication remains OAM's `api_key` mode; this sample is not an identity-asserting trusted gateway. The gateway forwards the original authorization header. Test the trusted identity boundary separately with authenticated synthetic callers and an isolated backend network.
+Only the gateway publishes a loopback host port; neither API replica publishes a separate port. `X-OAM-Replica` identifies the selected upstream for local verification. Caller authentication remains OAM's `api_key` mode; this sample is not an identity-asserting trusted gateway. The gateway forwards the original authorization header. Verify that each user key can access only its own collection.
 
 Keep at least one healthy API and worker available during rolling replacement. Start each replacement API, wait for its readiness, reload the gateway before stopping the old API, then reload again after stopping it. The upstream uses `max_fails=0` so a transient connection failure does not temporarily remove all resolved replica addresses; eligible requests can still retry another replica during connection establishment. This is a read-availability check: already-sent POST/PATCH requests are not transparently replayed, and a response already sent to the client cannot fail over. Clients reuse their idempotency key when resolving an ambiguous accepted write. Reload the gateway with `docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.replicas.yaml exec gateway nginx -s reload`. Stop/start only selected task-owned application instances for fault simulation; do not delete persistent volumes. A graceful `stop` preserves the containers and data for inspection.
 
@@ -83,25 +83,25 @@ Keep at least one healthy API and worker available during rolling replacement. S
 The Dockerfile pins its multi-architecture Python base by digest. Update that digest deliberately and rerun both architecture checks when changing the base. On a Mac with Docker emulation enabled:
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.4-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.4-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.5-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.5-amd64 .
 ```
 
 Record which checks ran natively or under emulation. The manual candidate workflow exports an OCI archive without publishing it. A local image ID, an OCI manifest digest and a published registry digest are different identities; record the one actually tested. Candidate evidence and the opt-in public HTTP probe are described in [release evidence](../docs/release-evidence.md). Source visibility, release uploads, registry publication and release-triggering pushes remain manual release actions after content review.
 
 ## 5. Run the standalone image
 
-The `open-agent-memory-standalone` build bundles PostgreSQL 18.7 with pgvector, EmbeddingGemma 2 text and image embeddings, the API, Memory Inspector and the embedded worker. It initializes and migrates the database on startup. PostgreSQL uses a private Unix socket and the embedding service listens only inside the container. The named volume keeps data when the container is replaced. Run one container per volume.
+The `open-agent-memory-standalone` build bundles PostgreSQL 18 with pgvector, EmbeddingGemma 2 text and image embeddings, the API, Memory Inspector and the embedded worker. It initializes and migrates the database on startup. PostgreSQL uses a private Unix socket and the embedding service listens only inside the container. The named volume keeps data when the container is replaced. Run one container per volume.
 
 To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.4 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.4 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.4 .
+docker build --target runtime -t open-agent-memory:0.3.5 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.5 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.5 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
-The tested build uses PostgreSQL 18.7. Source builds select the PostgreSQL 18 minor version available from the configured package repository. The build accepts `DEBIAN_MIRROR` and `POSTGRESQL_APT_MIRROR` for mirrors of the same signed repositories and `GEMMA_ONNX` for a mirror of the checksum-pinned model files.
+Source builds select the PostgreSQL 18 minor version available from the configured package repository. The build accepts `DEBIAN_MIRROR` and `POSTGRESQL_APT_MIRROR` for mirrors of the same signed repositories and `GEMMA_ONNX` for a mirror of the checksum-pinned model files.
 
 Fill in your generation provider settings. For the default local setup, leave `OAM_ROOT_API_KEY` unset. On a fresh database, setting `OAM_ROOT_API_KEY` before the first startup enables a shared bearer. Generate it with `openssl rand -hex 24` and give the same key to each authorized client. Existing keyed databases retain API authentication.
 
@@ -111,7 +111,7 @@ The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision g
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.4
+  open-agent-memory-standalone:0.3.5
 ```
 
 Once the container is healthy, configure your agent with `http://127.0.0.1:17333` and a user ID. Open the Inspector at `http://127.0.0.1:17333/ui/` to inspect that collection after saving its first conversation or Resource. Keep the same volume and retain any configured key privately when replacing the container.
@@ -124,7 +124,12 @@ For a volume initialized with the earlier standalone 384-dimensional E5 build, k
 
 For `tests/release/verify_candidate.py`, use a separate synthetic deployment with the following explicit operator overlay. The normal 24-hour Insight delay is unsuitable for a four-minute probe. These settings bound the fixture's output reservations within its 300,000 generation-token budget; they are not production tuning advice. Mount the merged operator file into both API and worker roles before retaining the fixture. Set `OAM_RELEASE_BASE_URL`, `OAM_RELEASE_ROOT_KEY` and `OAM_RELEASE_OUTPUT` to that isolated deployment and a private output directory, then run `uv run python tests/release/verify_candidate.py`. Reuse the output directory only with unchanged fixture bytes and index generation.
 
+This example assumes the Chat provider guarantees at most 64,000 output tokens per request. Set `provider_output_token_bound` to the provider’s actual bound and make sure the total budget covers the reservations. OAM uses this value for accounting and sends no output limit to Chat.
+
 ```yaml
+models:
+  vlm:
+    provider_output_token_bound: 64000
 extraction:
   max_output_tokens: 16384
 index:

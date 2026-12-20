@@ -2,14 +2,14 @@
 
 [English](README.md) · [插件参考](../../integrations/openclaw/README_CN.md)
 
-将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.4 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
+将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.5 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
 
 ## 1. 安装并选择所有者通道
 
-从 ClawHub 安装 0.3.3 插件。
+首次安装时，请核对插件请求的能力，然后从 ClawHub 安装 0.3.5 插件。如需通过 npm 安装或升级已有插件，请参阅[安装或升级指南](../../integrations/openclaw/README_CN.md#安装或升级-openclaw-插件)。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
 ```
 
 将下列安装目录占位符替换为安装命令报告的路径，并填写已有 OAM 用户 ID。`main` 是 OpenClaw 代理 ID，与 OAM 用户 ID 不同。
@@ -19,10 +19,10 @@ node '<installed-plugin-directory>/setup.mjs' \
   --url http://127.0.0.1:17333 \
   --user-id '<your-oam-user-id>' \
   --agent-id main
-openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 24000 --strict-json
+openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json
 ```
 
-配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。首次配置时，上述命令连接无需密钥的独立 OAM。连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 进程提供共享 Bearer 密钥或用户级密钥。脚本保存 SecretRef 密钥引用。应用配置并检查记忆槽。
+配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。首次配置时，上述命令连接无需密钥的独立 OAM。连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 进程提供启用密钥的独立部署所用的共享密钥或 `api_key` 模式所用的用户级密钥。脚本保存 SecretRef 密钥引用。应用配置并检查记忆槽。
 
 ```bash
 openclaw gateway restart --safe
@@ -33,7 +33,7 @@ openclaw config get plugins.slots.memory
 
 ## 2. 选择批处理和召回
 
-省略 `conversationBatching` 使用默认行为：OAM 0.3.4 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间；服务管理员可以调整策略。插件捕获带稳定标识且已完成的用户轮次，并保存可用的最终可见助手回复。
+省略 `conversationBatching` 时，OAM 0.3.5 在第一个已接受轮次开启固定的 180 秒服务端窗口，随后由 worker 索引。后续轮次不会延长截止时间。服务管理员可以调整策略。插件捕获带稳定标识且已完成的用户轮次，并保存可用的最终可见助手回复。
 
 如需改为客户端阈值，执行：
 
@@ -44,7 +44,7 @@ openclaw gateway restart --safe
 
 达到任一阈值即发送；每个新完成轮次重置空闲计时。私有发件箱跨重启保存待发送内容，发送完毕前保持目标地址、用户、密钥和代理不变。`mode: server` 要求服务端批处理接口，`mode: immediate` 直接提交保留请求。参见[批处理和恢复](../../docs/zh/conversation-batch-indexing.md)。
 
-自动召回以及未指定 `recall_level` 的显式 `memory_search` 均使用 Fast。工具接受 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。上述配置允许接收 OAM 0.3.4 发布版默认的 24,000 token Deep 上下文。使用当前服务端源码时，默认 Deep 上限为 16,000 token。请确保宿主容量足够。插件未配置时的默认上限为 1,024 token。超过上限的上下文会在自动召回中被省略，在显式搜索中报错，不会被截断。
+自动召回以及未指定 `recall_level` 的显式 `memory_search` 均使用 Fast。工具接受 `query` 和可选的 `recall_level`（`fast`、`normal`、`deep`）。上述配置允许接收 OAM 0.3.5 默认的完整 Deep 上下文，上限为 16,000 token。请确保宿主容量足够。插件未配置时的默认上限为 1,024 token。超过上限的上下文会在自动召回中被省略，在显式搜索中报错，不会被截断。
 
 ## 3. 验证真实所有者路径
 

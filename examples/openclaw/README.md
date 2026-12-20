@@ -2,14 +2,14 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.4 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.5 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
 
 ## 1. Install and select the owner route
 
-Install OpenClaw plugin 0.3.3 from ClawHub.
+For a first installation, review the requested capabilities, then install OpenClaw plugin 0.3.5 from ClawHub. For npm or an existing installation, see [installation and upgrades](../../integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin).
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
 ```
 
 Replace the installed-directory and user-ID placeholders below with the directory reported by the installer and your existing OAM user. `main` is the OpenClaw agent ID, not the OAM user ID.
@@ -19,10 +19,10 @@ node '<installed-plugin-directory>/setup.mjs' \
   --url http://127.0.0.1:17333 \
   --user-id '<your-oam-user-id>' \
   --agent-id main
-openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 24000 --strict-json
+openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json
 ```
 
-Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. The command above connects to keyless standalone OAM on a fresh plugin configuration. To connect to an authenticated OAM service, add `--key-env OAM_USER_API_KEY` to the setup command and supply the shared bearer or user-scoped key to the Gateway process through that variable. Setup stores a SecretRef. Apply the configuration and check the memory slot.
+Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. The command above connects to keyless standalone OAM on a fresh plugin configuration. To connect to an authenticated OAM service, add `--key-env OAM_USER_API_KEY` to the setup command and supply the shared key for keyed standalone OAM or the personal user key for `api_key` mode to the Gateway process through that variable. Setup stores a SecretRef. Apply the configuration and check the memory slot.
 
 ```bash
 openclaw gateway restart --safe
@@ -33,7 +33,7 @@ The slot should be `oam-openclaw`; also inspect the running Gateway's plugin sta
 
 ## 2. Choose batching and recall
 
-Omit `conversationBatching` for the default: on OAM 0.3.4, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
+If you omit `conversationBatching` on OAM 0.3.5, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
 
 To opt into client thresholds instead, run:
 
@@ -44,7 +44,7 @@ openclaw gateway restart --safe
 
 The first threshold sends the batch; each new completed turn resets the idle timer. The private outbox survives restart. Keep the same destination, user, key and agent until pending delivery completes. Use `mode: server` to require the server endpoint or `mode: immediate` for direct retain. See [batching and recovery](../../docs/conversation-batch-indexing.md).
 
-Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The example allows the OAM 0.3.4 release’s full 24,000-token Deep context. For a server built from this source tree, 16,000 covers the default Deep context. Check that the host has enough room. The plugin defaults to 1,024 tokens when unconfigured. Oversized context is omitted during automatic recall and errors during explicit search; it is never truncated.
+Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). This example allows up to 16,000 tokens, the default Deep limit in OAM 0.3.5. Check that the host has enough room. The plugin defaults to 1,024 tokens when unconfigured. The plugin skips oversized context during automatic recall and reports an error during explicit search. It never truncates the context.
 
 ## 3. Verify the real owner path
 

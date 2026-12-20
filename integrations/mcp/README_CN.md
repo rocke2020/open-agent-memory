@@ -24,7 +24,7 @@
 
 ### 通过 npm 安装
 
-设置下文列出的环境变量后启动 MCP 服务。MCP 0.3.3 可连接 OAM 0.3.2。
+设置下文列出的环境变量后启动 MCP 服务。MCP 0.3.3 可连接 OAM 0.3.5。
 
 ```bash
 npx -y @rocke-dong/oam-mcp@0.3.3
@@ -51,7 +51,7 @@ claude mcp add oam \
 |---|---|---|
 | `OAM_BASE_URL` | 是 | OAM 部署的源地址，例如 `http://127.0.0.1:17333` |
 | `OAM_USER_ID` | 是 | 已获授权的个人用户 |
-| `OAM_USER_API_KEY` | 服务启用认证时 | 共享密钥或用户级密钥，通过 `Authorization: Bearer <key>` 发送 |
+| `OAM_USER_API_KEY` | 服务启用认证时 | 独立部署启用密钥时使用共享密钥，`api_key` 模式使用用户级密钥。通过 `Authorization: Bearer <key>` 发送 |
 
 `OAM_BASE_URL` 必须使用 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。用户 ID 或密钥为空时，服务端会在连接前报错。访问非环回地址时应使用 HTTPS，以免持有者密钥通过明文 HTTP 暴露给网络中的其他方。
 
@@ -89,7 +89,7 @@ claude mcp add oam \
 
 ## 工具
 
-`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。当前服务端源码中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。OAM 0.3.4 发布版的上限分别为 8,000、16,000 和 24,000 token。
+`memory_recall` 发送 `fast` 作为省略 `recall_level` 时的默认值，独立于 OAM 服务为直接 HTTP 调用设置的默认值。OAM 0.3.5 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。已发布的 MCP 0.3.3 工具描述中列出了旧版上限，实际限制由 OAM 服务端决定。
 
 | 工具 | OAM 请求 | 输入 | 返回 |
 |---|---|---|---|
@@ -100,7 +100,7 @@ claude mcp add oam \
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | 无 | 已保存的用户画像内容、引用和新鲜度，读取不触发生成 |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` 或 `/insights/{id}` | `memory_id`、`memory_type`（`basic` 或 `insight`） | 移除操作回执 |
 
-在 OAM 0.3.2 上创建资源时省略 `document_id`，后续更新将服务端返回的来源 ID 用作 `document_id`。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
+在 OAM 0.3.5 上创建资源时省略 `document_id`，后续更新将服务端返回的来源 ID 用作 `document_id`。若旧版 OAM 服务要求在创建时指定客户端自定 ID，请使用该服务版本文档中的 MCP 客户端。
 
 `memory_add` 发送一条用户明确提供的原话。只在用户要求记住某项内容时调用。`memory_add_document` 支持文本和通过 HTTPS URL 获取的原件，当前不支持 multipart 文件上传。
 

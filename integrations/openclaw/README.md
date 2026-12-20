@@ -4,11 +4,44 @@
 
 ## Overview
 
-This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main`; it is separate from OAM's `userId`. Start your OAM service before installing the plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For authenticated OAM, also supply a shared bearer or user-scoped key. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
+This plugin connects one OAM user to owner-authorized local WebChat sessions of one selected OpenClaw agent and explicitly approved direct conversations for that agent. `targetAgentId` defaults to `main` and is separate from OAM's `userId`. Start your OAM service before installing the plugin. For keyless standalone OAM, supply the OAM URL and a user ID. For keyed standalone OAM, supply the shared key. In `api_key` mode, use the personal key for that OAM user. The plugin adds fast automatic recall, capture of a completed keyed human turn, and the `memory_search` and `memory_remove` tools.
+
+## Install or upgrade the OpenClaw plugin
+
+If you used `plugins.entries.oam-openclaw.config.tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
+
+For a first installation, choose one command for version 0.3.5. Review the plugin and its declared tools, including `memory_present_file`, before accepting capabilities.
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+```
+
+```bash
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.5 --force --accept-capabilities
+```
+
+**Upgrading a pinned ClawHub install?** `openclaw plugins update oam-openclaw` keeps an exact version pin. Replace it explicitly and preserve the current activation settings.
+
+```bash
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --no-enable --accept-capabilities
+```
+
+For an existing npm install, append `--no-enable` to the npm command above. If your settings are unchanged, skip setup. Check that the running Gateway shows version 0.3.5 under **Plugins → Installed**, then test `memory_search` with a known fact and check its citation.
+
+You can also open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)), search for `open-agent-memory`, and install **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
+
+For first setup, replace the placeholders with the installed directory reported by OpenClaw and your OAM user ID. This example connects to keyless OAM at `http://127.0.0.1:17333`. For authenticated OAM, add `--key-env OAM_USER_API_KEY` to the setup command and supply the key to the Gateway through that variable.
+
+```bash
+node '<installed-plugin-directory>/setup.mjs' --user-id '<oam-user-id>'
+openclaw gateway restart --safe
+```
+
+See [setup and session admission](#source-installation) for other flags and how to switch an existing installation to standalone mode. Check that **Open Agent Memory** appears under **Installed**.
 
 ## Source installation
 
-Start OAM first. From this directory, install the local 0.3.4 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
+Start OAM first. From this directory, install the local 0.3.5 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
 
 ```bash
 npm ci
@@ -23,34 +56,7 @@ Setup refuses an existing nonempty direct-conversation allowlist rather than sil
 
 For keyless standalone OAM, omit `--key-env` on first setup. Use a user ID that fits in one URL path segment.
 
-If you used `plugins.entries.oam-openclaw.config.tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
-
 The local route accepts the selected agent's default WebChat session, Dashboard and Responses sessions, and other owner WebChat session keys. OpenClaw must identify the caller as an owner before exposing either memory tool; automatic recall requires the turn-bound tool grant, and capture rechecks owner admission and the exact completed plain-text user prompt. Incognito, scheduled, internal, subagent, channel-origin, other-agent, and nonowner turns are excluded from this local route. Other channels require an explicitly approved direct-conversation tuple. Keep the Gateway loopback-bound with token authentication for a personal installation, and include a `user` value in each Responses request to create a separate session.
-
-## Install OpenClaw plugin 0.3.3 from a registry
-
-Choose ClawHub or npm:
-
-```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.3 --force --accept-capabilities
-```
-
-```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.3 --force --accept-capabilities
-```
-
-You can also open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)), search for `open-agent-memory`, and install **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
-
-For keyless standalone OAM, set up the installed plugin with your OAM user ID. The example uses the default plugin directory and local OAM URL (`http://127.0.0.1:17333`).
-
-```bash
-node ~/.openclaw/extensions/oam-openclaw/setup.mjs --user-id '<oam-user-id>'
-openclaw gateway restart --safe
-```
-
-For authenticated OAM, add `--key-env OAM_USER_API_KEY` to the setup command and make the shared bearer or user-scoped key available to the Gateway through that variable. See [setup and session admission](#source-installation) for other flags and how to switch an existing installation to standalone mode. Check that **Open Agent Memory** appears under **Installed**.
-
-If **Install** reports `plugin already exists` for a previously configured installation, append `--no-enable` to the CLI install command above and refresh **Plugins**. This preserves your existing enablement and OAM settings.
 
 ## Conversation batching
 
@@ -76,7 +82,7 @@ openclaw gateway restart
 
 The setup command enables conversation access for the plugin. With that access, the plugin matches the complete final reply from `agent_end` to the `cron_changed` outcome for the same isolated recurring run. A completed reply still qualifies if required channel delivery fails.
 
-In this source build, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
+With plugin 0.3.5, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
 
 1. Files explicitly marked with `memory_present_file`.
 2. Confirmed document writes linked in the final reply using local Markdown links.
@@ -84,19 +90,19 @@ In this source build, successful runs can save the full document in the Library 
 
 The plugin saves each selected file with its write time only if the bytes still match the recorded SHA-256 fingerprint. It skips missing or changed files and leaves the receipt in OpenClaw. If no file is selected, it saves the final reply. The plugin never scans directories or selects a document from shell commands. If a job also writes drafts, mark the deliverables explicitly to distinguish them.
 
-For a selected `.md` or `.markdown` document, a server with Markdown image support can display relative images such as `![Chart](figures/chart.png)` inline in the Library. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. It sends the original and up to 20 PNG, JPEG, GIF or WebP files together, up to 100 MiB including the text. Server limits also apply. If no image qualifies, the document is still saved as text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
+For a selected `.md` or `.markdown` document, OAM 0.3.5 can display relative images such as `![Chart](figures/chart.png)` inline in the Library. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. It sends the original and up to 20 PNG, JPEG, GIF or WebP files together, up to 100 MiB including the text. Server limits also apply. If no image qualifies, the document is still saved as text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
 
 To mark a file, request `write` followed by `memory_present_file` with the same absolute path, either in one tool batch or in successive steps. A rewrite needs a new marker. If the host reports an agent error before the final reply or a scheduler timeout with the execution phase, only successfully written, marked files can be recovered.
 
 Skipped or cancelled jobs, silent replies and failures without a conclusive host outcome are excluded. Prompts, execution logs, bounded scheduler summaries and error messages stay in OpenClaw. Evidence Resources do not feed Learned Memory or Profiles.
 
-The host must expose both hooks and matching isolated session identities. Automatic document selection also requires write results and the agent workspace, as verified with OpenClaw 2026.12.10. The plugin skips shared or unidentifiable sessions. Unpaired observations expire after ten idle minutes. A marked file can remain eligible through a longer running job. The plugin tracks up to 128 sessions and clears them on shutdown. Startup reconciliation cannot recover missed content. Requests use stable idempotency keys without a durable queue or automatic retry. Acceptance does not establish recall readiness. Capture grants no personal recall or removal access and leaves previously stored data unchanged.
+The host must expose both hooks and matching isolated session identities. Automatic document selection also requires write results and the agent workspace, as verified with OpenClaw 2026.12.10. The plugin skips shared or unidentifiable sessions. Unpaired observations expire after ten idle minutes. A marked file can remain eligible through a longer running job. The plugin tracks up to 128 sessions and clears them on shutdown. Startup reconciliation cannot recover missed content. Scheduled uploads use stable idempotency keys. There is no durable queue or retry after a network failure. Acceptance does not establish recall readiness. Capture grants no personal recall or removal access and leaves previously stored data unchanged.
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. The server in this source tree defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The OAM 0.3.4 release uses 8,000, 16,000 and 24,000 respectively.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
-If the host has room for full Deep results, set `maxContextTokens` to at least 16,000 for this source tree or 24,000 for the OAM 0.3.4 release. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
+If the host has room for full Deep results, run `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
 
 ## Response and evidence boundaries
 

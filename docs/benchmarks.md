@@ -9,7 +9,8 @@ Each benchmark report records the measured results, configuration used, and avai
 | Benchmark | OAM result | Report |
 | --- | --- | --- |
 | LongMemEval S | **476/500 (95.2%)** with an 8,000-token context cap | [November 22 evaluation](benchmarks/lme500-20261122.md) |
-| BEAM-10M | **85.24% mean rubric credit**, **179/200 passes** with a 12,000-token cap | [November 27 evaluation](benchmarks/beam10m-20261127.md) |
+| Chat Memory Benchmark 1.0 (Chinese) | **663/714 (92.86%)** originally, **667/714 (93.42%)** with targeted rechecks | [December 18 report with OpenViking and Hindsight results](benchmarks/chat-memory-20261218.md) |
+| BEAM-10M | Normal **84.49% mean rubric credit (178/200 passes)** at 12,000 tokens. Experimental evaluator-assisted recovery **85.24% (179/200)** | [November 27 evaluation](benchmarks/beam10m-20261127.md) |
 | LegalBench-RAG mini | **88.45% character Recall@5** across 776 queries | [November 25 evaluation](benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | **72.61% / 75.66%** nDCG@10 / Recall@10 for Markdown and **74.77% / 79.10%** for PDF | [November 29 evaluation](benchmarks/vidore-v3-finance-en-20261129.md) |
 
@@ -44,7 +45,7 @@ See the [November 25 evaluation and document retrieval configuration](benchmarks
 
 The [OAMB results index](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/README.md) links the configuration and available evidence for the final run of each dataset. The standalone pages describe what can be recomputed from saved files and what requires the original runtime or index. For a new run, record the exact OAM commit or source build and the effective configuration in OAMB. If indexing and recall used different builds, record both. Record the OAMB runner, dataset, prompts, and scorer revisions independently.
 
-From an OAMB checkout, run the saved-evidence tests to recompute the final published results.
+From an OAMB checkout, run the saved-evidence tests for results archived there. The Chinese conversation report documents a separate evaluation and its targeted rechecks.
 
 ```bash
 git clone https://github.com/rocke2020/open-agent-memory-benchmark.git

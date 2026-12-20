@@ -1,6 +1,6 @@
 # OAM for DeepSeek Harness
 
-[Documentation](../../docs/README.md) · [简体中文](README_CN.md)
+[简体中文](README_CN.md)
 
 ## Overview
 
@@ -8,7 +8,36 @@ This personal memory plugin uses the OAM HTTP API to recall cited context for hu
 
 For a completed human turn with an eligible final reply, OAM retains one tool-role message with the first 20 calls in order, including repeat calls. Each tool name comes from DSH and uses up to 128 ASCII letters, digits, underscores or hyphens. Each line records an attempt and can include shortened arguments, for example `Tool called: shipment_lookup {"tracking_id":"ZX-001"}`. OAM omits recognized credential fields such as `api_key`, `password`, and `authorization` by field name. Values are capped at 120 characters and each line carries up to eight fields and 2 KiB. Secrets embedded in ordinary fields such as `query` may still be captured. Tool results and execution status stay in DSH. The message uses the first captured call’s timestamp and appears before the final reply. If the user sends another message before the turn ends, only calls after that input are included. Scheduled turns and turns without an eligible final reply omit the tool message.
 
-### Scheduled documents
+## Install the DSH plugin
+
+If you used `OAM_DSH_TENANT_ID` or `tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
+
+Desktop and Web use separate profiles. Install the npm package in each private profile that should use OAM.
+
+1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
+2. Enter `@rocke-dong/oam-dsh@0.3.5` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
+3. Click **Install** (安装), then **Enable now** (立即启用).
+
+**Upgrade from npm.** Open **Plugins**, refresh the list and select the installed OAM plugin. If DSH offers **Update to 0.3.5**, confirm the target version and restart if prompted. Check **Current version** and the enablement switch.
+
+To install an exact version by CLI, stop the Web profile, run `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.5`, then restart the profile. For Desktop, install or repair the bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, use that CLI with `--profile desktop`, then reopen the app.
+
+**Local source.** Run `realpath integrations/dsh` from the OAM repository root on the DSH host. Enter the resulting path in **Add plugin** for a first installation. To upgrade from source, replace the package name and version in the CLI command with `"file:$(realpath integrations/dsh)"`.
+
+## Connect to an existing OAM server
+
+Install the plugin as described above, enable it in your private DSH profile, and start your OAM service. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
+
+```dotenv
+OAM_DSH_URL=http://127.0.0.1:17333
+OAM_DSH_USER_ID=dsh-personal
+```
+
+Use a user ID that fits in one URL path segment and an HTTPS origin or a loopback HTTP origin. Set `OAM_DSH_API_KEY` to the shared key for keyed standalone OAM or to your personal user key in `api_key` mode. The model can call `memory_remove` for explicit user removal requests.
+
+To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
+
+## Scheduled documents
 
 A single scheduled job can save a finished local document to the Library without a job ID or filename rule. The plugin sends the original UTF-8 text to OAM as an Evidence Resource for indexing and summarization. A user-scoped key needs `resource:write`. Scheduling instructions, tool logs and the accompanying completion message stay in DSH.
 
@@ -18,26 +47,13 @@ A single scheduled job can save a finished local document to the Library without
 
 The plugin checks the bytes against the write. For a file created or revised by shell or patch tools, it needs corroborating path and time evidence from the local calls. A shell-only job should present its result or link it explicitly. A presented reference without a matching local operation still allows a linked report or the final reply. If a selected file has changed outside the verified operations, the plugin skips it. It rejects binary files, links, unstable reads and files above 16 MiB. It does not scan the workspace.
 
-For `.md` and `.markdown` reports, the plugin can send relative images such as `![Chart](figures/chart.png)` with the original in one upload to an OAM server with Markdown image support. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. The 16 MiB limit applies to the text. The plugin sends up to 20 PNG, JPEG, GIF or WebP files within 100 MiB including the Markdown. The server also checks its configured limits. The Library displays these images inline. Search uses the original Markdown, including alt text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
+For `.md` and `.markdown` reports, the plugin can send relative images such as `![Chart](figures/chart.png)` with the original in one upload to OAM 0.3.5. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. The 16 MiB limit applies to the text. The plugin sends up to 20 PNG, JPEG, GIF or WebP files within 100 MiB including the Markdown. The server also checks its configured limits. The Library displays these images inline. Search uses the original Markdown, including alt text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
 
 ### Interrupted jobs
 
 If an error prevents a final reply, a presented file can be recovered when its bytes still match a successful local `write`. A full rewrite requires a fresh presentation. If the job never presented a document and the model exhausts its rate-limit retries, a single new document with a verified unchanged write can also qualify automatically. This inference can include a draft if it is the only document. Keep scratch work separate and present the final version. Aborted turns, mixed human input and multi-job deliveries are excluded from file capture.
 
 Existing `scheduledOutputFiles` rules with an absolute `path` remain optional for error recovery. A dated path such as `/srv/reports/report-{date}.md` uses the scheduled occurrence in the rule’s `timeZone`. A configured path takes precedence over inference on error.
-
-## Connect to an existing OAM server
-
-Install the plugin as described below, enable it in your private DSH profile, and start your OAM service. For keyless standalone OAM, set the address and user ID in the DSH host's environment file (by default `~/.dsh/.env` on macOS) and leave `OAM_DSH_API_KEY` unset. For DSH Web, use the machine running the Web service. Restart that profile after editing its environment.
-
-```dotenv
-OAM_DSH_URL=http://127.0.0.1:17333
-OAM_DSH_USER_ID=dsh-personal
-```
-
-Use a user ID that fits in one URL path segment and an HTTPS origin or a loopback HTTP origin. For an authenticated server, set `OAM_DSH_API_KEY` to the shared key or your user-scoped key. The model can call `memory_remove` for explicit user removal requests.
-
-If you used `OAM_DSH_TENANT_ID` or `tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
 
 ## Personal setup in DSH Web
 
@@ -49,23 +65,7 @@ These instructions apply to the source build. Use a private DSH profile on a com
 
 The default DeepSeek URL is `https://api.deepseek.com`. You can enter a custom URL under **Advanced settings**. The default generation model is `deepseek-flash`. The image includes multilingual E5-small and runs embeddings locally on the CPU. Under **Advanced settings** you can supply a different generation model or an external embedding URL on first setup. For an embedding server that needs a model ID or its own key, enter those there. The DeepSeek key is used for generation only. The DSH chat model is configured by DSH.
 
-## Install the DSH plugin
-
-Run `realpath integrations/dsh` from the repository root on the machine running DSH. For a first installation of 0.3.4, open **Plugins → Add plugin** in Desktop or Web, enter the resulting directory, install the plugin and enable it for your profile.
-
-To upgrade an existing Web installation to 0.3.4, stop the Web profile, run `dsh plugin --profile web add --save-exact "file:$(realpath integrations/dsh)"` from the repository root on that host, then restart the profile. For Desktop, first install or repair the app’s bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, run the same command using that CLI and `--profile desktop`, then reopen the app. This updates the package while preserving the profile’s OAM settings.
-
-To install 0.3.3 from a registry:
-
-1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
-2. Enter `@rocke-dong/oam-dsh@0.3.3` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
-3. Click **Install** (安装), then **Enable now** (立即启用).
-
-To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
-
 ## Conversation batching
-
-See the [conversation batch indexing guide](../../docs/conversation-batch-indexing.md) for both plugin and service setup.
 
 Since version 0.3.2, the DSH plugin has sent completed turns to compatible OAM servers by default. OAM groups them in a fixed 180-second window from the first accepted turn unless an administrator selects the threshold policy. On OAM 0.2.1, the plugin uses immediate retain by default. To batch on the client, update the `oam-memory` entry in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` and preserve its other values. The example shows the client defaults.
 
@@ -87,9 +87,9 @@ Set `mode: server` to require the server conversation endpoint, or `mode: immedi
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. Deep requires OAM 0.2.1 or another server version with Deep support. The server in this source tree defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The OAM 0.3.4 release uses 8,000, 16,000 and 24,000 respectively.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
-The plugin’s default `maxContextTokens` of 18,000 covers all three presets in this source tree. For the OAM 0.3.4 release, set it to at least 24,000 if the host can accept full Deep responses. Oversized automatic recall results are omitted with a warning, and explicit searches return an error. The plugin never truncates a returned context.
+The plugin’s default `maxContextTokens` of 18,000 covers all three OAM 0.3.5 presets. Oversized automatic recall results are omitted with a warning, and explicit searches return an error. The plugin never truncates a returned context.
 
 ## Verification
 
@@ -105,10 +105,10 @@ When automatic recall or `memory_search` supplies nonempty context with a struct
 
 ## npm installation
 
-To install 0.3.3 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
+To install 0.3.5 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.3
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

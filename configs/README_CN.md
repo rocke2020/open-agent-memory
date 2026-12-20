@@ -11,7 +11,7 @@
 ### 常见运维任务
 
 1. 使用 `oam api --config /path/to/operator.yaml` 或 `OAM_CONFIG=/path/to/operator.yaml oam api` 选择配置。显式的 `--config` 优先。API、独立 worker 和维护命令应选择同一文件。CLI 加载当前目录的 `.env`，保留已继承的进程环境变量。
-2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。在线设置可覆盖 YAML 中的召回模式和三种模式的渲染上下文预算。显式请求选项优先。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
+2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。部署设置可覆盖 YAML 中的召回模式和三种模式的上下文预算。[集合设置](../docs/zh/api.md#集合检索设置)优先于部署设置。显式请求选项优先于这两层设置。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
 4. `resource.enable_img_embedding` 默认为 true。当 `models.embedding.capabilities` 包含 `image_embeddings` 时生效，为上传图像建立像素索引，并允许在符合条件的代次中建立 Resource 页面投影。纯文本开头及 PDF 版面分组各有独立开关。
 5. 设置 `index.generation_token_budget` 可限制每个来源、版本与代次的 L1/L2 生成预算。Chat 必须在 `models.vlm.provider_output_token_bound` 声明省略输出限制时服务商保证的最大生成量，包含推理。该值仅用于本地预留。请求已发出或结果未知时保留预留额度，实际用量单独计量。
@@ -181,7 +181,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `search.rrf_k` | 整数 > 0 | `60` | RRF 融合分母偏移。通道贡献为 weight / (rrf_k + rank)。 |
 | `search.lexical_ranking` | "per_term", "whole_query" | `"whole_query"` | `whole_query` 在各预设中为完整查询生成并排序一个全文候选列表。`per_term` 融合各词项的列表。 |
 | `search.resource_document_guidance` | 布尔值 | `false` | 在普通 Normal 重排中优先选取符合条件的纯文本 Resource 段落及其上下文。要求配置重排器、请求 chunks 或 ranked_pages，且没有时间窗口。 |
-| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文可使用前 `source_seed_results` 条向量结果作为依据，开发版还支持通过词法匹配核实完整问答。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
+| `search.partial_match_gate` | "off", "user_fact_exchange" | `"user_fact_exchange"` | 三种召回模式共用。`"off"` 关闭过滤。向量检索成功时，`user_fact_exchange` 过滤较弱的对话匹配，保留独立满足条件的结果。间接命中的助手原文可使用前 `source_seed_results` 条向量结果作为依据，OAM 还支持通过词法匹配核实完整问答。一项 13 题 Fast 配对测试中，该过滤使渲染上下文 token 数减少 34.1%。 |
 | `search.adjacent_user_context` | 布尔值 | `true` | 请求 chunks 且来源正文策略按 required 方式准入时，附加符合条件的相邻用户原文节选。 |
 | `search.adjacent_user_context_max_chars` | 整数 > 0 | `1000` | 每个相邻段落的字符上限，保留前段尾或后段头。严格正整数。 |
 | `search.causal_graph` | 布尔值 | `false` | 独立于 `entity_semantic_graph` 沿结果到原因的方向展开。图谱检索分支最多两跳。时间遍历采用独立限制。 |
@@ -514,7 +514,7 @@ Profile 刷新间隔设为 0 会移除间隔，但不会关闭自动刷新；触
 | `full` | 启用 | 启用 |
 | `corroborated` | 排序后核实共同实体或唯一的别名关联 | 补入后续事实时核实同一种子事实的语义链接 |
 
-开发版中，三种模式均可通过预设或 `overrides.entity_semantic_graph` 选择 `corroborated`。该选项保留直接排序，最多补充一处有独立依据的后续用户原文、别名关联原文或明确引用的早期用户陈述。需要返回原文，且 `fact_source_bodies` 为 `required`。时间窗口、因果遍历、页面排序或包含其他结果类型时跳过补充。启用 `query_entity_boost` 后，唯一且无歧义的别名命中可利用剩余预算。需要更广泛的别名扩展时可选择 `light`。[证据选择规则](../docs/zh/indexing-retrieval.md)
+三种模式均可通过预设或 `overrides.entity_semantic_graph` 选择 `corroborated`。该选项保留直接排序，最多补充一处有独立依据的后续用户原文、别名关联原文或明确引用的早期用户陈述。需要返回原文，且 `fact_source_bodies` 为 `required`。时间窗口、因果遍历、页面排序或包含其他结果类型时跳过补充。启用 `query_entity_boost` 后，唯一且无歧义的别名命中可利用剩余预算。需要更广泛的别名扩展时可选择 `light`。[证据选择规则](../docs/zh/indexing-retrieval.md)
 
 实体图扩展查找与已召回事实共享同一已存储实体 ID 的其他事实，包括有来源支持的该实体别名。各模式的设置键为 `entity_semantic_graph`。未知键无法通过校验。
 
@@ -616,7 +616,7 @@ Fast、Normal 和 Deep 使用下表中的数值预设。OAM 按显式请求参�
 
 11 月 19 日的 BEAM-10M 评测使用原 Normal 24k 配置和 FTS 排序。11 月 27 日的评测使用 12,000 tokens 上限，并在评测程序中加入实验性的原文恢复步骤。每项成绩对应各自的评测配置。[BEAM-10M 评测配置](../docs/zh/benchmarks.md#3-beam-10m)
 
-当前源码中，Normal 和 Deep 默认在排序后核实补充证据。Fast 使用直接检索路径。
+Normal 和 Deep 默认在排序后核实补充证据。Fast 使用直接检索路径。
 
 | 模式 | `entity_semantic_graph` | `causal_graph` | 已启用的图扩展 |
 |---|---|---|---|
@@ -654,7 +654,7 @@ Fast、Normal 和 Deep 共用 `search.partial_match_gate`。默认值 `user_fact
 
 假设查询是“我付过研讨会的费用吗？”。一条排名靠后的助手回复讲的是如何报名，也可能因为包含“研讨会”而被召回。如果这条回复仅属于部分词项匹配，并且向量检索没有找到引用同一对话版本中紧邻其前的那条用户消息的事实，筛选就可以将它排除，为付款证据留出空间。筛除一条派生事实，还可能省下该事实所需来源原文占用的空间。
 
-筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。若向量检索命中用户事实，且词法种子前缀同时包含该事实及其引用的原文，对应的助手事实也可以通过。开发版还支持回复本身有词法匹配事实的情况。词法排名第一的用户事实必须引用词法来源候选前列的用户原文，且该原文还需命中向量检索或个人证据通道。紧随该用户消息的助手原文及引用它的事实都要命中词法检索，且只能有一个符合条件的回复段落。为减少话题切换造成的误召回，用户消息紧前方的助手原文须同时命中向量和词法检索。回复事实的一条已核验引文须与该原文的同一段落有两处独立的词项匹配。三条消息须属于同一来源的同一版本。回复原文仍按自身排名参与装配。该规则不会额外放行助手事实或相邻回复。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
+筛选在直接向量检索成功后执行。若限定范围内的向量结果同时包含由用户原文支持的事实及其引用的确切用户原文，间接匹配的助手原文便可通过该轮对话的证据获得准入。若向量检索命中用户事实，且词法种子前缀同时包含该事实及其引用的原文，对应的助手事实也可以通过。OAM 还支持回复本身有词法匹配事实的情况。词法排名第一的用户事实必须引用词法来源候选前列的用户原文，且该原文还需命中向量检索或个人证据通道。紧随该用户消息的助手原文及引用它的事实都要命中词法检索，且只能有一个符合条件的回复段落。为减少话题切换造成的误召回，用户消息紧前方的助手原文须同时命中向量和词法检索。回复事实的一条已核验引文须与该原文的同一段落有两处独立的词项匹配。三条消息须属于同一来源的同一版本。回复原文仍按自身排名参与装配。该规则不会额外放行助手事实或相邻回复。直接向量、严格词项、图检索和实体名命中均可独立通过筛选，符合条件的词项命中用户原文、个人证据用户原文、恢复的用户原文及首条符合条件的词项匹配对话原文也可通过。上下文预算与必需支持规则仍然适用。[局部证据逻辑](../src/oam/retrieval/local_context.py) · [召回选择](../src/oam/retrieval/service.py)
 
 此前对同一组 13 道题进行 Fast 对照测试时，开启筛选后，渲染后的上下文 token 数减少了 34.1%，保留的跟踪证据段落从 9/16 增至 12/16。平均检索延迟接近，开启时约为 410 毫秒，关闭时约为 412 毫秒。单次请求可查看 `diagnostics.local_context.gate_status` 和 `diagnostics.local_context.filtered_roots`，确认筛选是否执行以及移除了多少候选。
 
@@ -741,6 +741,6 @@ search:
 
 ## 8. 个人证据候选
 
-当前源码中，`search.fast.personal_evidence_candidates` 默认为 `0`，`search.normal.personal_evidence_candidates` 和 `search.deep.personal_evidence_candidates` 均默认为 `16`。设为 `0` 可关闭该模式的额外检索。启用 `include.chunks` 且存在查询向量时，该通道检索支持当前 L1 偏好或经历的用户原文。候选数不超过 `channel_candidates`，返回的段落与其他证据共用上下文预算。
+`search.fast.personal_evidence_candidates` 默认为 `0`，`search.normal.personal_evidence_candidates` 和 `search.deep.personal_evidence_candidates` 均默认为 `16`。设为 `0` 可关闭该模式的额外检索。启用 `include.chunks` 且存在查询向量时，该通道检索支持当前 L1 偏好或经历的用户原文。候选数不超过 `channel_candidates`，返回的段落与其他证据共用上下文预算。
 
 单次 Fast 请求可用 `"include": {"chunks": true}, "overrides": {"personal_evidence_candidates": 16}` 启用该通道。单次 Normal 或 Deep 请求可用 `"overrides": {"personal_evidence_candidates": 0}` 关闭。当新段落进入融合时，召回跟踪会显示 `personal_evidence` 通道。该选项复用既有查询向量、存储支持和搜索索引。[API 参考](../docs/zh/api.md#3-保存与召回)
