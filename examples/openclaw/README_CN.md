@@ -22,7 +22,7 @@ node '<installed-plugin-directory>/setup.mjs' \
 openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json
 ```
 
-配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。首次配置时，上述命令连接无需密钥的独立 OAM。连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 进程提供启用密钥的独立部署所用的共享密钥或 `api_key` 模式所用的用户级密钥。脚本保存 SecretRef 密钥引用。应用配置并检查记忆槽。
+配置脚本选择 OAM 记忆槽、禁用 `memory-core`，并为所选代理启用所有者授权本地 WebChat。保留之前的记忆槽和 `memory-core` 状态以便回退。首次配置时，上述命令连接无需密钥的独立 OAM。连接启用认证的 OAM 时，在配置命令中添加 `--key-env OAM_USER_API_KEY`，并通过该变量向 Gateway 进程提供该用户的个人密钥，启用密钥的独立部署也一样。脚本保存 SecretRef 密钥引用。应用配置并检查记忆槽。
 
 ```bash
 openclaw gateway restart --safe

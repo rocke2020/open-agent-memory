@@ -10,7 +10,7 @@ For a completed human turn with an eligible final reply, OAM retains one tool-ro
 
 ## Install the DSH plugin
 
-If you used `OAM_DSH_TENANT_ID` or `tenantId`, pause new conversations and keep the old plugin and server running until all queued turns appear in the original collection. The new plugin cannot resume that queue. Verify the destination collection before removing the tenant setting and upgrading.
+Before changing the API key or removing a legacy tenant setting (`OAM_DSH_TENANT_ID` or `tenantId`), pause new conversations. Keep the plugin and server running with the old settings until all queued turns reach the original collection. The new settings use a different queue. Verify the destination collection before switching.
 
 Desktop and Web use separate profiles. Install the npm package in each private profile that should use OAM.
 
@@ -33,7 +33,7 @@ OAM_DSH_URL=http://127.0.0.1:17333
 OAM_DSH_USER_ID=dsh-personal
 ```
 
-Use a user ID that fits in one URL path segment and an HTTPS origin or a loopback HTTP origin. Set `OAM_DSH_API_KEY` to the shared key for keyed standalone OAM or to your personal user key in `api_key` mode. The model can call `memory_remove` for explicit user removal requests.
+Use a user ID that fits in one URL path segment and an HTTPS origin or a loopback HTTP origin. For authenticated OAM, including keyed standalone, set `OAM_DSH_API_KEY` to the personal key issued for `OAM_DSH_USER_ID`. Keep the root key out of DSH. The model can call `memory_remove` for explicit user removal requests.
 
 To check recall, open a new chat and ask DSH to use `memory_search` for a fact you previously saved. Look for the expected fact and its source citation in the tool result.
 

@@ -22,7 +22,7 @@ node '<installed-plugin-directory>/setup.mjs' \
 openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json
 ```
 
-Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. The command above connects to keyless standalone OAM on a fresh plugin configuration. To connect to an authenticated OAM service, add `--key-env OAM_USER_API_KEY` to the setup command and supply the shared key for keyed standalone OAM or the personal user key for `api_key` mode to the Gateway process through that variable. Setup stores a SecretRef. Apply the configuration and check the memory slot.
+Setup selects the OAM memory slot, disables `memory-core`, and enables owner-authorized local WebChat for that agent. Preserve the previous slot and `memory-core` state for rollback. The command above connects to keyless standalone OAM on a fresh plugin configuration. To connect to an authenticated OAM service, add `--key-env OAM_USER_API_KEY` to the setup command and use that variable to supply the configured user’s personal key to the Gateway, including on keyed standalone OAM. Setup stores a SecretRef. Apply the configuration and check the memory slot.
 
 ```bash
 openclaw gateway restart --safe

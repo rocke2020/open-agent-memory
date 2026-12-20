@@ -103,7 +103,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 
 源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
 
-填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需共享密钥，用 `openssl rand -hex 24` 生成密钥，在新数据库首次启动前将其设为 `OAM_ROOT_API_KEY`，并将同一密钥提供给各授权客户端。已有密钥的数据库继续进行 API 认证。
+填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需启用认证，请在新数据库首次启动前用 `openssl rand -hex 24` 生成密钥并设为 `OAM_ROOT_API_KEY`。此密钥可访问租户内的任意集合，只应由管理员或核验集合访问权限的可信应用保管。请为个人 Agent [签发用户密钥](../docs/zh/api.md#2-管理)。新用户使用 `POST /v1/users`，已有用户使用 `POST /v1/credentials` 并指定 `user_id`。已有密钥的数据库继续进行 API 认证。
 
 内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。`resource.enable_img_embedding` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
@@ -118,7 +118,7 @@ docker run -d --name oam-standalone --stop-timeout 120 \
 
 如果原安装使用外部向量模型服务，替换容器时保留 `OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL`、`OAM_EMBEDDING_KEY` 和配置原有向量维度的运维 YAML。设置端点后会使用外部向量模型服务。数据库继续使用初始化时选择的向量空间。
 
-若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。使用内置或外部向量端点时，独立镜像都采用相同的默认认证方式。若要在新的独立数据库上使用用户级密钥，请在自定义运维配置文件中设置 `auth.mode: api_key`，并按[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)一节操作。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
+若数据卷由早期 384 维的 E5 独立构建初始化，请继续使用原镜像，或将其 E5 编码器作为外部端点并保留原索引设置。请在原 Compose 部署中继续使用 DSH 个人版数据卷。切换至内置 Gemma 模型时，请初始化新卷并重新索引原件。使用内置模型和自定义 `OAM_CONFIG` 时，请以[独立镜像配置](standalone/embedding.yaml)为基础，保留内置向量绑定和维度。使用内置或外部向量端点时，独立镜像都采用相同的默认认证方式。若要限制个人内容只能通过用户密钥访问，连管理员也必须使用用户密钥，请在自定义运维配置文件中设置 `auth.mode: api_key`，并按[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)一节操作。该绑定使用 `OAM_EMBEDDING_URL` 和 `OAM_EMBEDDING_MODEL`，启动脚本会为内置服务设置这两个变量。
 
 ## 发布验证配置
 

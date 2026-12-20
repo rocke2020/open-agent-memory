@@ -51,7 +51,7 @@ The wrapper reads only environment variables and stores no credential:
 |---|---|---|
 | `OAM_BASE_URL` | Yes | Origin of the OAM deployment, for example `http://127.0.0.1:17333` |
 | `OAM_USER_ID` | Yes | Authorized personal user |
-| `OAM_USER_API_KEY` | When the server requires authentication | Shared key for keyed standalone OAM or personal user key for `api_key` mode, sent as `Authorization: Bearer <key>` |
+| `OAM_USER_API_KEY` | When the server requires authentication | Use the personal key issued for `OAM_USER_ID`, including on keyed standalone OAM. The wrapper sends `Authorization: Bearer <key>`. Keep the root key out of the wrapper. |
 
 `OAM_BASE_URL` must use HTTP or HTTPS, must not contain credentials, and must not include a query or fragment. The wrapper rejects an empty user ID or an explicitly empty key before connecting. Use HTTPS for any non-loopback deployment; a bearer key sent over plaintext HTTP is visible to the network.
 

@@ -51,7 +51,7 @@ claude mcp add oam \
 |---|---|---|
 | `OAM_BASE_URL` | 是 | OAM 部署的源地址，例如 `http://127.0.0.1:17333` |
 | `OAM_USER_ID` | 是 | 已获授权的个人用户 |
-| `OAM_USER_API_KEY` | 服务启用认证时 | 独立部署启用密钥时使用共享密钥，`api_key` 模式使用用户级密钥。通过 `Authorization: Bearer <key>` 发送 |
+| `OAM_USER_API_KEY` | 服务启用认证时 | 使用 `OAM_USER_ID` 对应的个人密钥，启用密钥的独立部署也一样。服务端通过 `Authorization: Bearer <key>` 发送密钥。请勿向 MCP 服务端提供根密钥。 |
 
 `OAM_BASE_URL` 必须使用 HTTP 或 HTTPS，且不能包含凭据、查询参数或片段。用户 ID 或密钥为空时，服务端会在连接前报错。访问非环回地址时应使用 HTTPS，以免持有者密钥通过明文 HTTP 暴露给网络中的其他方。
 

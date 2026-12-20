@@ -12,7 +12,7 @@ Install DSH plugin 0.3.5 from npm. Desktop and Web users can follow the [plugin 
 dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
 ```
 
-Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, supply the shared key for keyed standalone OAM or the personal user key for `api_key` mode through your secret manager.
+Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, including keyed standalone, use your secret manager to set `OAM_DSH_API_KEY` to the personal key issued for the configured user.
 
 ```bash
 export OAM_DSH_URL=http://127.0.0.1:17333

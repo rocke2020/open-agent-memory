@@ -4,11 +4,11 @@
 
 ## 概述
 
-此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 服务。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。独立部署启用密钥时，请提供共享密钥。使用 `api_key` 模式时，请提供该 OAM 用户的个人密钥。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
+此插件将一个 OAM 用户接入所选 OpenClaw Agent 的本地 WebChat 会话和私聊。本地 WebChat 需要所有者授权，私聊需要逐一明确批准。`targetAgentId` 默认是 `main`，独立于 OAM 的 `userId`。安装插件前请先启动 OAM 服务。连接无需密钥的独立 OAM 时，提供服务地址和用户 ID。启用认证后（包括启用密钥的独立部署），请提供该 OAM 用户的个人密钥。请勿将根密钥交给 Gateway。插件提供 Fast 自动召回、采集带标识的已完成用户轮次，以及 `memory_search` 和 `memory_remove` 工具。
 
 ## 安装或升级 OpenClaw 插件
 
-如果设置过 `plugins.entries.oam-openclaw.config.tenantId`，请暂停新对话，保持旧插件和旧服务运行，直到所有待发送的对话轮次都出现在原集合中。新插件无法续传该队列。确认目标集合后再移除租户设置并升级。
+更换 API 密钥或移除旧版租户设置（`plugins.entries.oam-openclaw.config.tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
 首次安装 0.3.5 时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
 
@@ -50,7 +50,7 @@ openclaw plugins install . --force --accept-capabilities
 npm run setup -- --user-id '<oam-user-id>'
 ```
 
-默认服务地址是 `http://127.0.0.1:17333`。使用其他地址时传入 `--url`。启用认证时，传入 `--key-env OAM_USER_API_KEY`，把共享密钥或用户级密钥通过该变量提供给 Gateway。重新运行配置时，省略 `--key-env` 会保留已有密钥或 SecretRef。将已有 OpenClaw 配置切换到无密钥部署后，移除 `plugins.entries.oam-openclaw.config.apiKey` 即可停止发送该凭据。使用 `--agent-id <id>` 可选择 `main` 以外的 Agent。省略时保留已有选择，无已有选择时使用插件默认值 `main`。脚本将经校验的配置一次性写入 OpenClaw，选择 OAM 作为记忆插件，禁用内置的 `memory-core` 条目以避免两个 `memory_search` 工具冲突，并为所选 Agent 启用经所有者授权的本地 WebChat 会话。配置密钥时，脚本保存密钥引用（SecretRef）。运行 `openclaw gateway restart --safe` 应用配置。配置脚本不会启动 OAM 或 Gateway，也不会发送模型请求。
+默认服务地址是 `http://127.0.0.1:17333`。使用其他地址时传入 `--url`。启用认证时，传入 `--key-env OAM_USER_API_KEY`，通过该变量向 Gateway 提供对应用户的个人密钥。重新运行配置时，省略 `--key-env` 会保留已有密钥或 SecretRef。将已有 OpenClaw 配置切换到无密钥部署后，移除 `plugins.entries.oam-openclaw.config.apiKey` 即可停止发送该凭据。使用 `--agent-id <id>` 可选择 `main` 以外的 Agent。省略时保留已有选择，无已有选择时使用插件默认值 `main`。脚本将经校验的配置一次性写入 OpenClaw，选择 OAM 作为记忆插件，禁用内置的 `memory-core` 条目以避免两个 `memory_search` 工具冲突，并为所选 Agent 启用经所有者授权的本地 WebChat 会话。配置密钥时，脚本保存密钥引用（SecretRef）。运行 `openclaw gateway restart --safe` 应用配置。配置脚本不会启动 OAM 或 Gateway，也不会发送模型请求。
 
 如果已有非空的私聊允许列表，脚本会拒绝配置，以免将已有会话悄悄绑定到其他用户。要使用已批准的私聊，请核对用户范围，再手动设置 `plugins.entries.oam-openclaw.config.allowedDirectConversations`，明确指定渠道、聊天 ID 和发送者 ID。脚本也不会覆盖显式禁用的会话钩子。请保存原有记忆插件槽位配置和 `memory-core` 的启用状态，以便回滚。Gateway 启动后，检查插件在运行中的实际状态。离线检查可以在不解析 SecretRef 的情况下注册模式定义，运行中的 Gateway 才使用解析出的密钥。
 

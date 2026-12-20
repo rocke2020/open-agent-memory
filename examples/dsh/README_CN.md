@@ -12,7 +12,7 @@
 dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
 ```
 
-将 `headless` 替换为仅供所有者使用的配置名。向实际 DSH 进程提供以下环境变量。连接无需密钥的独立 OAM 时，确保未设置 `OAM_DSH_API_KEY`。连接启用认证的 OAM 时，通过密钥管理工具提供启用密钥的独立部署所用的共享密钥或 `api_key` 模式所用的用户级密钥。
+将 `headless` 替换为仅供所有者使用的配置名。向实际 DSH 进程提供以下环境变量。连接无需密钥的独立 OAM 时，确保未设置 `OAM_DSH_API_KEY`。连接启用认证的 OAM（包括启用密钥的独立部署）时，请通过密钥管理工具将 `OAM_DSH_API_KEY` 设为该用户的个人密钥。
 
 ```bash
 export OAM_DSH_URL=http://127.0.0.1:17333
