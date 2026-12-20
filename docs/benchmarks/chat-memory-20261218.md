@@ -2,13 +2,13 @@
 
 ## Overview
 
-**OAM’s incremental result was 93.42% (667/714)** across six simulated users’ Chinese conversations. The result combines four targeted rechecks with 710 original outcomes across development builds. See [how the results were counted](#5-evaluation-method) for the original grades and the limits of this comparison.
+**OAM passed 664 of 714 questions (93.00%)** about six simulated users’ Chinese conversations. This baseline uses every original answer from December 18. We completed two missing grades from saved judge responses. [Four targeted retrieval rechecks](#3-what-the-four-retrieval-fixes-changed) bring the separate incremental result to **668/714 (93.56%)**. See [how we counted each result](#5-evaluation-method).
 
 ### Published results for the same 714 questions
 
 | System and tested version | Whole answers passed | Accuracy | Judge |
 | --- | ---: | ---: | --- |
-| OAM, December development builds with prompt v14 (incremental) | 667/714 | 93.42% | DeepSeek Flash |
+| OAM, December development builds with prompt v14 (original answers) | 664/714 | 93.00% | DeepSeek Flash |
 | [OpenViking 0.5.2.1](https://github.com/volcengine/OpenViking/tree/f5e6203033a13469c3d9a937f2ca39492ea69c51) | 555/714 | 77.73% | Codex, initial grades |
 | [Hindsight 1.2.0](https://github.com/vectorize-io/hindsight/tree/34a138684a899b6ec34175f7a2b633860466d289) | 513/714 | 71.85% | Codex, initial grades |
 
@@ -18,31 +18,31 @@ These are historical results from different judges and retrieval configurations.
 
 ## 1. Accuracy by delay
 
-The highest incremental accuracy was 94.83% at 15 days. The lowest was 90.42% at 45 days. The 45-day group accounted for 16 of the 47 questions that received no credit.
+OAM’s baseline pass rate ranged from 94.02% after 3 days to 90.42% after 45 days. The 45-day group accounted for 16 of the 50 misses.
 
-| Time since last mention | Questions | OAM original | OpenViking | Hindsight | OAM incremental | OAM incremental accuracy |
+| Delay | Questions | OAM baseline | Baseline accuracy | OpenViking | Hindsight | OAM incremental |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Same day | 189 | 177 | 142 | 164 | 177 | 93.65% |
-| 3 days | 184 | 173 | 142 | 142 | 174 | 94.57% |
-| 15 days | 174 | 163 | 133 | 108 | 165 | 94.83% |
-| 45 days | 167 | 150 | 138 | 99 | 151 | 90.42% |
-| All | 714 | 663 | 555 | 513 | 667 | 93.42% |
+| Same day | 189 | 177 | 93.65% | 142 | 164 | 177 |
+| 3 days | 184 | 173 | 94.02% | 142 | 142 | 174 |
+| 15 days | 174 | 163 | 93.68% | 133 | 108 | 165 |
+| 45 days | 167 | 151 | 90.42% | 138 | 99 | 152 |
+| All | 714 | 664 | 93.00% | 555 | 513 | 668 |
 
-The columns for each system count whole answers that passed. At 45 days, OAM’s incremental result was 151 of 167 (90.42%), OpenViking passed 138 (82.63%) and Hindsight passed 99 (59.28%). [Published breakdown by delay](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md)
+The system columns count whole answers that passed. At 45 days, OAM passed 151 of 167 questions (90.42%), OpenViking passed 138 (82.63%) and Hindsight passed 99 (59.28%). Only the last column includes targeted rechecks. [Published breakdown by delay](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md)
 
 The delay measures the simulated time since the most recent mention of information needed for the answer. The 714 questions cover 190 underlying cases. Several questions can test the same event at different times.
 
 ## 2. Accuracy by user history
 
-| User history | Questions | Original passes | Incremental passes | Incremental accuracy |
+| User history | Questions | Baseline passes | Baseline accuracy | Incremental passes |
 | --- | ---: | ---: | ---: | ---: |
-| P01 | 88 | 85 | 85 | 96.59% |
-| P12 | 79 | 74 | 76 | 96.20% |
-| P14 | 82 | 69 | 70 | 85.37% |
-| P16 | 123 | 115 | 115 | 93.50% |
-| P17 | 172 | 155 | 156 | 90.70% |
-| P20 | 170 | 165 | 165 | 97.06% |
-| All | 714 | 663 | 667 | 93.42% |
+| P01 | 88 | 85 | 96.59% | 85 |
+| P12 | 79 | 74 | 93.67% | 76 |
+| P14 | 82 | 69 | 84.15% | 70 |
+| P16 | 123 | 115 | 93.50% | 115 |
+| P17 | 172 | 156 | 90.70% | 157 |
+| P20 | 170 | 165 | 97.06% | 165 |
+| All | 714 | 664 | 93.00% | 668 |
 
 The histories differ in topic, length and question mix. The results describe these histories. We used the benchmark during development, so performance on unseen conversations remains unmeasured.
 
@@ -84,14 +84,19 @@ Across three indexes with overlapping histories, OAM spent 4.44 hours processing
 
 Open Agent Memory (OAM) indexed the Chinese conversations with the v14 extraction prompt. DeepSeek Flash answered each question using Fast retrieval and recent conversation history.
 
-| Result | Correct | Graded misses | No valid judgment | Accuracy |
+| OAM result | Passed | Graded misses | No valid judgment | Accuracy |
 | --- | ---: | ---: | ---: | ---: |
-| Original campaign | 663 | 49 | 2 | 92.86% |
-| With four credited recoveries | 667 | 45 | 2 | 93.42% |
+| December 18, as recorded | 663 | 49 | 2 | 92.86% |
+| **Original answers, grading complete** | **664** | **50** | **0** | **93.00%** |
+| Incremental, with four retrieval rechecks | 668 | 46 | 0 | 93.56% |
 
-**How we counted the results.** After reviewing the original misses, we credited four recoveries using the first valid answer and judgment for each corrected context. We retained the original outcomes for the other 710 questions. This retrospective result combines builds. We checked retrieval on all 714 questions for the latest fix, but did not regenerate and grade all 714 answers. Focusing on known misses can overstate improvement if a change also hurts previously correct answers.
+**Completing the original grades.** Two questions had one requirement with three parts. On all eight attempts per question, DeepSeek Flash returned three decisions where the scorer expected one. The December 18 report counted both ungraded answers as zero. We used the [first saved judgment for each question](https://github.com/rocke2020/chat-memory-benchmark/blob/fa41337c0c72d9bb66c897811cc1ba02258efdee/results/submissions/open-agent-memory-2026-12-18/supplemental-raw-reviews.jsonl) and combined the three decisions into one, requiring all three to be true. We preserved every error flag, rationale and hash. This left all 714 answers and the other 712 grades unchanged and required no new model calls.
 
-We used the [Chinese conversational benchmark](https://github.com/Ornn8/chat-memory-benchmark/tree/bf16944da69146644d87984f2772f1256a974354) with its original question times and binary grading rubric. Each answer had to satisfy all required facts and the benchmark’s privacy and factuality rules. Invalid judgments that exhausted the permitted retries received zero credit.
+`P17-CASE-010/d45` passed. `P17-CASE-010/d00` failed because the judge flagged the playlist details as unsupported. The original conversation mentioned the song in turns 82–83, but the judge’s excerpt covered only turn 84. We retained that flag. The [submission files](https://github.com/rocke2020/chat-memory-benchmark/tree/fa41337c0c72d9bb66c897811cc1ba02258efdee/results/submissions/open-agent-memory-2026-12-18) include all 714 answers and judgments.
+
+**Incremental result.** For four different questions, a retrieval fix supplied missing evidence and the first valid answer and judgment passed the original rubric. We retained the completed baseline grades for the other 710 questions. We checked retrieval on all 714 questions for the latest fix, but did not regenerate and grade all 714 answers on a single build. Focusing on known misses can overstate improvement if a change also hurts previously correct answers.
+
+We used the [Chinese conversational benchmark](https://github.com/Ornn8/chat-memory-benchmark/tree/bf16944da69146644d87984f2772f1256a974354) with its original question times and binary grading rubric. Each answer had to satisfy all required facts and pass the benchmark’s privacy and factuality checks.
 
 OAM indexed the original exchanges in chronological order. Fast retrieval combined overlapping Chinese character pairs with semantic search using Qwen3-Embedding-0.6B. The retrieval limit was 12,000 tokens. Profile and Insights were disabled. DeepSeek Flash used low reasoning effort for extraction and maximum effort for answering and judging, with separate requests for the answer and the judgment.
 

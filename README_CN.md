@@ -25,7 +25,9 @@ OAM 在 **8,000 个 token** 上限下获得 **476/500（95.2%）**。OAM 的 Fas
 
 ### Chat Memory Benchmark 1.0（中文）
 
-这套评测围绕六名模拟用户的中文对话设计了 714 道题。[12 月 18 日的报告](docs/benchmarks/chat-memory-20261218.md)显示，OAM 的准确率为 **93.42%（667/714）**。同一套题上，OpenViking 0.5.2.1 的公开成绩为 **77.73%**，Hindsight 1.2.0 为 **71.85%**。OAM 的回答由 DeepSeek Flash 判分，另外两组由 Codex 初判。[评测方法（英文）](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [公开成绩](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [版本与配置](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+这套评测围绕六名模拟用户的中文对话设计了 714 道题。[12 月 18 日的原始答卷](docs/benchmarks/chat-memory-20261218.md)补齐两题判分后，OAM 的整题通过率为 **93.00%（664/714）**。同一套题上，OpenViking 0.5.2.1 的公开成绩为 **77.73%**，Hindsight 1.2.0 为 **71.85%**。OAM 的回答由 DeepSeek Flash 判分，另外两组由 Codex 初判。[评测方法（英文）](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [公开成绩](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [版本与配置](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+
+评测期间，我们修复了 4 个检索问题。为节省成本，修复后只对部分题目重新作答和判分，增量统计结果为 **668/714（93.56%）**。由于没有全量重跑 714 题，我们仍采用原始答卷的成绩 **664/714（93.00%）**。
 
 ### BEAM-10M
 

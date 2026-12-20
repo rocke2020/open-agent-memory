@@ -9,7 +9,7 @@
 | 评测 | OAM 结果 | 报告 |
 | --- | --- | --- |
 | LongMemEval S | **476/500（95.2%）**，上下文上限 8,000 tokens | [11 月 22 日评测（英文）](../benchmarks/lme500-20261122.md) |
-| Chat Memory Benchmark 1.0（中文） | 六名模拟用户的中文对话，准确率 **93.42%（667/714）** | [12 月 18 日评测及与 OpenViking、Hindsight 的对比（英文）](../benchmarks/chat-memory-20261218.md) |
+| Chat Memory Benchmark 1.0（中文） | 六名模拟用户的中文对话，准确率 **93.00%（664/714）** | [12 月 18 日评测及与 OpenViking、Hindsight 的对比（英文）](../benchmarks/chat-memory-20261218.md) |
 | BEAM-10M | Normal 模式上限 12,000 个 token，**平均评分 84.49%（178/200）**。评测程序辅助补充原文的实验结果为 **85.24%（179/200）** | [11 月 27 日评测（英文）](../benchmarks/beam10m-20261127.md) |
 | LegalBench-RAG mini | 在 776 条查询上达到 **88.45% 字符级 Recall@5** | [11 月 25 日评测（英文）](../benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | Markdown 的 nDCG@10 / Recall@10 为 **72.61% / 75.66%**，PDF 为 **74.77% / 79.10%** | [11 月 29 日评测（英文）](../benchmarks/vidore-v3-finance-en-20261129.md) |

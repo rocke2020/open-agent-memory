@@ -25,7 +25,9 @@ OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text s
 
 ### Chat Memory Benchmark 1.0 (Chinese)
 
-The [December 18 report](docs/benchmarks/chat-memory-20261218.md) gives OAM **93.42% (667/714)** on questions about six simulated users’ Chinese conversations. On the same questions, OpenViking 0.5.2.1 scored **77.73%** and Hindsight 1.2.0 scored **71.85%**. DeepSeek Flash graded OAM’s answers. Codex provided the initial grades for the other two systems. [Scoring details](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [Published scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+OAM passed **93.00% (664/714)** of the questions about six simulated users’ Chinese conversations. The [December 18 evaluation](docs/benchmarks/chat-memory-20261218.md) now includes grades for all 714 original answers. On the same questions, OpenViking 0.5.2.1 scored **77.73%** and Hindsight 1.2.0 scored **71.85%**. DeepSeek Flash graded OAM’s answers. Codex provided the initial grades for the other two systems. [Scoring details](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [Published scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+
+During the evaluation, we fixed four retrieval bugs. Targeted rechecks raised the incremental score to **668/714 (93.56%)**. To limit costs, we did not rerun all 714 questions, so we report **664/714 (93.00%)** from the original answers.
 
 ### BEAM-10M
 

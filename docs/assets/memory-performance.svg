@@ -2,7 +2,7 @@
   <title id="title">Open Agent Memory benchmark scores, context sizes and retrieval times</title>
   <desc id="desc">
     On LongMemEval S, OAM passed 95.2% with 7,990 mean context tokens and Hindsight passed 94.6% with 43,125.
-    On Chat Memory Benchmark 1.0 in Chinese, the December 18 report gives OAM 667/714 (93.42%) with DeepSeek Flash as judge. OpenViking 0.5.2.1 passed 555/714 (77.73%) and Hindsight 1.2.0 passed 513/714 (71.85%) with Codex as judge. In the original OAM run, median retrieval time was 197.2 ms and p95 was 278.8 ms.
+    On Chat Memory Benchmark 1.0 in Chinese, OAM passed 664/714 (93.00%) after completing the DeepSeek Flash grading of the original answers. OpenViking 0.5.2.1 passed 555/714 (77.73%) and Hindsight 1.2.0 passed 513/714 (71.85%) with Codex as judge. In the original OAM run, median retrieval time was 197.2 ms and p95 was 278.8 ms.
     On BEAM-10M, OAM earned 84.49% mean rubric credit and passed 178 of 200 questions. Past.dev’s published run scored 85.03% with 179 passes. A replay of its saved retrieval scored 80.54% with 172 passes. Hindsight’s published run scored 64.08% with 147 passes. OAM and the Past.dev replay used MiniMax M3.1 Flash for answering and judging.
     On ViDoRe V3 Finance English PDFs, OAM scored 74.77% nDCG@10 and 79.10% Recall@10. Hindsight scored 74.78% and 78.56%, respectively. The 95th-percentile retrieval time was 4.63 s for OAM and 6.21 s for Hindsight.
     Score bars span 0 to 100 percent. Pass counts are out of 714 for Chat Memory Benchmark and 200 for BEAM-10M. Context bars span 0 to 50,000 tokens.
@@ -63,12 +63,12 @@
 
     <g>
       <text class="system oam" x="28" y="313">OAM</text>
-      <text class="value oam" x="500" y="315">93.42%</text>
-      <text class="value oam" x="792" y="315">667/714</text>
+      <text class="value oam" x="500" y="315">93.00%</text>
+      <text class="value oam" x="792" y="315">664/714</text>
       <rect class="track" x="280" y="325" width="220" height="10" rx="5"/>
       <rect class="track" x="554" y="325" width="238" height="10" rx="5"/>
-      <rect class="oam" x="280" y="325" width="205.52" height="10" rx="5"/>
-      <rect class="oam" x="554" y="325" width="222.33" height="10" rx="5"/>
+      <rect class="oam" x="280" y="325" width="204.59" height="10" rx="5"/>
+      <rect class="oam" x="554" y="325" width="221.33" height="10" rx="5"/>
     </g>
     <g>
       <text class="system" x="28" y="368">OpenViking 0.5.2.1</text>
