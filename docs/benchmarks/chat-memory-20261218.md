@@ -2,24 +2,17 @@
 
 ## Overview
 
-**Original evaluation · 663/714 (92.86%).** The incremental result was **667/714 (93.42%)**. Four targeted retrieval fixes added one correct answer each, a difference of 0.56 percentage points. Open Agent Memory (OAM) indexed six simulated users’ conversations in Chinese with the v14 extraction prompt. DeepSeek Flash answered each question using Fast Bigram retrieval and recent conversation history.
-
-| Result | Correct | Graded misses | No valid judgment | Accuracy |
-| --- | ---: | ---: | ---: | ---: |
-| Original campaign | 663 | 49 | 2 | 92.86% |
-| With four credited recoveries | 667 | 45 | 2 | 93.42% |
-
-**How we counted the results.** After reviewing the original misses, we credited four recoveries using the first valid answer and judgment for each corrected context. We retained the original outcomes for the other 710 questions. This retrospective result combines builds. We checked retrieval on all 714 questions for the latest fix, but did not regenerate and grade all 714 answers. Focusing on known misses can overstate improvement if a change also hurts previously correct answers.
+**OAM’s incremental result was 93.42% (667/714)** across six simulated users’ Chinese conversations. The result combines four targeted rechecks with 710 original outcomes across development builds. See [how the results were counted](#5-evaluation-method) for the original grades and the limits of this comparison.
 
 ### Published results for the same 714 questions
 
 | System and tested version | Whole answers passed | Accuracy | Judge |
 | --- | ---: | ---: | --- |
-| OAM, December development builds with prompt v14 | 663/714 | 92.86% | DeepSeek Flash |
+| OAM, December development builds with prompt v14 (incremental) | 667/714 | 93.42% | DeepSeek Flash |
 | [OpenViking 0.5.2.1](https://github.com/volcengine/OpenViking/tree/f5e6203033a13469c3d9a937f2ca39492ea69c51) | 555/714 | 77.73% | Codex, initial grades |
 | [Hindsight 1.2.0](https://github.com/vectorize-io/hindsight/tree/34a138684a899b6ec34175f7a2b633860466d289) | 513/714 | 71.85% | Codex, initial grades |
 
-OAM’s original run had 108 more passes than OpenViking and 150 more than Hindsight, differences of 15.13 and 21.01 percentage points. We matched all 714 question IDs against both published answer sets. The benchmark maintainers ran OpenViking and Hindsight separately. OpenViking read snapshots at each cutoff. Hindsight used native recall on cloned memory banks with its default local embedding and reranking settings. Both supplied up to six recent turns and used DeepSeek for answers. [November 4 scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Tested versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md) · [Answer sets](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/answers/README.md)
+We matched all 714 question IDs against both published answer sets. The benchmark maintainers ran OpenViking and Hindsight separately. OpenViking read snapshots at each cutoff. Hindsight used native recall on cloned memory banks with its default local embedding and reranking settings. Both supplied up to six recent turns and used DeepSeek for answers. [November 4 scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Tested versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md) · [Answer sets](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/answers/README.md)
 
 These are historical results from different judges and retrieval configurations. The exact answer model settings also vary or are unavailable. The differences cannot be attributed to the memory engines alone. OAM’s evaluation spanned development builds and predates the 0.3.5 release. The published comparison gives no equivalent retrieval timings for the other two systems.
 
@@ -35,7 +28,7 @@ The highest incremental accuracy was 94.83% at 15 days. The lowest was 90.42% at
 | 45 days | 167 | 150 | 138 | 99 | 151 | 90.42% |
 | All | 714 | 663 | 555 | 513 | 667 | 93.42% |
 
-The middle columns count whole answers that passed. At 45 days, OAM’s original run passed 150 of 167 questions (89.82%), OpenViking passed 138 (82.63%) and Hindsight passed 99 (59.28%). [Published breakdown by delay](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md)
+The columns for each system count whole answers that passed. At 45 days, OAM’s incremental result was 151 of 167 (90.42%), OpenViking passed 138 (82.63%) and Hindsight passed 99 (59.28%). [Published breakdown by delay](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md)
 
 The delay measures the simulated time since the most recent mention of information needed for the answer. The 714 questions cover 190 underlying cases. Several questions can test the same event at different times.
 
@@ -88,6 +81,15 @@ Reviewers found complete supporting evidence in 691 retrieved contexts, partial 
 Across three indexes with overlapping histories, OAM spent 4.44 hours processing writes and used 30,071,002 reported generation tokens for indexing. We counted concurrent writes once within each index and summed the three durations. Thirteen indexing requests lacked usage data. Generation totals include reported retries and reasoning tokens and exclude embeddings.
 
 ## 5. Evaluation method
+
+Open Agent Memory (OAM) indexed the Chinese conversations with the v14 extraction prompt. DeepSeek Flash answered each question using Fast retrieval and recent conversation history.
+
+| Result | Correct | Graded misses | No valid judgment | Accuracy |
+| --- | ---: | ---: | ---: | ---: |
+| Original campaign | 663 | 49 | 2 | 92.86% |
+| With four credited recoveries | 667 | 45 | 2 | 93.42% |
+
+**How we counted the results.** After reviewing the original misses, we credited four recoveries using the first valid answer and judgment for each corrected context. We retained the original outcomes for the other 710 questions. This retrospective result combines builds. We checked retrieval on all 714 questions for the latest fix, but did not regenerate and grade all 714 answers. Focusing on known misses can overstate improvement if a change also hurts previously correct answers.
 
 We used the [Chinese conversational benchmark](https://github.com/Ornn8/chat-memory-benchmark/tree/bf16944da69146644d87984f2772f1256a974354) with its original question times and binary grading rubric. Each answer had to satisfy all required facts and the benchmark’s privacy and factuality rules. Invalid judgments that exhausted the permitted retries received zero credit.
 

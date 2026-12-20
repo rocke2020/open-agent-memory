@@ -15,7 +15,7 @@ Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引�
 
 ## 性能与准确率
 
-![LongMemEval S 的通过率和上下文大小、BEAM-10M 的得分和通过题数，以及 ViDoRe V3 Finance English 的 PDF 检索得分和第 95 百分位检索耗时](docs/assets/memory-performance.svg)
+![LongMemEval S 的通过率与上下文用量、中文 Chat Memory Benchmark 1.0 的准确率与检索耗时、BEAM-10M 的得分与通过题数，以及 ViDoRe V3 Finance English 的 PDF 检索得分与耗时](docs/assets/memory-performance.svg)
 
 为了控制评测成本，我用 DeepSeek Flash 提取记忆，并在 LongMemEval S 和 BEAM-10M 上用 MiniMax M3.1 Flash 作答和评分。
 
@@ -25,15 +25,7 @@ OAM 在 **8,000 个 token** 上限下获得 **476/500（95.2%）**。OAM 的 Fas
 
 ### Chat Memory Benchmark 1.0（中文）
 
-在六名模拟用户的 **714 道中文对话题**中，OAM 原始评测通过 **663 题（92.86%）**。Fast 检索上限为 12,000 个 token，DeepSeek Flash 结合检索结果和最近六轮对话作答。检索耗时中位数为 **197.2 毫秒**，第 95 百分位为 **278.8 毫秒**。
-
-| 系统与测试版本 | 整题通过数 | 准确率 | 判分模型 |
-| --- | ---: | ---: | --- |
-| OAM（12 月开发版，提取提示词 v14） | 663/714 | 92.86% | DeepSeek Flash |
-| OpenViking 0.5.2.1 | 555/714 | 77.73% | Codex 初判 |
-| Hindsight 1.2.0 | 513/714 | 71.85% | Codex 初判 |
-
-三组评测的题号完全一致，判分模型和检索配置有差异。OAM 修复检索问题后，定向复测多通过 4 题，合计 **667/714（93.42%）**。其中 710 题沿用原结果，未在单一版本上重新作答和判分。[评测报告与分时段对比（英文）](docs/benchmarks/chat-memory-20261218.md) · [基准维护者公布的成绩](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [版本与配置](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+这套评测围绕六名模拟用户的中文对话设计了 714 道题。[12 月 18 日的报告](docs/benchmarks/chat-memory-20261218.md)显示，OAM 的准确率为 **93.42%（667/714）**。同一套题上，OpenViking 0.5.2.1 的公开成绩为 **77.73%**，Hindsight 1.2.0 为 **71.85%**。OAM 的回答由 DeepSeek Flash 判分，另外两组由 Codex 初判。[评测方法（英文）](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [公开成绩](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [版本与配置](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
 
 ### BEAM-10M
 

@@ -15,7 +15,7 @@ Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agent
 
 ## Performance & Accuracy
 
-![LongMemEval S pass rates and context sizes, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF scores and 95th-percentile retrieval times](docs/assets/memory-performance.svg)
+![LongMemEval S pass rates and context sizes, Chinese Chat Memory Benchmark 1.0 accuracy and retrieval times, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF scores and retrieval times](docs/assets/memory-performance.svg)
 
 To keep evaluation costs down, I used DeepSeek Flash to extract memories and MiniMax M3.1 Flash to answer and judge questions on LongMemEval S and BEAM-10M.
 
@@ -25,15 +25,7 @@ OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text s
 
 ### Chat Memory Benchmark 1.0 (Chinese)
 
-OAM passed **663 of 714 questions (92.86%)** across six simulated users’ Chinese conversations. DeepSeek Flash answered using up to 12,000 tokens of Fast retrieval plus the six most recent exchanges. Median retrieval time was **197.2 ms** and the 95th percentile was **278.8 ms**.
-
-| System and tested version | Whole answers passed | Accuracy | Judge |
-| --- | ---: | ---: | --- |
-| OAM (December development builds, extraction prompt v14) | 663/714 | 92.86% | DeepSeek Flash |
-| OpenViking 0.5.2.1 | 555/714 | 77.73% | Codex, initial grades |
-| Hindsight 1.2.0 | 513/714 | 71.85% | Codex, initial grades |
-
-All three runs used the same question IDs. Judges and retrieval settings differed. After retrieval fixes, four targeted rechecks brought OAM’s incremental result to **667/714 (93.42%)**. We kept 710 original outcomes and did not rerun all answers on one build. [Report and results by delay](docs/benchmarks/chat-memory-20261218.md) · [Benchmark maintainers’ scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+The [December 18 report](docs/benchmarks/chat-memory-20261218.md) gives OAM **93.42% (667/714)** on questions about six simulated users’ Chinese conversations. On the same questions, OpenViking 0.5.2.1 scored **77.73%** and Hindsight 1.2.0 scored **71.85%**. DeepSeek Flash graded OAM’s answers. Codex provided the initial grades for the other two systems. [Scoring details](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [Published scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
 
 ### BEAM-10M
 

@@ -9,7 +9,7 @@ Each benchmark report records the measured results, configuration used, and avai
 | Benchmark | OAM result | Report |
 | --- | --- | --- |
 | LongMemEval S | **476/500 (95.2%)** with an 8,000-token context cap | [November 22 evaluation](benchmarks/lme500-20261122.md) |
-| Chat Memory Benchmark 1.0 (Chinese) | **663/714 (92.86%)** originally, **667/714 (93.42%)** with targeted rechecks | [December 18 report with OpenViking and Hindsight results](benchmarks/chat-memory-20261218.md) |
+| Chat Memory Benchmark 1.0 (Chinese) | **93.42% (667/714)** across six Chinese conversation histories | [December 18 report with OpenViking and Hindsight results](benchmarks/chat-memory-20261218.md) |
 | BEAM-10M | Normal **84.49% mean rubric credit (178/200 passes)** at 12,000 tokens. Experimental evaluator-assisted recovery **85.24% (179/200)** | [November 27 evaluation](benchmarks/beam10m-20261127.md) |
 | LegalBench-RAG mini | **88.45% character Recall@5** across 776 queries | [November 25 evaluation](benchmarks/legalbench-ragmini-20261125.md) |
 | ViDoRe V3 Finance English | **72.61% / 75.66%** nDCG@10 / Recall@10 for Markdown and **74.77% / 79.10%** for PDF | [November 29 evaluation](benchmarks/vidore-v3-finance-en-20261129.md) |

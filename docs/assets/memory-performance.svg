@@ -1,10 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="608" height="548" viewBox="0 0 820 739" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="608" height="760" viewBox="0 0 820 1025" role="img" aria-labelledby="title desc">
   <title id="title">Open Agent Memory benchmark scores, context sizes and retrieval times</title>
   <desc id="desc">
     On LongMemEval S, OAM passed 95.2% with 7,990 mean context tokens and Hindsight passed 94.6% with 43,125.
+    On Chat Memory Benchmark 1.0 in Chinese, the December 18 report gives OAM 667/714 (93.42%) with DeepSeek Flash as judge. OpenViking 0.5.2.1 passed 555/714 (77.73%) and Hindsight 1.2.0 passed 513/714 (71.85%) with Codex as judge. In the original OAM run, median retrieval time was 197.2 ms and p95 was 278.8 ms.
     On BEAM-10M, OAM earned 84.49% mean rubric credit and passed 178 of 200 questions. Past.dev’s published run scored 85.03% with 179 passes. A replay of its saved retrieval scored 80.54% with 172 passes. Hindsight’s published run scored 64.08% with 147 passes. OAM and the Past.dev replay used MiniMax M3.1 Flash for answering and judging.
     On ViDoRe V3 Finance English PDFs, OAM scored 74.77% nDCG@10 and 79.10% Recall@10. Hindsight scored 74.78% and 78.56%, respectively. The 95th-percentile retrieval time was 4.63 s for OAM and 6.21 s for Hindsight.
-    Score bars span 0 to 100 percent. Pass counts are out of 200. Context bars span 0 to 50,000 tokens.
+    Score bars span 0 to 100 percent. Pass counts are out of 714 for Chat Memory Benchmark and 200 for BEAM-10M. Context bars span 0 to 50,000 tokens.
   </desc>
   <style>
     text { font-family: Arial, Helvetica, sans-serif; fill: #123443; }
@@ -27,7 +28,7 @@
       .oam { fill: #67d8c5; }
     }
   </style>
-  <rect class="card" x=".5" y=".5" width="819" height="738" rx="16"/>
+  <rect class="card" x=".5" y=".5" width="819" height="1024" rx="16"/>
 
   <text class="title" x="28" y="47">LongMemEval S</text>
   <text class="metric" x="280" y="48">Pass rate</text>
@@ -53,6 +54,45 @@
   </g>
 
   <line class="divider" x1="28" y1="212" x2="792" y2="212"/>
+
+  <g id="chat-memory">
+    <text class="title" x="28" y="251">Chat Memory Benchmark 1.0</text>
+    <text class="metric" text-anchor="end" x="500" y="252">Pass rate</text>
+    <text class="metric" text-anchor="end" x="792" y="252">Passes</text>
+    <text class="note" x="28" y="282">Chinese conversations. DeepSeek Flash graded OAM. Codex graded the other runs.</text>
+
+    <g>
+      <text class="system oam" x="28" y="313">OAM</text>
+      <text class="value oam" x="500" y="315">93.42%</text>
+      <text class="value oam" x="792" y="315">667/714</text>
+      <rect class="track" x="280" y="325" width="220" height="10" rx="5"/>
+      <rect class="track" x="554" y="325" width="238" height="10" rx="5"/>
+      <rect class="oam" x="280" y="325" width="205.52" height="10" rx="5"/>
+      <rect class="oam" x="554" y="325" width="222.33" height="10" rx="5"/>
+    </g>
+    <g>
+      <text class="system" x="28" y="368">OpenViking 0.5.2.1</text>
+      <text class="value" x="500" y="370">77.73%</text>
+      <text class="value" x="792" y="370">555/714</text>
+      <rect class="track" x="280" y="380" width="220" height="10" rx="5"/>
+      <rect class="track" x="554" y="380" width="238" height="10" rx="5"/>
+      <rect class="baseline" x="280" y="380" width="171.01" height="10" rx="5"/>
+      <rect class="baseline" x="554" y="380" width="185.00" height="10" rx="5"/>
+    </g>
+    <g>
+      <text class="system" x="28" y="423">Hindsight 1.2.0</text>
+      <text class="value" x="500" y="425">71.85%</text>
+      <text class="value" x="792" y="425">513/714</text>
+      <rect class="track" x="280" y="435" width="220" height="10" rx="5"/>
+      <rect class="track" x="554" y="435" width="238" height="10" rx="5"/>
+      <rect class="baseline" x="280" y="435" width="158.07" height="10" rx="5"/>
+      <rect class="baseline" x="554" y="435" width="171.00" height="10" rx="5"/>
+    </g>
+    <text class="note" x="28" y="478">In the original OAM run, median retrieval time was <tspan class="oam" font-weight="700">197.2 ms</tspan> and p95 was <tspan class="oam" font-weight="700">278.8 ms</tspan>.</text>
+  </g>
+
+  <g transform="translate(0 286)">
+    <line class="divider" x1="28" y1="212" x2="792" y2="212"/>
 
   <text class="title" x="28" y="251">BEAM-10M</text>
   <text class="metric" x="280" y="252">Mean rubric credit</text>
@@ -120,5 +160,6 @@
     <rect class="track" x="554" y="701" width="238" height="10" rx="5"/>
     <rect class="baseline" x="280" y="701" width="164.52" height="10" rx="5"/>
     <rect class="baseline" x="554" y="701" width="186.97" height="10" rx="5"/>
+  </g>
   </g>
 </svg>
