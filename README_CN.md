@@ -249,7 +249,9 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 | 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.5.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
-后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量，以及共享资源所有权。Python SDK、托管服务、数据库高可用和 OIDC/LDAP 支持仍属于未来工作。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。
+多个无状态 API 副本和 Worker 可以共享同一个 PostgreSQL 数据库，存储原始数据、索引和队列中的任务。数据库高可用取决于 PostgreSQL 部署中的复制和故障切换配置。OAM 的多副本测试在单台主机上进行。多主机运行和数据库故障切换仍待验证。
+
+后续工作包括更顺畅的入门体验、减少索引和回答上下文的 token 用量、共享资源所有权、Python SDK、托管服务及 OIDC/LDAP 支持。欢迎在 [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1) 中分享配置和检索反馈。
 
 ## 致谢
 

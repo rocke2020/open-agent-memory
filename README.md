@@ -249,7 +249,9 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 | Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.5.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
-Future work includes smoother onboarding, lower indexing and answer-context token usage, and shared Resource ownership. The Python SDK, hosted service, database high availability and OIDC/LDAP support remain future work. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).
+Multiple stateless API replicas and workers can share one PostgreSQL database for source data, indexes and queued work. Database high availability depends on how you configure replication and failover in PostgreSQL. OAM’s replica tests ran on a single host. Multi-host operation and database failover remain unverified.
+
+Future work includes smoother onboarding, lower indexing and answer-context token usage, shared Resource ownership, the Python SDK, a hosted service and OIDC/LDAP support. Share setup and retrieval feedback in [Discussions](https://github.com/rocke2020/open-agent-memory/discussions/1).
 
 ## Acknowledgments
 
