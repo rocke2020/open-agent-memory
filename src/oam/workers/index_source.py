@@ -1002,6 +1002,7 @@ def _resource(store, models):
     content = bytes(store.source["original_bytes"])
     original = OriginalDescriptor.from_bytes(media_type=store.source["media_type"], content=content)
     metadata = store.resource_metadata()
+    light = metadata.indexing_mode == "light"
     saved_passages = store.resource_passages()
     abstract_current = store.source.get("stage_state", {}).get("abstract_state") == "current"
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
@@ -1013,6 +1014,8 @@ def _resource(store, models):
 
     spans = {}
     visual_inputs = {}
+    scan_pages: dict[str, int] = {}
+    scan_vectors = {}
     partial_file = False
     pages = ()
     rendered_pixels = 0
@@ -1029,8 +1032,12 @@ def _resource(store, models):
             and not store.generation_id.endswith(TEXT_RESOURCE_PAGE_EMBEDDING_GENERATION_SUFFIX)
         )
     )
-    legacy_image = original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG} and (
-        not metadata.file_upload or not page_embeddings_enabled
+    if light and original.media_type.value.startswith("image/") and not page_embeddings_enabled:
+        raise ResourceParseError("Light image indexing requires image embeddings")
+    legacy_image = (
+        not light
+        and original.media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}
+        and (not metadata.file_upload or not page_embeddings_enabled)
     )
     processing_error = None
     processing_error_stage = None
@@ -1249,7 +1256,22 @@ def _resource(store, models):
         pages = tuple(resolved_pages)
         blocks = []
         for page in pages:
-            blocks.extend(native_blocks_by_page[page.page_number])
+            native_blocks = native_blocks_by_page[page.page_number]
+            blocks.extend(native_blocks)
+            if light:
+                if not native_blocks:
+                    if not page_embeddings_enabled:
+                        raise ResourceParseError(
+                            "Light PDF pages without text require image embeddings"
+                        )
+                    # The label locates the original. Only pixels supply the embedding.
+                    locator = page.locator + ":image"
+                    scan_pages[locator] = page.page_number
+                    blocks.append(
+                        ParsedBlock(locator=locator, text=f"PDF page {page.page_number} (image)")
+                    )
+                    spans[locator] = {"page": page.page_number, "content_kind": "image"}
+                continue
             if not page.needs_vision or processing_error is not None:
                 continue
             vision_stage = None
@@ -1297,7 +1319,7 @@ def _resource(store, models):
                 blocks.append(block)
                 spans[block.locator] = visual_spans[block.locator]
         blocks = tuple(blocks)
-        source_text = "\n".join(block.text for block in blocks)
+        source_text = "\n".join(block.text for block in blocks if block.locator not in scan_pages)
     elif original.media_type is ResourceMediaType.HTML:
         blocks = parse_html(original, store.config.resource).blocks
         source_text = "\n".join(block.text for block in blocks)
@@ -1368,6 +1390,11 @@ def _resource(store, models):
         if processing_error_stage is not None:
             store.mark_deferred_failure_stage(processing_error_stage)
         raise processing_error
+    image_locators = visual_inputs.keys() | scan_pages.keys()
+    if light:
+        # A filename or page label is not a quote from the depicted content.
+        for locator in annotated_locators & image_locators:
+            current_blocks.pop(locator)
     metadata.validate_source_quotes(current_blocks)
     evidence_id = stable_id(
         "resource_evidence",
@@ -1380,7 +1407,7 @@ def _resource(store, models):
     ]
     plain_text_source = source_text if original.media_type is ResourceMediaType.TEXT else None
     batch_text = original.media_type is not ResourceMediaType.HTML and not legacy_image
-    text_passages = [(key, block) for key, block in passages if block.locator not in visual_inputs]
+    text_passages = [(key, block) for key, block in passages if block.locator not in image_locators]
     batched_vectors = (
         _resource_passage_vectors(
             store,
@@ -1394,7 +1421,21 @@ def _resource(store, models):
         else None
     )
     for ordinal, (passage_id, block) in enumerate(passages):
-        if block.locator in visual_inputs:
+        if block.locator in scan_pages:
+            from oam.resources.page_embeddings import embed_pdf_page_image
+
+            number = scan_pages[block.locator]
+            vector, pixels = embed_pdf_page_image(
+                store,
+                models,
+                original,
+                number,
+                metadata.filename,
+                store.config.resource.max_total_pixels - rendered_pixels,
+            )
+            rendered_pixels += pixels
+            scan_vectors[number] = vector
+        elif block.locator in visual_inputs:
             from oam.models.runtime import ImageEmbeddingInput
             from oam.resources.page_embeddings import PDF_IMAGE_TOKENS
 
@@ -1536,10 +1577,13 @@ def _resource(store, models):
             blocks=blocks,
             spans=spans,
             pixels_remaining=store.config.resource.max_total_pixels - rendered_pixels,
+            scan_vectors=scan_vectors,
             admission=_embedding_admission(store.config, models),
             passage_prefix=literal_prefix,
         )
-    abstract_requested = store.config.resource.generate_abstract and bool(source_text.strip())
+    abstract_requested = (
+        not light and store.config.resource.generate_abstract and bool(source_text.strip())
+    )
     reuse_abstract = (
         not abstract_current
         and abstract_requested

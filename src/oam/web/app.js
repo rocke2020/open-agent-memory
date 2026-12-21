@@ -4176,6 +4176,21 @@
     return label;
   }
 
+  function appendIndexingMode(form, noteId, currentMode = "") {
+    const mode = element("select");
+    for (const [value, label] of [["", msg("Use server setting")], ["default", msg("Default")], ["light", msg("Light")]]) {
+      const option = element("option", label);
+      option.value = value;
+      option.selected = value === currentMode;
+      mode.append(option);
+    }
+    const note = element("p", msg("Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees."), "form-note");
+    note.id = noteId;
+    mode.setAttribute("aria-describedby", noteId);
+    form.append(field(msg("Indexing mode"), mode), note);
+    return mode;
+  }
+
   function showArchiveForm() {
     const panel = byId("resource-batch-upload");
     panel.hidden = !panel.hidden;
@@ -4192,8 +4207,10 @@
     const notice = element("p", undefined, "form-note");
     notice.setAttribute("aria-live", "polite");
     let uploadKey;
-    file.addEventListener("change", () => { uploadKey = undefined; });
-    form.append(field(msg("ZIP archive"), file), submit);
+    form.addEventListener("change", () => { uploadKey = undefined; });
+    form.append(field(msg("ZIP archive"), file));
+    const mode = appendIndexingMode(form, "archive-indexing-note");
+    form.append(submit);
 
     async function refreshImport(operationId, detailRequest = state.detailRequest) {
       const listRequest = state.listRequest;
@@ -4236,10 +4253,11 @@
         return;
       }
       uploadKey ??= crypto.randomUUID();
-      file.disabled = submit.disabled = true;
+      file.disabled = mode.disabled = submit.disabled = true;
       setText(notice, msg("Uploading ZIP…"));
       try {
-        const receipt = await json(route(`resource-collections/${uploadKey}/imports`), {
+        const query = mode.value ? `?indexing_mode=${encodeURIComponent(mode.value)}` : "";
+        const receipt = await json(route(`resource-collections/${uploadKey}/imports${query}`), {
           method: "POST",
           headers: { "Content-Type": "application/zip", "Idempotency-Key": uploadKey },
           body: archive,
@@ -4252,7 +4270,7 @@
       } catch (error) {
         if (form.isConnected) setText(notice, errorMessage(error));
       } finally {
-        file.disabled = submit.disabled = false;
+        file.disabled = mode.disabled = submit.disabled = false;
       }
     });
     panel.append(form, notice, results);
@@ -4328,9 +4346,11 @@
       element("h3", existing ? msg("Revise {id} (expected version {version})", { id: resourceTitle(existing), version: existing.active_version }) : msg(profileData ? "Add Profile Data" : "Add Resource")),
       field(msg(profileData ? "Profile Data ID" : "Title (optional)"), name), profileData ? structured : evidenceInputs,
     );
+    let mode;
     if (!profileData) {
       if (!existing) setAttribute(labels, "placeholder", msg("Use , or ， between labels"));
       form.append(field(msg("Labels (optional, comma-separated)"), labels));
+      mode = appendIndexingMode(form, "resource-indexing-note", existing?.metadata?.indexing_mode);
     }
     update();
     const submit = element("button", existing ? msg("Create immutable revision") : msg(profileData ? "Create Profile Data" : "Create Resource"));
@@ -4347,6 +4367,7 @@
       if (existing) headers["If-Match"] = String(existing.active_version);
       let body;
       const metadata = { input_type: "document", update_mode: "replace" };
+      if (mode?.value) metadata.indexing_mode = mode.value;
       const title = name.value.trim();
       if (!profileData && title && title !== initialName) metadata.title = title;
       if (!profileData && labels.value !== (existing?.labels || []).join(", ")) {

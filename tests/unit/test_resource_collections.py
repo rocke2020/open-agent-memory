@@ -80,7 +80,7 @@ def test_archive_leaves_audio_members_unsupported_without_probing(monkeypatch):
         pytest.fail("Collection admission started audio probing")
 
     monkeypatch.setattr(formats, "validate_audio", unexpected_probe)
-    monkeypatch.setattr(collection_imports, "_accept_prepared", lambda *args: args[6])
+    monkeypatch.setattr(collection_imports, "_accept_prepared", lambda *args, **kwargs: args[6])
     audio_header = b"RIFF\x00\x00\x00\x00WAVE"
     content = archive(
         [("note.wav", audio_header), ("no-extension", audio_header), ("readme.md", b"# Keep me")]

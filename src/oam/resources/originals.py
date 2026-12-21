@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from pydantic import AwareDatetime, field_validator, model_validator
 
-from oam.config import PdfParser
+from oam.config import PdfParser, ResourceIndexingMode
 from oam.contracts.evidence import FrozenContract
 from oam.contracts.resources import CloudSource, EvidenceResourceCreate, ResourceMediaType
 
@@ -30,8 +30,9 @@ class CollectionSource(FrozenContract):
 
 
 class AcceptedEvidenceResource(EvidenceResourceCreate):
-    """Stored upload metadata, including the server's parser choice for this revision."""
+    """Stored upload metadata with the resolved indexing choices for this revision."""
 
+    indexing_mode: ResourceIndexingMode = "default"
     pdf_parser: PdfParser = "builtin"
 
     @model_validator(mode="after")

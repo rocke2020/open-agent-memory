@@ -1130,7 +1130,8 @@ def _register_reserved_routes(
                                     "type": "string",
                                     "description": (
                                         "JSON with input_type=document, "
-                                        "optional title, labels, passage_prefix, and "
+                                        "optional title, labels, passage_prefix, "
+                                        "indexing_mode (default or light), and "
                                         "pdf_markdown_method (local, vlm, or mineru) for PDF "
                                         "originals. OAM assigns the resource ID."
                                     ),

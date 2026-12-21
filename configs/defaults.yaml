@@ -1,6 +1,8 @@
 # Size comments use 1024-based KB and MB; numeric *_bytes values are in bytes.
 
 resource:
+  # New Resource versions inherit default or light. Light skips generative indexing calls.
+  indexing_mode: default
   # Generate abstract metadata for Resources with eligible extracted text.
   generate_abstract: true
   # DeepSeek speech recognition for audio Resources. Set the URL and key on the worker.

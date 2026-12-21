@@ -58,9 +58,11 @@ class TokenizerConfig(FrozenModel):
 
 PdfParser = Literal["builtin", "mineru"]
 PdfMarkdownMethod = Literal["local", "vlm", "mineru"]
+ResourceIndexingMode = Literal["default", "light"]
 
 
 class ResourceConfig(FrozenModel):
+    indexing_mode: ResourceIndexingMode = "default"
     generate_abstract: StrictBool = True
     asr_endpoint_env: str = Field(default="VLM_BASE_URL", min_length=1)
     asr_api_key_env: str = Field(default="VLM_API_KEY", min_length=1)
@@ -85,6 +87,11 @@ class ResourceConfig(FrozenModel):
     max_input_pixels_per_image: PositiveInt
     max_pixels_per_image: PositiveInt
     max_total_pixels: PositiveInt
+
+    def inherited_pdf_method(self, indexing_mode: ResourceIndexingMode) -> PdfMarkdownMethod:
+        if indexing_mode == "light" and self.pdf_markdown_method == "vlm":
+            return "local"
+        return self.pdf_markdown_method
 
 
 class APIConfig(FrozenModel):

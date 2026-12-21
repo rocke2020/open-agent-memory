@@ -18,6 +18,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import load_config
 from oam.db.sources import AcceptanceReceipt, IdempotencyConflict, SourceRepository
 from oam.resources.collection_imports import accept_archive, process_collection
+from oam.resources.originals import AcceptedEvidenceResource
 
 RESOURCE_PATH = "/v1/users/lin/resources"
 
@@ -118,6 +119,12 @@ def _file(content, *, filename="document.pdf", media_type="application/pdf", **f
         ("resource: {pdf_markdown_method: vlm}", {}, "vlm"),
         ("resource: {pdf_markdown_method: mineru}", {"pdf_markdown_method": "local"}, "local"),
         ("{}", {"pdf_markdown_method": "mineru"}, "mineru"),
+        ("resource: {pdf_markdown_method: vlm}", {"indexing_mode": "light"}, "local"),
+        (
+            "resource: {indexing_mode: light, pdf_markdown_method: vlm}",
+            {"indexing_mode": "default"},
+            "vlm",
+        ),
     ],
 )
 async def test_multipart_pdf_upload_accepts_one_method_and_unchanged_original(
@@ -130,6 +137,9 @@ async def test_multipart_pdf_upload_accepts_one_method_and_unchanged_original(
 
     assert response.status_code == 202, response.text
     upload = admission["upload"]
+    assert json.loads(upload.content_text)["indexing_mode"] == fields.get(
+        "indexing_mode", "default"
+    )
     assert upload.pdf_markdown_method == expected
     assert upload.original_bytes == pdf
     assert upload.source_version == 1
@@ -155,6 +165,69 @@ async def test_multipart_pdf_replay_preserves_the_old_request_hash(tmp_path, adm
         b"\\0" + pdf
     )
     assert upload.request_hash == hashlib.sha256(old_request).digest()
+    legacy = json.loads(upload.content_text)
+    del legacy["indexing_mode"]
+    assert AcceptedEvidenceResource.model_validate(legacy).indexing_mode == "default"
+
+
+@pytest.mark.parametrize("via_url", [True, False])
+async def test_light_rejects_explicit_vlm_only_after_checking_replay(
+    tmp_path, admission, pdf, via_url
+):
+    def request(**fields):
+        if via_url:
+            return {
+                "json": {
+                    "input_type": "document_url",
+                    "media_type": "application/pdf",
+                    "url": "https://example.test/book.pdf",
+                    "pdf_markdown_method": "vlm",
+                    **fields,
+                }
+            }
+        return _file(pdf, pdf_markdown_method="vlm", **fields)
+
+    def unexpected_fetch(*args, **kwargs):
+        pytest.fail("replay or incompatible conversion fetched the URL")
+
+    headers = {"Idempotency-Key": "accepted"}
+    async with _client(tmp_path, fetch=lambda *args, **kw: pdf) as client:
+        first = await client.post(RESOURCE_PATH, headers=headers, **request())
+        assert first.status_code == 202, first.text
+    async with _client(
+        tmp_path, "resource: {indexing_mode: light}", fetch=unexpected_fetch
+    ) as client:
+        replay = await client.post(RESOURCE_PATH, headers=headers, **request())
+        assert replay.json() == {"operation_id": first.json()["operation_id"], "reused": True}
+        changed = await client.post(
+            RESOURCE_PATH, headers=headers, **request(indexing_mode="default")
+        )
+        assert changed.status_code == 409, changed.text
+        for fields in ({}, {"indexing_mode": "light"}):
+            invalid = await client.post(
+                RESOURCE_PATH, headers={"Idempotency-Key": "new"}, **request(**fields)
+            )
+            assert invalid.status_code == 422, invalid.text
+    assert set(admission) == {"accepted"}
+
+
+async def test_text_inherits_indexing_mode_and_explicit_choice_changes_request_identity(
+    tmp_path, admission
+):
+    body = {"input_type": "document", "text": "A text resource."}
+    headers = {"Idempotency-Key": "text"}
+    async with _client(tmp_path, "resource: {indexing_mode: light}") as client:
+        created = await client.post(RESOURCE_PATH, json=body, headers=headers)
+        assert created.status_code == 202, created.text
+        assert json.loads(admission["text"].content_text)["indexing_mode"] == "light"
+        changed = await client.post(
+            RESOURCE_PATH, json={**body, "indexing_mode": "light"}, headers=headers
+        )
+        assert changed.status_code == 409, changed.text
+        invalid = await client.post(
+            RESOURCE_PATH, json={**body, "indexing_mode": "invalid"}, headers=headers
+        )
+        assert invalid.status_code == 422, invalid.text
 
 
 async def test_url_pdf_replay_keeps_the_method_and_hash_across_default_changes(
@@ -258,9 +331,14 @@ async def test_pdf_method_is_rejected_for_non_pdf_originals(tmp_path, admission)
     assert admission["text"].pdf_markdown_method is None
 
 
-def test_pdf_archive_uses_the_default_at_collection_acceptance(tmp_path, admission, pdf):
+@pytest.mark.parametrize(("method", "expected"), [("mineru", "mineru"), ("vlm", "local")])
+def test_pdf_archive_uses_the_default_at_collection_acceptance(
+    tmp_path, admission, pdf, method, expected
+):
     config_path = tmp_path / "archive.yaml"
-    config_path.write_text("resource: {pdf_markdown_method: mineru}", encoding="utf-8")
+    config_path.write_text(
+        f"resource: {{pdf_markdown_method: {method}, indexing_mode: light}}", encoding="utf-8"
+    )
     config = load_config(config_path).config
     authority = AuthorizedUser("key", "tenant", "writer", "lin", frozenset({"resource:write"}))
     archive = BytesIO()
@@ -269,6 +347,7 @@ def test_pdf_archive_uses_the_default_at_collection_acceptance(tmp_path, admissi
     connection = Mock(transaction=nullcontext)
     accept_archive(connection, authority, config, "documents", archive.getvalue(), "collection")
     parent = admission["collection"]
+    assert parent.request_hash == hashlib.sha256(b"documents\0" + archive.getvalue()).digest()
     # Resume the accepted collection after the operator changes the default.
     config_path.write_text("resource: {pdf_markdown_method: local}", encoding="utf-8")
     store = SimpleNamespace(
@@ -306,5 +385,6 @@ def test_pdf_archive_uses_the_default_at_collection_acceptance(tmp_path, admissi
     process_collection(store)
 
     child = admission[f"{parent.operation_id}:{sha256}:doc.pdf"]
-    assert child.pdf_markdown_method == "mineru"
+    assert child.pdf_markdown_method == expected
+    assert json.loads(child.content_text)["indexing_mode"] == "light"
     assert child.original_bytes == pdf

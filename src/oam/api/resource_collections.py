@@ -6,6 +6,7 @@ from fastapi import Header, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
+from oam.config import ResourceIndexingMode
 from oam.resources.collection_package import CLOUD_COLLECTION_MEDIA_TYPE
 
 
@@ -44,6 +45,7 @@ def register_collection_routes(app, runtime, config):
         user_id: str,
         collection_id: str,
         request: Request,
+        indexing_mode: ResourceIndexingMode | None = None,
         idempotency_key: str = Header(alias="Idempotency-Key", min_length=1, max_length=256),
     ):
         key = idempotency_key
@@ -78,6 +80,7 @@ def register_collection_routes(app, runtime, config):
                 content=bytes(content),
                 idempotency_key=key,
                 remote_request=remote,
+                indexing_mode=indexing_mode,
                 cloud_package=media_type == CLOUD_COLLECTION_MEDIA_TYPE,
             ),
         )

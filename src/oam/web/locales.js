@@ -2,6 +2,11 @@
 
 const INSPECTOR_LOCALES = {
   "zh-CN": {
+    "Indexing mode": "索引模式",
+    "Use server setting": "使用服务器设置",
+    "Default": "默认",
+    "Light": "轻量",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "轻量模式在索引时不使用生成式 AI。向量嵌入和语音识别仍可能产生费用。",
     "Batch upload": "批量上传",
     "ZIP archive": "ZIP 压缩包",
     "Upload ZIP": "上传 ZIP",
@@ -717,6 +722,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "当前没有可用的原始片段。"
   },
   "es": {
+    "Indexing mode": "Modo de indexación",
+    "Use server setting": "Usar ajuste del servidor",
+    "Default": "Predeterminado",
+    "Light": "Ligero",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "El modo ligero indexa sin IA generativa. Los vectores y el reconocimiento de voz pueden tener un coste.",
     "Batch upload": "Carga por lotes",
     "ZIP archive": "Archivo ZIP",
     "Upload ZIP": "Subir ZIP",
@@ -1359,6 +1369,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Actualmente no hay fragmentos originales disponibles."
   },
   "fr": {
+    "Indexing mode": "Mode d’indexation",
+    "Use server setting": "Réglage du serveur",
+    "Default": "Par défaut",
+    "Light": "Léger",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "Le mode léger indexe sans IA générative. La vectorisation et la reconnaissance vocale peuvent être facturées.",
     "Batch upload": "Import par lot",
     "ZIP archive": "Archive ZIP",
     "Upload ZIP": "Importer le ZIP",
@@ -2000,6 +2015,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Aucun fragment original n’est actuellement disponible."
   },
   "de": {
+    "Indexing mode": "Indexierungsmodus",
+    "Use server setting": "Servereinstellung",
+    "Default": "Standard",
+    "Light": "Leicht",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "Der Modus „Leicht“ indexiert ohne generative KI. Für Embeddings und Spracherkennung können Kosten anfallen.",
     "Batch upload": "Stapel-Upload",
     "ZIP archive": "ZIP-Archiv",
     "Upload ZIP": "ZIP hochladen",
@@ -2641,6 +2661,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Derzeit sind keine Originalabschnitte verfügbar."
   },
   "pt": {
+    "Indexing mode": "Modo de indexação",
+    "Use server setting": "Usar ajuste do servidor",
+    "Default": "Padrão",
+    "Light": "Leve",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "O modo leve indexa sem IA generativa. A vetorização e o reconhecimento de fala ainda podem gerar custos.",
     "Batch upload": "Envio em lote",
     "ZIP archive": "Arquivo ZIP",
     "Upload ZIP": "Enviar ZIP",
@@ -3282,6 +3307,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "Nenhum trecho original está disponível no momento."
   },
   "ja": {
+    "Indexing mode": "インデックス作成モード",
+    "Use server setting": "サーバー設定を使用",
+    "Default": "標準",
+    "Light": "軽量",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "軽量モードではインデックス作成時に生成 AI を使用しません。埋め込みと音声認識には料金がかかる場合があります。",
     "Batch upload": "一括アップロード",
     "ZIP archive": "ZIP アーカイブ",
     "Upload ZIP": "ZIP をアップロード",
@@ -3923,6 +3953,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "現在、元のチャンクは利用できません。"
   },
   "ko": {
+    "Indexing mode": "색인 모드",
+    "Use server setting": "서버 설정 사용",
+    "Default": "기본",
+    "Light": "경량",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "경량 모드는 색인 시 생성형 AI를 사용하지 않습니다. 임베딩과 음성 인식에는 요금이 부과될 수 있습니다.",
     "Batch upload": "일괄 업로드",
     "ZIP archive": "ZIP 압축 파일",
     "Upload ZIP": "ZIP 업로드",
@@ -4564,6 +4599,11 @@ const INSPECTOR_LOCALES = {
     "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다."
   },
   "zh-TW": {
+    "Indexing mode": "索引模式",
+    "Use server setting": "使用伺服器設定",
+    "Default": "預設",
+    "Light": "輕量",
+    "Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees.": "輕量模式建立索引時不使用生成式 AI。向量嵌入和語音辨識仍可能產生費用。",
     "Batch upload": "批次上傳",
     "ZIP archive": "ZIP 壓縮檔",
     "Upload ZIP": "上傳 ZIP",

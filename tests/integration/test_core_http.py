@@ -3897,3 +3897,86 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
             uploaded.json()["operation_id"],
         )
         assert (await client.get(path, params=filters)).json()["items"] == []
+
+
+async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(core_database, tmp_path):
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    path = tmp_path / "light.yaml"
+    path.write_text(
+        "resource:\n  pdf_markdown_method: vlm\n"
+        "models:\n  embedding:\n    capabilities: [embeddings, image_embeddings]\n"
+    )
+    config = load_config(path).config
+    writer = PdfWriter()
+    for fixture in ("en-native.pdf", "en-scanned.pdf"):
+        writer.append(BILINGUAL / fixture)
+    original = BytesIO()
+    writer.write(original)
+    models = SyntheticIndexModels()
+    app = create_app(path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        route = "/v1/users/scope/resources"
+        request = {"input_type": "document", "indexing_mode": "light"}
+        accepted = await client.post(
+            route,
+            headers={"Idempotency-Key": "mixed-scan"},
+            data={"metadata": json.dumps(request)},
+            files={"original": ("report.pdf", original.getvalue(), "application/pdf")},
+        )
+        assert accepted.status_code == 202, accepted.text
+        resource = f"{route}/{accepted.json()['source_id']}"
+        assert (await client.get(resource)).json()["metadata"]["indexing_mode"] == "light"
+        for _ in range(3):
+            assert process_one(
+                config,
+                make_conninfo(dsn, options="-c role=oam_queue"),
+                make_conninfo(dsn, options="-c role=oam_content"),
+                models=models,
+                worker_id="light-worker",
+            )
+        op = await client.get(f"/v1/users/scope/operations/{accepted.json()['operation_id']}")
+        assert op.json()["readiness"]["source_searchable"] is True
+        assert op.json()["stage_state"]["parse_coverage"] == "complete"
+        assert op.json()["stage_state"]["abstract_state"] == "skipped"
+        assert models.generation_calls == []
+        assert (
+            sum(isinstance(i, ImageEmbeddingInput) for b in models.embedding_batches for i in b)
+            == 2
+        )
+        app.state.runtime.models = models
+        for mode in ("fast", "normal"):
+            recalled = await client.post(
+                "/v1/recall",
+                json={
+                    "user_id": "scope",
+                    "query": "Where is the scanned laboratory report?",
+                    "recall_level": mode,
+                    "include": {"chunks": True, "ranked_pages": mode == "normal"},
+                },
+            )
+            assert recalled.status_code == 200, recalled.text
+            result = recalled.json()
+            assert "Glucose 92 mg/dL" in result["context"]
+            scan = next(item for item in result["items"] if item["citations"][0].get("page") == 2)
+            assert scan["text"] in result["context"]
+            citation = scan["citations"][0]
+            assert citation["content_kind"] == "image"
+            assert citation["document_id"] == accepted.json()["source_id"]
+            assert citation["source_version"] == 1
+            if mode == "normal":
+                assert any(page["page"] == 2 for page in result["ranked_pages"])
+        image = await client.get(f"{resource}/pages/2/image", params={"version": 1})
+        assert image.status_code == 200 and image.content.startswith(b"\x89PNG")
+        assert (
+            await client.get(f"{resource}/pages/2/image", params={"version": 2})
+        ).status_code != 200
+        assert models.generation_calls == []

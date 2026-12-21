@@ -98,6 +98,35 @@ def _layout_embedding_blocks(
     return parts
 
 
+def embed_pdf_page_image(store, models, original, number, filename, pixels_remaining):
+    """Share the same bounded render and checkpoint for passage and page retrieval."""
+    title = PurePath(filename).stem.replace("_", " ")
+    png, pixels = render_page(
+        original,
+        number,
+        store.config.resource,
+        remaining_pixels=pixels_remaining,
+        for_search=True,
+    )
+    [image] = store.checkpoint(
+        f"passage:page_embedding:{number}:image",
+        {
+            "png_sha256": hashlib.sha256(png).hexdigest(),
+            "title": title,
+            "image_tokens": PDF_IMAGE_TOKENS,
+        },
+        lambda: models.embed(
+            (
+                ImageEmbeddingInput(
+                    png, PDF_IMAGE_TOKENS, f"title: {title} | text: " if title else None
+                ),
+            ),
+            timeout_seconds=store.config.model.attempt_timeout_seconds,
+        ),
+    )["vectors"]
+    return image, pixels
+
+
 def index_resource_page_embeddings(
     store,
     models,
@@ -110,6 +139,7 @@ def index_resource_page_embeddings(
     spans,
     pixels_remaining,
     admission: EmbeddingAdmission,
+    scan_vectors=None,
     passage_prefix: str | None = None,
 ):
     timeout = store.config.model.attempt_timeout_seconds
@@ -143,30 +173,15 @@ def index_resource_page_embeddings(
 
     for page in pages:
         number = page.page_number
-        png, pixels = render_page(
-            original,
-            number,
-            store.config.resource,
-            remaining_pixels=pixels_remaining,
-            for_search=True,
+        if scan_vectors and number in scan_vectors:
+            store.publish_resource_page_embeddings(
+                evidence_id, number, (("image", 0, scan_vectors[number]),)
+            )
+            continue
+        image, pixels = embed_pdf_page_image(
+            store, models, original, number, filename, pixels_remaining
         )
         pixels_remaining -= pixels
-        [image] = store.checkpoint(
-            f"passage:page_embedding:{number}:image",
-            {
-                "png_sha256": hashlib.sha256(png).hexdigest(),
-                "title": title,
-                "image_tokens": PDF_IMAGE_TOKENS,
-            },
-            lambda png=png: models.embed(
-                (
-                    ImageEmbeddingInput(
-                        png, PDF_IMAGE_TOKENS, f"title: {title} | text: " if title else None
-                    ),
-                ),
-                timeout_seconds=timeout,
-            ),
-        )["vectors"]
         metadata = {}
         units: list[str] = []
         figure = page.vector_figure if figure_text[number] else None

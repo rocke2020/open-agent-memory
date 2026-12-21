@@ -3101,7 +3101,10 @@ def test_collection_candidate_defers_generated_title_until_activation():
 
 
 @pytest.mark.parametrize("transcript", ["The blue folder is on shelf seven.", ""])
-def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(monkeypatch, transcript):
+@pytest.mark.parametrize("indexing_mode", ["default", "light"])
+def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(
+    monkeypatch, transcript, indexing_mode
+):
     from oam.resources import audio_passages
 
     class AudioModels(LocalModels):
@@ -3111,7 +3114,7 @@ def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(monkeypat
 
     store = MemoryStore(content=b"original audio", media_type="audio/wav")
     metadata = store.resource_metadata().model_copy(
-        update={"filename": "meeting.wav", "file_upload": True}
+        update={"filename": "meeting.wav", "file_upload": True, "indexing_mode": indexing_mode}
     )
     store.resource_metadata = lambda: metadata
     monkeypatch.setattr(
@@ -3122,6 +3125,9 @@ def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(monkeypat
     assert store.stages["parse_coverage"] == "complete"
     assert store.stages["source_searchable"] == bool(transcript)
     assert models.embedded == ([transcript] if transcript else [])
+    assert models.generated_roles == (
+        ["abstract"] if transcript and indexing_mode == "default" else []
+    )
     if transcript:
         unit = store.units[0]
         assert unit["kind"] == "resource_passage"
@@ -3131,3 +3137,106 @@ def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(monkeypat
     else:
         assert store.stages["abstract_state"] == "skipped"
         assert not store.units
+
+
+@pytest.mark.parametrize("has_page_index", [True, False])
+def test_light_scan_is_a_citable_pixel_passage_without_duplicate_embedding(has_page_index):
+    class PageStore(MemoryStore):
+        def publish_resource_page_embeddings(self, evidence, page, vectors, *, layout_blocks=None):
+            self.projection = (evidence, page, vectors)
+
+    store = PageStore(
+        content=(MEDICAL_FIXTURES / "bilingual/en-scanned.pdf").read_bytes(),
+        media_type="application/pdf",
+    )
+    store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+    if has_page_index:
+        store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
+    saved = store.resource_metadata().model_copy(
+        update={"indexing_mode": "light", "filename": "report.pdf"}
+    )
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    index_source._resource(store, models)
+
+    assert models.generated_roles == []
+    [image] = models.embedded
+    assert isinstance(image, ImageEmbeddingInput) and image.png.startswith(b"\x89PNG")
+    [unit] = store.units
+    assert unit["locator"]["page"] == 1
+    assert unit["locator"]["content_kind"] == "image"
+    assert unit["locator"]["source_version"] == 3
+    assert store.stages["source_searchable"] is True
+    assert store.stages["parse_coverage"] == "complete"
+    assert store.stages["abstract_state"] == "skipped"
+    if has_page_index:
+        evidence, page, vectors = store.projection
+        assert (evidence, page) == (unit["evidence_id"], 1)
+        assert list(vectors) == [("image", 0, unit["vector"])]
+
+
+def _light_visual_store(media_type):
+    content = (
+        (MEDICAL_FIXTURES / "bilingual/en-scanned.pdf").read_bytes()
+        if media_type == "application/pdf"
+        else base64.b64decode((MEDICAL_FIXTURES / "synthetic-lab-report.png.b64").read_text())
+    )
+    return MemoryStore(content=content, media_type=media_type)
+
+
+@pytest.mark.parametrize("media_type", ["application/pdf", "image/png"])
+def test_light_without_pixel_support_never_falls_back_to_vision(media_type):
+    store = _light_visual_store(media_type)
+    saved = store.resource_metadata().model_copy(update={"indexing_mode": "light"})
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    with pytest.raises(ResourceParseError, match="image embedding"):
+        index_source._resource(store, models)
+    assert not models.generated_roles and not store.units
+
+
+def test_light_skips_abstract_even_when_configured_and_short_title_is_supplied():
+    store = MemoryStore(content=b"A short titled resource.")
+    store.source["title"] = "Caller title"
+    saved = store.resource_metadata().model_copy(update={"indexing_mode": "light"})
+    store.resource_metadata = lambda: saved
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert store.stages["abstract_state"] == "skipped"
+    assert store.units[0]["text"] == "A short titled resource."
+    assert not models.generated_roles
+
+
+@pytest.mark.parametrize(
+    "media_type, filename, locator, quote",
+    [
+        ("image/png", "friday.png", "image:0001", "friday.png"),
+        ("application/pdf", "scan.pdf", "pdf:page:0001:image", "PDF page 1"),
+    ],
+)
+def test_light_image_labels_cannot_support_a_source_quote(media_type, filename, locator, quote):
+    from oam.contracts.resources import ResourceTemporalAnnotation
+
+    store = _light_visual_store(media_type)
+    store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
+    annotation = ResourceTemporalAnnotation(
+        locator=locator,
+        role="date_reference",
+        start="2026-10-07T00:00:00Z",
+        end="2026-10-08T00:00:00Z",
+        quote=quote,
+    )
+    metadata = store.resource_metadata().model_copy(
+        update={
+            "indexing_mode": "light",
+            "filename": filename,
+            "file_upload": True,
+            "temporal_annotations": [annotation],
+        }
+    )
+    store.resource_metadata = lambda: metadata
+    store.insert_annotation = lambda *args, **kwargs: None
+    models = LocalModels()
+    with pytest.raises(ValueError, match="annotation locator"):
+        index_source._resource(store, models)
+    assert not store.units and not models.embedded and not models.generated_roles

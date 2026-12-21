@@ -17,6 +17,64 @@ pytestmark = pytest.mark.integration
 # ruff: noqa: F811
 
 
+async def test_archive_refresh_skips_only_matching_indexing_modes(core_database):
+    dsn, _, headers = core_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    app = create_app(ROOT / "configs/oam.yaml")
+    output = io.BytesIO()
+    with zipfile.ZipFile(output, "w") as archive:
+        archive.writestr("member.txt", "The ferry runs on Sunday.")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        created = await client.post("/v1/users", json={"user_id": "modes"})
+        client.headers["Authorization"] = "Bearer " + created.json()["secret"]
+
+        async def submit(mode, key):
+            return await client.post(
+                "/v1/users/modes/resource-collections/ferry/imports",
+                params={"indexing_mode": mode},
+                content=output.getvalue(),
+                headers={"Content-Type": "application/zip", "Idempotency-Key": key},
+            )
+
+        assert (await submit("invalid", "invalid")).status_code == 422
+        for key, mode, expected, version in [
+            ("first", "default", "indexed", 1),
+            ("switch", "light", "indexed", 2),
+            ("same", "light", "skipped", 2),
+            ("enrich", "default", "indexed", 3),
+        ]:
+            uploaded = await submit(mode, key)
+            assert uploaded.status_code == 202, uploaded.text
+            operation = uploaded.json()["operation_id"]
+            for _ in range(6):
+                with psycopg.connect(dsn) as connection:
+                    connection.execute("UPDATE work_units SET available_at=clock_timestamp()")
+                process_one(
+                    config,
+                    make_conninfo(dsn, options="-c role=oam_queue"),
+                    make_conninfo(dsn, options="-c role=oam_content"),
+                    models=SyntheticIndexModels(),
+                    worker_id="mode-test",
+                )
+                status = await client.get(
+                    "/v1/users/modes/resource-collection-imports/" + operation
+                )
+                if status.json()["status"] == "succeeded":
+                    break
+            assert status.json()["status"] == "succeeded", status.text
+            (member,) = status.json()["members"]
+            assert member["outcome"] == expected
+            detail = await client.get("/v1/users/modes/resources/" + member["source_id"])
+            assert detail.json()["active_version"] == version, detail.text
+            assert detail.json()["metadata"]["indexing_mode"] == mode
+        assert (await submit("light", "first")).status_code == 409
+
+
 async def test_archive_receipt_runs_children_and_preserves_them_on_refresh(core_database):
     dsn, _, headers = core_database
     config = load_config(ROOT / "configs/oam.yaml").config
@@ -585,6 +643,7 @@ async def test_cloud_package_indexes_owner_snapshots_and_reports_denied_and_limi
         client.headers["Authorization"] = "Bearer " + created.json()["secret"]
         uploaded = await client.post(
             "/v1/users/cloud-package-owner/resource-collections/cloud/imports",
+            params={"indexing_mode": "light"},
             content=output.getvalue(),
             headers={
                 "Content-Type": CLOUD_COLLECTION_MEDIA_TYPE,
@@ -609,6 +668,9 @@ async def test_cloud_package_indexes_owner_snapshots_and_reports_denied_and_limi
         assert status.json()["status"] == "partial_failed", status.text
         assert status.json()["limited"] is True
         assert {m["outcome"] for m in status.json()["members"]} == {"indexed", "denied", "limited"}
+        indexed = next(m for m in status.json()["members"] if m["outcome"] == "indexed")
+        detail = await client.get("/v1/users/cloud-package-owner/resources/" + indexed["source_id"])
+        assert detail.json()["metadata"]["indexing_mode"] == "light"
         app.state.runtime.models = SyntheticIndexModels()
         recalled = await client.post(
             "/v1/recall",
@@ -659,6 +721,7 @@ async def test_durable_remote_failure_can_retry_without_losing_private_request(
         client.headers["Authorization"] = "Bearer " + created.json()["secret"]
         uploaded = await client.post(
             "/v1/users/durable-remote/resource-collections/private/imports",
+            params={"indexing_mode": "light"},
             json={"source_url": "https://example.org/original?private=identity", "mode": "web"},
             headers={"Idempotency-Key": "durable"},
         )
@@ -696,6 +759,10 @@ async def test_durable_remote_failure_can_retry_without_losing_private_request(
             "/v1/users/durable-remote/resource-collection-imports/" + retry.json()["operation_id"]
         )
         assert done.json()["status"] == "succeeded", done.text
+        detail = await client.get(
+            "/v1/users/durable-remote/resources/" + done.json()["members"][0]["source_id"]
+        )
+        assert detail.json()["metadata"]["indexing_mode"] == "light"
         assert calls == ["https://example.org/original?private=identity"] * 2
         with psycopg.connect(dsn) as connection:
             assert not any(

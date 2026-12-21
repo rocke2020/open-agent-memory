@@ -1,4 +1,4 @@
-"""Exercise ZIP import and original-file export through the Inspector."""
+"""Exercise Library uploads, ZIP import and original-file export through the Inspector."""
 
 import socket
 from io import BytesIO
@@ -21,6 +21,25 @@ class ResourceRuntime:
     unavailable = None
     import_status = "succeeded"
     metadata = {"filename": "../笔记.txt", "file_upload": True}
+
+    def authenticate(self, actor):
+        assert actor == "synthetic-key"
+
+    def retain(self, actor, body, idempotency_key, **upload):
+        self.check_scope(actor, body.user_id)
+        self.document = body.model_dump(exclude_unset=True)
+        return {"operation_id": "new", "revision": 1}
+
+    def preflight_revision(self, actor, user_id, resource_id, if_match, idempotency_key):
+        self.check_scope(actor, user_id)
+        assert (resource_id, if_match) == ("first", 2)
+
+    def revise_resource(
+        self, actor, user_id, resource_id, body, idempotency_key, if_match, **upload
+    ):
+        self.check_scope(actor, user_id)
+        self.document = body.model_dump(exclude_unset=True)
+        return {"operation_id": "revised", "revision": 3}
 
     def list_memories(self, actor, user_id, **options):
         self.check_scope(actor, user_id)
@@ -141,6 +160,80 @@ def choose_zip(page, files):
     page.get_by_label("ZIP archive", exact=True).set_input_files(
         {"name": "project.zip", "mimeType": "application/zip", "buffer": archive.getvalue()}
     )
+
+
+@pytest.mark.parametrize(
+    ("kind", "choice"), [("text", "light"), ("url", "default"), ("file", "light"), ("file", "")]
+)
+def test_library_indexing_mode_reaches_document_admission(resources_page, kind, choice):
+    page, runtime = resources_page
+    page.get_by_role("button", name="Add Resource", exact=True).click()
+    mode = page.get_by_role("combobox", name="Indexing mode", exact=True)
+    assert mode.is_visible()
+    assert mode.input_value() == ""
+    if choice:
+        mode.select_option(choice)
+    page.get_by_role("combobox", name="Input", exact=True).select_option(kind)
+    if kind == "file":
+        page.get_by_label("Original file").set_input_files(
+            {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"Library notes"}
+        )
+    elif kind == "url":
+        page.get_by_label("HTTPS URL", exact=True).fill("https://example.org/report.html")
+    else:
+        page.get_by_label("Original text").fill("Library notes")
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+    page.get_by_role("button", name="Create Resource", exact=True).click()
+    page.get_by_role("heading", name="Durable operation").wait_for()
+    if choice:
+        assert runtime.document["indexing_mode"] == choice
+    else:
+        assert "indexing_mode" not in runtime.document
+
+
+def test_revision_keeps_the_indexing_mode_of_the_loaded_version(resources_page):
+    page, runtime = resources_page
+    runtime.metadata = {"indexing_mode": "light"}
+    page.get_by_role("button", name="First resource", exact=False).click()
+    page.get_by_role("button", name="Revise", exact=True).click()
+    assert page.get_by_label("Indexing mode").input_value() == "light"
+    page.get_by_label("Original text").fill("Revised notes")
+    page.get_by_role("button", name="Create immutable revision").click()
+    page.get_by_role("heading", name="Durable operation").wait_for()
+    assert runtime.document["indexing_mode"] == "light"
+
+
+def test_zip_import_uses_the_selected_indexing_mode_and_resets_it(resources_page):
+    page, _ = resources_page
+    choose_zip(page, {"notes.txt": b"Library notes"})
+    mode = page.get_by_label("Indexing mode")
+    assert mode.input_value() == ""
+    mode.select_option("light")
+    page.locator("#language").select_option("zh-CN")
+    assert page.get_by_label("索引模式").input_value() == "light"
+    with page.expect_request("**/resource-collections/*/imports?indexing_mode=light"):
+        page.get_by_role("button", name="上传 ZIP", exact=True).click()
+    page.get_by_text("notes.txt", exact=False).wait_for()
+    assert page.get_by_label("索引模式").input_value() == ""
+
+
+def test_changing_zip_indexing_mode_after_failure_uses_a_fresh_key(resources_page):
+    page, _ = resources_page
+    choose_zip(page, {"notes.txt": b"Library notes"})
+    mode = page.get_by_label("Indexing mode")
+    submit = page.get_by_role("button", name="Upload ZIP", exact=True)
+    mode.select_option("light")
+    light = "**/resource-collections/*/imports?indexing_mode=light"
+    page.route(light, lambda route: route.fulfill(status=503, json={}))
+    with page.expect_request(light) as first:
+        submit.click()
+    playwright.expect(mode).to_be_enabled()
+    assert mode.input_value() == "light"
+    mode.select_option("default")
+    with page.expect_request("**/resource-collections/*/imports?indexing_mode=default") as retry:
+        submit.click()
+    assert retry.value.headers["idempotency-key"] != first.value.headers["idempotency-key"]
+    page.get_by_text("notes.txt", exact=False).wait_for()
 
 
 def test_batch_upload_sends_zip_and_displays_member_outcomes(resources_page):

@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import Field, StrictBool, TypeAdapter, field_validator, model_validator
 
-from oam.config import OAMConfig, PdfMarkdownMethod
+from oam.config import OAMConfig, PdfMarkdownMethod, ResourceIndexingMode
 from oam.contracts.evidence import (
     FrozenContract,
     MessageRole,
@@ -70,6 +70,9 @@ class RetainInteraction(RetainMetadata):
 
 
 class DocumentMetadata(RetainMetadata):
+    indexing_mode: ResourceIndexingMode | None = Field(
+        default=None, description="Override the server's indexing mode for this Resource version."
+    )
     document_id: NonBlank | None = Field(
         default=None, max_length=256, description="ID of an existing resource to update."
     )

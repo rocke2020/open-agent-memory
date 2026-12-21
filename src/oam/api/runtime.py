@@ -33,7 +33,12 @@ from oam.auth.credentials import (
 from oam.auth.modes import RequestActor, StandaloneAccess
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
-from oam.config import ConfigurationError, MemorySettingsAdministrator, OAMConfig
+from oam.config import (
+    ConfigurationError,
+    MemorySettingsAdministrator,
+    OAMConfig,
+    ResourceIndexingMode,
+)
 from oam.contracts.conversation_batching import (
     ConversationTurnAppend,
     ConversationTurnReceipt,
@@ -112,6 +117,7 @@ class APIRuntime(Protocol):
         operation_id=None,
         remote_request=None,
         cloud_package=False,
+        indexing_mode: ResourceIndexingMode | None = None,
         preflight=False,
     ) -> dict: ...
 
@@ -1391,6 +1397,7 @@ class DatabaseRuntime:
         operation_id=None,
         remote_request=None,
         cloud_package=False,
+        indexing_mode: ResourceIndexingMode | None = None,
         preflight=False,
     ):
         from oam.resources.collection_imports import (
@@ -1417,13 +1424,17 @@ class DatabaseRuntime:
                     collection_id,
                     remote_request,
                     idempotency_key,
+                    indexing_mode=indexing_mode,
                 )
-            if cloud_package:
-                return accept_cloud_package(
-                    connection, authority, self.config, collection_id, content, idempotency_key
-                )
-            return accept_archive(
-                connection, authority, self.config, collection_id, content, idempotency_key
+            accept = accept_cloud_package if cloud_package else accept_archive
+            return accept(
+                connection,
+                authority,
+                self.config,
+                collection_id,
+                content,
+                idempotency_key,
+                indexing_mode=indexing_mode,
             )
 
     def retain(
@@ -1467,7 +1478,7 @@ class DatabaseRuntime:
         # Keep existing request hashes replayable, and generated IDs out of the caller hash.
         omitted = {
             name
-            for name in ("labels", "title", "document_id", "passage_prefix")
+            for name in ("labels", "title", "document_id", "passage_prefix", "indexing_mode")
             if getattr(body, name) is None
         }
         pdf_markdown_method = (
@@ -1487,39 +1498,6 @@ class DatabaseRuntime:
             name: caller.get(name)
             for name in ("source_created_at", "source_updated_at", "reference_timezone")
         }
-        url_request_bytes = None
-        if isinstance(body, RetainURLDocument):
-            source_url = safe_source_url(body.url)
-            url_request_bytes = json.dumps(
-                caller, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-            ).encode()
-            request_hash = hashlib.sha256(url_request_bytes).digest()
-            with self.pool.connection() as connection:
-                authority = self._authorize_intake(
-                    connection,
-                    actor,
-                    body.user_id,
-                    "resource:write",
-                    new_source=body.document_id is None,
-                    preflight=True,
-                )
-                prior = SourceRepository().find_idempotent(
-                    connection,
-                    authority,
-                    operation_kind="index_resource",
-                    idempotency_key=idempotency_key,
-                    request_hash=request_hash,
-                    max_pending_per_user=self.config.queue.max_pending_per_user,
-                )
-                if prior is not None:
-                    return self._retain_response(connection, authority, prior)
-            content = self.url_fetcher(
-                body.url,
-                body.media_type,
-                max_bytes=self.config.resource.max_bytes,
-                timeout_seconds=self.config.resource.url_fetch_timeout_seconds,
-            )
-            metadata_fields["source_url"] = source_url
         source_id = body.document_id or f"res_{identifier}"
         default_filename = body.document_id or "document"
         if isinstance(body, RetainTextDocument):
@@ -1527,7 +1505,8 @@ class DatabaseRuntime:
             original, stored_media_type = body.text.encode(), ResourceMediaType.TEXT.value
             stored_filename = default_filename
         elif isinstance(body, RetainURLDocument):
-            original, stored_media_type = content, body.media_type
+            stored_media_type = body.media_type
+            metadata_fields["source_url"] = safe_source_url(body.url)
             from pathlib import PurePosixPath
             from urllib.parse import unquote, urlsplit
 
@@ -1564,12 +1543,69 @@ class DatabaseRuntime:
             caller["markdown_images"] = {
                 image.path: hashlib.sha256(image.content).hexdigest() for image in markdown_images
             }
+        indexing_mode = body.indexing_mode or self.config.resource.indexing_mode
+        conflicting_method = indexing_mode == "light" and pdf_markdown_method == "vlm"
+        if isinstance(body, RetainURLDocument):
+            request_bytes = json.dumps(
+                caller, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+            ).encode()
+        else:
+            request_bytes = (
+                json.dumps(
+                    {
+                        "request": caller,
+                        "media_type": stored_media_type,
+                        "filename": stored_filename,
+                    },
+                    sort_keys=True,
+                    separators=(",", ":"),
+                    ensure_ascii=False,
+                ).encode()
+                + b"\\0"
+                + original
+            )
+        request_hash = hashlib.sha256(request_bytes).digest()
+        # Honor earlier receipts before fetching or applying a changed server default.
+        if isinstance(body, RetainURLDocument) or conflicting_method:
+            with self.pool.connection() as connection:
+                authority = self._authorize_intake(
+                    connection,
+                    actor,
+                    body.user_id,
+                    "resource:write",
+                    new_source=body.document_id is None,
+                    preflight=True,
+                )
+                prior = SourceRepository().find_idempotent(
+                    connection,
+                    authority,
+                    operation_kind="index_resource",
+                    idempotency_key=idempotency_key,
+                    request_hash=request_hash,
+                    max_pending_per_user=None
+                    if conflicting_method
+                    else self.config.queue.max_pending_per_user,
+                )
+                if prior is not None:
+                    return self._retain_response(connection, authority, prior)
+            if conflicting_method:
+                raise ValueError("light indexing does not support pdf_markdown_method=vlm")
+        if isinstance(body, RetainURLDocument):
+            original = self.url_fetcher(
+                body.url,
+                body.media_type,
+                max_bytes=self.config.resource.max_bytes,
+                timeout_seconds=self.config.resource.url_fetch_timeout_seconds,
+            )
         if stored_media_type == ResourceMediaType.PDF:
-            pdf_markdown_method = pdf_markdown_method or self.config.resource.pdf_markdown_method
+            pdf_markdown_method = pdf_markdown_method or self.config.resource.inherited_pdf_method(
+                indexing_mode
+            )
         elif pdf_markdown_method is not None:
             raise ValueError("pdf_markdown_method requires a PDF original")
         accepted_resource = AcceptedEvidenceResource(
             resource_id=source_id,
+            indexing_mode=indexing_mode,
             media_type=stored_media_type,
             filename=stored_filename,
             cloud_source=body.cloud_source if isinstance(body, RetainFileDocument) else None,
@@ -1599,20 +1635,6 @@ class DatabaseRuntime:
         metadata = accepted_resource.model_dump_json(exclude=omitted)
         input_role, resource_type = "evidence_resource", "evidence"
         update_mode, operation_kind = body.update_mode, "index_resource"
-        request_bytes = url_request_bytes or (
-            json.dumps(
-                {
-                    "request": caller,
-                    "media_type": stored_media_type,
-                    "filename": stored_filename,
-                },
-                sort_keys=True,
-                separators=(",", ":"),
-                ensure_ascii=False,
-            ).encode()
-            + b"\\0"
-            + original
-        )
         max_bytes = self.config.resource.max_bytes
         with self.pool.connection() as connection:
             authority = self._authorize_intake(
@@ -1639,7 +1661,7 @@ class DatabaseRuntime:
                     operation_kind=operation_kind,
                     schema_version=1,
                     idempotency_key=idempotency_key,
-                    request_hash=hashlib.sha256(request_bytes).digest(),
+                    request_hash=request_hash,
                     work_unit_id=f"work_{identifier}",
                     stage="index_source",
                     generation_id=index_generation(self.config, os.environ),

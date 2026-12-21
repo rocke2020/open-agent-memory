@@ -13,6 +13,7 @@ from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
 from oam.db.context import bind_user
+from oam.db.inspection import RESOURCE_METADATA_EVIDENCE
 from oam.db.sources import AcceptSource, SourceNotFound, SourceRepository
 from oam.indexing.identity import index_generation
 from oam.resources.collections import prepare_archive
@@ -24,7 +25,9 @@ def member_source_id(collection_id: str, key: str) -> str:
     )
 
 
-def accept_archive(connection, authority, config, collection_id, content, idempotency_key):
+def accept_archive(
+    connection, authority, config, collection_id, content, idempotency_key, *, indexing_mode=None
+):
     from oam.resources.formats import upload_media_type
 
     entries = prepare_archive(content)
@@ -39,11 +42,21 @@ def accept_archive(connection, authority, config, collection_id, content, idempo
     if not prepared:
         raise ValueError("collection archive contains no files")
     return _accept_prepared(
-        connection, authority, config, collection_id, content, idempotency_key, prepared, {}
+        connection,
+        authority,
+        config,
+        collection_id,
+        content,
+        idempotency_key,
+        prepared,
+        {},
+        indexing_mode=indexing_mode,
     )
 
 
-def accept_cloud_package(connection, authority, config, collection_id, content, idempotency_key):
+def accept_cloud_package(
+    connection, authority, config, collection_id, content, idempotency_key, *, indexing_mode=None
+):
     from oam.resources.collection_package import parse_cloud_package
     from oam.resources.collections import CollectionChild
     from oam.resources.formats import upload_media_type
@@ -84,6 +97,7 @@ def accept_cloud_package(connection, authority, config, collection_id, content, 
         idempotency_key,
         prepared,
         provenance,
+        indexing_mode=indexing_mode,
         limited=any(p["outcome"] == "limited" for p in provenance.values()),
         limited_reason="cloud_collection_limit"
         if any(p["outcome"] == "limited" for p in provenance.values())
@@ -91,7 +105,9 @@ def accept_cloud_package(connection, authority, config, collection_id, content, 
     )
 
 
-def accept_remote(connection, authority, config, collection_id, request, idempotency_key):
+def accept_remote(
+    connection, authority, config, collection_id, request, idempotency_key, *, indexing_mode=None
+):
     from oam.resources.remote_collection import validate_remote_options, validate_remote_source
 
     if set(request) - {"source_url", "mode", "options"}:
@@ -109,6 +125,7 @@ def accept_remote(connection, authority, config, collection_id, request, idempot
         [],
         {},
         remote_request=request,
+        indexing_mode=indexing_mode,
     )
 
 
@@ -237,12 +254,20 @@ def _accept_prepared(
     limited=False,
     limited_reason=None,
     remote_request=None,
+    indexing_mode=None,
 ):
     if not collection_id or len(collection_id) > 256:
         raise ValueError("collection identifier is invalid")
     identifier = uuid4().hex
     operation_id = "op_" + identifier
     source_id = "collection_" + hashlib.sha256(collection_id.encode()).hexdigest()
+    # Preserve the legacy identity when the caller leaves the mode to the server.
+    request_hash = hashlib.sha256()
+    if indexing_mode is not None:
+        request_hash.update(b"\0" + indexing_mode.encode() + b"\0")
+    request_hash.update(collection_id.encode() + b"\0")
+    request_hash.update(content)
+    resolved_mode = indexing_mode or config.resource.indexing_mode
     command = AcceptSource(
         source_id=source_id,
         source_version=None,
@@ -254,7 +279,8 @@ def _accept_prepared(
                 "collection_id": collection_id,
                 "input_sha256": hashlib.sha256(content).hexdigest(),
                 "member_count": len(prepared),
-                "pdf_markdown_method": config.resource.pdf_markdown_method,
+                "indexing_mode": resolved_mode,
+                "pdf_markdown_method": config.resource.inherited_pdf_method(resolved_mode),
             },
             sort_keys=True,
         ).encode(),
@@ -265,7 +291,7 @@ def _accept_prepared(
         operation_kind="import_collection",
         schema_version=1,
         idempotency_key=idempotency_key,
-        request_hash=hashlib.sha256(collection_id.encode() + b"\0" + content).digest(),
+        request_hash=request_hash.digest(),
         work_unit_id="work_" + identifier,
         stage="discover_collection" if remote_request is not None else "schedule_collection",
         generation_id=index_generation(config, os.environ),
@@ -434,6 +460,7 @@ def process_collection(store):
     from oam.resources.originals import AcceptedEvidenceResource
 
     manifest = json.loads(bytes(store.source["original_bytes"]))
+    indexing_mode = manifest.get("indexing_mode", "default")
     pdf_markdown_method = manifest.get("pdf_markdown_method")
     with store.transaction() as connection:
         store.guard(connection)
@@ -494,7 +521,11 @@ def process_collection(store):
                 "EXISTS(SELECT 1 FROM operations ready "
                 "WHERE (ready.tenant_id,ready.user_id,ready.source_id,ready.source_version)="
                 "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
-                "AND ready.stage_state->>'source_searchable'='true') "
+                "AND ready.stage_state->>'source_searchable'='true'),"
+                "(SELECT e.content_text::jsonb->>'indexing_mode' FROM evidence e "
+                "WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)="
+                "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
+                f"AND {RESOURCE_METADATA_EVIDENCE} ORDER BY e.evidence_id LIMIT 1) "
                 "FROM sources s LEFT JOIN source_versions v ON "
                 "(s.tenant_id,s.user_id,s.source_id,s.active_version)="
                 "(v.tenant_id,v.user_id,v.source_id,v.source_version) "
@@ -514,6 +545,7 @@ def process_collection(store):
                 and current[2] is not None
                 and bytes(current[2]).hex() == digest
                 and current[3]
+                and (current[4] or "default") == indexing_mode
             ):
                 connection.execute(
                     "UPDATE resource_collection_members SET outcome='skipped',"
@@ -526,6 +558,7 @@ def process_collection(store):
             identifier = uuid4().hex
             metadata = AcceptedEvidenceResource(
                 resource_id=source_id,
+                indexing_mode=indexing_mode,
                 resource_type="evidence",
                 media_type=media,
                 source_version=1,

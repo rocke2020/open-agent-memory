@@ -94,10 +94,13 @@ models:
 
 已有的 YAML 仍可用 `resource.index_page_embeddings` 设置 `resource.enable_img_embedding`，用 `resource.pdf_layout_embeddings` 设置 `resource.pdf_layout_text_grouping`。同一个文件中同时出现新旧名称时，以新名称为准。Resource 页面向量需要支持图像嵌入的模型绑定。PDF 版面分组可为既有集合中新接收的 PDF 建立页面向量。
 
+选择轻量模式前请先升级所有 API 和工作进程实例。设置 `resource.indexing_mode: light` 后，索引跳过生成标题、摘要和视觉转录。继承的 PDF 阅读副本转换方法为 `vlm` 时改用 `local`。图片原件和没有可用文本的 PDF 页面需要像素向量。向量嵌入和语音转写仍可能使用外部服务。OAM 其他功能保留原有启动模型要求。[文档覆盖选项](../docs/zh/api.md)
+
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `resource` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `resource.generate_abstract` | 布尔值 | `true` | 根据符合条件的 Resource 提取文本生成摘要元数据。 |
+| `resource.indexing_mode` | `default`、`light` | `default` | 新版本的资料库索引策略。轻量模式跳过摘要及所有生成式索引调用。单份文档和批量导入均可覆盖此项。 |
+| `resource.generate_abstract` | 布尔值 | `true` | 默认模式下根据符合条件的 Resource 提取文本生成摘要元数据。 |
 | `resource.asr_endpoint_env` | 环境变量名 | `VLM_BASE_URL` | DeepSeek ASR 基础地址，例如 `https://api.deepseek.com`。允许带 `/v1` 后缀。 |
 | `resource.asr_api_key_env` | 环境变量名 | `VLM_API_KEY` | 工作进程调用 ASR 所用凭证。聊天与转写使用不同提供方时，请同时设置两个 ASR 变量名。使用 Compose 时，通过服务环境将对应变量传给每个工作进程，包括启用了内嵌工作进程的 API。 |
 | `resource.max_audio_seconds` | 整数 > 0 | `3600` | 每份录音允许的最长解码时长。每个 ASR 片段最长 120 秒。 |
@@ -106,7 +109,7 @@ models:
 | `resource.pdf_markdown_method` | `local`、`vlm`、`mineru` | `local` | 自动转换新接收 PDF 全部物理页的方法。可在上传时用 `pdf_markdown_method` 覆盖。Local 不调用模型，VLM 使用视觉提取模型，MinerU 要求工作进程安装本地 Basic 引擎。原件版本保留接收时的选择。 |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` 将 Resource 段落的向量输入格式设为 `title: FILENAME &#124; text: PASSAGE`，没有文件名时使用 `none`。请设置匹配的查询前缀。引用仍使用原始证据。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 在新索引代次中，若开头和段落正文合计符合向量输入限制，则在纯文本 Resource 段落的向量输入前加上原文开头最多 40 个词。 |
-| `resource.enable_img_embedding` | 布尔值 | `true` | 为上传图像和受支持的内嵌图像启用像素向量，同时启用 PDF 页面图像和文本向量及符合条件的整篇 Resource 文本向量。要求 `models.embedding` 具备 `image_embeddings` 能力。未启用像素索引时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。 |
+| `resource.enable_img_embedding` | 布尔值 | `true` | 为上传图像和受支持的内嵌图像启用像素向量，同时启用 PDF 页面图像和文本向量及符合条件的整篇 Resource 文本向量。要求 `models.embedding` 具备 `image_embeddings` 能力。未启用像素索引时，默认模式下独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。 |
 | `resource.pdf_layout_text_grouping` | 布尔值 | `false` | 按检测到的版面结构（如表格行）对 PDF 原生文本分组，并为整页图像生成向量。需要开启 `resource.enable_img_embedding` 并配置具备 `image_embeddings` 能力的绑定。新接收的 PDF 使用集合当前的索引代次。内置 PDF 解析器提供版面分组，无可用版面结构时可使用普通文本单元。 |
 | `resource.page_decision_enabled` | 布尔值 | `true` | 在 Normal 召回中使用已激活的决策路由为符合条件的 Resource 页面排序。 |
 | `resource.page_reranker_enabled` | 布尔值 | `false` | 在 Normal 召回中，使用 `models.reranker` 为符合条件的 Resource 页面排序。页面决策评分未启用时提供主排序，启用时可辅助调整决策排序。 |
@@ -668,7 +671,7 @@ Fast、Normal 和 Deep 共用 `search.fact_source_bodies`。可通过 `overrides
 
 Normal 和 Deep 可使用 `models.reranker`，在组装上下文前对融合后的候选文本评分。当符合条件的页面检索返回 Resource 候选时，Normal 使用下文的页面排序流程，即使两个页面模型排序开关都已关闭。两种模式的 `rerank_candidates` 默认均为 48。普通重排时，设为 null 会发送完整的有界融合列表。Fast 跳过模型重排。
 
-整篇文本及 PDF 页面投影需要开启 `resource.enable_img_embedding` 并配置具备 `image_embeddings` 能力的向量绑定。启用了页面投影的索引代次支持这两类投影。设置 `resource.pdf_layout_text_grouping: true` 也可为既有集合中新接收的 PDF 建立页面投影。整篇文本格式化后还须符合向量限制。普通段落检索仍可用。像素索引未启用时，独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。其他仅含图像的格式需要像素索引才能生成可检索的证据。
+整篇文本及 PDF 页面投影需要开启 `resource.enable_img_embedding` 并配置具备 `image_embeddings` 能力的向量绑定。启用了页面投影的索引代次支持这两类投影。设置 `resource.pdf_layout_text_grouping: true` 也可为既有集合中新接收的 PDF 建立页面投影。整篇文本格式化后还须符合向量限制。普通段落检索仍可用。像素索引未启用时，默认模式下独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。其他仅含图像的格式需要像素索引才能生成可检索的证据。
 
 召回对带有效前缀的完整查询生成向量。带前缀的查询超出向量输入上限时，继续词法召回，并在诊断中报告向量检索降级。
 
