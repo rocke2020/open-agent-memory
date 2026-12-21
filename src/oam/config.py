@@ -25,6 +25,7 @@ from pydantic import (
 
 from oam import paths
 
+MAX_EMBEDDING_DIMENSIONS = 16_000
 MIN_GENERATION_OUTPUT_TOKENS = 1024
 DEFAULT_INDEXING_COMPLETION_TOKENS = 64_000
 
@@ -381,7 +382,7 @@ class IndexConfig(FrozenModel):
     insight_seed_max: PositiveInt = Field(le=64)
     insight_candidate_max: PositiveInt = Field(le=64)
     insight_max_output_tokens: Annotated[int, Field(ge=1024)] | None = None
-    embedding_dimensions: PositiveInt = Field(le=2000)
+    embedding_dimensions: PositiveInt = Field(le=MAX_EMBEDDING_DIMENSIONS)
     semantic_link_min_similarity: float = Field(ge=0, le=1)
     semantic_link_max_neighbors: PositiveInt
     semantic_link_ann_iterative_scan: Literal["strict_order"] = "strict_order"
@@ -433,6 +434,7 @@ class ModelBinding(FrozenModel):
         "openai_responses",
         "anthropic_messages",
         "openai_compatible",
+        "kinfra_multimodal",
         "dashscope_rerank",
     ]
     reasoning_split: StrictBool | None = None
@@ -466,7 +468,7 @@ class VLMModelBinding(ModelBinding):
 
 
 class EmbeddingModelBinding(ModelBinding):
-    protocol: Literal["openai_compatible"] = "openai_compatible"
+    protocol: Literal["openai_compatible", "kinfra_multimodal"] = "openai_compatible"
     query_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
     passage_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
     tokenizer: TokenizerConfig | Literal["auto", "openai", "qwen"] | None = "auto"
@@ -547,7 +549,7 @@ class ModelsConfig(FrozenModel):
             protocols = (
                 {"openai_compatible", "dashscope_rerank"}
                 if role == "reranker"
-                else {"openai_compatible"}
+                else {"openai_compatible", "kinfra_multimodal"}
             )
             if binding is not None and binding.protocol not in protocols:
                 raise ValueError(f"models.{role}.protocol must be one of {sorted(protocols)}")

@@ -256,7 +256,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `index.insight_seed_max` | 整数 > 0 ≤ 64 | `8` | 每次 L2 请求的种子事实数量默认上限。source 策略可通过 `index.insight_source_batch` 覆盖此值。 |
 | `index.insight_candidate_max` | 整数 > 0 ≤ 64 | `8` | 每个 L2 请求可作为候选提交的既有 Insight 完整正文的数量上限。 |
 | `index.insight_max_output_tokens` | 整数 ≥ 1024 或 null | `null` | L2 巩固的提示词长度参考值，包含推理。 |
-| `index.embedding_dimensions` | 整数 > 0 ≤ 2000 | `1024` | 嵌入模型输出的向量长度，必须与数据库模式一致。 |
+| `index.embedding_dimensions` | 整数 1–16000 | `1024` | 必须与模型输出和已初始化的数据库一致。2,000 维以内使用 FP32 HNSW，2,001 至 4,000 维使用 FP16 HNSW，更高维使用 FP32 精确扫描。 |
 | `index.semantic_link_min_similarity` | 数值 ≥ 0 ≤ 1 | `0.7` | 索引时生成语义链接所需的最低余弦相似度，相似度还必须为正。 |
 | `index.semantic_link_max_neighbors` | 整数 > 0 | `20` | 每个事实的出向语义邻居上限，含已存在链接。 |
 | `index.semantic_link_ann_scan_max_tuples` | 整数 > 0 | `20000` | 语义链接索引阶段迭代 HNSW 扫描使用的 pgvector `hnsw.max_scan_tuples` 设置。 |
@@ -448,7 +448,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.reasoning_effort.abstract` | "none", "low", "high", "max" 或 null | `"low"` | 使用 `none`、`low`、`high` 或 `max` 启用Resource 摘要，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
 | `models.reasoning_effort.profile` | "none", "low", "high", "max" 或 null | `"low"` | 非 null 值启用 Profile 生成，包括显式和自动刷新。请求参数由 `models.vlm.reasoning_mode` 决定。 |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" 或 null | `null` | 使用 `none`、`low`、`high` 或 `max` 启用查询分解，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
-| `models.embedding` | 对象 或 null | 映射 | OpenAI 兼容的向量绑定。OAM 会在基础 URL 后追加 `/embeddings`。 |
+| `models.embedding` | 对象 或 null | 映射 | 文本向量绑定，可选启用图像向量。 |
+| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal" | `"openai_compatible"` | 分别追加 `/embeddings` 或 `/embeddings/multimodal`。[Kinfra 配置](../docs/zh/operations.md#向量索引策略) |
 | `models.embedding.model` | 字符串长度 ≥ 1 或 null | `null` | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |
 | `models.embedding.model_env` | 字符串长度 ≥ 1 或 null | `"OAM_EMBEDDING_MODEL"` | 保存供应商模型标识的环境变量名称，与 `model` 互斥。 |
 | `models.embedding.endpoint_env` | 字符串长度 ≥ 1 | `"OAM_EMBEDDING_URL"` | 保存 HTTP(S) 基础 URL 的环境变量名称。协议路径按上文说明追加。 |
@@ -462,7 +463,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.embedding.tokenizer.add_special_tokens` | 布尔值 | `false`（已配置父项时） | 只有 `tokenizer_json` 可以加入特殊 token。使用指定词表或估算方式时必须为 `false`。 |
 | `models.embedding.max_input_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 单条输入上限。`auto` 优先采用标量 tokenizer 预设，否则按模型标识选择。OpenAI 或未知模型为 8192，Qwen3 或腾讯 KinFRA 文本模型为 32768。null 移除本地单条输入上限。段落输入可能截短。召回查询超限时跳过向量检索。 |
 | `models.embedding.max_request_tokens` | 整数 > 0 或 "auto" 或 null | `"auto"` | 整个请求的 token 上限。`auto` 依据模型标识选择，与 tokenizer 预设无关。OpenAI 为 300000，其余模型无额外限制。null 关闭此上限。超限请求在发送 HTTP 前被拒绝。 |
-| `models.embedding.max_request_items` | 整数 > 0 或 "auto" 或 null | `"auto"` | `auto` 为 OpenAI 设定 2048 条、为腾讯 KinFRA 文本模型设定 128 条，其他模型不加本地条数上限。 |
+| `models.embedding.max_request_items` | 整数 > 0 或 "auto" 或 null | `"auto"` | `auto` 为 OpenAI 设定 2048 条、为腾讯 KinFRA 文本模型设定 128 条，其他模型不加本地条数上限。原生多模态协议每次请求只发送一个独立输入。 |
 | `models.reranker` | 对象 或 null | `null` | 可供 Normal 和 Deep 召回使用的可选重排器。 |
 | `models.reranker.protocol` | "openai_compatible", "dashscope_rerank" | 配置父项时必填 | `openai_compatible` 追加 `/rerank`，`dashscope_rerank` 使用 DashScope 原生路径。Resource 的 `text_image` 模式要求使用 DashScope。 |
 | `models.reranker.model` | 字符串长度 ≥ 1 或 null | `null`（已配置父项时） | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |

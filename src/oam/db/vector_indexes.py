@@ -16,6 +16,7 @@ from psycopg import sql
 from psycopg.pq import TransactionStatus
 
 from oam.config import ConfigurationError, OAMConfig, load_config
+from oam.db.ann import HALFVEC_HNSW_MAX, VECTOR_HNSW_MAX
 
 _LOCK_KEY = "oam:search-unit-vector-indexes"
 
@@ -25,20 +26,21 @@ def owner_index_name(tenant_id: str, user_id: str) -> str:
     return "su_ann_owner_" + hashlib.sha256(identity.encode()).hexdigest()[:32]
 
 
-def _index_health(connection, name: str, tenant: str, user: str) -> bool | None:
+def _index_health(
+    connection, name: str, tenant: str, user: str, key: str, opclass: str
+) -> bool | None:
     row = connection.execute(
         "SELECT i.indisvalid AND i.indisready, "
         "i.indrelid='public.search_units'::regclass AND am.amname='hnsw' "
-        "AND opc.opcname='vector_cosine_ops' AND i.indnkeyatts=1 "
-        "AND i.indkey[0]=(SELECT attnum FROM pg_attribute "
-        "WHERE attrelid=i.indrelid AND attname='embedding') "
+        "AND opc.opcname=%s AND i.indnkeyatts=1 "
+        "AND pg_get_indexdef(i.indexrelid,1,true)=%s "
         "AND pg_get_expr(i.indpred,i.indrelid)=format("
         "'((tenant_id = %%L::text) AND (user_id = %%L::text))',%s::text,%s::text) "
         "FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid "
         "JOIN pg_namespace n ON n.oid=c.relnamespace "
         "JOIN pg_am am ON am.oid=c.relam JOIN pg_opclass opc ON opc.oid=i.indclass[0] "
         "WHERE n.nspname='public' AND c.relname=%s",
-        (tenant, user, name),
+        (opclass, key, tenant, user, name),
     ).fetchone()
     if row is None:
         return None
@@ -87,16 +89,30 @@ def reconcile_vector_indexes(
         if tenant_id is not None and not owners:
             raise ValueError("selected user was not found")
         results = []
+        dimensions = config.index.embedding_dimensions
+        if (
+            connection.execute(
+                "SELECT embedding_dimensions FROM index_settings WHERE singleton"
+            ).fetchone()[0]
+            != dimensions
+        ):
+            raise ValueError("initialized embedding dimension differs from configuration")
+        key, opclass = "embedding", "vector_cosine_ops"
+        if VECTOR_HNSW_MAX < dimensions <= HALFVEC_HNSW_MAX:
+            key, opclass = f"(embedding::halfvec({dimensions}))", "halfvec_cosine_ops"
         mode = config.database.vector_index_mode
         for tenant, user in owners:
             if stop is not None and stop.is_set():
                 break
             name = owner_index_name(tenant, user)
             result = {"tenant_id": tenant, "user_id": user, "index": name, "created": False}
+            if dimensions > HALFVEC_HNSW_MAX:
+                results.append({**result, "state": "exact"})
+                continue
             if mode == "small":
                 results.append({**result, "state": "shared"})
                 continue
-            healthy = _index_health(connection, name, tenant, user)
+            healthy = _index_health(connection, name, tenant, user, key, opclass)
             if healthy:
                 results.append({**result, "state": "ready"})
                 continue
@@ -117,15 +133,17 @@ def reconcile_vector_indexes(
             connection.execute(
                 sql.SQL(
                     "CREATE INDEX CONCURRENTLY {} ON public.search_units "
-                    "USING hnsw (embedding vector_cosine_ops) "
+                    "USING hnsw ({} {}) "
                     "WHERE tenant_id={} AND user_id={}"
                 ).format(
                     sql.Identifier(name),
+                    sql.SQL(key),
+                    sql.SQL(opclass),
                     sql.Literal(tenant),
                     sql.Literal(user),
                 )
             )
-            if _index_health(connection, name, tenant, user) is not True:
+            if _index_health(connection, name, tenant, user, key, opclass) is not True:
                 raise ValueError("owner vector index did not become valid and ready")
             results.append({**result, "state": "ready", "created": True})
         return {"busy": False, "owners": results, "duration_seconds": time.monotonic() - started}

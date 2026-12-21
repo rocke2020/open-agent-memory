@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import re
 import sys
@@ -11,7 +12,8 @@ from pathlib import Path
 
 import psycopg
 
-from oam.config import ConfigurationError, load_config
+from oam.config import MAX_EMBEDDING_DIMENSIONS, ConfigurationError, load_config
+from oam.db.ann import HALFVEC_HNSW_MAX, VECTOR_HNSW_MAX
 from oam.paths import default_config_path, default_migration_directory
 from oam.startup import validate_startup_environment
 
@@ -82,6 +84,12 @@ def _refresh_script_terms(connection: psycopg.Connection, pattern: str) -> None:
                 )
 
 
+def _check_dimensions(cursor, dimensions: int) -> None:
+    cursor.execute("SELECT embedding_dimensions FROM index_settings WHERE singleton")
+    if cursor.fetchone()[0] != dimensions:
+        raise MigrationError("initialized embedding dimension differs from configuration")
+
+
 def apply_migrations(
     dsn: str, directory: str | Path, *, embedding_dimensions: int | None = None
 ) -> int:
@@ -89,8 +97,13 @@ def apply_migrations(
     planned = load_migrations(directory)
     if embedding_dimensions is None:
         embedding_dimensions = load_config(default_config_path()).config.index.embedding_dimensions
-    if type(embedding_dimensions) is not int or not 1 <= embedding_dimensions <= 2000:
-        raise MigrationError("embedding dimension must be between 1 and 2000")
+    if (
+        type(embedding_dimensions) is not int
+        or not 1 <= embedding_dimensions <= MAX_EMBEDDING_DIMENSIONS
+    ):
+        raise MigrationError(
+            f"embedding dimension must be between 1 and {MAX_EMBEDDING_DIMENSIONS}"
+        )
     applied_count = 0
     with (
         psycopg.connect(dsn, autocommit=True) as connection,
@@ -104,6 +117,11 @@ def apply_migrations(
         if registry_exists:
             cursor.execute("SELECT version, sha256 FROM schema_migrations")
             applied = {int(version): str(sha256) for version, sha256 in cursor.fetchall()}
+
+        has_vectors = any(item.name == "indexing_recall" for item in planned)
+        if 2 in applied:
+            # A wide bootstrap must never reinterpret a previously initialized database.
+            _check_dimensions(cursor, embedding_dimensions)
 
         for migration in planned:
             recorded = applied.get(migration.version)
@@ -130,8 +148,13 @@ def apply_migrations(
                             f"applied migration {migration.version} checksum changed"
                         )
                 continue
+            # 0002 always builds a float32 HNSW index. Keep its SQL and checksum
+            # intact. 0067 installs the final width before this transaction commits.
+            dimensions = embedding_dimensions
+            if (migration.version, migration.name) == (2, "indexing_recall"):
+                dimensions = min(dimensions, VECTOR_HNSW_MAX)
             statement = migration.path.read_text(encoding="utf-8").replace(
-                "__OAM_EMBEDDING_DIMENSIONS__", str(embedding_dimensions)
+                "__OAM_EMBEDDING_DIMENSIONS__", str(dimensions)
             )
             if (migration.version, migration.name) in {
                 (61, "japanese_korean_lexical"),
@@ -149,10 +172,14 @@ def apply_migrations(
                 (migration.version, migration.name, migration.sha256),
             )
             applied_count += 1
-        if any(migration.name == "indexing_recall" for migration in planned):
-            cursor.execute("SELECT embedding_dimensions FROM index_settings WHERE singleton")
-            if cursor.fetchone()[0] != embedding_dimensions:
-                raise MigrationError("initialized embedding dimension differs from configuration")
+        if has_vectors and 2 not in applied:
+            _check_dimensions(cursor, embedding_dimensions)
+    if has_vectors and embedding_dimensions > HALFVEC_HNSW_MAX:
+        logging.getLogger(__name__).warning(
+            "Using exact vector search at %d dimensions. HNSW supports up to %d.",
+            embedding_dimensions,
+            HALFVEC_HNSW_MAX,
+        )
     return applied_count
 
 

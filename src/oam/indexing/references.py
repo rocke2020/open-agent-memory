@@ -11,7 +11,7 @@ from __future__ import annotations
 from psycopg.types.json import Jsonb
 
 from oam.contracts.evidence import TemporalAnnotation
-from oam.db.ann import configure_ann
+from oam.db.ann import ann_distance, configure_ann
 from oam.db.eligibility import ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
 from oam.indexing.entity_candidates import (
     eligible_entity_name_candidates,
@@ -32,6 +32,7 @@ def reference_candidate_ids(connection, authority, config, vectors, *, history=N
         "current_setting('plan_cache_mode')"
     ).fetchone()
     configure_ann(connection, config)
+    distance = ann_distance(config, right="p.embedding")
     bindings = {f"vector{i}": str(list(vector)) for i, vector in enumerate(vectors)}
     probes = ",".join(f"(%({key})s::vector)" for key in bindings)
     rows = connection.execute(
@@ -39,11 +40,11 @@ def reference_candidate_ids(connection, authority, config, vectors, *, history=N
         f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}), "
         f"probes AS MATERIALIZED (SELECT * FROM (VALUES {probes}) v(embedding)) "
         "SELECT n.unit_id,min(n.distance) AS distance FROM probes p CROSS JOIN LATERAL ("
-        "SELECT u.unit_id,u.embedding <=> p.embedding AS distance FROM search_units u "
+        f"SELECT u.unit_id,{distance} AS distance FROM search_units u "
         "WHERE u.tenant_id=%(tenant)s AND u.user_id=%(user)s AND u.kind='fact' "
         "AND (SELECT true FROM eligible f "
         "WHERE (f.tenant_id,f.user_id,f.unit_id)=(u.tenant_id,u.user_id,u.unit_id)) IS TRUE "
-        "ORDER BY u.embedding <=> p.embedding LIMIT %(limit)s) n "
+        f"ORDER BY {distance} LIMIT %(limit)s) n "
         "GROUP BY n.unit_id ORDER BY distance,n.unit_id LIMIT %(limit)s",
         {
             **bindings,

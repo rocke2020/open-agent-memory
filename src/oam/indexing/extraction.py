@@ -968,7 +968,13 @@ def _sum_extraction_usage(usages: list[Usage | None]) -> Usage:
     if usages and not reported:
         return UNDISPATCHED_USAGE
     fields = {}
-    for field in ("input_tokens", "output_tokens", "total_tokens", "reasoning_tokens"):
+    for field in (
+        "input_tokens",
+        "image_tokens",
+        "output_tokens",
+        "total_tokens",
+        "reasoning_tokens",
+    ):
         values = [getattr(usage, field) for usage in reported if usage is not None]
         known = [value for value in values if value is not None]
         fields[field] = sum(known) if known else None

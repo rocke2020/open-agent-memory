@@ -17,7 +17,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.contracts.resources import ResourceMediaType
 from oam.contracts.search import SearchRequest
-from oam.db.ann import ANN_SETTINGS_SQL, ann_parameters, owner_scope
+from oam.db.ann import ANN_SETTINGS_SQL, HALFVEC_HNSW_MAX, ann_distance, ann_parameters, owner_scope
 from oam.db.context import SET_USER_CONTEXT_SQL
 from oam.db.eligibility import (
     _ELIGIBLE_MEMORIES,
@@ -383,7 +383,7 @@ class RecallRepository:
             }
         settings = "SELECT set_config('statement_timeout',%s,true)"
         setting_parameters = (str(max(1, int(remaining * 1000))),)
-        if configure_ann:
+        if configure_ann and self.config.index.embedding_dimensions <= HALFVEC_HNSW_MAX:
             settings += ", " + ANN_SETTINGS_SQL
             setting_parameters += ann_parameters(self.config)
         # Preserve backend command order while sending setup and query together.
@@ -941,7 +941,7 @@ class RecallRepository:
         )
 
     def dense(self, vector: Sequence[float], limit: int) -> list[dict]:
-        distance = "u.embedding <=> %(vector)s::vector"
+        distance = ann_distance(self.config)
         return self._execute(
             self._eligible(candidate_facts=True)
             + "SELECT u.unit_id,u.kind,u.source_id,u.source_version,u.passage_id,"
@@ -1007,6 +1007,7 @@ class RecallRepository:
         if not unit_ids:
             return None
         scope = owner_scope()
+        distance = ann_distance(self.config, right="s.embedding")
         user_fact = (
             "u.kind='fact' AND EXISTS (SELECT 1 FROM support sp WHERE "
             "(sp.tenant_id,sp.user_id,sp.memory_id)=(u.tenant_id,u.user_id,u.memory_id) "
@@ -1030,13 +1031,13 @@ class RecallRepository:
             "ranked AS MATERIALIZED (SELECT u.tenant_id,u.user_id,u.unit_id,"
             "u.source_id,u.source_version,u.distance FROM seed s CROSS JOIN LATERAL ("
             "SELECT u.tenant_id,u.user_id,u.unit_id,u.memory_id,"
-            "u.source_id,u.source_version,u.embedding <=> s.embedding AS distance "
+            f"u.source_id,u.source_version,{distance} AS distance "
             "FROM search_units u WHERE "
             + scope
             + "AND "
             + user_fact
             + "AND u.unit_id<>s.unit_id AND u.source_id IS NOT NULL "
-            "AND " + eligible + "ORDER BY u.embedding <=> s.embedding LIMIT 1) u) "
+            "AND " + eligible + f"ORDER BY {distance} LIMIT 1) u) "
             "SELECT s.unit_id AS seed_id,u.unit_id,u.source_id,u.source_version "
             "FROM seed s JOIN ranked u ON true",
             {"ids": list(unit_ids)},
@@ -1821,15 +1822,16 @@ class RecallRepository:
             time_predicate = (
                 self._basis_date("u") + " <@ tstzrange(%(time_start)s,%(time_end)s,'[)')"
             )
+        distance = ann_distance(self.config)
         rows = self._execute(
             prefix + ", nearest AS MATERIALIZED (SELECT u.*,"
-            "u.embedding <=> %(vector)s::vector AS distance FROM search_units u WHERE "
+            f"{distance} AS distance FROM search_units u WHERE "
             + owner_scope()
             + "AND u.kind='fact' AND u.embedding IS NOT NULL AND "
             + time_predicate
             + " AND (SELECT true FROM filtered f WHERE "
             "(f.tenant_id,f.user_id,f.unit_id)=(u.tenant_id,u.user_id,u.unit_id)) IS TRUE "
-            "ORDER BY u.embedding <=> %(vector)s::vector LIMIT %(limit)s) "
+            f"ORDER BY {distance} LIMIT %(limit)s) "
             "SELECT u.unit_id,LEAST(1.0,GREATEST(-1.0,1-u.distance)) AS cosine,"
             + self._basis_date("u")
             + " AS basis_date FROM nearest u WHERE 1-u.distance>=%(floor)s "

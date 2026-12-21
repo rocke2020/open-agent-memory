@@ -429,14 +429,23 @@ class RuntimeModels:
                     for image in images
                 )
             )
-        if not images:
+        path = "/embeddings"
+        if binding.protocol == "kinfra_multimodal":
+            if len(inputs) != 1:
+                raise EmbeddingInputLimitError("multimodal embedding requires one input")
+            path = "/embeddings/multimodal"
+            blocks = (
+                images[0].message()["content"] if images else [{"type": "text", "text": texts[0]}]
+            )
+            payload: dict[str, Any] = {"input": blocks}
+        elif not images:
             if legacy_passage_format and binding.model == BUNDLED_GEMMA_MODEL:
                 # The previous bundled encoder formatted these inputs after runtime admission.
                 texts = tuple(
                     text if text.startswith(("task: ", "title: ")) else GEMMA_DOCUMENT_PREFIX + text
                     for text in texts
                 )
-            payload: dict[str, Any] = {"input": list(texts)}
+            payload = {"input": list(texts)}
         elif len(inputs) == 1:
             # Existing image-capable endpoints accept the single-image messages envelope.
             image = images[0]
@@ -455,21 +464,17 @@ class RuntimeModels:
                 ],
                 "image_tokens": image_tokens,
             }
-        return self._embed_request(binding, payload, len(inputs), timeout_seconds)
-
-    def _embed_request(
-        self,
-        binding: ResolvedModelBinding,
-        payload: dict[str, Any],
-        count: int,
-        timeout_seconds: float,
-    ) -> EmbeddingResult:
-        body = self._post(
-            binding, "/embeddings", {"model": binding.model, **payload}, timeout_seconds
-        )
-        usage = _usage(body.get("usage"), generates=False)
+        body = self._post(binding, path, {"model": binding.model, **payload}, timeout_seconds)
+        raw_usage = body.get("usage")
+        if binding.protocol == "kinfra_multimodal" and isinstance(raw_usage, dict):
+            details = raw_usage.get("prompt_tokens_details")
+            if isinstance(details, dict) and "image_tokens" in details:
+                raw_usage = {**raw_usage, "image_tokens": details["image_tokens"]}
+        usage = _usage(raw_usage, generates=False)
         try:
-            ordered = _indexed(body.get("data"), count)
+            if body.get("error") is not None:
+                raise ModelOutputError("provider rejected embedding")
+            ordered = _indexed(body.get("data"), len(inputs))
             vectors = []
             for item in ordered:
                 raw = item.get("embedding")

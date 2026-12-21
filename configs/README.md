@@ -256,7 +256,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `index.insight_seed_max` | integer > 0 ≤ 64 | `8` | Default maximum seed facts per L2 request. `index.insight_source_batch` can override it for the source policy. |
 | `index.insight_candidate_max` | integer > 0 ≤ 64 | `8` | Maximum existing complete Insight bodies proposed per L2 request. |
 | `index.insight_max_output_tokens` | integer ≥ 1024 or null | `null` | Soft guidance for L2 consolidation, including reasoning. |
-| `index.embedding_dimensions` | integer > 0 ≤ 2000 | `1024` | Vector length required from the embedding model. Must match the database schema. |
+| `index.embedding_dimensions` | integer 1–16000 | `1024` | Must match the model output and the initialized database. Search uses FP32 HNSW through 2,000, FP16 HNSW through 4,000, then exact FP32 scans. |
 | `index.semantic_link_min_similarity` | number ≥ 0 ≤ 1 | `0.7` | Minimum cosine similarity for index-time semantic links. Similarity must also be positive. |
 | `index.semantic_link_max_neighbors` | integer > 0 | `20` | Maximum outgoing semantic neighbors stored per fact, including existing links. |
 | `index.semantic_link_ann_scan_max_tuples` | integer > 0 | `20000` | pgvector `hnsw.max_scan_tuples` setting for iterative HNSW scans during semantic-link indexing. |
@@ -448,7 +448,8 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models.reasoning_effort.abstract` | "none", "low", "high", "max" or null | `"low"` | Enable abstract with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.reasoning_effort.profile` | "none", "low", "high", "max" or null | `"low"` | Enable Profile generation, including explicit and automatic refresh, with a non-null effort. Wire behavior follows `models.vlm.reasoning_mode`. |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" or null | `null` | Enable planner with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
-| `models.embedding` | object or null | mapping | OpenAI-compatible embedding binding. OAM appends `/embeddings` to the base URL. |
+| `models.embedding` | object or null | mapping | Text and optional image embedding binding. |
+| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal" | `"openai_compatible"` | Appends `/embeddings` or `/embeddings/multimodal` respectively. [Kinfra setup](../docs/operations.md#vector-index-policy) |
 | `models.embedding.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
 | `models.embedding.model_env` | string length ≥ 1 or null | `"OAM_EMBEDDING_MODEL"` | Environment-variable name holding provider model identifier. Mutually exclusive with model. |
 | `models.embedding.endpoint_env` | string length ≥ 1 | `"OAM_EMBEDDING_URL"` | Environment-variable name holding HTTP(S) base URL. Protocol paths are appended as described above. |
@@ -462,7 +463,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `models.embedding.tokenizer.add_special_tokens` | boolean | `false` (when parent is configured) | Include special tokens only for tokenizer_json. Named counters require false. |
 | `models.embedding.max_input_tokens` | integer > 0 or "auto" or null | `"auto"` | Per-input cap. `auto` follows a scalar tokenizer preset first, otherwise the model ID. Defaults by model are 8192 for OpenAI or unknown models and 32768 for Qwen3 or Tencent KinFRA text. Null removes the local per-input cap. Passage inputs may trim. Recall queries that exceed the bound skip dense retrieval. |
 | `models.embedding.max_request_tokens` | integer > 0 or "auto" or null | `"auto"` | Whole-request token cap. `auto` follows the model ID independently of the tokenizer preset. OpenAI uses 300000 and other models have no additional cap. Null disables this cap. Oversized requests fail before HTTP dispatch. |
-| `models.embedding.max_request_items` | integer > 0 or "auto" or null | `"auto"` | auto: OpenAI 2048. Tencent KinFRA text 128. All others have no additional local item cap. |
+| `models.embedding.max_request_items` | integer > 0 or "auto" or null | `"auto"` | Auto selects 2048 for OpenAI, 128 for KinFRA text and no additional limit otherwise. The native multimodal protocol always sends one independent input per request. |
 | `models.reranker` | object or null | `null` | Optional reranker for normal and deep recall. |
 | `models.reranker.protocol` | "openai_compatible", "dashscope_rerank" | required when parent is configured | openai_compatible appends /rerank. Dashscope_rerank uses native DashScope path. Resource text_image requires DashScope. |
 | `models.reranker.model` | string length ≥ 1 or null | `null` (when parent is configured) | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |

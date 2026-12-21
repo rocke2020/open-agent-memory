@@ -4,6 +4,19 @@ from __future__ import annotations
 
 from oam.config import OAMConfig
 
+VECTOR_HNSW_MAX = 2000
+HALFVEC_HNSW_MAX = 4000
+
+
+def ann_distance(config: OAMConfig, left: str = "u.embedding", right: str | None = None) -> str:
+    """Use the indexed cosine expression for discovery. Operands are internal SQL only."""
+    dimensions = config.index.embedding_dimensions
+    if VECTOR_HNSW_MAX < dimensions <= HALFVEC_HNSW_MAX:
+        cast = f"::halfvec({dimensions})"
+        return f"{left}{cast} <=> {right or '%(vector)s'}{cast}"
+    return f"{left} <=> {right or '%(vector)s::vector'}"
+
+
 ANN_SETTINGS_SQL = (
     "set_config('jit','off',true), "
     "set_config('plan_cache_mode',%s,true), "
@@ -32,7 +45,8 @@ def ann_parameters(config: OAMConfig, *, semantic: bool = False) -> tuple[str, s
 
 
 def configure_ann(connection, config: OAMConfig, *, semantic: bool = False) -> None:
-    connection.execute("SELECT " + ANN_SETTINGS_SQL, ann_parameters(config, semantic=semantic))
+    if config.index.embedding_dimensions <= HALFVEC_HNSW_MAX:
+        connection.execute("SELECT " + ANN_SETTINGS_SQL, ann_parameters(config, semantic=semantic))
 
 
 def owner_scope(alias: str = "u") -> str:

@@ -8,8 +8,10 @@ import httpx
 import psycopg
 import pytest
 from psycopg.conninfo import make_conninfo
+from test_core_http import SyntheticIndexModels
 from test_core_http import core_database as core_database
 from test_indexing_retry import accepted_source as accepted_source
+from test_indexing_retry import run_source
 
 from oam.indexing.identity import index_generation
 from oam.indexing.store import IndexStore
@@ -110,6 +112,39 @@ async def test_failed_pipeline_preserves_unknown_model_outcome(pipeline_store):
     ):
         store.checkpoint("extract:first", {"group": 1}, unknown)
     assert disposition(dsn, store) == "unknown_external_outcome"
+
+
+async def test_kinfra_retries_only_the_unfinished_fact_in_a_group(accepted_source):
+    client, dsn, _, config, operation_id = accepted_source
+    binding = config.models.embedding.model_copy(update={"protocol": "kinfra_multimodal"})
+    config = config.model_copy(
+        update={
+            "models": config.models.model_copy(update={"embedding": binding}),
+            "extraction": config.extraction.model_copy(update={"group_max_passages": 2}),
+        }
+    )
+    first = ("Lin prefers concise updates.",)
+    second = ("Lin prefers morning updates.",)
+
+    class Models(SyntheticIndexModels):
+        def embed(self, texts, **kwargs):
+            assert len(texts) == 1, "Kinfra fuses all inputs into a single vector"
+            result = super().embed(texts, **kwargs)
+            if len(self.embedding_batches) == 4:
+                raise httpx.ConnectTimeout("second fact failed before dispatch")
+            return result
+
+    models = Models()
+    with pytest.raises(httpx.ConnectTimeout, match="second fact"):
+        run_source(dsn, config, models)
+    assert models.embedding_batches == [first, second, first, second]
+    assert run_source(dsn, config, models)
+    assert models.embedding_batches == [first, second, first, second, second]
+    assert models.generation_calls == ["extraction"]
+    result = (await client.get(f"/v1/users/lin/operations/{operation_id}")).json()
+    assert result["status"] == "succeeded"
+    assert result["stage_state"]["index_attempts"] == 2
+    assert result["embedding_usage"]["total_tokens"] == 4
 
 
 def test_completed_checkpoint_is_reused_after_recipe_change(pipeline_store):

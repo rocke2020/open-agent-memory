@@ -115,6 +115,8 @@ OAM 支持 `resource.pdf_parser: mineru`。API 为每个接收的 PDF 版本记�
 
 ## 6. 候选检索与排序
 
+含迁移 0067 的源码版本按数据库维数自动选择向量检索方式。2,000 维以内使用 FP32 HNSW，2,001 至 4,000 维使用 FP16 HNSW，4,001 至 16,000 维使用 FP32 精确扫描。原始向量和页面精确评分保留 FP32。[向量索引策略](operations.md#向量索引策略)
+
 API 在校验所选模式的覆盖设置、选择预算、分解计划请求和发起检索前，先确定生效模式。直接、批量和规划召回按字段依次采用显式请求值、集合覆盖、运维覆盖和 YAML 默认值。标准 YAML 选择 Fast。Normal 直接召回开启 `include.ranked_pages` 时，未显式传入 `overrides.context_max_tokens` 的请求仍使用 8,000 token 上限。
 
 [部署级记忆设置](api.md#部署级记忆设置)控制默认模式和各模式的渲染上下文预算。[集合检索设置](api.md#集合检索设置)允许用户为当前集合调整预设、图扩展和权重，无需重建索引。Inspector 选择**使用记忆集合默认值**时省略 `recall_level`。MCP、OpenClaw 和 DSH 默认显式发送 Fast。[召回运行时](../../src/oam/api/runtime.py) · [请求契约](../../src/oam/contracts/search.py) · [默认配置](../../configs/defaults.yaml)

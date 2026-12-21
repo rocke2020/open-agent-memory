@@ -1557,10 +1557,16 @@ class IndexStore:
             )
             return result
 
+        embedding_usage = total(embedding)
+        # Image tokens are a reported subset of input tokens.
+        if any(value.get("image_tokens") is not None for value in embedding):
+            embedding_usage["image_tokens"] = sum(
+                value.get("image_tokens") or 0 for value in embedding
+            )
         self.readiness(
             connection,
             usage=total(generation),
-            embedding_usage=total(embedding),
+            embedding_usage=embedding_usage,
             index_attempts=len(attempts),
         )
 

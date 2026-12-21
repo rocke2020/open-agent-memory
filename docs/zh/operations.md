@@ -21,7 +21,7 @@ OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不�
 
 发起 HTTP 请求前，运行时和预检可在 Unicode 字符边界截短普通超长向量输入，以满足 `max_input_tokens`，计数包含分词器特殊 token。带前缀的段落输入必须保留部分正文。召回验证带前缀的完整查询，超出向量输入上限时跳过向量检索。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。准备完成后再检查请求总量和条数，超限仍拒绝整个批次；OAM 不会为满足请求总上限继续裁减、重组批次或仅发送部分输入。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
 
-托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条；当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 固定返回 2560 维向量，超过 OAM 当前 2000 维上限，因此识别 token 规则不代表支持完整接入流程。
+托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条；当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 文本模型返回 2,560 维向量。包含迁移 0067 的源码版本以 FP32 保存向量，用 FP16 HNSW 召回候选。文本端点沿用默认协议。[Kinfra 多模态配置](#向量索引策略)使用单独的端点。
 
 实时召回使用缓存的本地 `o200k_base`，统计完整候选及返回上下文，与向量绑定无关。计数包括引用、引文、别名、日期、格式和分隔符。现有渲染字节以及紧凑或完整格式选项保持与记录回放兼容。旧轨迹按其记录的 Unicode 估算器重新计数，原生轨迹按 `o200k_base` 计数；不改写历史上下文和计数。该词表下的精确计数不等于回答模型的 token 用量。
 
@@ -51,7 +51,24 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 ### 向量索引策略
 
-`database.vector_index_mode` 选择 `small`（默认，共享 HNSW）、`large`（每个租户和用户一份部分 HNSW），或 `growing`（达到 `database.vector_index_min_rows` 前共享，初始阈值为 10,000 个带向量的搜索单元）。这些物理策略与召回模式无关。修改策略保留事实、向量、内容生成身份及已完成模型检查点。向量发现使用近似最近邻搜索（ANN）；图或支持候选的有界集合仍可能用精确分数排序。在严格的归属者筛选下，共享图可能返回较少匹配，应按预期用户分布评估候选覆盖和延迟。
+包含迁移 0067 的源码版本支持 1 至 16,000 维向量。首次迁移时按 `index.embedding_dimensions` 固定数据库维数，完整向量以 FP32 保存。更换维数时请在新数据库中重新索引，已有数据库会拒绝维数不一致的配置。2,000 维以内使用 FP32 HNSW。2,001 至 4,000 维使用 `halfvec` 表达式索引，并将查询和候选向量转换为 FP16。相似度接近时，候选及排序可能变化。4,000 维以上迁移会提示采用精确扫描，维护命令返回 `exact`，大集合检索可能变慢。
+
+腾讯 TokenHub 的 `kinfra-vl-embedding-2b` 使用以下覆盖配置。将 `OAM_EMBEDDING_URL` 设为 `https://tokenhub.tencentcloudmaas.com/v1`，将 `OAM_EMBEDDING_MODEL` 设为该模型名，用 `OAM_EMBEDDING_KEY` 提供密钥。
+
+```yaml
+index:
+  embedding_dimensions: 2048
+models:
+  embedding:
+    protocol: kinfra_multimodal
+    capabilities: [embeddings, image_embeddings]
+resource:
+  enable_img_embedding: true
+```
+
+该协议向 `/embeddings/multimodal` 发送一个文本或一张 PNG 及其可选说明，返回一个向量。服务端会融合请求中的内容。OAM 分开发送独立输入，索引时逐项保存检查点。预检与运行时均校验维数。用量中的 `image_tokens` 已计入 `input_tokens`。
+
+使用 HNSW 时，`database.vector_index_mode` 选择 `small`（默认，共享 HNSW）、`large`（每个租户和用户一份部分 HNSW），或 `growing`（达到 `database.vector_index_min_rows` 前共享，初始阈值为 10,000 个带向量的搜索单元）。这些物理策略与召回模式无关。修改策略保留事实、向量、内容生成身份及已完成模型检查点。向量发现使用近似最近邻搜索（ANN）；图或支持候选的有界集合仍可能用精确分数排序。在严格的归属者筛选下，共享图可能返回较少匹配，应按预期用户分布评估候选覆盖和延迟。
 
 运行 `oam vector-indexes --config <operator.yaml> --once --tenant-id <tenant> --user-id <user>` 为一个归属者创建或验证索引。省略 `--user-id` 选择该租户，两个都省略则选择数据库中的活跃用户。命令使用配置的迁移 DSN，需要不受行级筛选的运维权限；内容角色仍不能创建索引。维护通过数据库会话锁串行执行，因此需要直连或会话池运维连接。系统目录检查验证精确的表、归属谓词、余弦运算符类和 ready/valid 状态；名称冲突时安全失败，中断留下的无效索引可在不重新抽取的情况下修复。
 
@@ -89,7 +106,7 @@ API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL �
 
 Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、视觉、预检、重试和严格预算路径。提示词要求模型将推理和可见答案的总长度控制在工作负载 `max_output_tokens` 设置值的 85% 以内，向下取整。任务另有更短要求时以更短要求为准，画像目标最多 3,300 个 token。Messages 协议要求发送 `max_tokens`，默认 128,000。请按实际服务端与模型支持的值设置 `models.vlm.provider_output_token_bound`，并保留各任务的简短提示。所有协议仍受请求截止时间约束。
 
-用 `models.embedding` 为 OpenAI 兼容向量模型配置模型标识、端点和可选密钥。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
+用 `models.embedding` 配置向量协议、模型标识、端点和可选密钥。默认协议 `openai_compatible` 在基础 URL 后追加 `/embeddings`。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 
 旧 `models.roles` 和 `models.bindings` 别名映射已不接受。应将共享生成定义移到 `models.vlm`，角色 effort 移到 `models.reasoning_effort`，向量和重排定义移到对应命名字段，并移除每个绑定下的 `thinking`、`reasoning_effort`。配置的向量维数必须匹配数据库 schema。维数相同不保证不同向量模型兼容；更换模型时，运维方应按需要安排重新生成向量。模型及生成方案变更不会自动重建已完成集合。
 

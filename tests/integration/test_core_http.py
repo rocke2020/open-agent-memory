@@ -50,7 +50,7 @@ async def use_created_user_key(client: httpx.AsyncClient, user_id: str) -> httpx
 
 
 @pytest.fixture
-def core_database(monkeypatch, synthetic_model_environment):
+def core_database(monkeypatch, synthetic_model_environment, request):
     dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
     if not dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
         pytest.skip("requires an explicitly isolated PostgreSQL database")
@@ -58,7 +58,7 @@ def core_database(monkeypatch, synthetic_model_environment):
     with psycopg.connect(dsn, autocommit=True) as administrator:
         administrator.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
     dsn = make_conninfo(dsn, dbname=database_name)
-    apply_migrations(dsn, ROOT / "migrations")
+    apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=getattr(request, "param", None))
     tenant = f"core-{uuid4().hex}"
     secret = f"synthetic-{uuid4().hex}"
     with psycopg.connect(dsn) as connection:
@@ -368,6 +368,8 @@ def test_index_schema_initializes_dimension_and_rejects_cross_scope_graph_endpoi
 
 
 class SyntheticIndexModels:
+    dimensions = 1024
+
     def __init__(self, *, invalid_fact=False, vision_text="Glucose 92 mg/dL", vision_blocks=None):
         self.generation_calls = []
         self.embedding_batches = []
@@ -442,9 +444,11 @@ class SyntheticIndexModels:
         from oam.models.runtime import EmbeddingResult, Usage
 
         self.embedding_batches.append(tuple(texts))
+        images = sum(isinstance(item, ImageEmbeddingInput) for item in texts)
         return EmbeddingResult(
-            vectors=tuple((1.0,) + (0.0,) * 1023 for _ in texts),
+            vectors=tuple((1.0,) + (0.0,) * (self.dimensions - 1) for _ in texts),
             usage=Usage(
+                image_tokens=images or None,
                 input_tokens=len(texts),
                 total_tokens=len(texts),
                 output_tokens=0,
@@ -3899,13 +3903,21 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
         assert (await client.get(path, params=filters)).json()["items"] == []
 
 
-async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(core_database, tmp_path):
+@pytest.mark.parametrize(
+    "core_database,dimensions",
+    [(None, 1024), (2048, 2048), (4001, 4001)],
+    indirect=["core_database"],
+)
+async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(
+    core_database, tmp_path, dimensions
+):
     from oam.config import load_config
     from oam.workers.index_source import process_one
 
     dsn, _, headers = core_database
     path = tmp_path / "light.yaml"
     path.write_text(
+        f"index:\n  embedding_dimensions: {dimensions}\n"
         "resource:\n  pdf_markdown_method: vlm\n"
         "models:\n  embedding:\n    capabilities: [embeddings, image_embeddings]\n"
     )
@@ -3916,6 +3928,7 @@ async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(core_dat
     original = BytesIO()
     writer.write(original)
     models = SyntheticIndexModels()
+    models.dimensions = config.index.embedding_dimensions
     app = create_app(path)
     async with (
         app.router.lifespan_context(app),
@@ -3947,6 +3960,10 @@ async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(core_dat
         assert op.json()["readiness"]["source_searchable"] is True
         assert op.json()["stage_state"]["parse_coverage"] == "complete"
         assert op.json()["stage_state"]["abstract_state"] == "skipped"
+        assert op.json()["embedding_usage"]["image_tokens"] == 2
+        assert op.json()["embedding_usage"]["total_tokens"] == sum(
+            map(len, models.embedding_batches)
+        )
         assert models.generation_calls == []
         assert (
             sum(isinstance(i, ImageEmbeddingInput) for b in models.embedding_batches for i in b)
@@ -3980,3 +3997,73 @@ async def test_light_pdf_is_searchable_by_image_and_opens_at_cited_page(core_dat
             await client.get(f"{resource}/pages/2/image", params={"version": 2})
         ).status_code != 200
         assert models.generation_calls == []
+
+
+@pytest.mark.parametrize("core_database", [2048], indirect=True)
+async def test_invalid_kinfra_image_retains_usage_in_failed_operation(core_database, tmp_path):
+    from oam.config import load_config
+    from oam.models.runtime import ModelOutputError, RuntimeModels
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    path = tmp_path / "kinfra.yaml"
+    path.write_text(
+        "index:\n  embedding_dimensions: 2048\n"
+        "models:\n  embedding:\n    protocol: kinfra_multimodal\n"
+        "    capabilities: [embeddings, image_embeddings]\n"
+    )
+    config = load_config(path).config
+
+    def invalid_image(request):
+        assert request.url.path == "/v1/embeddings/multimodal"
+        assert json.loads(request.content)["input"][-1]["type"] == "image_url"
+        return httpx.Response(
+            200,
+            json={
+                "data": [{"index": 0, "embedding": [0.5]}],
+                "usage": {
+                    "prompt_tokens": 284,
+                    "prompt_tokens_details": {"image_tokens": 256},
+                    "total_tokens": 284,
+                },
+            },
+        )
+
+    app = create_app(path)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        accepted = await client.post(
+            "/v1/users/scope/resources",
+            headers={"Idempotency-Key": "invalid-image"},
+            data={"metadata": json.dumps({"input_type": "document", "indexing_mode": "light"})},
+            files={
+                "original": (
+                    "scan.pdf",
+                    (BILINGUAL / "en-scanned.pdf").read_bytes(),
+                    "application/pdf",
+                )
+            },
+        )
+        assert accepted.status_code == 202
+        with (
+            httpx.Client(transport=httpx.MockTransport(invalid_image)) as http,
+            pytest.raises(ModelOutputError, match="dimension"),
+        ):
+            process_one(
+                config,
+                make_conninfo(dsn, options="-c role=oam_queue"),
+                make_conninfo(dsn, options="-c role=oam_content"),
+                models=RuntimeModels(config, os.environ, http),
+                worker_id="invalid-image",
+            )
+        op = (
+            await client.get(f"/v1/users/scope/operations/{accepted.json()['operation_id']}")
+        ).json()
+        assert not op["readiness"]["source_searchable"]
+        assert op["embedding_usage"]["total_tokens"] == 284
+        assert op["embedding_usage"]["image_tokens"] == 256

@@ -4,6 +4,7 @@ import json
 import os
 import re
 import select
+import shutil
 import subprocess
 import sys
 import time
@@ -15,6 +16,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg import sql
+from psycopg.conninfo import make_conninfo
 from test_index_links import add_fact
 
 from oam.auth.credentials import AuthorizedUser
@@ -22,6 +24,8 @@ from oam.cli import main
 from oam.config import load_config
 from oam.contracts.search import SearchRequest
 from oam.db.context import bind_user
+from oam.db.migrations import MigrationError, apply_migrations
+from oam.db.vector_indexes import owner_index_name, reconcile_vector_indexes
 from oam.indexing.links import propose_semantic_links, publish_semantic_links
 from oam.retrieval.repository import RecallRepository
 
@@ -30,10 +34,21 @@ ROOT = Path(__file__).parents[2]
 
 
 @pytest.fixture
-def ann_database(monkeypatch):
+def ann_database(monkeypatch, request, tmp_path):
     dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
     if not dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
         pytest.skip("requires an explicitly ephemeral PostgreSQL target")
+    path = ROOT / "configs/oam.yaml"
+    if dimensions := getattr(request, "param", None):
+        dsn = request.getfixturevalue("fresh_vector_database")
+        apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=dimensions)
+        path = tmp_path / "wide.yaml"
+        path.write_text(f"index:\n  embedding_dimensions: {dimensions}\n")
+    monkeypatch.setenv("OAM_MIGRATION_DSN", dsn)
+    return dsn, _seed_owner(dsn), load_config(path).config
+
+
+def _seed_owner(dsn, *, tail_vector=None):
     tenant = "ann-" + uuid4().hex
     with psycopg.connect(dsn) as connection:
         connection.execute("INSERT INTO tenants(tenant_id,state) VALUES (%s,'active')", (tenant,))
@@ -44,6 +59,13 @@ def ann_database(monkeypatch):
                 (tenant, user),
             )
         authority = AuthorizedUser("key", tenant, "worker", "alice", frozenset({"memory:read"}))
+        other = AuthorizedUser("key", tenant, "worker", "bob", frozenset({"memory:read"}))
+        if tail_vector is not None:
+            add_fact(connection, authority, "fact-tail", vector=tail_vector)
+            add_fact(connection, authority, "fact-000")
+            add_fact(connection, authority, "fact-opposite", vector=tail_vector[:-1] + [-1.0])
+            add_fact(connection, other, "foreign", vector=tail_vector)
+            return authority
         for index in range(40):
             add_fact(
                 connection, authority, f"fact-{index:03}", day=index, vector=(1.0, index / 100)
@@ -52,12 +74,10 @@ def ann_database(monkeypatch):
             'UPDATE support SET span=span||\'{"role":"user"}\'::jsonb WHERE tenant_id=%s',
             (tenant,),
         )
-        other = AuthorizedUser("key", tenant, "worker", "bob", frozenset({"memory:read"}))
         for index in range(120):
             add_fact(connection, other, f"foreign-{index:03}", vector=(1.0, index / 1000))
         connection.execute("ANALYZE search_units")
-    monkeypatch.setenv("OAM_MIGRATION_DSN", dsn)
-    return dsn, authority, load_config(ROOT / "configs/oam.yaml").config
+    return authority
 
 
 def index_names(node):
@@ -99,6 +119,7 @@ class PlanRepository(RecallRepository):
         return rows
 
 
+@pytest.mark.parametrize("ann_database", [None, 2048], indirect=True)
 def test_insight_optional_fact_discovery_uses_ann_and_preserves_seeds(ann_database, monkeypatch):
     from oam.indexing import consolidation
 
@@ -155,9 +176,8 @@ def test_dense_uses_ann_and_keeps_foreign_rows_out(ann_database, mode):
         assert "search_units_embedding" in index_names(repo.plan)
 
 
+@pytest.mark.parametrize("ann_database", [None, 2048], indirect=True)
 def test_semantic_proposals_keep_k_while_publisher_enforces_remaining_capacity(ann_database):
-    from oam.db.vector_indexes import reconcile_vector_indexes
-
     dsn, authority, config = ann_database
     config = config.model_copy(
         update={"database": config.database.model_copy(update={"vector_index_mode": "large"})}
@@ -274,6 +294,7 @@ def test_growing_mode_promotes_without_changing_stored_rows(ann_database, tmp_pa
 
 
 @pytest.mark.parametrize("consumer", ["temporal", "related"])
+@pytest.mark.parametrize("ann_database", [None, 2048], indirect=True)
 def test_additional_vector_discovery_uses_scoped_ann(ann_database, consumer):
     dsn, authority, config = ann_database
     request = SearchRequest(
@@ -293,11 +314,18 @@ def test_additional_vector_discovery_uses_scoped_ann(ann_database, consumer):
             assert len(rows) == 5
         else:
             row = repo.related_user_fact(["fact-000"])
-            assert row is not None and row["unit_id"] == "fact-001"
+            # After FP16 normalization both nearest neighbors have inner product 1.
+            nearest = (
+                {"fact-001", "fact-002"}
+                if config.index.embedding_dimensions == 2048
+                else {"fact-001"}
+            )
+            assert row is not None and row["unit_id"] in nearest
         assert "search_units_embedding" in index_names(repo.plan)
 
 
 @pytest.mark.parametrize("mode", ["small", "large"])
+@pytest.mark.parametrize("ann_database", [None, 2048], indirect=True)
 def test_reference_lookup_merges_bounded_ann_probes(ann_database, mode):
     from oam.indexing import references
 
@@ -352,8 +380,6 @@ def test_reference_lookup_merges_bounded_ann_probes(ann_database, mode):
 
 
 def test_index_maintenance_stops_admitting_after_current_build(ann_database):
-    from oam.db.vector_indexes import owner_index_name, reconcile_vector_indexes
-
     dsn, authority, config = ann_database
     stop = Event()
     config = config.model_copy(
@@ -446,8 +472,6 @@ def test_maintenance_cli_graceful_shutdown_releases_ownership(ann_database, tmp_
 
 
 def test_index_repair_and_name_collision_preserve_content(ann_database):
-    from oam.db.vector_indexes import owner_index_name, reconcile_vector_indexes
-
     dsn, authority, config = ann_database
     config = config.model_copy(
         update={"database": config.database.model_copy(update={"vector_index_mode": "large"})}
@@ -494,3 +518,96 @@ def test_index_repair_and_name_collision_preserve_content(ann_database):
             ).fetchone()[0]
             == 160
         )
+
+
+@pytest.fixture
+def fresh_vector_database():
+    dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
+    if not dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
+        pytest.skip("requires an explicitly ephemeral PostgreSQL target")
+    name = f"oam_vectors_{uuid4().hex}"
+    with psycopg.connect(dsn, autocommit=True) as connection:
+        connection.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(name)))
+    return make_conninfo(dsn, dbname=name)
+
+
+@pytest.mark.parametrize("dimensions", [2000, 2001, 2048, 2560, 4000, 4001, 16000])
+def test_vector_storage_and_discovery_by_dimension(fresh_vector_database, tmp_path, dimensions):
+    dsn = fresh_vector_database
+    assert apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=dimensions) > 0
+    assert apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=dimensions) == 0
+    path = tmp_path / "vectors.yaml"
+    path.write_text(f"index:\n  embedding_dimensions: {dimensions}\n")
+    config = load_config(path).config
+    # Truncating the tail would make the target indistinguishable from fact-000.
+    vector = [1.0] + [0.0] * (dimensions - 2) + [0.987654]
+    authority = _seed_owner(dsn, tail_vector=vector)
+    with psycopg.connect(dsn, autocommit=True) as admin:
+        assert admin.execute(
+            "SELECT (embedding::real[])[%s] FROM search_units WHERE unit_id='fact-tail'",
+            (dimensions,),
+        ).fetchone()[0] == pytest.approx(0.987654)
+        types = admin.execute(
+            "SELECT format_type(atttypid,atttypmod) FROM pg_attribute WHERE "
+            "attrelid IN ('search_units'::regclass,'resource_page_embeddings'::regclass) "
+            "AND attname='embedding'"
+        ).fetchall()
+        assert types == [(f"vector({dimensions})",)] * 2
+        index = admin.execute(
+            "SELECT indexdef FROM pg_indexes WHERE indexname='search_units_embedding'"
+        ).fetchone()
+        if dimensions <= 2000:
+            assert "embedding vector_cosine_ops" in index[0]
+        elif dimensions <= 4000:
+            assert f"halfvec({dimensions})" in index[0] and "halfvec_cosine_ops" in index[0]
+        else:
+            assert index is None
+    for mode in ("small", "large"):
+        selected = config.model_copy(
+            update={"database": config.database.model_copy(update={"vector_index_mode": mode})}
+        )
+        with psycopg.connect(dsn, autocommit=True) as admin:
+            options = {"tenant_id": authority.tenant_id, "user_id": authority.user_id}
+            first = reconcile_vector_indexes(admin, selected, **options)["owners"][0]
+            assert first["created"] is (mode == "large" and dimensions <= 4000)
+            assert not reconcile_vector_indexes(admin, selected, **options)["owners"][0]["created"]
+            if dimensions > 4000:
+                assert first["state"] == "exact"
+        with psycopg.connect(dsn) as connection:
+            connection.execute("SET LOCAL ROLE oam_content")
+            repo = PlanRepository(connection, authority, selected, deadline=time.monotonic() + 30)
+            rows = repo.dense(vector, 3)
+            assert [r["unit_id"] for r in rows] == ["fact-tail", "fact-000", "fact-opposite"]
+            assert rows[0]["score"] == pytest.approx(1.0)
+            if dimensions <= 4000:
+                expected = (
+                    "search_units_embedding"
+                    if mode == "small"
+                    else owner_index_name(authority.tenant_id, authority.user_id)
+                )
+                assert expected in index_names(repo.plan)
+            else:
+                assert connection.execute("SHOW enable_sort").fetchone()[0] == "on"
+                assert connection.execute("SHOW enable_seqscan").fetchone()[0] == "on"
+
+
+def test_upgrade_keeps_existing_dimension_and_vectors(fresh_vector_database, tmp_path):
+    dsn = fresh_vector_database
+    for migration in (ROOT / "migrations").glob("*.sql"):
+        if int(migration.name[:4]) <= 66:
+            shutil.copy2(migration, tmp_path)
+    apply_migrations(dsn, tmp_path, embedding_dimensions=2000)
+    pending = tmp_path / "pending"
+    pending.mkdir()
+    shutil.copy2(ROOT / "migrations/0067_embedding_dimensions.sql", pending)
+    with pytest.raises(MigrationError, match="differs"):
+        apply_migrations(dsn, pending, embedding_dimensions=2048)
+    _seed_owner(dsn)
+    with pytest.raises(MigrationError, match="differs"):
+        apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=2048)
+    assert apply_migrations(dsn, ROOT / "migrations", embedding_dimensions=2000) > 0
+    with psycopg.connect(dsn) as connection:
+        assert connection.execute(
+            "SELECT count(*),min(vector_dims(embedding)),max(vector_dims(embedding)) "
+            "FROM search_units"
+        ).fetchone() == (160, 2000, 2000)

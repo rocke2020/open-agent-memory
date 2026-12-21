@@ -474,7 +474,8 @@ models:
     max_input_tokens: auto
     # auto: OpenAI 300000; all other models have no additional local request-token cap.
     max_request_tokens: auto
-    # auto: OpenAI 2048; Tencent KinFRA text 128; all others have no additional local item cap.
+    # auto: OpenAI 2048, Tencent KinFRA text 128, otherwise unset.
+    # The kinfra_multimodal protocol always takes one independent input per request.
     max_request_items: auto
     # Optional literal query and passage prefixes with any required trailing separator.
     # Omit or use null for the model defaults and "" for raw text.
@@ -482,7 +483,8 @@ models:
     passage_prefix: null
     # Environment variable holding the embedding model identifier.
     model_env: OAM_EMBEDDING_MODEL
-    # Environment variable holding the API base URL; /embeddings is appended.
+    # The default openai_compatible protocol appends /embeddings.
+    # kinfra_multimodal appends /embeddings/multimodal and returns one vector per request.
     endpoint_env: OAM_EMBEDDING_URL
     # Environment variable holding the Bearer credential. Null omits authentication.
     api_key_env: OAM_EMBEDDING_KEY

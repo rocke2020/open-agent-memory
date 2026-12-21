@@ -132,6 +132,18 @@ class OpenAICompatibleProbeClient:
     def probe_embeddings(
         self, binding: ResolvedModelBinding, texts: tuple[str, ...]
     ) -> EmbeddingProbeOutput:
+        if binding.protocol == "kinfra_multimodal":
+            if self._config is None:
+                raise ModelProtocolError(
+                    "multimodal embedding probe requires runtime configuration"
+                )
+            runtime = RuntimeModels(self._config, self._environment, self._http)
+            timeout = self._config.model.attempt_timeout_seconds
+            vectors = tuple(
+                runtime.embed((text,), timeout_seconds=timeout, binding=binding).vectors[0]
+                for text in texts
+            )
+            return EmbeddingProbeOutput(vectors=vectors)
         admission = self._embedding_admission or embedding_admission(
             EmbeddingModelBinding(
                 protocol="openai_compatible",

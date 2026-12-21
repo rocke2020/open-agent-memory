@@ -436,6 +436,10 @@ def _log_quote_overlap(operation_id, group_id, singleton_id, facts, vectors):
 
 def _index_interaction(config, store, models, request):
     prefix = _indexing_snapshot(store).get("passage_prefix") or ""
+    single_input = (
+        config.models.embedding is not None
+        and config.models.embedding.protocol == "kinfra_multimodal"
+    )
     saved_passages, saved_facts, extraction_diagnostics, unfinished = store.resume_source()
     if extraction_diagnostics:
         with store.transaction() as connection:
@@ -549,20 +553,26 @@ def _index_interaction(config, store, models, request):
         if replay is not None and replay.fact_ids <= already_published:
             vectors = (None,) * len(texts)
         else:
-            batch_id = stable_id("facts_batch", [group_id])
-            embedding_texts = (
-                _embedding_admission(config, models).prepare_passages(texts, prefix)
-                if prefix
-                else texts
-            )
-            vectors = checkpoint(
-                "facts_embed:" + batch_id,
-                embedding_texts,
-                lambda: _embed_source_passages(
-                    store, models, embedding_texts, preserve_input=bool(prefix)
-                ),
-                **({"replay": replay} if replay is not None else {}),
-            )["vectors"]
+            batches = ((text,) for text in texts) if single_input else (texts,)
+            vectors = []
+            for ordinal, batch in enumerate(batches):
+                batch_id = stable_id(
+                    "facts_batch", [group_id, ordinal] if single_input else [group_id]
+                )
+                embedding_texts = (
+                    _embedding_admission(config, models).prepare_passages(batch, prefix)
+                    if prefix
+                    else batch
+                )
+                embedded = checkpoint(
+                    "facts_embed:" + batch_id,
+                    embedding_texts,
+                    lambda inputs=embedding_texts: _embed_source_passages(
+                        store, models, inputs, preserve_input=bool(prefix)
+                    ),
+                    **({"replay": replay} if replay is not None else {}),
+                )
+                vectors.extend(embedded["vectors"])
         published_ids = _publish_facts(
             store,
             owners,
@@ -774,8 +784,9 @@ def _index_interaction(config, store, models, request):
     published = {}
     extraction_executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="oam-extract")
     try:
-        for offset in range(0, len(prepared), PASSAGE_EMBED_BATCH_SIZE):
-            batch = prepared[offset : offset + PASSAGE_EMBED_BATCH_SIZE]
+        batch_size = 1 if single_input else PASSAGE_EMBED_BATCH_SIZE
+        for offset in range(0, len(prepared), batch_size):
+            batch = prepared[offset : offset + batch_size]
             if all(item[0] in saved_facts for item in batch):
                 for item in batch:
                     publish_replays(item[0])

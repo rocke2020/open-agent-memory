@@ -11,7 +11,7 @@ from threading import Lock
 from psycopg import sql
 from psycopg.rows import dict_row
 
-from oam.db.ann import configure_ann
+from oam.db.ann import ann_distance, configure_ann
 from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE
 from oam.indexing.extraction import (
     INCREMENTAL_INSIGHT_SYSTEM,
@@ -185,6 +185,7 @@ def _fact_context(store, connection, seeds, targets, *, seed_only=False):
         ELIGIBLE_UNITS + " AND u.generation_id=%s" + (" AND u.unit_id=ANY(%s)" if seed_only else "")
     )
     configure_ann(connection, store.config)
+    distance = ann_distance(store.config, right="seed.embedding")
     return _rows(
         connection,
         f"WITH eligible AS NOT MATERIALIZED ({eligible}), seeds AS MATERIALIZED ("
@@ -199,7 +200,7 @@ def _fact_context(store, connection, seeds, targets, *, seed_only=False):
         "AND (SELECT true FROM eligible qualified WHERE "
         "(qualified.tenant_id,qualified.user_id,qualified.unit_id)="
         "(u.tenant_id,u.user_id,u.unit_id)) IS TRUE "
-        "ORDER BY u.embedding <=> seed.embedding LIMIT %s) n), "
+        f"ORDER BY {distance} LIMIT %s) n), "
         "candidates AS MATERIALIZED (SELECT * FROM eligible WHERE kind='fact' "
         "AND unit_id IN (SELECT unit_id FROM candidate_ids)), "
         "candidate_annotations AS (SELECT candidate.*,"

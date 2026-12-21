@@ -115,6 +115,8 @@ Each user can keep additional named Profiles alongside the Default Profile. A na
 
 ## 6. Candidate retrieval and ranking
 
+In source builds with migration 0067, the database width selects the vector search path. Dimensions up to 2,000 use FP32 HNSW, 2,001 through 4,000 use FP16 HNSW, and 4,001 through 16,000 use exact FP32 scans. Stored vectors and exact page scoring retain FP32 precision. See [vector-index policy](operations.md#vector-index-policy).
+
 The API resolves the effective recall mode before validating mode-specific overrides, choosing budgets, decomposing a planned request or dispatching retrieval. Direct, batch and planned recall resolve each field from explicit request values, then collection overrides, operator overrides and finally YAML defaults. The packaged YAML selects Fast. Normal direct recall with `include.ranked_pages` keeps its 8,000-token ceiling unless the request supplies `overrides.context_max_tokens`.
 
 [Deployment memory settings](api.md#deployment-memory-settings) control the default mode and rendered-context budgets. [Collection retrieval settings](api.md#collection-retrieval-settings) let users tune presets, graph expansion and weights for one collection without reindexing. The Inspector omits `recall_level` with **Use collection default**. MCP, OpenClaw and DSH explicitly send Fast by default. [Recall runtime](../src/oam/api/runtime.py) · [Request contract](../src/oam/contracts/search.py) · [Default configuration](../configs/defaults.yaml)

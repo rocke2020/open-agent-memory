@@ -8,7 +8,7 @@ from psycopg.pq import TransactionStatus
 
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
-from oam.db.ann import configure_ann
+from oam.db.ann import ann_distance, configure_ann
 from oam.db.context import bind_user
 from oam.db.eligibility import ELIGIBLE_UNITS_CANDIDATE
 from oam.indexing.store import StaleIndexWork
@@ -38,14 +38,17 @@ AND (SELECT true FROM eligible qualified WHERE
      (candidate.tenant_id,candidate.user_id,candidate.unit_id)) IS TRUE
 """
 
-_SEMANTIC_PROPOSALS = (
-    _seeds(",embedding")
-    + f"""
+
+def _semantic_proposals(config: OAMConfig) -> str:
+    distance = ann_distance(config, "candidate.embedding", "seed.embedding")
+    return (
+        _seeds(",embedding")
+        + f"""
     SELECT seed.unit_id,target.unit_id,target.weight
     FROM seeds seed
     CROSS JOIN LATERAL (
         WITH neighbors AS MATERIALIZED (
-            SELECT candidate.unit_id,candidate.embedding <=> seed.embedding AS distance
+            SELECT candidate.unit_id,{distance} AS distance
             FROM search_units candidate
             WHERE {_CANDIDATE}
               AND NOT EXISTS (
@@ -54,7 +57,7 @@ _SEMANTIC_PROPOSALS = (
                     AND prior.source_id=seed.unit_id AND prior.target_id=candidate.unit_id
                     AND prior.kind='semantic'
               )
-            ORDER BY candidate.embedding <=> seed.embedding
+            ORDER BY {distance}
             LIMIT %(semantic_neighbors)s
         )
         SELECT unit_id,1-distance AS weight FROM neighbors
@@ -63,7 +66,8 @@ _SEMANTIC_PROPOSALS = (
     ) target
     ORDER BY seed.unit_id,target.weight DESC,target.unit_id
 """
-)
+    )
+
 
 _TEMPORAL_INSERT = """
 , inserted AS (
@@ -247,7 +251,7 @@ def propose_semantic_links(connection, authority, config, generation_id, seed_id
         bind_user(cursor, authority)
         configure_ann(cursor, config, semantic=True)
         cursor.execute(
-            _SEMANTIC_PROPOSALS,
+            _semantic_proposals(config),
             {
                 "tenant": authority.tenant_id,
                 "user": authority.user_id,

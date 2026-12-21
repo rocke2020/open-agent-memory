@@ -160,6 +160,12 @@ def embedding_admission(
         counter = resolve_counter(
             TokenizerConfig(type="cl100k_base" if selected == "openai" or openai else "o200k_base")
         )
+    max_items = binding.max_request_items
+    if binding.protocol == "kinfra_multimodal":
+        # TokenHub fuses every block in the request into a single vector.
+        max_items = 1
+    elif max_items == "auto":
+        max_items = 2048 if openai else 128 if kinfra else None
     return EmbeddingAdmission(
         counter,
         (
@@ -172,9 +178,7 @@ def embedding_admission(
         (300000 if openai else None)
         if binding.max_request_tokens == "auto"
         else binding.max_request_tokens,
-        (2048 if openai else 128 if kinfra else None)
-        if binding.max_request_items == "auto"
-        else binding.max_request_items,
+        max_items,
         # Explicit local vocabulary selection does not itself prove serving parity.
         True,
     )

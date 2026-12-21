@@ -38,3 +38,18 @@ def test_invalid_physical_index_policy_is_rejected(tmp_path, setting):
     path.write_text(f"database:\n  {setting}\n")
     with pytest.raises(ConfigurationError):
         load_config(path)
+
+
+@pytest.mark.parametrize("dimensions", [2000, 2001, 2048, 2560, 4000, 4001, 16000])
+def test_embedding_dimensions_accept_full_pgvector_storage_range(tmp_path, dimensions):
+    path = tmp_path / "vectors.yaml"
+    path.write_text(f"index:\n  embedding_dimensions: {dimensions}\n")
+    assert load_config(path).config.index.embedding_dimensions == dimensions
+
+
+@pytest.mark.parametrize("dimensions", [0, 16001])
+def test_embedding_dimensions_reject_unsupported_storage_sizes(tmp_path, dimensions):
+    path = tmp_path / "vectors.yaml"
+    path.write_text(f"index:\n  embedding_dimensions: {dimensions}\n")
+    with pytest.raises(ConfigurationError):
+        load_config(path)
