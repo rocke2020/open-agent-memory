@@ -168,6 +168,7 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
             )
             assert page.locator("#recall-level").input_value() == "normal"
             assert page.locator("#detail").get_by_text("8", exact=True).is_visible()
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), locale
         page.locator("#language").select_option("zh-TW")
         page.reload()
         assert page.locator("#language").input_value() == "zh-TW"

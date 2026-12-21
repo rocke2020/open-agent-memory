@@ -3,6 +3,7 @@
 from urllib.parse import urlparse
 
 from test_inspector_languages import inspector_browser as inspector_browser
+from test_inspector_ui import playwright
 
 
 def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
@@ -367,10 +368,17 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
 
         page.get_by_role("button", name="Retrieve", exact=True).click()
         mode = page.get_by_label("Retrieval mode", exact=True)
-        assert mode.locator("option:checked").inner_text() == "Use collection default"
+        assert mode.locator("option:checked").inner_text() == "Fast"
+        inherited = mode.locator('option[value=""]')
+        playwright.expect(inherited).to_have_text("Normal · Use collection default")
         page.locator("#query").fill("Find a supported item")
         page.get_by_role("button", name="Retrieve evidence", exact=True).click()
         detail = page.locator("#detail")
+        detail.get_by_text("Context from fast", exact=True).wait_for()
+        assert recall_requests[-1]["recall_level"] == "fast"
+
+        mode.select_option("")
+        page.get_by_role("button", name="Retrieve evidence", exact=True).click()
         detail.get_by_text("Context from normal", exact=True).wait_for()
         assert detail.get_by_text("normal", exact=True).is_visible()
         assert "recall_level" not in recall_requests[-1]
@@ -388,6 +396,40 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         assert not errors
     finally:
         context.close()
+
+
+def test_retrieve_keeps_manual_selection_when_collection_default_arrives_late(inspector_browser):
+    browser, url = inspector_browser
+    pending = []
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", lambda route: route.fulfill(json={"items": []}))
+        page.route("**/retrieval-settings", lambda route: pending.append(route))
+        page.goto(url + "?view=retrieve")
+        page.locator("#user").fill("alice")
+        with page.expect_request("**/retrieval-settings"):
+            page.locator("#connect-form button").click()
+        mode = page.locator("#recall-level")
+        inherited = mode.locator('option[value=""]')
+        mode.select_option("normal")
+        pending.pop().fulfill(
+            json={
+                "baseline": {"default_recall_level": "fast"},
+                "effective": {"default_recall_level": "deep"},
+            }
+        )
+        playwright.expect(inherited).to_have_text("Deep · Use collection default")
+        assert mode.input_value() == "normal"
+        page.locator("#language").select_option("zh-CN")
+        assert inherited.text_content() == "深度 · 使用记忆集合默认值"
+        page.locator('[data-view="memories"]').click()
+        with page.expect_request("**/retrieval-settings"):
+            page.locator('[data-view="retrieve"]').click()
+        playwright.expect(inherited).to_have_text("正在加载设置… · 使用记忆集合默认值")
+        pending.pop().fulfill(status=503, json={})
+        playwright.expect(inherited).to_have_text("未知 · 使用记忆集合默认值")
+        assert mode.input_value() == "normal"
 
 
 def test_user_reload_settings_only_appears_after_conflict_or_load_failure(inspector_browser):

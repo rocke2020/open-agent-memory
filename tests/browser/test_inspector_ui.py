@@ -21,11 +21,20 @@ class QuietHandler(SimpleHTTPRequestHandler):
         pass
 
 
-def stub_operator_discovery(page):
+def stub_operator_discovery(page, *, default_mode="fast"):
     page.route(
         "**/v1/capabilities",
         lambda route: route.fulfill(json={"features": {"operator_memory_settings": False}}),
     )
+    if default_mode is not None:
+        page.route(
+            "**/retrieval-settings",
+            lambda route: (
+                route.fulfill(json={"effective": {"default_recall_level": default_mode}})
+                if route.request.method == "GET"
+                else route.fallback()
+            ),
+        )
 
 
 @pytest.mark.parametrize("revise", [False, True])
@@ -1022,9 +1031,17 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 with page.expect_request("**" + endpoint):
                     remove.click()
                 if navigate_while_removing:
-                    page.get_by_role("button", name="Retrieve", exact=True).click()
+                    settings = []
+                    page.route("**/retrieval-settings", lambda route: settings.append(route))
+                    with page.expect_request("**/retrieval-settings"):
+                        page.get_by_role("button", name="Retrieve", exact=True).click()
                     fulfill(*paused_deletes[0])
                 detail.get_by_text(f'"operation_id": "{operation_id}"', exact=False).wait_for()
+                if navigate_while_removing:
+                    settings.pop().fulfill(json={"effective": {"default_recall_level": "normal"}})
+                    playwright.expect(page.locator('#recall-level option[value=""]')).to_have_text(
+                        "Normal · Use collection default"
+                    )
                 receipt = json.loads(detail.locator("pre").inner_text())
                 assert receipt["target_kind"] == target_kind
                 assert receipt[f"{target_kind}_id"] == target_id

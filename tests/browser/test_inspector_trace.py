@@ -178,7 +178,7 @@ def test_config_keeps_personal_evidence_experimental_but_trace_reports_it(inspec
         page = context.new_page()
         page.set_default_timeout(3000)
         page.route("**/v1/**", respond)
-        stub_operator_discovery(page)
+        stub_operator_discovery(page, default_mode=None)
         page.goto(url)
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()

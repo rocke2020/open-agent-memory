@@ -176,6 +176,7 @@
     listRequest: 0,
     pendingListRequest: null,
     retrievalRequest: 0,
+    defaultModeRequest: 0,
     latestRetrieval: null,
     retrievalStorageKey: null,
     logErrorsOnly: false,
@@ -214,6 +215,7 @@
     disposeEntityGraph();
     closeEntity();
     state.generation += 1;
+    state.defaultModeRequest += 1;
     state.latestRetrieval = null;
     byId("retrieval-views").hidden = true;
     state.retrievalStorageKey = null;
@@ -238,8 +240,7 @@
     byId("saved-profile-list").replaceChildren();
     state.detailRequest += 1;
     state.listRequest += 1;
-    byId("recall-level").value = "";
-    byId("query").value = "";
+    byId("search-form").reset();
     byId("reflect-form").reset();
     byId("entity-search-form").reset();
     byId("log-filter-form").reset();
@@ -357,6 +358,22 @@
 
   async function capabilities() {
     return (await apiRequest("/v1/capabilities")).json();
+  }
+
+  async function showCollectionDefault() {
+    // Removing evidence invalidates content reads but leaves the collection settings intact.
+    const requestId = ++state.defaultModeRequest;
+    const active = () => state.view === "retrieve" && requestId === state.defaultModeRequest;
+    const option = byId("recall-level").querySelector('option[value=""]');
+    const label = value => setText(option, () => `${translate(value)} · ${translate(msg("Use collection default"))}`);
+    label(msg("Loading settings…"));
+    try {
+      const settings = await json(route("retrieval-settings"), { shouldHandleUnauthorized: active });
+      const mode = settings.effective?.default_recall_level;
+      if (active()) label(msg(Object.hasOwn(recallLabels, mode) ? recallLabels[mode] : "Unknown"));
+    } catch (_) {
+      if (active()) label(msg("Unknown"));
+    }
   }
 
   async function loadUserConfigs() {
@@ -1184,6 +1201,7 @@
       return;
     }
     if (view === "retrieve") {
+      showCollectionDefault();
       if (state.latestRetrieval) {
         showRetrievedEvidence(state.latestRetrieval, true);
       } else {

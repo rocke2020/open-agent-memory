@@ -865,6 +865,10 @@ button:disabled {
   margin: 1rem 0;
 }
 
+#search-form .inline-fields { flex-wrap: wrap; }
+#search-form .inline-fields input { flex: 1 1 9rem; }
+#search-form .inline-fields button { max-width: 100%; }
+
 #retrieval-mode-field {
   margin-top: 0.75rem;
 }
