@@ -6,10 +6,10 @@ Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.5 service.
 
 ## 1. Install and connect
 
-Install DSH plugin 0.3.5 from npm. Desktop and Web users can follow the [plugin manager installation and upgrade steps](../../integrations/dsh/README.md#install-the-dsh-plugin).
+Install DSH plugin 0.3.6 from npm. Desktop and Web users can follow the [plugin manager installation and upgrade steps](../../integrations/dsh/README.md#install-the-dsh-plugin).
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.6
 ```
 
 Replace `headless` with your owner-only profile. Supply these variables to the DSH process. For keyless standalone OAM, leave `OAM_DSH_API_KEY` unset. For authenticated OAM, including keyed standalone, use your secret manager to set `OAM_DSH_API_KEY` to the personal key issued for the configured user.

@@ -326,7 +326,11 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
   await advance(1);
   await advance(60_000);
   assert.deepEqual(attempts.map(({ at }) => at), [0, 5000, 15000, 35000]);
-  assert.match(warnings.at(-1), /delivery paused.*HTTP 503/);
+  assert.match(warnings.at(-1), /delivery paused.*HTTP 503.*queued.*check/i);
+  assert.equal(active.deliveryPaused('session-a'), true);
+  assert.equal(active.takeDeliveryNotice('session-b'), undefined);
+  assert.match(active.takeDeliveryNotice('session-a'), /paused.*queued.*check/i);
+  assert.equal(active.takeDeliveryNotice('session-a'), undefined);
   assert.equal(active.deliveryPaused('session-a'), true);
   assert.equal(active.deliveryPaused('session-b'), false);
 
@@ -335,6 +339,7 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
   fail = false;
   await advance(60_000);
   assert.equal(attempts.length, 4);
+  assert.match(active.takeDeliveryNotice('session-a'), /paused/i);
   await active.close();
 
   const [filename] = await readdir(directory);
@@ -353,4 +358,20 @@ test('a shared outbox retries after 5, 10 and 20 seconds, then pauses across res
   for (const [i, attempt] of attempts.entries()) {
     assert.deepEqual(attempt, { body, key, at: [0, 5000, 15000, 35000, 155000][i] });
   }
+});
+
+test('a locked outbox cannot hold up a prompt while checking for a pause', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oam-outbox-lock-'));
+  const active = createConversationBatcher({ directory, identity: 'lock', userId: 'u',
+    options: { mode: 'server' }, warn() {} });
+  t.after(async () => { await active.close(); await rm(directory, { recursive: true, force: true }); });
+  const { DatabaseSync } = process.getBuiltinModule('node:sqlite');
+  const peer = new DatabaseSync(join(directory, (await readdir(directory)).find(name => name.endsWith('.sqlite'))));
+  try {
+    peer.exec('BEGIN EXCLUSIVE');
+    const start = performance.now();
+    assert.equal(active.takeDeliveryNotice('a'), undefined);
+    assert.ok(performance.now() - start < 500, 'optional prompt status must skip a locked outbox');
+  } finally { peer.close(); }
+  assert.equal(active.deliveryPaused('a'), false);
 });

@@ -10,23 +10,23 @@
 
 更换 API 密钥或移除旧版租户设置（`plugins.entries.oam-openclaw.config.tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-首次安装 0.3.5 时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
+若安装源尚未提供 0.3.6，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 **升级已锁定版本的 ClawHub 插件时**，`openclaw plugins update oam-openclaw` 会保留原有版本。运行以下命令可明确替换为新版本，并保留原有启用设置。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --no-enable --accept-capabilities
 ```
 
-已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.5，然后使用 `memory_search` 查询一条已知事实并核对引用。
+已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.6，然后使用 `memory_search` 查询一条已知事实并核对引用。
 
 也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
 
@@ -41,7 +41,7 @@ openclaw gateway restart --safe
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装本地 0.3.5 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
+先启动 OAM。在当前目录安装本地 0.3.6 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -69,7 +69,7 @@ openclaw gateway restart --safe
 
 使用 `"mode":"server"` 可强制使用服务端会话接口，`"mode":"immediate"` 则直接发送到 `/v1/retain`。Gateway 离线期间，OAM 仍可处理服务端已接收的轮次。Gateway 将待发送数据保存在私有状态目录，在目标服务、OAM 用户、密钥和 Agent 均相同的情况下，重启后会继续发送。会话批处理沿用现有授权和学习准入规则。
 
-两种批处理模式下，请求失败后最多重试三次，等待时间依次为 5、10、20 秒。中断的发送也计入次数上限。达到上限且仍未被 OAM 接收时，该会话暂停发送，待发送数据在重启后仍会保留。修复发送故障后，在 Gateway 状态目录的 `oam-openclaw/conversation-batching` 路径下找到对应的 SQLite 队列文件，停止使用该文件的所有 Gateway 实例，执行 `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;`，然后重启 Gateway。
+两种批处理模式下，请求失败后最多重试三次，等待时间依次为 5、10、20 秒。中断的发送也计入次数上限。达到上限且仍未被 OAM 接收时，该会话暂停发送，待发送数据在重启后仍会保留。插件会记录恢复提示，并在同一会话下一次允许自动召回时，请助手提醒用户检查连接并按本节步骤恢复。每次运行期间，每个暂停的批次只提醒一次。修复发送故障后，在 Gateway 状态目录的 `oam-openclaw/conversation-batching` 路径下找到对应的 SQLite 队列文件，停止使用该文件的所有 Gateway 实例，执行 `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;`，然后重启 Gateway。
 
 ## 定时输出 Evidence Resources
 
@@ -82,7 +82,7 @@ openclaw gateway restart
 
 安装配置命令会为插件开启会话访问权限。插件将同一次隔离周期任务的 `agent_end` 完整最终回复与 `cron_changed` 结束状态配对。即使必需的渠道投递失败，已完成的回复仍可采集。
 
-使用 0.3.5 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
+使用 0.3.6 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
 
 1. 使用 `memory_present_file` 明确标记的文件。
 2. 最终回复中通过 Markdown 本地链接指向、且已确认写入的文档。
@@ -102,7 +102,11 @@ openclaw gateway restart
 
 自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.5 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
 
-若宿主容量足以接收完整的 Deep 响应，请运行 `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`。此宿主上限默认为 1,024，最大值为 32,768。插件用该值检查返回的完整 `context_tokens`，其中包括引用、元数据和原文。超过上限时，自动召回会省略结果，显式搜索则返回错误。宿主在检索结束后验证响应是否满足此上限。
+宿主的 `maxContextTokens` 默认为 1,024，最大为 32,768。若宿主有足够空间，可运行 `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`。自动召回和显式搜索会在原有超时内最多用一秒读取当前用户的检索设置。只有宿主上限较小时，插件才请求 OAM 缩小上下文。读取设置失败时，OAM 使用自身设置。插件始终检查完整的 `context_tokens`，不会截断引用。
+
+没有匹配项时，自动召回不添加内容。服务不可用、上下文超限，或非空上下文缺少有效的来源条目时，插件只向助手提供召回不可用的提示。显式搜索会返回错误。收到召回异常或发送暂停提示的那一轮，助手回复不参与学习。OpenClaw 未提供可追踪的运行 ID 时，插件会省略提示，避免把相关回复学成记忆。
+
+插件会从召回查询、新采集的对话和工具参数摘要中移除内嵌的 Base64 数据网址，保留说明文字和 Markdown 图片的替代文本。仅包含数据网址的输入不会触发查询或采集。宿主原始对话和定时任务文档保持不变。
 
 ## 响应与证据边界
 

@@ -12,9 +12,11 @@ async function fixture(t, config = {}) {
   const hooks = {};
   let dispose;
   const server = createServer(async (req, res) => {
+    if (req.url.endsWith('/retrieval-settings')) return res.end('{}');
     const response = new Response(req, { headers: req.headers });
     const body = req.headers['content-type'].startsWith('multipart/') ? await response.formData() : await response.json();
     requests.push({ path: req.url, body });
+    if (req.url === '/v1/recall') return res.end(JSON.stringify({ context: '', context_tokens: 0, items: [] }));
     keys.push(req.headers['idempotency-key']);
     res.writeHead(202, { 'content-type': 'application/json' });
     res.end(JSON.stringify({

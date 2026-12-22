@@ -6,10 +6,10 @@
 
 ## 1. 安装和连接
 
-从 npm 安装 0.3.5 插件。桌面版和网页版用户可参阅[通过插件管理器安装和升级的步骤](../../integrations/dsh/README_CN.md#在-dsh-中安装插件)。
+从 npm 安装 0.3.6 插件。桌面版和网页版用户可参阅[通过插件管理器安装和升级的步骤](../../integrations/dsh/README_CN.md#在-dsh-中安装插件)。
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.5
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.6
 ```
 
 将 `headless` 替换为仅供所有者使用的配置名。向实际 DSH 进程提供以下环境变量。连接无需密钥的独立 OAM 时，确保未设置 `OAM_DSH_API_KEY`。连接启用认证的 OAM（包括启用密钥的独立部署）时，请通过密钥管理工具将 `OAM_DSH_API_KEY` 设为该用户的个人密钥。

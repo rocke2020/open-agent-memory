@@ -21,9 +21,10 @@ for (const [mode, apiKey] of [['standalone'], ['keyed', 'test-key']]) {
     const requests = [];
     const server = createServer(async (req, res) => {
       let data = ''; for await (const chunk of req) data += chunk;
+      if (req.url.endsWith('/retrieval-settings')) return res.end('{}');
       requests.push({ path: req.url, body: JSON.parse(data), key: req.headers['idempotency-key'], headers: req.headers });
       res.setHeader('content-type', 'application/json');
-      if (req.url === '/v1/recall') res.end(JSON.stringify({ context: '[source 1] Likes tea.', context_tokens: 8, items: [{}] }));
+      if (req.url === '/v1/recall') res.end(JSON.stringify({ context: '[source 1] Likes tea.', context_tokens: 8, items: [{ origin: 'memory', source_id: 's1' }] }));
       else { res.statusCode = 202; res.end(JSON.stringify({operation_id:'op1', source_id:'src1', revision:1, readiness:{accepted:true}})); }
     });
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -87,14 +88,16 @@ test('excludes synthetic input, subagents and failed turns without contacting OA
 });
 
 test('oversized recall is omitted and a failed backend does not block the turn', async () => {
-  const server=createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'large',context_tokens:5,items:[]}));});
+  const server=createServer((req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'large',context_tokens:5,items:[{origin:'memory',source_id:'s1'}]}));});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     const hooks={};const warnings=[];let dispose;
     const ctx={on(n,f){hooks[n]=f;},inject(){},effect(f){dispose=f();},logger:{warn(s){warnings.push(s);},info(){}}};
     apply(ctx,{baseUrl:`http://127.0.0.1:${server.address().port}`,userId:'u',apiKey:'key',maxContextTokens:4});
     const decision={kind:'enter',messages:[{role:'user',source:{kind:'user'},content:[{type:'text',text:'question'}]}]};
-    assert.equal(await hooks['agent/pre-step']({agent:{session:{header:{id:'s'}}},signal:new AbortController().signal},async()=>decision),decision);
+    const result = await hooks['agent/pre-step']({agent:{session:{header:{id:'s'}}},signal:new AbortController().signal},async()=>decision);
+    assert.match(result.messages[1].content[0].text, /recall.*unavailable/i);
+    assert.doesNotMatch(result.messages[1].content[0].text, /large/);
     assert.match(warnings[0],/exceeds host budget/);
     await dispose();
   } finally {await new Promise(resolve=>server.close(resolve));}
@@ -106,9 +109,10 @@ for (const level of [undefined, 'normal', 'deep']) test(`recall mode ${level ?? 
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += chunk;
+    if (request.url.endsWith('/retrieval-settings')) return response.end('{}');
     requests.push(JSON.parse(body));
     response.writeHead(200, { 'content-type': 'application/json' });
-    response.end(JSON.stringify({ context, context_tokens: 24000, items: [] }));
+    response.end(JSON.stringify({ context, context_tokens: 24000, items: [{ origin: 'memory', source_id: 's1' }] }));
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   let dispose;
@@ -155,7 +159,7 @@ test('search failures reach the host as errors', async () => {
 
 test('a late recall cannot inject after disposal', async () => {
   let release, seen; const arrived=new Promise(resolve=>{seen=resolve;});
-  const server=createServer(async (_req,res)=>{seen();await new Promise(resolve=>{release=resolve;});res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'late',context_tokens:1,items:[]}));});
+  const server=createServer(async (_req,res)=>{if (_req.method === 'GET') return res.end('{}'); seen();await new Promise(resolve=>{release=resolve;});res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'late',context_tokens:1,items:[]}));});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     const hooks={};let dispose;const ctx={on(n,f){hooks[n]=f;},inject(){},effect(f){dispose=f();},logger:{warn(){},info(){}}};
@@ -167,7 +171,7 @@ test('a late recall cannot inject after disposal', async () => {
 });
 
 test('tool declarations exclude subagents and tool results mark memory as untrusted', async () => {
-  const server=createServer((_req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'[source] fact',context_tokens:2,items:[]}));});
+  const server=createServer((_req,res)=>{res.setHeader('content-type','application/json');res.end(JSON.stringify({context:'[source] fact',context_tokens:2,items:[{origin:'memory',source_id:'s1'}]}));});
   await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
   try {
     let tool, options, dispose;

@@ -10,23 +10,23 @@ This plugin connects one OAM user to owner-authorized local WebChat sessions of 
 
 Before changing the API key or removing a legacy tenant setting (`plugins.entries.oam-openclaw.config.tenantId`), pause new conversations. Keep the plugin and server running with the old settings until all queued turns reach the original collection. The new settings use a different queue. Verify the destination collection before switching.
 
-For a first installation, choose one command for version 0.3.5. Review the plugin and its declared tools, including `memory_present_file`, before accepting capabilities.
+If your registry does not list 0.3.6 yet, use [source installation](#source-installation). For a first installation from a registry, choose one command below. Review the plugin and its declared tools, including `memory_present_file`, before accepting capabilities.
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 **Upgrading a pinned ClawHub install?** `openclaw plugins update oam-openclaw` keeps an exact version pin. Replace it explicitly and preserve the current activation settings.
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --no-enable --accept-capabilities
 ```
 
-For an existing npm install, append `--no-enable` to the npm command above. If your settings are unchanged, skip setup. Check that the running Gateway shows version 0.3.5 under **Plugins → Installed**, then test `memory_search` with a known fact and check its citation.
+For an existing npm install, append `--no-enable` to the npm command above. If your settings are unchanged, skip setup. Check that the running Gateway shows version 0.3.6 under **Plugins → Installed**, then test `memory_search` with a known fact and check its citation.
 
 You can also open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)), search for `open-agent-memory`, and install **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
 
@@ -41,7 +41,7 @@ See [setup and session admission](#source-installation) for other flags and how 
 
 ## Source installation
 
-Start OAM first. From this directory, install the local 0.3.5 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
+Start OAM first. From this directory, install the local 0.3.6 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
 
 ```bash
 npm ci
@@ -69,7 +69,7 @@ openclaw gateway restart --safe
 
 Use `"mode":"server"` to require the server conversation endpoint, or `"mode":"immediate"` to send directly to `/v1/retain`. OAM can process accepted server turns while the Gateway is offline. The Gateway keeps an outbox in its private state directory and resumes delivery on startup with the same destination, OAM user, key, and agent. Conversation batching uses the existing capture authorization and learning eligibility rules.
 
-For either batching mode, each request has up to three retries, with delays of 5, 10, and 20 seconds after failures. An interrupted attempt counts toward the limit. When the limit is reached without acceptance, delivery for that conversation pauses and the pending data survives restart. To resume after fixing the delivery error, stop all Gateways using the matching outbox SQLite file under `oam-openclaw/conversation-batching` in the state directory, run `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;` on that file, then restart the Gateway.
+For either batching mode, each request has up to three retries, with delays of 5, 10, and 20 seconds after failures. An interrupted attempt counts toward the limit. When the limit is reached without acceptance, delivery for that conversation pauses and the pending data survives restart. The plugin logs recovery guidance and asks the assistant to alert you on the next eligible automatic recall in the same conversation. Each paused batch triggers one such notice per plugin instance. To resume after fixing the delivery error, stop all Gateways using the matching outbox SQLite file under `oam-openclaw/conversation-batching` in the state directory, run `UPDATE windows SET retry_count=0, retry_at=0 WHERE retry_count=4;` on that file, then restart the Gateway.
 
 ## Scheduled output Evidence Resources
 
@@ -82,7 +82,7 @@ openclaw gateway restart
 
 The setup command enables conversation access for the plugin. With that access, the plugin matches the complete final reply from `agent_end` to the `cron_changed` outcome for the same isolated recurring run. A completed reply still qualifies if required channel delivery fails.
 
-With plugin 0.3.5, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
+With plugin 0.3.6, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
 
 1. Files explicitly marked with `memory_present_file`.
 2. Confirmed document writes linked in the final reply using local Markdown links.
@@ -102,7 +102,11 @@ The host must expose both hooks and matching isolated session identities. Automa
 
 Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
-If the host has room for full Deep results, run `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`. This host limit defaults to 1,024 and has a maximum of 32,768. The plugin checks the complete returned `context_tokens`, including citations, metadata and originals, against this limit. A response above the host limit is omitted during automatic recall and returned as an error during explicit search. The host limit validates responses after retrieval.
+The host limit defaults to 1,024 and has a maximum of 32,768. If the host has room for full Deep results, run `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
+
+An empty result adds nothing to the prompt. If recall fails, exceeds the limit or returns text without valid source items, the assistant gets a short unavailability notice. Explicit search returns an error. The assistant’s reply to a turn with a recall or delivery warning is excluded from learning. OpenClaw must supply a run ID for the plugin to track this exclusion and show the notice.
+
+The plugin removes inline base64 data URLs from queries, new chat captures and tool argument summaries. Captions and Markdown image alt text remain. A data URL alone triggers no lookup or capture. The host transcript and scheduled documents stay intact.
 
 ## Response and evidence boundaries
 

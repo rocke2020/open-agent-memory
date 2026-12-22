@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
 import { join } from 'node:path';
+import { withoutInlineMedia } from './memory-context.mjs';
 
 const MAX_PENDING_TURNS = 2_000;
 const MAX_PENDING_BYTES = 16 * 1024 * 1024;
@@ -9,6 +10,8 @@ const MAX_DELIVERY_ATTEMPTS = 1 + RETRY_DELAYS_MS.length;
 // Covers capability discovery and delivery, each with a host timeout of at most 12 seconds.
 const DELIVERY_RESERVATION_MS = 30_000;
 const OUTBOX_RETRY_MS = 5_000;
+const OUTBOX_BUSY_MS = 4_000;
+const DELIVERY_HELP = 'Messages remain queued locally. Check the OAM connection and follow the plugin manual to resume delivery.';
 const CJK = /[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef\u1100-\u11ff\u3130-\u318f\u{20000}-\u{2ebef}]/u;
 const ASTRAL = /[\u{10000}-\u{1ffff}\u{2ebf0}-\u{10ffff}]/u;
 
@@ -73,44 +76,44 @@ function shortenArgument(text) {
   return [...text.slice(0, 2 * MAX_ARGUMENT_VALUE)].slice(0, MAX_ARGUMENT_VALUE).join('');
 }
 
-function cleanArgument(value, depth) {
-  if (typeof value === 'string') return shortenArgument(value);
+function cleanArgument(value, depth, cleanText) {
+  if (typeof value === 'string') return shortenArgument(cleanText(value));
   if (value === null || typeof value === 'boolean' || Number.isFinite(value)) return value;
   if (depth === 0) return undefined;
   if (Array.isArray(value)) {
     const safe = [];
     for (let index = 0; index < Math.min(value.length, MAX_ARGUMENT_FIELDS); index++) {
-      const item = cleanArgument(Object.getOwnPropertyDescriptor(value, index)?.value, depth - 1);
+      const item = cleanArgument(Object.getOwnPropertyDescriptor(value, index)?.value, depth - 1, cleanText);
       if (item !== undefined) safe.push(item);
     }
     return safe.length ? safe : undefined;
   }
   if (isArgumentRecord(value)) {
     const safe = Object.create(null);
-    for (const [key, item] of cleanFields(value, depth)) safe[key] = item;
+    for (const [key, item] of cleanFields(value, depth, cleanText)) safe[key] = item;
     return Object.keys(safe).length ? safe : undefined;
   }
 }
 
-function* cleanFields(value, depth) {
+function* cleanFields(value, depth, cleanText) {
   let count = 0;
   for (const key of Object.keys(value)) {
     if (!usableArgumentKey(key)) continue;
-    const safe = cleanArgument(Object.getOwnPropertyDescriptor(value, key)?.value, depth - 1);
+    const safe = cleanArgument(Object.getOwnPropertyDescriptor(value, key)?.value, depth - 1, cleanText);
     if (safe === undefined) continue;
     yield [key, safe];
     if (++count === MAX_ARGUMENT_FIELDS) return;
   }
 }
 
-export function formatToolCall(name, args) {
+export function formatToolCall(name, args, cleanText = withoutInlineMedia) {
   const prefix = `Tool called: ${name}`;
   try {
     const object = typeof args === 'string' ? JSON.parse(args) : args;
     if (!isArgumentRecord(object)) return prefix;
     const fields = Object.create(null);
     let line = prefix;
-    for (const [key, value] of cleanFields(object, 6)) {
+    for (const [key, value] of cleanFields(object, 6, cleanText)) {
       fields[key] = value !== null && typeof value === 'object' ? shortenArgument(JSON.stringify(value)) : value;
       const candidate = `${prefix} ${escapeLineSeparators(JSON.stringify(fields))}`;
       if (Buffer.byteLength(candidate) > MAX_TOOL_LINE_BYTES) break;
@@ -128,7 +131,8 @@ function isToolSummary(content) {
   return lines.length <= MAX_TOOL_LINES && lines.every(line => {
     const match = TOOL_LINE.exec(line);
     if (!match) return false;
-    return formatToolCall(match[1], match[2]) === line;
+    // Validate the persisted shape without rewriting pre-upgrade arguments.
+    return formatToolCall(match[1], match[2], text => text) === line;
   });
 }
 
@@ -206,7 +210,7 @@ export function createConversationBatcher({ options, directory, identity, userId
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   closeSync(openSync(filename, 'a', 0o600));
   const db = new DatabaseSync(filename);
-  db.exec(`PRAGMA busy_timeout=4000;
+  db.exec(`PRAGMA busy_timeout=${OUTBOX_BUSY_MS};
     CREATE TABLE IF NOT EXISTS windows (
       id INTEGER PRIMARY KEY AUTOINCREMENT, conversation TEXT NOT NULL, mode TEXT NOT NULL,
       due INTEGER NOT NULL, max_turns INTEGER NOT NULL, idle_seconds INTEGER NOT NULL,
@@ -394,7 +398,7 @@ export function createConversationBatcher({ options, directory, identity, userId
           : /^HTTP \d{3}$|^invalid (conversation acceptance receipt|OAM interaction limits)$|^a queued message exceeds the OAM interaction limits$|^OAM does not support server conversation batching$/.test(error?.message)
             ? error.message : 'unavailable';
         if (delay === undefined) {
-          warn(`conversation delivery paused after ${RETRY_DELAYS_MS.length} retries (${reason})`);
+          warn(`conversation delivery paused after ${RETRY_DELAYS_MS.length} retries (${reason}). ${DELIVERY_HELP}`);
         } else {
           warn(`conversation delivery deferred (${reason})`);
         }
@@ -403,12 +407,29 @@ export function createConversationBatcher({ options, directory, identity, userId
   }
 
   schedule(0);
-  function deliveryPaused(conversation) {
-    return Boolean(db.prepare('SELECT 1 FROM windows WHERE conversation=? AND retry_count>=? AND retry_at<=? LIMIT 1')
-      .get(conversation, MAX_DELIVERY_ATTEMPTS, Date.now()));
+  const notified = new Map();
+  function pausedWindow(conversation) {
+    return db.prepare('SELECT id FROM windows WHERE conversation=? AND retry_count>=? AND retry_at<=? LIMIT 1')
+      .get(conversation, MAX_DELIVERY_ATTEMPTS, Date.now());
   }
 
-  return { enqueue, deliveryPaused, close() {
+  function takeDeliveryNotice(conversation) {
+    if (closed) return;
+    let window;
+    try {
+      // A prompt must never wait behind a writer. Restore the delivery timeout
+      // before returning control to another callback on this connection.
+      db.exec('PRAGMA busy_timeout=0');
+      try { window = pausedWindow(conversation); }
+      finally { db.exec(`PRAGMA busy_timeout=${OUTBOX_BUSY_MS}`); }
+    } catch { warn('conversation delivery status unavailable'); return; }
+    if (!window) { notified.delete(conversation); return; }
+    if (notified.get(conversation) === window.id) return;
+    notified.set(conversation, window.id);
+    return `Tell the user that OAM delivery is paused for this conversation. ${DELIVERY_HELP}`;
+  }
+
+  return { enqueue, takeDeliveryNotice, deliveryPaused: conversation => Boolean(pausedWindow(conversation)), close() {
     if (closing) return closing;
     closed = true;
     clearTimeout(timer);

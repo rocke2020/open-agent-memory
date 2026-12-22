@@ -6,10 +6,10 @@
 
 ## 1. 安装并选择所有者通道
 
-首次安装时，请核对插件请求的能力，然后从 ClawHub 安装 0.3.5 插件。如需通过 npm 安装或升级已有插件，请参阅[安装或升级指南](../../integrations/openclaw/README_CN.md#安装或升级-openclaw-插件)。
+首次安装时，请核对插件请求的能力，然后从 ClawHub 安装 0.3.6 插件。如需通过 npm 安装或升级已有插件，请参阅[安装或升级指南](../../integrations/openclaw/README_CN.md#安装或升级-openclaw-插件)。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 将下列安装目录占位符替换为安装命令报告的路径，并填写已有 OAM 用户 ID。`main` 是 OpenClaw 代理 ID，与 OAM 用户 ID 不同。

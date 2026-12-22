@@ -1,6 +1,6 @@
 {
   "name": "@rocke-dong/oam-openclaw",
-  "version": "0.3.5",
+  "version": "0.3.6",
   "description": "Open Agent Memory plugin for OpenClaw",
   "repository": {
     "type": "git",
@@ -26,6 +26,7 @@
     "cron-files.ts",
     "scheduled-resource.mjs",
     "conversation-batching.mjs",
+    "memory-context.mjs",
     "dist/index.js",
     "openclaw.plugin.json",
     "README.md",

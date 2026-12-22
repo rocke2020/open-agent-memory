@@ -6,10 +6,10 @@ Connect one selected OpenClaw agent's owner-authorized local WebChat to an exist
 
 ## 1. Install and select the owner route
 
-For a first installation, review the requested capabilities, then install OpenClaw plugin 0.3.5 from ClawHub. For npm or an existing installation, see [installation and upgrades](../../integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin).
+For a first installation, review the requested capabilities, then install OpenClaw plugin 0.3.6 from ClawHub. For npm or an existing installation, see [installation and upgrades](../../integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin).
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.5 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
 ```
 
 Replace the installed-directory and user-ID placeholders below with the directory reported by the installer and your existing OAM user. `main` is the OpenClaw agent ID, not the OAM user ID.
