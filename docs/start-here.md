@@ -36,11 +36,11 @@ This first result does not wait for delayed Insights or generate a User Profile.
 
 ## 4. Inspect what OAM remembers
 
-Open `http://127.0.0.1:17333/ui/`. For the default standalone setup, choose the collection named for the user ID you used to save the memory. If you enabled a shared key, unlock the collections with it first. For a user-key deployment, enter the tenant, user ID, and key to connect. Use **Retrieve** to ask “What are my travel and food preferences?”, select a returned memory and compare it with **Source messages**. The Inspector retrieves evidence rather than generating an answer.
+Open `http://127.0.0.1:17333/ui/`. For the default standalone setup, choose the collection named for the user ID you used to save the memory. If you enabled a shared key, unlock the collections with it first. For a user-key deployment, enter your user ID and key to connect. Use **Retrieve** to ask “What are my travel and food preferences?”, select a returned memory and compare it with **Source messages**. The Inspector retrieves evidence rather than generating an answer.
 
-![Annotated real Inspector capture: recalled preference, extracted fact and original source message.](assets/inspect-memory.png)
+![OAM 0.3.5 Inspector showing a vegetarian meal preference, the highlighted quote and the original message](assets/inspect-memory.png)
 
-This crop comes from the existing synthetic demo; it is not a capture of your new collection. Highlighted labels identify the evidence path. The [original screenshot](assets/cited-recall-demo.png) and [71-second recording](https://github.com/rocke2020/open-agent-memory/releases/download/v0.0.1/oam-v0.0.1-cited-recall-demo.mp4) show the recorded example; the recording reuses an already completed index at 2× speed.
+The [21-second OAM 0.3.5 walkthrough](assets/cited-recall-demo.gif) uses synthetic data. The [sample search for “Food”](assets/cited-recall-demo.png) returns four items. Selecting the first one highlights “I prefer vegetarian meals” under **Cited evidence**. The last five seconds show a report with an inline chart in the **Library**. The [71-second recording from v0.0.1](https://github.com/rocke2020/open-agent-memory/releases/download/v0.0.1/oam-v0.0.1-cited-recall-demo.mp4) shows the earlier interface at 2× speed with an existing index.
 
 ## 5. Use the memory in a fresh agent session
 

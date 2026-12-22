@@ -221,13 +221,13 @@ DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **�
 
 我现在用得最多的是 OAM 的资料库。我的定时任务会生成每日科技摘要之类的报告，OAM 插件会保存完成的产物。OAM 为原文建立索引，并自动提供内容摘要。我可以在 Inspector 里快速浏览摘要，需要时再让 Agent 找出原来的报告。
 
-![OAM 0.3.4 资料库中的科技简报示例及其摘要](docs/assets/inspect-resources.png)
+![OAM 0.3.5 资料库中的科技简报、摘要和召回预算图表](docs/assets/inspect-resources.png)
 
-这张 OAM 0.3.4 的截图展示了科技简报示例的摘要和提取的段落。
+在 OAM 0.3.5 的资料库里，打开这份 Markdown 示例报告就能看到正文中的图表。
 
 ### 来自对话的记忆
 
-![Memory Inspector 展示召回证据及其原始来源](docs/assets/inspect-memory.png)
+![OAM 0.3.5 Inspector 高亮显示“I prefer vegetarian meals”，右侧是完整的原始消息](docs/assets/inspect-memory.png)
 
 Inspector 可用于浏览已保存的来源、检查召回的记忆和引用、管理资料库，以及创建和刷新具名画像。截图使用合成演示数据。[Inspector 指南](docs/zh/memory-web-ui.md)
 

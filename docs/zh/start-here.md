@@ -36,11 +36,11 @@
 
 ## 4. 检查 OAM 记住的内容
 
-打开 `http://127.0.0.1:17333/ui/`。默认独立部署中，选择与保存内容时所用用户 ID 对应的集合。启用共享密钥时，先输入密钥解锁集合。使用用户级密钥的部署需要填写租户、用户 ID 和密钥。在 **Retrieve（召回）** 输入 “What are my travel and food preferences?”，选中一条返回记忆，并与 **Source messages（来源消息）** 对照。Inspector 在此处只召回证据。
+打开 `http://127.0.0.1:17333/ui/`。默认独立部署中，选择与保存内容时所用用户 ID 对应的集合。启用共享密钥时，先输入密钥解锁集合。使用用户级密钥的部署需要填写用户 ID 和密钥。在 **Retrieve（检索）** 输入 “What are my travel and food preferences?”，选中一条返回记忆，并与 **Source messages（来源消息）** 对照。Inspector 在此处只召回证据。
 
-![带标注的 Inspector 实际截图，展示召回的偏好、抽取的事实和原始来源消息](../assets/inspect-memory.png)
+![OAM 0.3.5 Inspector 展示素食偏好、高亮的引用片段和原始消息](../assets/inspect-memory.png)
 
-截图截取自已有的合成数据演示，标注展示了如何追溯证据。[原始截图](../assets/cited-recall-demo.png)和 [71 秒录屏](https://github.com/rocke2020/open-agent-memory/releases/download/v0.0.1/oam-v0.0.1-cited-recall-demo.mp4)展示了该示例，录屏以两倍速复用了已经完成的索引。
+[OAM 0.3.5 的 21 秒操作演示](../assets/cited-recall-demo.gif)使用合成数据。[搜索“Food”](../assets/cited-recall-demo.png)返回了四条结果。选中第一条后，**Cited evidence（引用证据）** 会高亮显示“I prefer vegetarian meals”。最后 5 秒展示了**资料库**里的一份报告，图表就嵌在正文中。[v0.0.1 的 71 秒录屏](https://github.com/rocke2020/open-agent-memory/releases/download/v0.0.1/oam-v0.0.1-cited-recall-demo.mp4)以两倍速展示了旧版界面，演示时复用了已有索引。
 
 ## 5. 在新的 Agent 会话中使用记忆
 

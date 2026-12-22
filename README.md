@@ -221,13 +221,13 @@ For a source build where DSH Web starts OAM with local embeddings, see the [DSH 
 
 I mostly use OAM’s Library these days. My cron jobs produce reports such as daily technology digests, and the OAM integration saves the finished output. OAM indexes the original and prepares an abstract automatically. I can skim the abstract in the Inspector and ask my agent to find the report later.
 
-![OAM 0.3.4 Library showing a sample technology digest and its abstract](docs/assets/inspect-resources.png)
+![OAM 0.3.5 Library showing a technology digest, its abstract and a chart of recall budgets](docs/assets/inspect-resources.png)
 
-The OAM 0.3.4 Inspector shows the abstract and extracted passages for a sample technology digest.
+In OAM 0.3.5, the Library shows the chart right where it appears in the sample Markdown report.
 
 ### Memories from conversations
 
-![Memory Inspector showing recalled evidence and its original source](docs/assets/inspect-memory.png)
+![OAM 0.3.5 Inspector highlighting the words “I prefer vegetarian meals” beside the original message](docs/assets/inspect-memory.png)
 
 The Inspector lets you browse retained sources, inspect recalled memories and citations, manage Resources in the Library, and create and refresh named Profiles. This screenshot uses synthetic demonstration data. [Inspector guide](docs/memory-web-ui.md)
 
