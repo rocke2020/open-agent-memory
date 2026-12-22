@@ -208,6 +208,7 @@ DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **�
 | Claude Code 或 Cursor | [MCP 服务和客户端配置](integrations/mcp/README_CN.md#从源码安装)，需要 Node.js 22+ |
 | OpenClaw | [安装插件](integrations/openclaw/README_CN.md#安装或升级-openclaw-插件)，支持自动召回及符合条件的内容采集 |
 | DeepSeek Harness（DSH） | [安装插件](#3-安装-dsh-插件) |
+| Hermes Agent | [从 GitHub 安装插件](integrations/hermes/README_CN.md)，在个人终端对话中自动召回带引用的记忆并保存已完成的对话轮次 |
 | 自定义应用 | [可复制的 HTTP 示例](docs/zh/quickstart.md)和 [API 参考](docs/zh/api.md) |
 
 如果需要从源码构建，并由 DSH 网页版启动使用本地嵌入模型的 OAM，请参阅 [DSH 个人设置指南](integrations/dsh/README_CN.md#在-dsh-网页中设置个人记忆)。

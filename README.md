@@ -208,6 +208,7 @@ Use the same OAM address and user ID for capture and recall. For a keyless local
 | Claude Code or Cursor | [MCP server and client configuration](integrations/mcp/README.md#source-installation), Node.js 22+ |
 | OpenClaw | [Plugin installation](integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin), with automatic recall and eligible capture |
 | DeepSeek Harness (DSH) | [Install the plugin](#3-install-the-dsh-plugin) |
+| Hermes Agent | [Install from GitHub](integrations/hermes/README.md) for cited recall and automatic capture of personal terminal chats |
 | Your own application | [Copyable HTTP example](docs/quickstart.md) and [API reference](docs/api.md) |
 
 For a source build where DSH Web starts OAM with local embeddings, see the [DSH personal setup guide](integrations/dsh/README.md#personal-setup-in-dsh-web).
