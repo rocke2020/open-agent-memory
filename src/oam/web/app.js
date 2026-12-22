@@ -29,8 +29,22 @@
 
   const setText = (node, value) => bind(node, "textContent", value);
   const setAttribute = (node, attribute, value) => bind(node, attribute, value);
-  const viewLabel = (view, title = false) => msg(title || view === "profile-data" ? { home: "Home", resources: "Library", "profile-data": "Profile Data", profiles: "Profiles", memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect", entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs" }[view] : view);
-  const enumValues = new Set(["fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships", "experiences", "general_insights", "chat", "interaction", "evidence", "resource", "pending", "processing", "succeeded", "partial", "failed", "cancelled", "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required", "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool"]);
+  const viewLabel = (view, title = false) => {
+    if (!title && ["memories", "insights", "resources"].includes(view)) return msg(view);
+    return msg({
+      home: "Home", resources: "Library", "profile-data": "Profile Data", profiles: "Profiles",
+      memories: "Memories", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect",
+      entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs",
+    }[view]);
+  };
+  const enumValues = new Set([
+    "fact", "insight", "memory", "basic", "preferences", "patterns", "projects", "relationships",
+    "experiences", "general_insights", "chat", "interaction", "evidence", "resource",
+    "accepted", "queued", "pending", "running", "processing", "succeeded", "partial",
+    "partial_failed", "failed_terminal", "failed", "cancelled", "current", "skipped",
+    "ready", "missing", "blocked", "unavailable", "complete", "completed", "not_required",
+    "fast", "mid", "deep", "normal", "user", "assistant", "system", "developer", "tool",
+  ]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
   const retrievalMethods = {
@@ -121,7 +135,7 @@
     language = supportedLanguage(value) || "en";
     document.documentElement.lang = language;
     document.getElementById("language").value = language;
-    for (const node of document.querySelectorAll("[data-i18n], [data-i18n-aria-label], [data-i18n-placeholder], [data-i18n-title]")) {
+    for (const node of document.querySelectorAll("[data-i18n], [data-i18n-aria-label], [data-i18n-placeholder], [data-i18n-title], [data-i18n-alt]")) {
       for (const [attribute, message] of bindings.get(node) || []) bind(node, attribute, message);
     }
     if (persist) {
@@ -3611,7 +3625,7 @@
           const note = msg("{type} · Page {page} · From the original PDF", { type: pdfVisualLabel(kind), page: selection.page });
           setAttribute(image, "alt", note);
           slot.append(element("figcaption", note));
-        } else image.alt = `${translate(msg("Image"))} ${number}`;
+        } else setAttribute(image, "alt", () => `${translate(msg("Image"))} ${number}`);
         image.addEventListener("error", () => {
           if (!available()) return;
           URL.revokeObjectURL(url);

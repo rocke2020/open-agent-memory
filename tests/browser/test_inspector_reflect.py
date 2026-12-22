@@ -102,7 +102,7 @@ def test_reflect_generates_a_cited_transient_profile(reflect_page):
         "生成 token20",
     ]
     assert page.locator("#refresh-list").is_hidden()
-    for locale in ("es", "fr", "de", "pt", "ja", "ko", "zh-TW"):
+    for locale in ("es", "fr", "de", "pt", "ru", "ja", "ko", "zh-TW", "uk", "cs"):
         page.locator("#language").select_option(locale)
         assert page.locator('[data-view="reflect"]').inner_text() != "Reflect", locale
         assert page.locator("label[for=reflect-instruction]").inner_text() != (

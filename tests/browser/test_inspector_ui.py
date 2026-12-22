@@ -1048,6 +1048,16 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 assert receipt["status"] == "excluded"
                 assert receipt["policy_epoch"] == (8 if target_kind == "memory" else 9)
                 assert receipt["reused"] is False
+                for language, queued, accepted in [
+                    ("ru", "в очереди", "принято"),
+                    ("uk", "у черзі", "прийнято"),
+                    ("cs", "ve frontě", "přijato"),
+                ]:
+                    page.locator("#language").select_option(language)
+                    expected = queued if target_kind == "memory" else accepted
+                    assert expected in page.locator("#status").inner_text()
+                    assert json.loads(detail.locator("pre").inner_text()) == receipt
+                page.locator("#language").select_option("en")
                 deletes = [path for method, path, _ in calls if method == "DELETE"]
                 assert len(deletes) == 1
                 assert deletes[0].endswith(endpoint)

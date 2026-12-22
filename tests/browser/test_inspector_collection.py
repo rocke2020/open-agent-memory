@@ -738,10 +738,13 @@ def test_home_summary_stacks_without_overflow_and_keeps_chart_contrast(collectio
         ("zh-TW", "記憶組成"),
         ("es", "Composición de recuerdos"),
         ("pt", "Composição das memórias"),
+        ("ru", "Состав памяти"),
         ("ja", "メモリの構成"),
         ("ko", "기억 구성"),
         ("de", "Zusammensetzung der Erinnerungen"),
         ("fr", "Composition des souvenirs"),
+        ("uk", "Склад пам’яті"),
+        ("cs", "Složení paměti"),
         ("en", "Memory composition"),
     ]:
         page.locator("#language").select_option(language)

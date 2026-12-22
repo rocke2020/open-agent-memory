@@ -253,6 +253,9 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         playwright.expect(figure).to_have_js_property("naturalWidth", 1)
         figure_url = figure.get_attribute("src")
         assert figure_url and figure_url.startswith("blob:")
+        page.locator("#language").select_option("ru")
+        assert page.locator(f'img[src="{figure_url}"]').get_attribute("alt") == "Изображение 1"
+        page.locator("#language").select_option("en")
         download_figure = reader.get_by_role("button", name="Download cited image", exact=True)
         assert figure.bounding_box()["y"] < download_figure.bounding_box()["y"]
         assert figure.bounding_box()["y"] < reader.get_by_role("table").bounding_box()["y"]
@@ -269,6 +272,14 @@ def test_pdf_reader_navigates_to_unindexed_pages_and_preserves_original(inspecto
         playwright.expect(image).to_have_js_property("naturalWidth", 1)
         image_url = image.get_attribute("src")
         assert image_url and image_url.startswith("blob:")
+        for locale, label in [
+            ("ru", "Страница 2 исходного PDF"),
+            ("uk", "Сторінка 2 оригінального PDF"),
+            ("cs", "Stránka 2 původního PDF"),
+        ]:
+            page.locator("#language").select_option(locale)
+            assert page.locator(f'img[src="{image_url}"]').get_attribute("alt") == label
+        page.locator("#language").select_option("en")
         number.fill("3")
         number.press("Enter")
         scan = reader.get_by_role("img", name="Original PDF page 3")

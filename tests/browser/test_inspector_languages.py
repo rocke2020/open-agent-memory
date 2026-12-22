@@ -16,10 +16,13 @@ LANGUAGES = [
     ("zh-TW", "繁體中文", "記憶"),
     ("es", "Español", "Recuerdos"),
     ("pt", "Português", "Memórias"),
+    ("ru", "Русский", "Воспоминания"),
     ("ja", "日本語", "メモリ"),
     ("ko", "한국어", "메모리"),
     ("de", "Deutsch", "Erinnerungen"),
     ("fr", "Français", "Souvenirs"),
+    ("uk", "Українська", "Спогади"),
+    ("cs", "Čeština", "Vzpomínky"),
 ]
 
 
@@ -114,6 +117,8 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
             data = {"items": [fact], "next_after": None}
         elif "/resources" in route.request.url:
             data = {"items": [], "next_after": None}
+        elif "/entities" in route.request.url or "/request-logs" in route.request.url:
+            data = {"items": [], "total": 0}
         elif route.request.url.endswith("/profile?max_tokens=0"):
             data = {"profile_revision": None, "updated_at": None}
         else:
@@ -169,14 +174,91 @@ def test_all_languages_preserve_live_content_and_selection(inspector_browser):
             assert page.locator("#recall-level").input_value() == "normal"
             assert page.locator("#detail").get_by_text("8", exact=True).is_visible()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), locale
-        page.locator("#language").select_option("zh-TW")
-        page.reload()
-        assert page.locator("#language").input_value() == "zh-TW"
-        assert page.locator("html").get_attribute("lang") == "zh-TW"
-        assert page.locator("#credential").input_value() == ""
+        for view in ("entities", "request-logs"):
+            tab = page.locator(f'[data-view="{view}"]')
+            tab.click()
+            status = page.locator("#status")
+            playwright.expect(status).to_contain_text("0")
+            for locale, _, _ in LANGUAGES:
+                page.locator("#language").select_option(locale)
+                assert tab.inner_text().casefold() in status.inner_text().casefold(), (locale, view)
+        for locale in ("zh-TW", "ru", "uk", "cs"):
+            page.locator("#language").select_option(locale)
+            page.reload()
+            assert page.locator("#language").input_value() == locale
+            assert page.locator("html").get_attribute("lang") == locale
+            assert page.locator("#credential").input_value() == ""
         assert not errors
     finally:
         context.close()
+
+
+@pytest.mark.parametrize(
+    ("operation", "abstract", "labels"),
+    [
+        (
+            "running",
+            "pending",
+            [
+                ("выполняется", "в ожидании"),
+                ("виконується", "в очікуванні"),
+                ("probíhá", "čeká na zpracování"),
+            ],
+        ),
+        (
+            "partial_failed",
+            "current",
+            [
+                ("частичный сбой", "актуальна"),
+                ("часткова помилка", "актуальна"),
+                ("částečné selhání", "aktuální"),
+            ],
+        ),
+        (
+            "failed_terminal",
+            "skipped",
+            [
+                ("окончательный сбой", "пропущено"),
+                ("остаточна помилка", "пропущено"),
+                ("konečné selhání", "přeskočeno"),
+            ],
+        ),
+    ],
+)
+def test_library_statuses_follow_language(inspector_browser, operation, abstract, labels):
+    browser, url = inspector_browser
+    resource = {
+        "resource_id": "report",
+        "title": "Original report",
+        "active_version": 1,
+        "media_type": "text/plain",
+        "operation_status": operation,
+        "abstract_status": abstract,
+    }
+
+    def respond(route):
+        if "/resources/report" in route.request.url:
+            route.fulfill(json=resource)
+        else:
+            items = [resource] if "/resources" in route.request.url else []
+            route.fulfill(json={"items": items, "next_after": None})
+
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(5000)
+        page.route("**/v1/**", respond)
+        stub_operator_discovery(page)
+        page.goto(url)
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.locator('[data-view="resources"]').click()
+        values = page.locator("#detail .detail-row span")
+        values.get_by_text(abstract, exact=True).wait_for()
+        assert operation in values.all_inner_texts()
+        for locale, expected in zip(("ru", "uk", "cs"), labels, strict=True):
+            page.locator("#language").select_option(locale)
+            assert set(expected) <= set(values.all_inner_texts()), locale
+            assert page.locator("#detail h3").inner_text() == resource["title"]
 
 
 def test_retrieved_excerpt_displays_passage_id_and_partial_range(inspector_browser):
@@ -248,6 +330,9 @@ def test_retrieved_excerpt_displays_passage_id_and_partial_range(inspector_brows
         (["fr-CA"], None, "fr"),
         (["de-AT"], None, "de"),
         (["pt-PT"], None, "pt"),
+        (["ru-RU"], None, "ru"),
+        (["uk-UA"], None, "uk"),
+        (["cs-CZ"], None, "cs"),
         (["ja-JP"], None, "ja"),
         (["ko-KR"], None, "ko"),
         (["zh-Hant-HK"], None, "zh-TW"),
