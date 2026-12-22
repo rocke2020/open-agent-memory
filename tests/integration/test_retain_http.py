@@ -1,6 +1,7 @@
 """Public tenant/user admission and server-owned document revisions."""
 
 import asyncio
+from contextlib import ExitStack, closing
 
 import httpx
 import psycopg
@@ -11,6 +12,7 @@ from test_core_http import ROOT, SyntheticIndexModels, use_created_user_key
 from test_core_http import core_database as core_database
 
 from oam.config import load_config
+from oam.db.pools import create_worker_pools
 from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
@@ -71,6 +73,56 @@ async def test_retain_interaction_assigns_identity_and_reuses_exact_logical_requ
     assert (
         await client.post("/v1/retain", json=body, headers={"Idempotency-Key": "chat"})
     ).status_code == 409
+
+
+@pytest.mark.parametrize("sessions", [1, 4])
+async def test_expired_idle_content_sessions_do_not_strand_a_source_claim(retain_client, sessions):
+    client, dsn, _ = retain_client
+    receipt = await client.post(
+        "/v1/retain",
+        headers={"Idempotency-Key": "idle-disconnect"},
+        json={
+            "user_id": "lin",
+            "input_type": "interaction",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": "I prefer concise summaries.",
+                    "event_time": "2026-09-23T10:00:00+08:00",
+                    "learning_eligible": True,
+                }
+            ],
+        },
+    )
+    assert receipt.status_code == 202, receipt.text
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    with closing(create_worker_pools(config, queue, content)) as pools:
+        # Expire only this test's content sessions. The queue can still commit a claim.
+        with ExitStack() as stack:
+            connections = [stack.enter_context(pools.content.connection()) for _ in range(sessions)]
+            pids = [conn.info.backend_pid for conn in connections]
+            for conn in connections:
+                conn.execute("SET idle_session_timeout = '50ms'")
+        with psycopg.connect(dsn, autocommit=True) as observer:
+            async with asyncio.timeout(5):
+                while observer.execute(
+                    "SELECT 1 FROM pg_stat_activity WHERE pid = ANY(%s)", (pids,)
+                ).fetchone():
+                    await asyncio.sleep(0.01)
+        assert process_one(
+            config,
+            queue,
+            content,
+            models=SyntheticIndexModels(),
+            worker_id="recovery",
+            queue_pool=pools.queue,
+            content_pool=pools.content,
+        )
+    operation = await client.get(f"/v1/users/lin/operations/{receipt.json()['operation_id']}")
+    assert operation.status_code == 200, operation.text
+    assert operation.json()["readiness"]["memory_ready"]
 
 
 async def test_concurrent_document_appends_and_retry_do_not_lose_or_duplicate_text(retain_client):

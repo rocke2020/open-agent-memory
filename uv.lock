@@ -653,7 +653,8 @@ dependencies = [
     { name = "olefile" },
     { name = "pathspec" },
     { name = "pillow" },
-    { name = "psycopg", extra = ["pool"] },
+    { name = "psycopg" },
+    { name = "psycopg-pool" },
     { name = "pycld2" },
     { name = "pydantic" },
     { name = "pypdf" },
@@ -698,7 +699,8 @@ requires-dist = [
     { name = "olefile", specifier = ">=0.47,<1" },
     { name = "pathspec", specifier = ">=1.0,<2" },
     { name = "pillow", specifier = ">=11.3" },
-    { name = "psycopg", extras = ["pool"], specifier = ">=3.2" },
+    { name = "psycopg", specifier = ">=3.2" },
+    { name = "psycopg-pool", specifier = ">=3.2" },
     { name = "pycld2", specifier = "==0.42" },
     { name = "pydantic", specifier = ">=2.11" },
     { name = "pypdf", specifier = ">=6.1" },
@@ -823,9 +825,6 @@ wheels = [
 [package.optional-dependencies]
 binary = [
     { name = "psycopg-binary", marker = "implementation_name != 'pypy'" },
-]
-pool = [
-    { name = "psycopg-pool" },
 ]
 
 [[package]]

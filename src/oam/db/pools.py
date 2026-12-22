@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from psycopg import Connection, OperationalError
 from psycopg_pool import ConnectionPool
 
 from oam.config import OAMConfig
@@ -28,6 +29,18 @@ def create_worker_pools(config: OAMConfig, queue_dsn: str, content_dsn: str) -> 
     """Create and open the worker's bounded, process-local queue/content pools."""
     queue = None
     content = None
+
+    def check_content(connection: Connection) -> None:
+        # The queue has already committed the claim when indexing first needs content.
+        try:
+            ConnectionPool.check_connection(connection)
+        except OperationalError:
+            # After a restart, discard the other stale idle sessions together so
+            # per-connection backoff cannot exhaust checkout time and strand the lease.
+            assert content is not None
+            content.check()
+            raise
+
     try:
         queue = ConnectionPool(
             conninfo=queue_dsn,
@@ -39,6 +52,7 @@ def create_worker_pools(config: OAMConfig, queue_dsn: str, content_dsn: str) -> 
         )
         content = ConnectionPool(
             conninfo=content_dsn,
+            check=check_content,
             min_size=config.database.pool_min_size,
             max_size=config.database.worker_pool_max,
             open=False,
