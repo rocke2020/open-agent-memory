@@ -24,7 +24,7 @@ One wrapper process serves one OAM user. MCP 0.3.3 supports both default keyless
 
 ### npm installation
 
-Configure the environment variables below, then start the MCP server. MCP 0.3.3 works with OAM 0.3.5.
+Configure the environment variables below, then start the MCP server. This example pairs MCP 0.3.3 with OAM 0.3.6.
 
 ```bash
 npx -y @rocke-dong/oam-mcp@0.3.3
@@ -89,7 +89,7 @@ For authenticated deployments, also set `OAM_USER_API_KEY` in the client's envir
 
 ## Tools
 
-`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The published MCP 0.3.3 tool description lists earlier limits. The OAM server sets the actual limits.
+`memory_recall` sends `fast` when `recall_level` is omitted, independently of the OAM service's default for direct HTTP callers. OAM 0.3.6 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep. The published MCP 0.3.3 tool description lists earlier limits. The OAM server sets the actual limits.
 
 | Tool | OAM call | Input | Returns |
 |---|---|---|---|
@@ -100,7 +100,7 @@ For authenticated deployments, also set `OAM_USER_API_KEY` in the client's envir
 | `memory_profile` | `GET /v1/users/{user_id}/profile` | None | Stored Profile content, references, and freshness; never generates |
 | `memory_remove` | `DELETE /v1/users/{user_id}/memories/{id}` or `/insights/{id}` | `memory_id`, `memory_type` (`basic` or `insight`) | Removal operation receipt |
 
-With OAM 0.3.5, omit `document_id` to create a Resource and use the returned source ID as `document_id` for later updates. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
+With OAM 0.3.6, omit `document_id` to create a Resource and use the returned source ID as `document_id` for later updates. For older OAM servers that require a caller-assigned ID on creation, use the MCP client documented for that server release.
 
 `memory_add` sends one explicit user message. Use it only when the user asks to remember something. `memory_add_document` supports text and HTTPS URL originals in this version; multipart file upload is not supported.
 

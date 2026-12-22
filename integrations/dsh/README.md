@@ -47,7 +47,7 @@ A single scheduled job can save a finished local document to the Library without
 
 The plugin checks the bytes against the write. For a file created or revised by shell or patch tools, it needs corroborating path and time evidence from the local calls. A shell-only job should present its result or link it explicitly. A presented reference without a matching local operation still allows a linked report or the final reply. If a selected file has changed outside the verified operations, the plugin skips it. It rejects binary files, links, unstable reads and files above 16 MiB. It does not scan the workspace.
 
-For `.md` and `.markdown` reports, the plugin can send relative images such as `![Chart](figures/chart.png)` with the original in one upload to OAM 0.3.5. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. The 16 MiB limit applies to the text. The plugin sends up to 20 PNG, JPEG, GIF or WebP files within 100 MiB including the Markdown. The server also checks its configured limits. The Library displays these images inline. Search uses the original Markdown, including alt text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
+For `.md` and `.markdown` reports, the plugin can send relative images such as `![Chart](figures/chart.png)` with the original in one upload to OAM 0.3.5 or later. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. The 16 MiB limit applies to the text. The plugin sends up to 20 PNG, JPEG, GIF or WebP files within 100 MiB including the Markdown. The server also checks its configured limits. The Library displays these images inline. Search uses the original Markdown, including alt text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
 
 ### Interrupted jobs
 
@@ -87,7 +87,7 @@ Set `mode: server` to require the server conversation endpoint, or `mode: immedi
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.6 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
 The default `maxContextTokens` is 18,000. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
 

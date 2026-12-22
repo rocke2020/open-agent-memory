@@ -46,7 +46,7 @@ For either keyed mode, supply `OAM_ROOT_API_KEY` to `oam migrate` and restart th
 
 Removing the environment variable leaves a keyed database protected. Replacing its value does not rotate the stored key. A mismatched key, interrupted setup or a keyed database without an active root prevents startup. See [bootstrap and recovery](operations.md#3-bootstrap-and-credentials).
 
-### Separate Inspector sign-in (source builds)
+### Separate Inspector sign-in
 
 In `shared_key` mode, a separate web key lets trusted people use Memory Inspector across **all existing collections in one tenant**. They can list collections, recall memories and edit or delete content within each user's grants. They cannot create users, even by writing to an unknown user ID, manage credentials or grants, or administer the deployment. Give individual users a personal key if they should see only their own data.
 

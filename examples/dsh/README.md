@@ -2,11 +2,11 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/dsh/README.md)
 
-Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.5 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
+Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.6 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
 
 ## 1. Install and connect
 
-Install DSH plugin 0.3.6 from npm. Desktop and Web users can follow the [plugin manager installation and upgrade steps](../../integrations/dsh/README.md#install-the-dsh-plugin).
+If npm lists DSH plugin 0.3.6, use the command below. For local source, Desktop or Web installation, see the [plugin installation guide](../../integrations/dsh/README.md#install-the-dsh-plugin).
 
 ```bash
 dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.6
@@ -25,7 +25,7 @@ Restart or reload an already running profile after installation or configuration
 
 ## 2. Choose when new memory becomes available
 
-If you omit `conversationBatching` on OAM 0.3.5, the first accepted turn opens a fixed 180-second server window. Indexing starts after the window closes. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
+If you omit `conversationBatching` on OAM 0.3.6, the first accepted turn opens a fixed 180-second server window. Indexing starts after the window closes. Later turns do not extend that deadline. A service administrator can select a different policy. An acceptance receipt is not indexing readiness.
 
 For optional client-side thresholds, merge this into the existing `oam-memory` entry in `${DSH_HOME:-$HOME/.dsh}/profiles/headless/cordis.patch.yml`, preserve its other values, and restart the profile:
 
@@ -48,7 +48,9 @@ The first threshold sends the batch; each completed turn resets the idle timer. 
 3. Start a new owner session in the same profile, without the first session's history. Ask: “When is my Copper Finch project review? Cite the saved evidence.”
 4. Inspect the recalled context and follow its citation to the original human message. Pass only if the correct Thursday/15:20 detail and its source reach this fresh session. An unsupported correct guess is not a pass.
 
-Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default `maxContextTokens` of 18,000 covers the 16,000-token Deep preset in OAM 0.3.5. Oversized responses are rejected, never truncated.
+Automatic recall and `memory_search` use Fast by default. Explicit `memory_search` accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). The default `maxContextTokens` of 18,000 covers the 16,000-token Deep preset in OAM 0.3.6.
+
+When the plugin can read the OAM retrieval settings, it requests a smaller context if the configured budget exceeds the host limit. If the result is still too large, automatic recall gives the assistant an unavailability notice and explicit search returns an error. The plugin never truncates the context.
 
 These steps perform real capture and may trigger paid indexing under your server configuration. They are a user-run acceptance recipe, not a claim of a live-host test here. Remove test data only through an explicitly authorized exact-target removal.
 

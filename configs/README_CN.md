@@ -366,6 +366,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 ### `auth` 字段
 
+在 `shared_key` 模式下，可为 [Inspector 单独设置登录密钥](../docs/zh/authentication.md#单独设置-inspector-登录密钥)。在每个 API 副本中同时提供有效的根密钥和 `OAM_WEB_ACCESS_KEY`。网页访问密钥可访问该租户的所有已有集合。
+
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |

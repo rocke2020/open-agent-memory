@@ -90,7 +90,7 @@ With plugin 0.3.6, successful runs can save the full document in the Library eve
 
 The plugin saves each selected file with its write time only if the bytes still match the recorded SHA-256 fingerprint. It skips missing or changed files and leaves the receipt in OpenClaw. If no file is selected, it saves the final reply. The plugin never scans directories or selects a document from shell commands. If a job also writes drafts, mark the deliverables explicitly to distinguish them.
 
-For a selected `.md` or `.markdown` document, OAM 0.3.5 can display relative images such as `![Chart](figures/chart.png)` inline in the Library. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. It sends the original and up to 20 PNG, JPEG, GIF or WebP files together, up to 100 MiB including the text. Server limits also apply. If no image qualifies, the document is still saved as text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
+For a selected `.md` or `.markdown` document, OAM 0.3.5 and later can display relative images such as `![Chart](figures/chart.png)` inline in the Library. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. It sends the original and up to 20 PNG, JPEG, GIF or WebP files together, up to 100 MiB including the text. Server limits also apply. If no image qualifies, the document is still saved as text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
 
 To mark a file, request `write` followed by `memory_present_file` with the same absolute path, either in one tool batch or in successive steps. A rewrite needs a new marker. If the host reports an agent error before the final reply or a scheduler timeout with the execution phase, only successfully written, marked files can be recovered.
 
@@ -100,7 +100,7 @@ The host must expose both hooks and matching isolated session identities. Automa
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.5 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.6 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
 The host limit defaults to 1,024 and has a maximum of 32,768. If the host has room for full Deep results, run `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
 

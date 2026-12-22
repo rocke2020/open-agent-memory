@@ -163,3 +163,12 @@ Upgrade an isolated populated v0.3.4 database. Check authentication and ownershi
 2. Verify explicit requests take precedence, batch and planned recall split the effective budget, and ranked pages retain their separate default. In the Inspector, check that **Use collection default** omits `recall_level`. Save edits and repeat the same query. Test **Reset** and **Reset all** separately, saving each time to verify inheritance of current deployment values.
 3. Verify cited name corrections and distinguish unrelated people with the same name. Interrupt worker inference and check the retained checkpoints, remaining attempts and token budget.
 4. Open a cited PDF page in the Library, check thumbnails and original filenames, and verify revision-specific Markdown images. Exercise completed documents, receipt-only replies and excluded files for DSH and OpenClaw separately. Distinguish plugin tests from live host checks.
+
+## 19. v0.3.6 changed-surface checks
+
+Save a searchable Resource in an isolated v0.3.5 database. Keep the original key and embedding width, apply migration 0067 and confirm a second run has no pending migrations. Use the same key to verify the Resource ID, original bytes and recall citations.
+
+1. Import a document in Light mode. Check the recorded mode, generation steps and searchable passages. Test page and neighboring passage inclusion with both ample and tight context budgets. Verify that public writes reject reserved owner labels and empty source labels.
+2. On fresh databases, exercise approximate and exact searches with wide embeddings. Confirm an existing database rejects a changed width.
+3. Check keyless local access, a personal key and optional Inspector web sign-in separately. Confirm the web session can open existing collections in its tenant and cannot administer users. Switch to Russian, Ukrainian and Czech.
+4. Test the DSH and OpenClaw recall limit, inline media filtering and paused delivery notices. Check Hermes capture and citations for a personal terminal chat. Record automated and live host results separately.

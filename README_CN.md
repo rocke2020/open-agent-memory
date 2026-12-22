@@ -1,7 +1,7 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md)
 
-[快速开始](#快速开始) · [安装 OAM](#安装-oam) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [v0.3.5](docs/releases/0.3.5.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
+[快速开始](#快速开始) · [安装 OAM](#安装-oam) · [性能](#性能与准确率) · [接入 Agent](#接入你的-agent) · [文档](docs/zh/README.md) · [v0.3.6](docs/releases/0.3.6.md) · [版本发布](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory（OAM）是一款可自行部署的开源 AI Agent 记忆引擎。它从对话中学习有用的事实和偏好，从资料库的文档中检索相关信息，还会生成便于查看和复用的洞察与画像。
 
@@ -59,7 +59,7 @@ Past.dev 使用 GPT-5.6 Luna 公布的平均得分为 **85.03%**。模型选择�
 
 ## 快速开始
 
-在可信的本机上使用新的数据卷运行 `open-agent-memory-standalone:0.3.5`。镜像自带 PostgreSQL 和本地嵌入模型。为方便快速上手和个人使用，OAM 独立版默认无需用户登录或 API 密钥。
+在可信的本机上使用新的数据卷运行 `open-agent-memory-standalone:0.3.6`。镜像自带 PostgreSQL 和本地嵌入模型。为方便快速上手和个人使用，OAM 独立版默认无需用户登录或 API 密钥。
 
 ### 1. 准备配置
 
@@ -76,10 +76,10 @@ VLM_API_KEY=your-provider-api-key
 在仓库根目录运行以下命令，优先拉取官方独立镜像。如果拉取失败，将从本地源码构建同一版本。
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.5
+image=ghcr.io/rocke2020/oam-standalone:0.3.6
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.5
-  docker build --target runtime -t open-agent-memory:0.3.5 . &&
+  image=open-agent-memory-standalone:0.3.6
+  docker build --target runtime -t open-agent-memory:0.3.6 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -116,21 +116,21 @@ OAM_DSH_USER_ID=dsh-personal
 
 参阅[认证模式](docs/zh/authentication.md)，了解如何选择无密钥访问、共享密钥或每用户密钥，以及如何查看服务当前使用的模式。
 
-## 使用 0.3.5 仓库镜像并启用认证
+## 使用 0.3.6 仓库镜像并启用认证
 
-以下步骤使用新数据卷，为 0.3.5 仓库镜像和 0.3.6 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.5`。
+以下步骤使用新数据卷，为 0.3.6 仓库镜像和 0.3.6 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.6`。
 
 从 GitHub Container Registry 拉取镜像。
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.5
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.6
 ```
 
-在中国大陆也可以从 1ms 镜像站拉取镜像，再为它添加下文 0.3.5 启动命令使用的标签。
+在中国大陆也可以从 1ms 镜像站拉取镜像，再为它添加下文 0.3.6 启动命令使用的标签。
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.5
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.5 ghcr.io/rocke2020/oam-standalone:0.3.5
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.6
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.6 ghcr.io/rocke2020/oam-standalone:0.3.6
 ```
 
 ### 准备启用密钥认证的配置
@@ -161,12 +161,12 @@ OAM_NPM_REGISTRY=https://registry.npmjs.org
 在保存 `oam.env` 的私有目录中启动启用密钥认证的实例。
 
 ```bash
-docker run -d --name oam-035 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-036 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-035-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.5
+  -v oam-036-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.6
 ```
 
-等 `docker ps` 显示 `oam-035` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-035-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
+等 `docker ps` 显示 `oam-036` 为 healthy 后，继续[创建用户密钥](#创建用户密钥)。`oam-036-data` 卷用于保存你的记忆。索引使用你配置的模型，可能产生服务商费用。
 
 ### 创建用户密钥
 
@@ -176,14 +176,14 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-035.env || exit 0
+  test ! -e dsh-036.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-035.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-036.env
 )
 ```
 
@@ -193,11 +193,11 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 
 ```bash
 dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.6 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-035.env
+. ./dsh-036.env
 dsh web
 ```
 
-以后每次启动 DSH 前，都要重新加载 `dsh-035.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
+以后每次启动 DSH 前，都要重新加载 `dsh-036.env`。如果 DSH 作为服务运行，请为该服务设置文件中的三个变量，然后重启服务。
 
 DSH 自行选择用于对话的模型。在中国大陆使用时，可以在 **设置 → 模型** 中打开 **DeepSeek API** 卡片，并填写你的 DeepSeek API 密钥。
 
@@ -249,7 +249,7 @@ OAM 保留原始会话（**L0**），抽取有来源支撑的事实（**L1**）�
 | 通过 HTTP 保存与召回 | [快速入门](docs/zh/quickstart.md) · [API 参考](docs/zh/api.md) |
 | 为 Agent 接入记忆 | [接入示例](examples/README_CN.md) |
 | 配置服务商并运维服务 | [运维](docs/zh/operations.md) |
-| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.5.md) |
+| 了解已验证的行为与限制 | [验收](docs/zh/acceptance.md) · [版本说明（英文）](docs/releases/0.3.6.md) |
 | 构建、测试或贡献 | [参与贡献（英文）](CONTRIBUTING.md) · [发布流程](docs/zh/releasing.md) |
 
 多个无状态 API 副本和 Worker 可以共享同一个 PostgreSQL 数据库，存储原始数据、索引和队列中的任务。数据库高可用取决于 PostgreSQL 部署中的复制和故障切换配置。OAM 的多副本测试在单台主机上进行。多主机运行和数据库故障切换仍待验证。

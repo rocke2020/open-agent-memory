@@ -49,6 +49,8 @@ npm --prefix integrations/dsh test
 
 针对 v0.3.5，先检查认证配置并让旧插件发送完队列中的对话。停止旧版写入进程，在含有现存数据的隔离 v0.3.4 数据库上执行迁移 0063–0066。按照[变更验收](acceptance.md#18-v035-变更验收)核对已有引用、集合检索设置和定时报告。
 
+针对 v0.3.6，保持嵌入维度不变，在含有现存数据的隔离 v0.3.5 数据库上执行迁移 0067。按照[变更验收](acceptance.md#19-v036-变更验收)检查引用、轻量索引、向量检索、Inspector 登录和插件投递。
+
 针对 v0.3.4，停止旧版写入进程，在含有现存数据的隔离 v0.3.3 数据库上运行候选版的 `oam migrate`。按照[变更验收](acceptance.md#17-v034-变更验收)检查迁移 0061 和 0062、多语言召回及 Inspector。
 
 针对 v0.2.1，执行[变更验收](acceptance.md#12-v021-变更验收)，并在已有索引的数据上验证[迁移 0040 升级](operations.md#3-初始化与凭据)。历史版本 v0.1.0 使用[对应标签的验收标准（英文）](https://github.com/rocke2020/open-agent-memory/blob/v0.1.0/docs/acceptance.md#10-v010-changed-surface-checks)和[升级说明（英文）](../releases/0.1.0.md#upgrade)。

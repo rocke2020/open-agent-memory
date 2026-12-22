@@ -21,7 +21,7 @@ OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不�
 
 发起 HTTP 请求前，运行时和预检可在 Unicode 字符边界截短普通超长向量输入，以满足 `max_input_tokens`，计数包含分词器特殊 token。带前缀的段落输入必须保留部分正文。召回验证带前缀的完整查询，超出向量输入上限时跳过向量检索。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。准备完成后再检查请求总量和条数，超限仍拒绝整个批次；OAM 不会为满足请求总上限继续裁减、重组批次或仅发送部分输入。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
 
-托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条；当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 文本模型返回 2,560 维向量。包含迁移 0067 的源码版本以 FP32 保存向量，用 FP16 HNSW 召回候选。文本端点沿用默认协议。[Kinfra 多模态配置](#向量索引策略)使用单独的端点。
+托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条。当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 文本模型返回 2,560 维向量。OAM 以 FP32 保存向量，用 FP16 HNSW 召回候选。文本端点沿用默认协议。[Kinfra 多模态配置](#向量索引策略)使用单独的端点。
 
 实时召回使用缓存的本地 `o200k_base`，统计完整候选及返回上下文，与向量绑定无关。计数包括引用、引文、别名、日期、格式和分隔符。现有渲染字节以及紧凑或完整格式选项保持与记录回放兼容。旧轨迹按其记录的 Unicode 估算器重新计数，原生轨迹按 `o200k_base` 计数；不改写历史上下文和计数。该词表下的精确计数不等于回答模型的 token 用量。
 
@@ -51,7 +51,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 ### 向量索引策略
 
-包含迁移 0067 的源码版本支持 1 至 16,000 维向量。首次迁移时按 `index.embedding_dimensions` 固定数据库维数，完整向量以 FP32 保存。更换维数时请在新数据库中重新索引，已有数据库会拒绝维数不一致的配置。2,000 维以内使用 FP32 HNSW。2,001 至 4,000 维使用 `halfvec` 表达式索引，并将查询和候选向量转换为 FP16。相似度接近时，候选及排序可能变化。4,000 维以上迁移会提示采用精确扫描，维护命令返回 `exact`，大集合检索可能变慢。
+OAM 支持 1 至 16,000 维向量。首次迁移时按 `index.embedding_dimensions` 固定数据库维数，完整向量以 FP32 保存。更换维数时请在新数据库中重新索引，已有数据库会拒绝维数不一致的配置。2,000 维以内使用 FP32 HNSW。2,001 至 4,000 维使用 `halfvec` 表达式索引，并将查询和候选向量转换为 FP16。相似度接近时，候选及排序可能变化。4,000 维以上迁移会提示采用精确扫描，维护命令返回 `exact`，大集合检索可能变慢。
 
 腾讯 TokenHub 的 `kinfra-vl-embedding-2b` 使用以下覆盖配置。将 `OAM_EMBEDDING_URL` 设为 `https://tokenhub.tencentcloudmaas.com/v1`，将 `OAM_EMBEDDING_MODEL` 设为该模型名，用 `OAM_EMBEDDING_KEY` 提供密钥。
 
@@ -112,7 +112,9 @@ Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、�
 
 ### 升级运维 YAML
 
-[资料和画像数据列表](api.md#3-保存与召回)需要 PostgreSQL 16 或更高版本。从 v0.3.4 升级前请先核对数据库版本并备份，保留原有数据库卷、凭据和嵌入设置。使用请求头身份认证或插件租户设置的部署，先按[认证升级步骤](#3-初始化与凭据)处理，再停旧服务。等待旧版本处理完已接收的任务，停止所有 API 和工作进程副本。检查[模型输出设置](#模型生成)，启用严格索引预算时尤其要核对 `models.vlm.provider_output_token_bound`。更新运维 YAML，使用 v0.3.5 执行 `oam migrate`，待截至 0066 的全部迁移成功后再启动新版副本。
+[资料和画像数据列表](api.md#3-保存与召回)需要 PostgreSQL 16 或更高版本。升级前请先核对数据库版本并备份，保留原有数据库卷、凭据和嵌入设置。使用请求头身份认证或插件租户设置的部署，先按[认证升级步骤](#3-初始化与凭据)处理，再停旧服务。等待旧版本处理完已接收的任务，停止所有 API 和工作进程副本。检查[模型输出设置](#模型生成)，启用严格索引预算时尤其要核对 `models.vlm.provider_output_token_bound`。更新运维 YAML，使用 v0.3.6 执行 `oam migrate`，确认所有迁移均已成功执行至 0067 后，再启动新版副本。
+
+从 v0.3.5 升级时，[迁移 0067](../../migrations/0067_embedding_dimensions.sql)提高允许的向量维数上限，不修改已有向量，也不重建索引。请保留原有的 `index.embedding_dimensions`。如需更换维数，请使用新值初始化新数据库并在其中重新索引。各维数范围的检索方式见[向量索引策略](#向量索引策略)。
 
 迁移 0063–0066 分别增加[集合检索设置](../../migrations/0063_user_retrieval_settings.sql)、[Markdown 图片存储](../../migrations/0064_resource_markdown_images.sql)、[中断推理恢复](../../migrations/0065_interrupted_inference.sql)及[有证据支持的名称变更索引](../../migrations/0066_entity_name_changes.sql)。已有原件和已完成的 L1/L2 仍可读取。迁移不会重跑抽取，也不会从历史段落中补推别名和名称更正。
 
@@ -142,7 +144,7 @@ Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、�
 
 当 `auth.mode` 的最终配置值为 `null`，且未设置 `OAM_ROOT_API_KEY` 和 `OAM_BOOTSTRAP_OUTPUT` 时，迁移会在全新数据库中创建活跃的 `default` 租户。API 选择 `none`，且必须监听环回地址。已有活跃根密钥的数据库选择 `api_key`。初始化未完成时拒绝启动。镜像默认值与访问验证步骤见[认证模式](authentication.md)。
 
-`OAM_ROOT_API_KEY` 将运维提供的密钥以摘要存入数据库，不写交付文件。另一方式是通过 `OAM_BOOTSTRAP_OUTPUT` 指定新的仅运维可读文件，接收生成的管理员密钥：身份先提交，再按严格权限仅写一次密钥，绝不进入普通日志。仅一个初始化进程获胜，生成密钥交付中断后需要显式恢复。空密钥或同时配置给定密钥和交付路径均失败。为各个应用副本提供对应运行角色的 DSN。源码构建版本启用 [Inspector 网页登录](authentication.md#单独设置-inspector-登录密钥源码构建)时，还需向每个 API 副本提供根密钥和网页访问密钥。管理员通过 `POST /v1/users` 创建用户，一次性收到首个用户密钥，再使用该密钥访问个人数据；`api_key` 模式下，管理员凭据本身不能访问个人路由。
+`OAM_ROOT_API_KEY` 将运维提供的密钥以摘要存入数据库，不写交付文件。另一方式是通过 `OAM_BOOTSTRAP_OUTPUT` 指定新的仅运维可读文件，接收生成的管理员密钥。OAM 先提交身份，再以严格的文件权限写入一次密钥。普通日志中不会记录该密钥。仅一个初始化进程获胜，生成密钥交付中断后需要显式恢复。空密钥或同时配置给定密钥和交付路径均失败。为各个应用副本提供对应运行角色的 DSN。启用 [Inspector 网页登录](authentication.md#单独设置-inspector-登录密钥)时，还需向每个 API 副本提供根密钥和网页访问密钥。管理员通过 `POST /v1/users` 创建用户，一次性收到首个用户密钥，再使用该密钥访问个人数据。`api_key` 模式下，管理员凭据本身不能访问个人路由。
 
 **从请求头身份认证升级。** 服务会拒绝 `auth.mode: dev`、`auth.mode: trusted` 和 `auth.dev_inspector_collections`。切换前备份数据库并核对每个集合的归属。对于已有密钥的租户，可以在 `api_key` 下使用个人密钥，或在 `standalone` 下由应用保管根密钥并核验每位用户的访问权限。确认目标集合后再移除身份请求头和旧插件租户设置。检查[生效模式](api.md#2-管理)，并打开每个租户的一份已知文档。
 
@@ -183,6 +185,8 @@ Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、�
 
 HTTP 接收限制覆盖 `/v1/` 路由，存活、就绪和静态资源不占业务槽位。POST 搜索按读取处理。超载时在读取请求体或接收来源前返回可重试 `429` 及 `Retry-After`。每个已接收 HTTP 请求为接收槽位持有独立 PostgreSQL 会话；规划连接时，除内容连接池外，还须计入整个部署最多十个此类会话及短模型接收事务。运行 DSN 必须直连或使用会话池，事务池无法维持会话级 advisory lock 的归属。
 
+如果从连接池获取的 PostgreSQL 内容连接已断开，导致 `BEGIN` 失败，[工作进程](../../src/oam/db/pools.py)会关闭该连接并检查连接池。若获取连接的时限尚未用完，工作进程会再尝试一次启动事务。此恢复过程不会重复执行业务语句，也不会重试提交。
+
 首个 API 或工作进程启动时将共享容量固定到 PostgreSQL，其他副本的共享限制冲突时启动失败。运维 YAML 对生成、向量、工作任务及索引事务分别限流，旧 `worker.max_model_calls`、`database.worker_pool_max`、`provider.global_concurrency` 必须移除。升级到迁移 0024 或修改共享限制时，先停止 API 和工作进程、处理结果不明的许可，运行 `oam migrate`，再运行 `oam model-permits --config <operator.yaml> configure`，最后以一致配置重启全部副本。配置器拒绝活跃模型许可、HTTP 接收及索引事务槽位。数值默认值是初始容量，不代表吞吐量或延迟保证。
 
 接收先检查幂等性，再检查根请求数。运行任务、自动重试及洞察窗口中每个尚未结束的来源继续占据根槽位；显式重试需要新槽位。到达接收上限后，精确回执复用及未变化画像刷新仍可执行。来源删除清理豁免，避免队列满时无法删除来源。URL 路径在抓取前进行轻量队列预检，接收字节时重复权威检查。
@@ -203,4 +207,4 @@ API 在返回操作回执前提交资源修订或来源全版本排除。删除�
 
 ## 5. 当前实现状态
 
-已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（打包默认：索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。本版变更与升级步骤见 [v0.3.5 发布记录（英文）](../releases/0.3.5.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。
+已实现的核心包括合格会话及文档索引、有支持的 L1/L2 发布、fast/normal/deep 带引用召回、默认及具名持久化画像、显式刷新及继承的自动刷新（默认在索引稳定后增量刷新，最短间隔 24 小时）、临时自定义画像、带类型的记忆和来源生命周期、诊断记录、可移植导出及 Memory Inspector。从 v0.1.0 升级时，启动新版 API 和工作进程前应用包括 0038、0039 在内的全部待处理迁移。[评测证据](benchmarks.md)记录 LongMemEval S 和 BEAM-10M 所评估的版本。本版变更与升级步骤见 [v0.3.6 发布记录（英文）](../releases/0.3.6.md)，早期服务商检查见 [v0.0.1 候选证据（英文）](../release-evidence.md)。物理多机故障、数据库高可用、备份恢复，以及达到采用规模时的用户列表查询成本，均是独立且尚未验证的边界。
