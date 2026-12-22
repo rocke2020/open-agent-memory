@@ -369,7 +369,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `auth` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
-| `auth.mode` | "standalone"、"api_key" 或 null | `null` | 独立部署解析为 `none` 或 `shared_key`。标准部署采用 `api_key`。省略或设为 null 时，全新数据库使用仅限环回地址的 `none`，已有活跃根密钥时使用 `api_key`。 |
+| `auth.mode` | "standalone"、"api_key" 或 null | `null` | 省略字段时继承镜像或源码的默认值。`standalone` 解析为 `none` 或 `shared_key`。标准镜像采用 `api_key`。设为 `null` 时，全新无密钥数据库使用仅限环回地址的 `none`，已有活跃根密钥时使用 `api_key`。[认证模式](../docs/zh/authentication.md) |
 | `auth.root_key_env` | 字符串长度 ≥ 1 | `"OAM_ROOT_API_KEY"` | 根 API 凭据所在环境变量名，用于引导和管理。 |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` 或 null | `null` | 授权一把有效的管理员密钥编辑整个部署的召回设置。每个 API 副本均需设置这两个 ID。 |
 | `auth.cache_ttl_seconds` | 整数 > 0 | `30` | 进程内凭据缓存秒数，也限制缓存撤销传播延迟。 |

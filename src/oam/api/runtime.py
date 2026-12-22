@@ -30,7 +30,7 @@ from oam.auth.credentials import (
     digest_secret,
     issue_credential,
 )
-from oam.auth.modes import RequestActor, StandaloneAccess
+from oam.auth.modes import InspectorAccess, RequestActor, StandaloneAccess
 from oam.auth.repository import AuthRepository, UserDenied
 from oam.capacity import PostgresCapacity
 from oam.config import (
@@ -133,7 +133,7 @@ class APIRuntime(Protocol):
 
     def list_users(
         self,
-        actor: str | None,
+        actor: str | InspectorAccess | None,
         *,
         limit: int,
         offset: int,
@@ -503,11 +503,14 @@ class DatabaseRuntime:
         with self.pool.connection() as connection:
             return connection.execute("SELECT oam_has_active_root()").fetchone()[0] is True
 
+    def active_credential(self, secret: str) -> AuthenticatedPrincipal | None:
+        with self.pool.connection() as connection:
+            return self._auth.lookup_credential(connection, digest_secret(secret))
+
     def has_active_administrator(
         self, secret: str, selection: MemorySettingsAdministrator | None = None
     ) -> bool:
-        with self.pool.connection() as connection:
-            principal = self._auth.lookup_credential(connection, digest_secret(secret))
+        principal = self.active_credential(secret)
         return (
             principal is not None
             and principal.role == "administrator"
@@ -1346,7 +1349,7 @@ class DatabaseRuntime:
 
     def list_users(
         self,
-        actor: str | None,
+        actor: str | InspectorAccess | None,
         *,
         limit: int,
         offset: int,
@@ -1359,9 +1362,14 @@ class DatabaseRuntime:
                         "SELECT oam_list_local_users(%s,%s,%s)", (limit, offset, last_write_at_gte)
                     ).fetchone()
                 else:
+                    digest = (
+                        actor.root_digest
+                        if isinstance(actor, InspectorAccess)
+                        else digest_secret(actor)
+                    )
                     row = connection.execute(
                         "SELECT oam_list_users(%s,%s,%s,%s)",
-                        (digest_secret(actor), limit, offset, last_write_at_gte),
+                        (digest, limit, offset, last_write_at_gte),
                     ).fetchone()
         except InvalidAuthorizationSpecification as exc:
             raise AuthenticationFailed from exc
@@ -1977,6 +1985,15 @@ class DatabaseRuntime:
         return record
 
     def _authenticate(self, connection, actor: RequestActor):
+        if isinstance(actor, InspectorAccess):
+            principal = self._auth.lookup_credential(connection, actor.root_digest)
+            if (
+                principal is None
+                or principal.role != "administrator"
+                or principal.tenant_id != actor.tenant_id
+            ):
+                raise AuthenticationFailed
+            return actor
         if isinstance(actor, StandaloneAccess):
             if actor.bearer is None:
                 if connection.execute("SELECT oam_is_unkeyed()").fetchone()[0] is not True:
@@ -2017,7 +2034,11 @@ class DatabaseRuntime:
         create_user: bool = False,
     ):
         principal = self._authenticate(connection, actor)
-        if isinstance(principal, StandaloneAccess):
+        if isinstance(principal, InspectorAccess):
+            principal = self._collection_principal(
+                connection, principal.tenant_id, user_id, "inspector", create_user=False
+            )
+        elif isinstance(principal, StandaloneAccess):
             principal = self._collection_principal(
                 connection, "default", user_id, "standalone-local", create_user=create_user
             )

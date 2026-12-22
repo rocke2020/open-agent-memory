@@ -140,7 +140,26 @@ run_setup "${as_postgres[@]}" oam migrate
 # PostgreSQL peer authentication binds these roles to the non-root OAM OS account.
 OAM_API_DB_PASSWORD='' OAM_QUEUE_DB_PASSWORD='' OAM_CONTENT_DB_PASSWORD='' \
     run_setup "${as_postgres[@]}" psql -X -h "$socket" -U postgres -d oam -f /app/runtime-roles.sql
-unset OAM_MIGRATION_DSN OAM_ROOT_API_KEY
+unset OAM_MIGRATION_DSN
+# A custom operator file can override the image's standalone authentication mode.
+web_login=
+if [[ -n "${OAM_WEB_ACCESS_KEY:-}" ]]; then
+    web_login=$(python - <<'PY'
+import os
+
+from oam.config import load_config
+from oam.paths import default_config_path
+from oam.startup import inspector_key
+
+config = load_config(os.environ.get("OAM_CONFIG", default_config_path())).config
+if inspector_key(config, os.environ):
+    print("enabled")
+PY
+    )
+fi
+if [[ "$web_login" != enabled ]]; then
+    unset OAM_ROOT_API_KEY OAM_WEB_ACCESS_KEY
+fi
 
 export OAM_API_DSN="host=$socket dbname=oam user=oam_api_login"
 export OAM_WORKER_QUEUE_DSN="host=$socket dbname=oam user=oam_queue_login"

@@ -13,11 +13,11 @@ Global routes expose service status and configuration without returning retained
 - `GET /health/live` reports process liveness only.
 - `GET /health/ready` returns `200` only when bounded database/schema checks, enabled model configuration, model admission and applicable embedded-worker checks succeed; otherwise it returns `503` with a safe reason. It never performs model calls and does not certify provider reachability or full release acceptance.
 - `GET /v1/capabilities` publishes contract/configuration/current indexing-recipe identity, implemented features and effective limits. Inspect `limits.search.default_recall_level` and each preset under `limits.search` for deployment defaults. Read the collection settings for personal overrides. The `features.deep_recall` flag identifies support for the Deep preset. Check actual service readiness separately.
-- `GET /ui/` serves the same-origin Inspector client with no embedded content or persisted credential.
+- `GET /ui/` serves the same-origin Inspector client without embedded user content or API keys. Source builds advertise [separate Inspector sign-in](authentication.md#separate-inspector-sign-in-source-builds) through `features.inspector_web_login`. A web session uses an HttpOnly cookie and cannot administer users, credentials or deployment settings.
 
 ## 2. Administration
 
-The standalone source image sets `auth.mode: standalone`. On a fresh installation, `GET /v1/capabilities` reports `auth_mode: none`. A client can list users in the default tenant and access the collection selected by the request’s user ID. The first accepted conversation or Resource creates that user’s collection. A recall for a user ID with no collection returns HTTP 404 (`UserUnavailable`). Anyone who can reach this endpoint can read and change those memories. Supplying a root key during bootstrap selects `shared_key`. The root bearer can access collections in its tenant, and an existing user key remains limited to its own user. The standard image uses the per-user `api_key` mode described below.
+Read `auth_mode` from `GET /v1/capabilities` before choosing a credential. See [Authentication modes](authentication.md) for image defaults, setup and access checks. In standalone mode, the first conversation or Resource accepted without a key or with the shared root key creates the collection. Recall for an unknown user returns HTTP 404 (`UserUnavailable`).
 
 | Configuration (`auth.mode`) | Runtime (`auth_mode`) | How OAM selects a collection |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ The standalone source image sets `auth.mode: standalone`. On a fresh installatio
 | `standalone`, active root | `shared_key` | A root key selects its tenant. The application authenticates the caller and sets the authorized user ID. A personal key stays bound to its user. |
 | `api_key` | `api_key` | A personal key determines both tenant and user. A root key can manage users and credentials but cannot open their personal content. |
 
-If the mode is omitted, a fresh rootless database selects loopback-only `none` and a database with an active root selects `api_key`. Incomplete bootstrap or a keyed database without an active root prevents startup. See [bootstrap and upgrades](operations.md#3-bootstrap-and-credentials).
+When `auth.mode` resolves to `null`, a fresh rootless database selects loopback-only `none` and a database with an active root selects `api_key`. Incomplete bootstrap or a keyed database without an active root prevents startup. See [bootstrap and upgrades](operations.md#3-bootstrap-and-credentials).
 
 OAM ignores `X-OAM-Tenant`, `X-OAM-User` and `X-OAM-Role`. For example, companies A and B can each have a user `1001`. With shared keys, the application must select the credential for the authenticated company and set the path or body user ID from the authorized session. Keep root keys on the server. Giving a root key to an individual lets that person select other users in the same tenant.
 

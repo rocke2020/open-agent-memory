@@ -114,6 +114,8 @@ OAM_DSH_USER_ID=dsh-personal
 | `open-agent-memory-standalone` | 内置 PostgreSQL 和 pgvector | 内置 EmbeddingGemma 2 或外部端点 | 全新安装时无认证 | [快速开始](#1-准备配置) |
 | `open-agent-memory` | 独立 PostgreSQL 和 pgvector | 单独配置嵌入服务 | 每用户 API 密钥 | [Docker Compose](deploy/README_CN.md#1-准备配置) |
 
+参阅[认证模式](docs/zh/authentication.md)，了解如何选择无密钥访问、共享密钥或每用户密钥，以及如何查看服务当前使用的模式。
+
 ## 使用 0.3.5 仓库镜像并启用认证
 
 以下步骤使用新数据卷，为 0.3.5 仓库镜像和 0.3.5 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.5`。

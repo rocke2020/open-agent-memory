@@ -34,6 +34,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.formparsers import MultiPartException
 
 from oam import __version__
+from oam.api import inspector_session
 from oam.api.admission import RETRY_AFTER_SECONDS, RequestAdmissionMiddleware
 from oam.api.runtime import (
     APIRuntime,
@@ -47,7 +48,8 @@ from oam.auth.administration import (
     CredentialAuthenticationFailed,
     CredentialPrincipalUnavailable,
 )
-from oam.auth.modes import RequestActor, StandaloneAccess
+from oam.auth.credentials import digest_secret
+from oam.auth.modes import InspectorAccess, RequestActor, StandaloneAccess
 from oam.capacity import CapacityUnavailable
 from oam.config import ConfigurationError, OAMConfig, load_config
 from oam.contracts.conversation_batching import (
@@ -148,7 +150,7 @@ from oam.resources.pdf import PDF_READER_MAX_FIGURES
 from oam.resources.types import PdfFigureOutOfRange, PdfPageOutOfRange
 from oam.resources.url_fetch import ResourceFetchUnavailable
 from oam.retrieval.service import RecallUnavailable
-from oam.startup import validate_model_environment
+from oam.startup import inspector_key, validate_model_environment
 from oam.workers.runner import WorkerRunner
 
 CSP = "; ".join(
@@ -224,6 +226,8 @@ def create_app(
     if configured_root == "":
         raise ConfigurationError("configured root key cannot be empty")
     auth_mode = resolved.config.auth.mode
+    web_key = inspector_key(resolved.config, os.environ)
+    web_login: inspector_session.InspectorLogin | None = None
     owned_runtime: DatabaseRuntime | None = None
     if runtime is None:
         dsn = os.environ.get(resolved.config.database.api_dsn_env)
@@ -242,13 +246,24 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
+        nonlocal web_login
         try:
             if owned_runtime is not None:
                 owned_runtime.open()
-                if configured_root is not None and not owned_runtime.has_active_administrator(
-                    configured_root
-                ):
-                    raise ConfigurationError("configured root key is not active in this database")
+                if configured_root is not None:
+                    root = owned_runtime.active_credential(configured_root)
+                    if root is None or root.role != "administrator":
+                        raise ConfigurationError(
+                            "configured root key is not active in this database"
+                        )
+                    if web_key is not None:
+                        if owned_runtime.active_credential(web_key.decode()) is not None:
+                            raise ConfigurationError(
+                                "OAM_WEB_ACCESS_KEY must be separate from API credentials"
+                            )
+                        web_login = inspector_session.InspectorLogin(
+                            web_key, InspectorAccess(digest_secret(configured_root), root.tenant_id)
+                        )
                 if auth_mode == "standalone":
                     stored_mode = owned_runtime.choose_auto_auth_mode()
                     app.state.auth_mode = "none" if stored_mode == "none" else "shared_key"
@@ -265,6 +280,7 @@ def create_app(
                 app.state.worker.start()
             yield
         finally:
+            web_login = None
             if app.state.worker is not None:
                 await asyncio.to_thread(app.state.worker.shutdown)
             if owned_runtime is not None:
@@ -292,7 +308,23 @@ def create_app(
         admin_route = _is_admin_route(path)
         local_directory = mode == "none" and request.method == "GET" and path == "/v1/users"
         operator_authenticated = matches_operator_key(bearer_secret)
-        if path.rstrip("/") in OPERATOR_ROUTES:
+        inspector = request.headers.get("x-oam-inspector")
+        if inspector == "session" and requires_bearer:
+            directory = request.method == "GET" and path == "/v1/users"
+            collection = path.startswith("/v1/users/") and not admin_route
+            if not inspector_session.same_origin(request):
+                response = inspector_session.denied(403)
+            elif web_login is None or not web_login.valid(
+                request.cookies.get(inspector_session.COOKIE, "")
+            ):
+                response = inspector_session.denied(401)
+            elif not (directory or collection or path in ("/v1/recall", "/v1/retain")):
+                response = inspector_session.denied(403)
+            else:
+                request.state.actor = web_login.access
+                response = await call_next(request)
+            response.headers["Cache-Control"] = "private, no-store"
+        elif path.rstrip("/") in OPERATOR_ROUTES:
             if not operator_enabled:
                 response = JSONResponse(
                     {"detail": {"code": "CapabilityUnavailable", "retryable": False}},
@@ -330,7 +362,13 @@ def create_app(
             )
         else:
             actor: RequestActor | None = None if local_directory else bearer_secret
-            if requires_bearer and not admin_route and mode in ("none", "shared_key"):
+            personal = web_login is not None and inspector == "personal"
+            if (
+                requires_bearer
+                and not admin_route
+                and mode in ("none", "shared_key")
+                and not personal
+            ):
                 actor = StandaloneAccess(bearer_secret if mode == "shared_key" else None)
             request.state.actor = actor
             response = await call_next(request)
@@ -588,6 +626,7 @@ def create_app(
                 "planner": config.models.binding_for("planner") is not None,
                 "profiles": runtime is not None and config.profile.enabled,
                 "inspector": True,
+                "inspector_web_login": web_login is not None,
                 "operator_memory_settings": operator_enabled,
                 "administrator_memory_settings": settings_runtime is not None
                 and settings_administrator is not None,
@@ -685,6 +724,12 @@ def create_app(
         return result
 
     app.include_router(settings_router)
+
+    @app.api_route("/ui/session", methods=["POST", "DELETE"], include_in_schema=False)
+    async def web_session(request: Request) -> Response:
+        response = await inspector_session.exchange(request, web_login)
+        response.headers["Cache-Control"] = "private, no-store"
+        return response
 
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
     async def inspector() -> HTMLResponse:

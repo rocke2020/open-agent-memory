@@ -114,6 +114,8 @@ Tell DSH “Remember that I prefer vegetarian meals and train travel.” After t
 | `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Quick Start](#1-prepare-your-settings) |
 | `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
+See [Authentication modes](docs/authentication.md) to choose between keyless access, a shared key and per-user keys, or check which mode your server uses.
+
 ## Run the 0.3.5 registry image with authentication
 
 Use a fresh volume and the settings below for an authenticated setup with the 0.3.5 registry image and DSH plugin 0.3.5. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.5` in the startup command.

@@ -27,7 +27,7 @@ def inspector(tmp_path):
             thread.join()
 
 
-@pytest.mark.parametrize("mode", ["none", "shared_key"])
+@pytest.mark.parametrize("mode", ["none", "shared_key", "web"])
 def test_picker_opens_and_switches_collections_with_deployment_access(inspector, mode):
     page, url = inspector
     expected_key = "Bearer root-fixture" if mode == "shared_key" else None
@@ -45,7 +45,10 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
             {"x-oam-user", "x-oam-tenant"}.intersection(route.request.headers)
         )
         if parsed.path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": mode, "features": {}})
+            route.fulfill(json=capabilities(mode))
+            return
+        if mode == "web" and not has_session(route):
+            route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
             return
         if credential != expected_key:
             route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
@@ -84,7 +87,25 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
         route.fulfill(json=data)
 
     page.route("**/v1/**", respond)
+    page.route("**/ui/session", web_session)
     page.goto(f"{url}?tenant=ignored")
+    if mode == "web":
+        entry = page.get_by_label("Web access key", exact=True)
+        entry.wait_for()
+        assert requests[-1] == ("/v1/users", None)
+        assert page.locator("#status").inner_text() == ""
+        entry.fill("wrong-key")
+        page.get_by_role("button", name="Unlock collections").click()
+        page.get_by_text("Request failed (Unauthorized).", exact=True).wait_for()
+        assert entry.input_value() == ""
+        entry.fill("web-fixture")
+        page.get_by_role("button", name="Unlock collections").click()
+        page.get_by_role("button", name="alice", exact=True).wait_for()
+        assert entry.input_value() == ""
+        assert "web-fixture" not in page.evaluate(
+            "() => JSON.stringify([location.href, localStorage, sessionStorage, document.cookie])"
+        )
+        page.reload()
     if mode == "shared_key":
         assert not any(path == "/v1/users" for path, _ in requests)
         page.get_by_label("Shared API key", exact=True).fill("root-fixture")
@@ -130,6 +151,15 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     assert not errors
     assert not asserted_identities
 
+    if mode == "web":
+        with page.expect_response("**/ui/session") as logout:
+            page.get_by_role("button", name="Sign out", exact=True).click()
+        assert logout.value.request.method == "DELETE"
+        entry.wait_for()
+        assert page.locator("#collection-picker-items").inner_text() == ""
+        assert page.get_by_text("Evidence owned by bob", exact=True).count() == 0
+        page.reload()
+        entry.wait_for()
     if mode == "shared_key":
         page.get_by_role("button", name="Sign out", exact=True).click()
         page.get_by_label("Shared API key", exact=True).wait_for()
@@ -146,6 +176,51 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
         page.reload()
         assert page.get_by_label("Shared API key", exact=True).input_value() == ""
     assert all(key == expected_key for path, key in requests if path != "/v1/capabilities")
+
+
+def capabilities(mode):
+    if mode == "web":
+        return {"auth_mode": "shared_key", "features": {"inspector_web_login": True}}
+    return {"auth_mode": mode, "features": {}}
+
+
+def has_session(route):
+    assert route.request.headers.get("x-oam-inspector") == "session"
+    assert "authorization" not in route.request.headers
+    return route.request.header_value("cookie") == "session=active"
+
+
+def seed_session(page, url):
+    page.context.add_cookies(
+        [
+            {
+                "name": "session",
+                "value": "active",
+                "domain": urlparse(url).hostname,
+                "path": "/v1/",
+                "httpOnly": True,
+                "sameSite": "Strict",
+            }
+        ]
+    )
+
+
+def web_session(route):
+    request = route.request
+    assert request.headers.get("x-oam-inspector") == "session"
+    assert "authorization" not in request.headers
+    if request.method == "POST":
+        assert request.headers["content-type"] == "application/json"
+        if request.post_data_json != {"key": "web-fixture"}:
+            route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
+            return
+        cookie = "session=active"
+    else:
+        assert request.method == "DELETE"
+        cookie = "session=; Max-Age=0"
+    route.fulfill(
+        status=204, headers={"Set-Cookie": f"{cookie}; HttpOnly; SameSite=Strict; Path=/v1/"}
+    )
 
 
 def test_empty_local_picker_explains_how_collections_appear(inspector):
@@ -196,7 +271,7 @@ def test_pending_directory_page_remains_available_after_switching_in_same_direct
     playwright.expect(toggle).to_have_text("charlie▾")
 
 
-@pytest.mark.parametrize("mode", ["api_key", "shared_key", None])
+@pytest.mark.parametrize("mode", ["api_key", "shared_key", "web", None, "discovery_failure"])
 def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspector, mode):
     page, url = inspector
     paths = []
@@ -206,9 +281,15 @@ def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspec
         path = urlparse(route.request.url).path
         paths.append(path)
         if path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": mode} if mode else {}, status=200 if mode else 503)
+            if mode == "discovery_failure":
+                route.fulfill(status=503, json={})
+            else:
+                route.fulfill(json=capabilities(mode) if mode else {}, status=200 if mode else 503)
             return
         headers = route.request.headers
+        if mode == "web" and path != "/v1/users":
+            assert headers.get("x-oam-inspector") == "personal"
+            assert not route.request.header_value("cookie")
         asserted_identities.extend({"x-oam-user", "x-oam-tenant"}.intersection(headers))
         if (
             not path.startswith("/v1/users/alice/")
@@ -219,7 +300,13 @@ def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspec
         route.fulfill(json={"items": [], "next_after": None})
 
     page.route("**/v1/**", respond)
+    if mode == "discovery_failure":
+        seed_session(page, url)
+        page.route("**/ui/session", web_session)
     page.goto(f"{url}?tenant=ignored")
+    if mode == "web":
+        page.get_by_role("button", name="Personal memory sign-in", exact=True).click()
+        seed_session(page, url)
     if mode == "shared_key":
         page.get_by_label("Shared API key", exact=True).fill("wrong-key")
         page.get_by_role("button", name="Unlock collections", exact=True).click()
@@ -231,15 +318,20 @@ def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspec
     page.get_by_role("button", name="Connect", exact=True).click()
     playwright.expect(page.locator("#scope-label")).to_have_text("alice")
     assert not asserted_identities
-    assert paths.count("/v1/users") == int(mode == "shared_key")
+    assert paths.count("/v1/users") == int(mode in ("shared_key", "web"))
     assert page.get_by_role("button", name="Switch collection", exact=True).is_hidden()
+    if mode == "discovery_failure":
+        page.get_by_role("button", name="Sign out", exact=True).click()
+        page.get_by_label("User ID", exact=True).wait_for()
+        assert not page.context.cookies()
+        return
     page.get_by_role("button", name="Switch user", exact=True).click()
     assert page.locator("#workspace").is_hidden()
     assert page.get_by_label("API credential", exact=True).input_value() == ""
     assert page.get_by_label("User ID", exact=True).evaluate("el => el === document.activeElement")
 
 
-@pytest.mark.parametrize("mode", ["none", "shared_key"])
+@pytest.mark.parametrize("mode", ["none", "shared_key", "web"])
 def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
     page, url = inspector
     directory_key = "Bearer root-fixture" if mode == "shared_key" else None
@@ -248,9 +340,13 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
         path = urlparse(route.request.url).path
         credential = route.request.headers.get("authorization")
         if path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": mode, "features": {"operator_memory_settings": True}})
+            config = capabilities(mode)
+            config["features"]["operator_memory_settings"] = True
+            route.fulfill(json=config)
         elif path == "/v1/operator/memory-settings":
             assert credential == "Bearer operator-fixture"
+            assert "x-oam-inspector" not in route.request.headers
+            assert not route.request.header_value("cookie")
             defaults = {
                 "default_recall_level": "fast",
                 "fast_context_max_tokens": 1800,
@@ -262,6 +358,9 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
             )
         else:
             assert credential == directory_key
+            if mode == "web" and not has_session(route):
+                route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
+                return
             if path == "/v1/users":
                 route.fulfill(
                     json={
@@ -276,7 +375,11 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
                 route.fulfill(json={"items": [], "next_after": None})
 
     page.route("**/v1/**", respond)
+    page.route("**/ui/session", web_session)
     page.goto(url)
+    if mode == "web":
+        page.get_by_label("Web access key", exact=True).fill("web-fixture")
+        page.get_by_role("button", name="Unlock collections").click()
     if mode == "shared_key":
         page.get_by_label("Shared API key", exact=True).fill("root-fixture")
         page.get_by_role("button", name="Unlock collections", exact=True).click()
@@ -311,8 +414,53 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
 
     if mode == "none":
         page.get_by_role("button", name="alice", exact=True).wait_for()
+    elif mode == "web":
+        page.reload()
+        page.get_by_label("Web access key", exact=True).wait_for()
     else:
         assert page.get_by_label("Shared API key", exact=True).input_value() == ""
+
+
+@pytest.mark.parametrize("action", ["lock", "expire", "failed_logout"])
+def test_web_session_lock_and_expiration_clear_collection_data(inspector, action):
+    page, url = inspector
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(json=capabilities("web"))
+        elif not has_session(route):
+            route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
+        elif path == "/v1/users":
+            route.fulfill(json={"items": [{"user_id": "alice"}], "total": 1, "offset": 0})
+        else:
+            route.fulfill(json={"items": [], "next_after": None})
+
+    page.route("**/v1/**", respond)
+    page.route("**/ui/session", web_session)
+    page.goto(url)
+    entry = page.get_by_label("Web access key", exact=True)
+    entry.fill("web-fixture")
+    page.get_by_role("button", name="Unlock collections").click()
+    if action == "failed_logout":
+        page.route(
+            "**/ui/session", lambda route: route.fulfill(content_type="text/html", body="Login")
+        )
+    if action != "expire":
+        page.locator("#lock-collections").click()
+    else:
+        page.get_by_role("button", name="alice", exact=True).click()
+        page.locator("#workspace").wait_for()
+        page.context.clear_cookies()
+        page.locator('[data-view="configs"]').click()
+    entry.wait_for()
+    assert page.locator("#workspace").is_hidden()
+    assert page.locator("#collection-picker-items").inner_text() == ""
+    assert page.locator("#switch-collection-label").text_content() == ""
+    if action == "failed_logout":
+        assert "Sign-out failed" in page.locator("#status").inner_text()
+    else:
+        assert not page.context.cookies()
 
 
 @pytest.mark.parametrize("action", ["load_more", "open"])
@@ -345,15 +493,57 @@ def test_rejected_shared_credential_locks_the_directory(inspector, action):
     assert page.get_by_label("Shared API key", exact=True).input_value() == ""
 
 
-@pytest.mark.parametrize("method", ["GET", "PATCH"])
-def test_late_settings_denial_does_not_close_new_collection(inspector, method):
+@pytest.mark.parametrize("resume, denial", [(False, 503), (False, 401), (True, None)])
+@pytest.mark.parametrize("delete_fails", [False, True])
+def test_web_directory_failure_ends_session_or_warns(inspector, resume, denial, delete_fails):
+    page, url = inspector
+
+    def directory(route):
+        if not has_session(route):
+            route.fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
+        elif resume:
+            route.abort()
+        else:
+            route.fulfill(status=denial, json={"detail": {"code": "DirectoryUnavailable"}})
+
+    def session(route):
+        if delete_fails and route.request.method == "DELETE":
+            route.abort()
+        else:
+            web_session(route)
+
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=capabilities("web")))
+    page.route("**/v1/users?**", directory)
+    page.route("**/ui/session", session)
+    if resume:
+        seed_session(page, url)
+    page.goto(url)
+    entry = page.get_by_label("Web access key", exact=True)
+    if not resume:
+        entry.fill("web-fixture")
+        page.get_by_role("button", name="Unlock collections").click()
+    entry.wait_for()
+    assert page.locator("#workspace").is_hidden()
+    assert page.locator("#collection-picker-items").inner_text() == ""
+    assert bool(page.context.cookies()) == delete_fails
+    status = page.locator("#status").inner_text()
+    if delete_fails:
+        assert "Sign-out failed" in status
+    else:
+        assert ("Unable to reach" if resume else "DirectoryUnavailable") in status
+
+
+@pytest.mark.parametrize(
+    ("method", "mode"), [("GET", "shared_key"), ("PATCH", "shared_key"), ("GET", "web")]
+)
+def test_late_settings_denial_does_not_close_new_collection(inspector, method, mode):
     page, url = inspector
     pending = []
 
     def respond(route):
         path = urlparse(route.request.url).path
         if path == "/v1/capabilities":
-            route.fulfill(json={"auth_mode": "shared_key"})
+            route.fulfill(json=capabilities(mode))
         elif path == "/v1/users":
             route.fulfill(
                 json={"items": [{"user_id": "alice"}, {"user_id": "bob"}], "total": 2, "offset": 0}
@@ -371,8 +561,9 @@ def test_late_settings_denial_does_not_close_new_collection(inspector, method):
 
     page.route("**/v1/**", respond)
     page.goto(url)
-    page.get_by_label("Shared API key", exact=True).fill("root-fixture")
-    page.get_by_role("button", name="Unlock collections").click()
+    if mode == "shared_key":
+        page.get_by_label("Shared API key", exact=True).fill("root-fixture")
+        page.get_by_role("button", name="Unlock collections").click()
     page.get_by_role("button", name="alice", exact=True).click()
     with page.expect_request(lambda r: r.url.endswith("retrieval-settings") and r.method == method):
         page.locator('[data-view="configs"]').click()

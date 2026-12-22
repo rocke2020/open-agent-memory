@@ -369,7 +369,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `auth` | object | mapping | Nested settings. Child fields follow. |
-| `auth.mode` | "standalone", "api_key" or null | `null` | Standalone resolves to `none` or `shared_key`. Standard deployments use `api_key`. Omitted or null selects loopback-only `none` on a fresh database and `api_key` with an active root. |
+| `auth.mode` | "standalone", "api_key" or null | `null` | Omitting the field inherits the image or checkout default. `standalone` selects `none` or `shared_key`. The standard image uses `api_key`. With `null`, a fresh keyless database selects loopback-only `none` and an active root selects `api_key`. [Authentication modes](../docs/authentication.md) |
 | `auth.root_key_env` | string length ≥ 1 | `"OAM_ROOT_API_KEY"` | Environment variable holding the root API credential for bootstrap and administration. |
 | `auth.memory_settings_administrator` | `{tenant_id, credential_id}` or null | `null` | Grants one active administrator credential access to the deployment-wide recall settings editor. Set both IDs on each API replica. |
 | `auth.cache_ttl_seconds` | integer > 0 | `30` | Process-local credential-cache lifetime. Bounds cached revocation delay. |

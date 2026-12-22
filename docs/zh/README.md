@@ -9,6 +9,7 @@ Open Agent Memory（OAM）保存会话和文档，从中学习有来源支撑的
 ## 1. 快速开始
 
 - [保存并召回第一条记忆](start-here.md)带你完成安装、选择用户集合、召回带引用的证据、核对来源，以及在新 Agent 会话中使用记忆。
+- [认证模式](authentication.md)说明 Agent 需要哪种密钥、谁能打开各个集合，以及如何验证访问权限。
 - [通过 HTTP 保存与召回](quickstart.md)提供可直接运行的示例，需要正在运行的服务和用户 ID。若服务要求认证，请提供密钥。
 - [Memory Inspector](memory-web-ui.md)介绍如何连接、浏览记忆和来源、管理文档及创建和刷新具名画像。
 

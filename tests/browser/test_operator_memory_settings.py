@@ -97,6 +97,14 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         page = context.new_page()
         page.set_default_timeout(5000)
         page.route("**/v1/**", respond)
+        # Older servers advertise operator settings without an auth_mode or web sessions.
+        session_requests = []
+
+        def unsupported_session(route):
+            session_requests.append(route.request.method)
+            route.fulfill(status=404)
+
+        page.route("**/ui/session", unsupported_session)
         page.route(
             "**/health/ready",
             lambda route: route.fulfill(
@@ -192,6 +200,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
 
         page.get_by_role("button", name="Sign out", exact=True).click()
         assert not settings.is_visible()
+        assert not session_requests
         assert entry.is_visible()
     finally:
         context.close()

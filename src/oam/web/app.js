@@ -151,6 +151,7 @@
   let pendingResourceListTitles = null;
   const state = {
     authMode: null,
+    webLogin: null, // Unknown until capability discovery succeeds.
     directory: null,
     credential: "",
     operatorCredential: "",
@@ -307,14 +308,22 @@
   }
 
   function request(path, options = {}) {
+    if (state.webLogin && state.directory) return apiRequest(path, { ...options, session: true });
     const headers = new Headers(options.headers || {});
+    if (state.webLogin) headers.set("X-OAM-Inspector", "personal");
     if (state.credential) headers.set("Authorization", `Bearer ${state.credential}`);
     return apiRequest(path, { ...options, headers });
   }
 
-  async function apiRequest(path, { shouldHandleUnauthorized, ...options } = {}) {
+  async function apiRequest(path, { session = false, shouldHandleUnauthorized, ...options } = {}) {
     const directory = state.directory;
-    const response = await fetch(path, { ...options, cache: "no-store" });
+    const generation = state.generation;
+    const headers = new Headers(options.headers);
+    if (session) headers.set("X-OAM-Inspector", "session");
+    const response = await fetch(path, {
+      ...options, headers, cache: "no-store", mode: "same-origin",
+      credentials: state.webLogin && !session ? "omit" : "same-origin",
+    });
     if (!response.ok) {
       let code = `HTTP ${response.status}`;
       try {
@@ -324,9 +333,10 @@
         // The status code remains the safe error when a proxy returns non-JSON.
       }
       const error = new Error(code);
-      if (response.status === 401 && !options.signal?.aborted && (shouldHandleUnauthorized?.() ?? true) &&
-          directory?.credential && directory === state.directory &&
-          new Headers(options.headers).get("Authorization") === `Bearer ${directory.credential}`) {
+      error.status = response.status;
+      if (response.status === 401 && directory && directory === state.directory &&
+          current(generation) && !options.signal?.aborted && (shouldHandleUnauthorized?.() ?? true) &&
+          (session || (directory.credential && headers.get("Authorization") === `Bearer ${directory.credential}`))) {
         showConnection();
         showError(error);
       }
@@ -672,6 +682,7 @@
   async function loadDirectory(directory, offset = 0, focusPage = false) {
     if (directory.loading) return;
     directory.loading = true;
+    const openingWebDirectory = state.webLogin && !state.directory;
     const generation = state.generation;
     const list = byId("collection-picker-items");
     const more = byId("load-more-collections");
@@ -681,7 +692,7 @@
     try {
       const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
       do {
-        const page = await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers })).json();
+        const page = await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers, session: state.webLogin })).json();
         if (!current(generation) && state.directory !== directory) return;
         state.directory = directory;
         const nextOffset = page.offset + page.items.length;
@@ -703,6 +714,7 @@
         status("");
       }
     } catch (error) {
+      if (openingWebDirectory) throw error;
       if (current(generation) || (state.directory === directory && collectionPickerActive())) showError(error);
     } finally {
       directory.loading = false;
@@ -1063,9 +1075,62 @@
     }
   }
 
-  function signOut() {
-    showConnection();
-    status(msg("Signed out. Page-held content and credential were cleared."));
+  async function updateWebSession(method, key) {
+    const response = await apiRequest("/ui/session", {
+      method, session: true, redirect: "error",
+      ...(method === "POST" && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }),
+    });
+    if (response.status !== 204) throw new Error(`HTTP ${response.status}`);
+  }
+
+  async function clearWebSession() {
+    try {
+      await updateWebSession("DELETE");
+      return true;
+    } catch (_) {
+      status(msg("Sign-out failed. Clear this site's cookies before leaving."), true);
+      return false;
+    }
+  }
+
+  async function openWebDirectory(key) {
+    // Keep all sign-in controls unavailable until the cookie exchange and directory read settle.
+    byId("connection").hidden = true;
+    status(msg("Loading collections…"));
+    let loadingDirectory = false;
+    try {
+      if (key !== undefined) await updateWebSession("POST", key);
+      loadingDirectory = true;
+      await loadDirectory({ credential: "", nextOffset: null });
+    } catch (error) {
+      // A 401 is expected on first load, but a successful exchange has set a cookie.
+      if (loadingDirectory && (key !== undefined || error.status !== 401)) {
+        const cleared = await clearWebSession();
+        showConnection();
+        if (!cleared) return;
+      }
+      if (key === undefined && error.status === 401) status("");
+      else showError(error);
+    } finally {
+      byId("connection").hidden = false;
+      if (!state.directory) byId("shared-credential").focus();
+    }
+  }
+
+  async function signOut(operator = false) {
+    // A failed capabilities request can leave a prior cookie behind the personal form.
+    const endSession = state.webLogin !== false;
+    showConnection(operator);
+    if (endSession) {
+      const panel = byId(operator ? "operator-connection" : "connection");
+      panel.hidden = true;
+      status("");
+      const cleared = await clearWebSession();
+      panel.hidden = false;
+      byId(operator ? "operator-credential" : "shared-credential").focus();
+      if (!cleared) return;
+    }
+    status(operator ? "" : msg("Signed out. Page-held content and credential were cleared."));
   }
 
   const personalViews = new Set(["home", "memories", "insights", "entities", "retrieve", "reflect", "resources", "profiles", "request-logs", "configs"]);
@@ -4883,7 +4948,15 @@
     }
     signIn.hidden = features?.operator_memory_settings !== true;
     state.authMode = auth_mode;
+    state.webLogin = auth_mode === "shared_key" && features?.inspector_web_login === true;
+    if (state.webLogin) {
+      const form = byId("shared-connect-form");
+      setText(form.querySelector("label span"), msg("Web access key"));
+      setText(form.querySelector(".form-note"), msg("This browser stays signed in for up to 24 hours. Sign out on shared devices."));
+      setText(byId("use-shared-key"), msg("Use web access key"));
+    }
     showConnection();
+    if (state.webLogin) openWebDirectory();
   }).catch(() => { showConnection(); });
 
   byId("connect-form").addEventListener("submit", connect);
@@ -4892,7 +4965,8 @@
     const input = byId("shared-credential");
     const credential = input.value;
     input.value = "";
-    loadDirectory({ credential, nextOffset: null });
+    if (state.webLogin) openWebDirectory(credential);
+    else loadDirectory({ credential, nextOffset: null });
   });
   byId("use-user-key").addEventListener("click", () => {
     resetContent();
@@ -4922,12 +4996,12 @@
     }
   });
   byId("switch-collection").addEventListener("click", switchCollection);
-  byId("lock-collections").addEventListener("click", signOut);
+  byId("lock-collections").addEventListener("click", () => signOut());
   for (const id of ["show-credential", "show-operator-credential"]) {
     byId(id).addEventListener("change", event => setCredentialVisibility(event.target, event.target.checked));
   }
-  byId("operator-sign-in").addEventListener("click", () => { showConnection(true); status(""); });
-  byId("switcher-operator").addEventListener("click", () => { showConnection(true); status(""); });
+  byId("operator-sign-in").addEventListener("click", () => signOut(true));
+  byId("switcher-operator").addEventListener("click", () => signOut(true));
   byId("personal-sign-in").addEventListener("click", () => { showConnection(); status(""); });
   byId("operator-connect-form").addEventListener("submit", connectOperator);
   for (const control of document.querySelectorAll("[data-operator-view]")) {
@@ -4938,7 +5012,7 @@
   }
   byId("reload-operator-settings").addEventListener("click", () => loadOperatorSettings());
   byId("operator-settings-form").addEventListener("submit", saveOperatorSettings);
-  byId("sign-out").addEventListener("click", signOut);
+  byId("sign-out").addEventListener("click", () => signOut());
   byId("refresh-list").addEventListener("click", () => loadList(false).catch(showError));
   byId("load-more").addEventListener("click", () => {
     if (state.view === "retrieve" && state.latestRetrieval) {

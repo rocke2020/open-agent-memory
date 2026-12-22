@@ -13,11 +13,11 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 - `GET /health/live` 报告 API 进程存活。
 - `GET /health/ready` 执行有界的数据库和模式检查、已启用角色的模型配置检查、模型容量接收检查以及适用的内嵌工作进程检查。通过返回 `200`，失败返回 `503` 及脱敏原因。该检查不调用模型。
 - `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看部署默认值。集合的覆盖值由集合检索设置接口提供。`features.deep_recall` 标明支持 Deep。实际访问能力通过授权的数据操作验证。
-- `GET /ui/` 提供同源 Inspector 客户端。网页资源没有内嵌用户内容或持久化凭据。
+- `GET /ui/` 提供同源 Inspector 客户端，网页资源不内嵌用户内容或 API 密钥。源码构建版本通过 `features.inspector_web_login` 声明是否启用[独立的 Inspector 登录密钥](authentication.md#单独设置-inspector-登录密钥源码构建)。网页会话使用 HttpOnly Cookie，无权管理用户、凭据或部署设置。
 
 ## 2. 管理
 
-独立镜像的源码构建默认使用 `auth.mode: standalone`。在全新数据库上，`GET /v1/capabilities` 返回 `auth_mode: none`。无需凭据即可列出默认租户的用户，并通过请求中的用户 ID 读写对应集合。OAM 接收首个会话或资源时会创建该用户的集合。若用户 ID 尚无集合，召回请求会返回 HTTP 404（`UserUnavailable`）。任何能访问该端口的人都能读取和修改这些记忆。初始化时提供根密钥后，生效模式为 `shared_key`。同一根密钥可访问所属租户的集合，已有用户密钥仍只允许访问其所属用户。标准镜像默认使用下文的 `api_key` 模式。
+选择凭据前，先读取 `GET /v1/capabilities` 返回的 `auth_mode`。镜像默认值、配置方法与访问验证步骤见[认证模式](authentication.md)。在独立模式下，OAM 在无密钥或使用共享根密钥的情况下接收首个会话或资源时创建集合。对未知用户发起召回会返回 HTTP 404（`UserUnavailable`）。
 
 | 配置（`auth.mode`） | 运行时（`auth_mode`） | OAM 如何选择集合 |
 | --- | --- | --- |
@@ -25,7 +25,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 | `standalone`，有活跃根密钥 | `shared_key` | 根密钥确定租户。应用负责认证调用者并指定获授权的用户 ID。个人密钥仍绑定对应用户。 |
 | `api_key` | `api_key` | 个人密钥同时确定租户和用户。根密钥可管理用户和凭据，无权直接打开个人内容。 |
 
-省略认证模式时，全新无密钥数据库使用仅限环回地址的 `none`，有活跃根密钥的数据库使用 `api_key`。初始化未完成或已有密钥却没有活跃根密钥时，服务会拒绝启动。详见[初始化与升级](operations.md#3-初始化与凭据)。
+当 `auth.mode` 的最终配置值为 `null` 时，全新无密钥数据库使用仅限环回地址的 `none`，有活跃根密钥的数据库使用 `api_key`。初始化未完成或已有密钥却没有活跃根密钥时，服务会拒绝启动。详见[初始化与升级](operations.md#3-初始化与凭据)。
 
 OAM 忽略 `X-OAM-Tenant`、`X-OAM-User` 和 `X-OAM-Role`。例如，甲乙两家公司都可以有用户 `1001`。采用共享密钥时，应用须根据已认证的企业选择对应凭据，再根据会话权限设置路径或正文中的用户 ID。根密钥只保存在服务端。持有根密钥的个人可以选择该租户的其他用户。
 

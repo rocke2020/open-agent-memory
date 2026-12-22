@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+MAX_INSPECTOR_LOGIN_BYTES = 4096
+
 
 @dataclass(frozen=True, slots=True)
 class StandaloneAccess:
@@ -12,4 +14,12 @@ class StandaloneAccess:
     bearer: str | None = field(repr=False)
 
 
-RequestActor = str | StandaloneAccess
+@dataclass(frozen=True, slots=True)
+class InspectorAccess:
+    """Server-side binding for an existing-collection session, never a bearer."""
+
+    root_digest: bytes = field(repr=False)
+    tenant_id: str
+
+
+RequestActor = str | StandaloneAccess | InspectorAccess

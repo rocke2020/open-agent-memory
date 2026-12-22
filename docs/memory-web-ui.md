@@ -24,7 +24,7 @@ The sign-in form has no Tenant field. How you choose a collection depends on the
 
 | Authentication mode | Open a collection | Switch collections |
 | --- | --- | --- |
-| Standalone, keyless or shared key | Select a user from the directory. If prompted, enter the shared key to unlock that tenant's directory. A user appears after OAM accepts their first conversation or Resource. | Select the current collection in the header to choose another user from the same authorized directory. |
+| Standalone, keyless or shared key | Select a user from the directory. With a **Web access key** prompt on source builds, sign in with the [separate Inspector key](authentication.md#separate-inspector-sign-in-source-builds). A **Shared API key** prompt uses the tenant's root key. A user appears after OAM accepts their first conversation or Resource. | Select the current collection in the header to choose another user from the same authorized directory. |
 | Personal `api_key` | Enter the user ID and its **user key**. The key identifies the tenant. A root administrator key cannot open personal memory. | Choose **Switch user** and sign in with the other user's ID and key. |
 
 In `api_key` mode, a tenant administrator creates a user with `POST /v1/users` and receives that user's first key once. Ask the operator for the user key if you do not have it. Use **Show API credential** to check the entered key before pressing **Connect**. Submitting clears and masks the field. A successful connection loads the user's current Memories and Resources, and keeps the key in page memory until sign-out or reload. [HTTP API administration](api.md#2-administration)
