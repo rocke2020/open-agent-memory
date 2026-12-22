@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.db.context import bind_user
+from oam.db.pools import direct_transaction, worker_content_transaction
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError
 from oam.operations.repository import PROFILE_REFRESH_ID_SQL
@@ -141,17 +142,19 @@ def process_profile_claim(
     profile_id = "user"
     interrupted = False
 
+    def transaction():
+        if pool is None:
+            return direct_transaction(psycopg.connect(content_dsn))
+        return worker_content_transaction(
+            pool, timeout=config.database.pool_acquire_timeout_seconds
+        )
+
     def receipt_usage(values):
         # A lost Profile attempt can include both selection and generation.
         return {**values, "coverage": "partial"} if interrupted else values
 
     try:
-        connection_context = (
-            pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
-            if pool is not None
-            else psycopg.connect(content_dsn)
-        )
-        with connection_context as connection, connection.transaction():
+        with transaction() as connection:
             bind_user(connection.cursor(), authority)
             _guard(connection, claim, worker_id)
             generation = claim_generation(connection, claim)
@@ -322,12 +325,7 @@ def process_profile_claim(
                 model_stage = None
 
                 def select_candidates(candidate_scope):
-                    connection_context = (
-                        pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
-                        if pool is not None
-                        else psycopg.connect(content_dsn)
-                    )
-                    with connection_context as connection, connection.transaction():
+                    with transaction() as connection:
                         bind_user(connection.cursor(), authority)
                         _guard(connection, claim, worker_id)
                         selected_ids = rank_profile_candidates(
@@ -483,12 +481,7 @@ def process_profile_claim(
                 max_content_bytes=config.profile.max_content_bytes,
                 append_exact_values=instruction is None,
             )
-        connection_context = (
-            pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
-            if pool is not None
-            else psycopg.connect(content_dsn)
-        )
-        with connection_context as connection, connection.transaction():
+        with transaction() as connection:
             bind_user(connection.cursor(), authority)
             _guard(connection, claim, worker_id)
             current = load_profile_inputs(
@@ -625,12 +618,7 @@ def process_profile_claim(
         attempt_usage: dict[str, object] = dict(usage)
         if embedding_usage:
             attempt_usage["embedding_usage"] = embedding_usage
-        connection_context = (
-            pool.connection(timeout=config.database.pool_acquire_timeout_seconds)
-            if pool is not None
-            else psycopg.connect(content_dsn)
-        )
-        with connection_context as connection, connection.transaction():
+        with transaction() as connection:
             bind_user(connection.cursor(), authority)
             connection.execute(
                 "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE", key

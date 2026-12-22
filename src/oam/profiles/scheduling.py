@@ -14,6 +14,7 @@ from psycopg.types.json import Jsonb
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig, ProfileConfig
 from oam.db.context import bind_user
+from oam.db.pools import worker_content_transaction
 from oam.operations.repository import (
     PROFILE_REFRESH_ID_SQL,
     OperationNotCancellable,
@@ -270,7 +271,7 @@ def admit_scheduled_profile(
         "worker", tenant_id, f"user:{user_id}", user_id, frozenset({"memory:read", "memory:append"})
     )
     key = (tenant_id, user_id)
-    with pool.connection() as connection, connection.transaction():
+    with worker_content_transaction(pool) as connection:
         bind_user(connection.cursor(), authority)
         user = connection.execute(
             "SELECT profile_refresh_overrides FROM users WHERE tenant_id=%s AND user_id=%s "

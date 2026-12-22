@@ -21,6 +21,7 @@ from oam.db.conversation_batching import (
     message_sizes,
 )
 from oam.db.interaction_admission import interaction_command
+from oam.db.pools import worker_content_transaction
 from oam.db.queue_admission import QueueAdmissionFull
 from oam.db.sources import SourceRepository
 
@@ -92,7 +93,7 @@ def _materialize_one(
         principal_id="conversation-batching",
         capabilities=frozenset({"memory:append"}),
     )
-    with content_pool.connection() as connection:
+    with worker_content_transaction(content_pool) as connection:
         if not lock_conversation_user(connection, authority):
             return 0
         due = connection.execute(

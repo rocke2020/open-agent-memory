@@ -12,7 +12,7 @@ from test_core_http import ROOT, SyntheticIndexModels, use_created_user_key
 from test_core_http import core_database as core_database
 
 from oam.config import load_config
-from oam.db.pools import create_worker_pools
+from oam.db.pools import create_worker_pools, worker_content_transaction
 from oam.workers.index_source import process_one
 
 pytestmark = pytest.mark.integration
@@ -73,6 +73,39 @@ async def test_retain_interaction_assigns_identity_and_reuses_exact_logical_requ
     assert (
         await client.post("/v1/retain", json=body, headers={"Idempotency-Key": "chat"})
     ).status_code == 409
+
+
+def test_healthy_worker_content_checkout_sends_no_probe(core_database):
+    dsn, _, _ = core_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    with (
+        closing(create_worker_pools(config, queue, content)) as pools,
+        psycopg.connect(dsn, autocommit=True) as observer,
+    ):
+        with pools.content.connection() as conn:
+            pid = conn.info.backend_pid
+            conn.execute("SELECT 1")
+        activity = "SELECT query_start, query FROM pg_stat_activity WHERE pid = %s"
+        before = observer.execute(activity, (pid,)).fetchone()
+        assert before is not None
+        with pools.content.connection() as conn:
+            assert conn.info.backend_pid == pid
+            assert observer.execute(activity, (pid,)).fetchone() == before
+
+
+def test_explicit_worker_rollback_does_not_reenter_the_transaction(core_database):
+    dsn, _, _ = core_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    with closing(create_worker_pools(config, queue, content)) as pools:
+        with worker_content_transaction(pools.content) as conn:
+            conn.execute("SELECT 1")
+            raise psycopg.Rollback()
+        with worker_content_transaction(pools.content) as conn:
+            assert conn.execute("SELECT current_user").fetchone() == ("oam_content",)
 
 
 @pytest.mark.parametrize("sessions", [1, 4])

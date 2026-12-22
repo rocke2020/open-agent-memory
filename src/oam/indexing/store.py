@@ -22,6 +22,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.capacity import CAPACITY_POLL_SECONDS, CapacityUnavailable
 from oam.config import InsightSourceBatchConfig, OAMConfig
 from oam.db.context import bind_user
+from oam.db.pools import worker_content_transaction
 from oam.indexing.budget import GenerationBudgetRejection
 from oam.indexing.identity import pdf_layout_enabled
 from oam.models.embedding_inputs import EmbeddingInputLimitError
@@ -419,12 +420,13 @@ class IndexStore:
                     self.dsn, connect_timeout=max(1, math.ceil(remaining))
                 )
             else:
-                connection_context = self.pool.connection(
+                connection_context = worker_content_transaction(
+                    self.pool,
                     timeout=min(
                         remaining,
                         self.config.database.pool_acquire_timeout_seconds,
                         OPPORTUNISTIC_POOL_TIMEOUT_SECONDS if nonblocking_read else timeout,
-                    )
+                    ),
                 )
             try:
                 connection = stack.enter_context(connection_context)
@@ -482,7 +484,7 @@ class IndexStore:
             ) as connection:
                 yield connection
         else:
-            with self.pool.connection(timeout=timeout) as connection:
+            with worker_content_transaction(self.pool, timeout=timeout) as connection:
                 yield connection
 
     def guard(self, connection, *, allow_policy_change=False, require_active_generation=False):

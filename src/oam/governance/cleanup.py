@@ -17,6 +17,7 @@ from oam.db.entity_eligibility import (
     ELIGIBLE_ENTITY_MEMBERSHIPS,
     ELIGIBLE_ENTITY_NAME_SUPPORT,
 )
+from oam.db.pools import worker_content_transaction
 from oam.debug.traces import recorded_alias_witnesses, recorded_path_nodes
 from oam.indexing.store import input_digest
 from oam.profiles.delta import prune_profile_baseline
@@ -231,6 +232,10 @@ def _prune_entities(connection, key, entity_ids, prior_support_ids):
     return prior_support_ids - support_ids
 
 
+def _cleanup_transaction(dsn: str, pool: ConnectionPool | None):
+    return worker_content_transaction(pool) if pool is not None else psycopg.connect(dsn)
+
+
 def cleanup_claim(
     dsn: str, claim: ClaimedWork, worker_id: str, *, pool: ConnectionPool | None = None
 ) -> None:
@@ -239,8 +244,7 @@ def cleanup_claim(
         "worker", claim.tenant_id, "worker", claim.user_id, frozenset({"source:delete"})
     )
     try:
-        connection_context = pool.connection() if pool is not None else psycopg.connect(dsn)
-        with connection_context as connection:
+        with _cleanup_transaction(dsn, pool) as connection:
             bind_user(connection.cursor(), authority)
             connection.execute(
                 "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE", key
@@ -444,7 +448,7 @@ def cleanup_removal_claim(
         claim.user_id,
         frozenset({"source:delete", "memory:read"}),
     )
-    connection_context = pool.connection() if pool is not None else psycopg.connect(dsn)
+    connection_context = _cleanup_transaction(dsn, pool)
     try:
         with connection_context as connection:
             bind_user(connection.cursor(), authority)
@@ -671,8 +675,7 @@ def _mark_removal_failed(
     pool: ConnectionPool | None = None,
 ) -> None:
     key = (claim.tenant_id, claim.user_id)
-    connection_context = pool.connection() if pool is not None else psycopg.connect(dsn)
-    with connection_context as connection:
+    with _cleanup_transaction(dsn, pool) as connection:
         bind_user(connection.cursor(), authority)
         row = connection.execute(
             "UPDATE work_units SET status=CASE WHEN attempts_remaining>0 THEN 'queued' "
@@ -709,8 +712,7 @@ def _mark_failed(
     pool: ConnectionPool | None = None,
 ) -> None:
     key = (claim.tenant_id, claim.user_id)
-    connection_context = pool.connection() if pool is not None else psycopg.connect(dsn)
-    with connection_context as connection:
+    with _cleanup_transaction(dsn, pool) as connection:
         bind_user(connection.cursor(), authority)
         row = connection.execute(
             "UPDATE work_units SET status=CASE WHEN attempts_remaining>0 THEN 'queued' "

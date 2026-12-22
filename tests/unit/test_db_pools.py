@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from types import SimpleNamespace
+from unittest.mock import Mock
 
+import psycopg
 import pytest
+from psycopg_pool import PoolTimeout
 
-from oam.db.pools import create_worker_pools
+from oam.db.pools import create_worker_pools, worker_content_transaction
 
 
 class FakePool:
@@ -84,3 +88,47 @@ def test_worker_pool_content_constructor_failure_closes_queue(monkeypatch):
     with pytest.raises(RuntimeError, match="content pool construction failed"):
         create_worker_pools(config, "queue-dsn", "content-dsn")
     assert FailingPool.created[-1].closed
+
+
+@pytest.mark.parametrize("failure", ["begin", "cancel", "body", "commit", "timeout"])
+def test_only_broken_begin_can_retry_once_with_remaining_time(monkeypatch, failure):
+    clock = iter([10.0, 11.5])
+    monkeypatch.setattr("oam.db.pools.monotonic", lambda: next(clock))
+    timeouts = []
+    events = []
+
+    @contextmanager
+    def transaction():
+        if failure in {"begin", "timeout"}:
+            raise psycopg.OperationalError("broken begin")
+        if failure == "cancel":
+            raise psycopg.errors.QueryCanceled("cancelled begin")
+        yield
+        if failure == "commit":
+            raise psycopg.OperationalError("commit outcome unknown")
+
+    @contextmanager
+    def checkout(*, timeout):
+        timeouts.append(timeout)
+        try:
+            yield Mock(transaction=transaction, broken=failure != "cancel")
+        finally:
+            events.append("returned")
+
+    pool = Mock(connection=checkout, check=lambda: events.append("check"))
+    timeout = 1.0 if failure == "timeout" else 5.0
+    expected_error = PoolTimeout if failure == "timeout" else psycopg.OperationalError
+    with pytest.raises(expected_error), worker_content_transaction(pool, timeout=timeout):
+        events.append("body")
+        if failure == "body":
+            raise psycopg.OperationalError("body failed")
+
+    assert timeouts == ([5.0, 3.5] if failure == "begin" else [timeout])
+    if failure == "begin":
+        assert events == ["returned", "check", "returned"]
+    elif failure == "timeout":
+        assert events == ["returned", "check"]
+    elif failure == "cancel":
+        assert events == ["returned"]
+    else:
+        assert events == ["body", "returned"]

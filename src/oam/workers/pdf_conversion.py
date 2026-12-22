@@ -24,6 +24,7 @@ from oam.db.pdf_renditions import (
     require_pdf_capabilities,
     require_pdf_upload_writer,
 )
+from oam.db.pools import direct_transaction, worker_content_transaction
 from oam.models.runtime import UNDISPATCHED_USAGE, ModelOutputError, Usage
 from oam.resources.originals import OriginalDescriptor
 from oam.resources.types import PdfConversionUnavailable
@@ -111,11 +112,13 @@ class ConversionJob:
     def transaction(self):
         timeout = self.config.database.pool_acquire_timeout_seconds
         connection_context = (
-            self.pool.connection(timeout=timeout)
+            worker_content_transaction(self.pool, timeout=timeout)
             if self.pool is not None
-            else psycopg.connect(self.content_dsn, connect_timeout=math.ceil(timeout))
+            else direct_transaction(
+                psycopg.connect(self.content_dsn, connect_timeout=math.ceil(timeout))
+            )
         )
-        with connection_context as connection, connection.transaction():
+        with connection_context as connection:
             bind_user(
                 connection.cursor(),
                 AuthorizedUser(
