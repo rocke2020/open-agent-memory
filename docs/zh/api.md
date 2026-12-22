@@ -132,7 +132,7 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 }
 ```
 
-文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。在检查器的“添加资料”表单中，标签可用英文逗号（`,`）或中文逗号（`，`）分隔。
+文档的 JSON 请求或 multipart 元数据可以包含可选的 `labels` 数组，例如 `["deep-learning","algorithm"]`。每份文档最多 32 个标签，每个标签最多 128 个字符，区分大小写。OAM 去除首尾空白并去重。标签不能为空，也不能包含逗号或控制字符。`source:` 和 `owner:` 命名空间要求冒号后有非空值。`owner:` 命名空间的标签不能通过公开资料写入接口设置，仅可作为列表过滤值以检查已存储的标签。`source:` 标签是可扩展的调用方声明来源，提交集成的调用方负责使用已登记的来源值并完成归属授权。标签不授予访问权限。修订时省略此字段会保留已有标签。持有 `resource:write` 权限的用户可以向 `PUT /v1/users/lin/resources/{resource_id}/labels` 提交 `{"labels":["deep-learning","algorithm"]}` 来替换标签，或提交 `{"labels":[]}` 清空。修改立即生效，沿用当前文档版本和索引。在检查器的“添加资料”表单中，标签可用英文逗号（`,`）或中文逗号（`，`）分隔。
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且标题、文件名或当前已发布段落中包含 “attention” 的文档。查询对这些字段进行不区分大小写的字面子串匹配，也可以精确匹配当前已发布段落的 ID。所有条件先组合筛选，再分页。上传成功后即可按标签和保存的文件名筛选，正文则随段落发布逐步可查。资料和画像数据的列表接口使用 PostgreSQL 16 或更高版本。
 
@@ -171,7 +171,7 @@ PDF 段落可以使用 `page`、`figure` 和 `source_version` 引用原页裁剪
 
 云文档使用提交者的提供方身份导入。导出文件可在 multipart 元数据中携带 `cloud_source`，包含 `provider`、无凭证的 HTTPS `source_url`、`object_id`、带时区的 `fetched_at` 和可选的 `revision`。引文包含这些快照信息及摘要。授权获取方式、导出格式和集合选项见[云文档导入客户端](../../integrations/resource-import/README.md)。
 
-保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，请求体中 `user_id` 必须匹配，`document_id` 可省略（由路径标识资源）或提供匹配值，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试复用回执。文档始终属于证据资源。
+保存格式由 OAM 分配 `source_id`、`message_id`、`source_version`，也不接收调用方填入的 `expected_active_version`、`byte_length` 或 `sha256`。接收新文档版本时立即排除旧派生内容，新索引可随后完成。比较并修改使用 `PUT /resources/{resource_id}` 及同形状的 JSON 或 multipart，请求体中 `user_id` 必须匹配，`document_id` 可省略（由路径标识资源）或提供匹配值，设置 `update_mode: "replace"`、`Idempotency-Key` 和 `If-Match: <active-version>`。读文件或抓取前先核对当前版本，接收事务中再原子检查。相同键的精确重试在其标签仍满足当前校验策略时复用回执。文档始终属于证据资源。
 
 ### 集合检索设置
 

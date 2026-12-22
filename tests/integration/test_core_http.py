@@ -4055,6 +4055,105 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
         assert (await client.get(path, params=filters)).json()["items"] == []
 
 
+async def test_reserved_resource_labels_validate_writes_and_support_exact_filters(core_database):
+    dsn, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    path = "/v1/users/scope/resources"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        other = await client.post("/v1/users", json={"user_id": "other"})
+        assert other.status_code == 201, other.text
+        await use_created_user_key(client, "scope")
+
+        async def create(label, key):
+            return await client.post(
+                path,
+                json={
+                    "input_type": "document",
+                    "title": "record",
+                    "update_mode": "replace",
+                    "text": "record text",
+                    "labels": [label],
+                },
+                headers={"Idempotency-Key": key},
+            )
+
+        invalid = ("owner:self", "owner:dependent", "owner:", "source:")
+        for index, label in enumerate(invalid):
+            rejected = await create(label, f"reject-{index}")
+            assert rejected.status_code == 422
+            assert rejected.json()["detail"]["code"] == "InvalidResourceRequest"
+        assert (await client.get(path)).json()["items"] == []
+
+        created = await create(" source:clinic_export ", "valid")
+        assert created.status_code == 202, created.text
+        resource_id = created.json()["source_id"]
+        assert (await client.get(path + f"/{resource_id}")).json()["labels"] == [
+            "source:clinic_export"
+        ]
+        assert [
+            item["resource_id"]
+            for item in (await client.get(path, params={"label": "source:clinic_export"})).json()[
+                "items"
+            ]
+        ] == [resource_id]
+
+        rejected = await client.put(
+            path + f"/{resource_id}/labels", json={"labels": ["work", "owner:dependent"]}
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == "InvalidResourceLabelsRequest"
+        revision = {
+            "user_id": "scope",
+            "input_type": "document",
+            "update_mode": "replace",
+            "text": "replacement",
+        }
+        rejected = await client.put(
+            path + f"/{resource_id}",
+            json={**revision, "labels": ["owner:self"]},
+            headers={"Idempotency-Key": "revise-reject", "If-Match": "1"},
+        )
+        assert rejected.status_code == 422
+        assert rejected.json()["detail"]["code"] == "InvalidRetainRequest"
+        detail = (await client.get(path + f"/{resource_id}")).json()
+        assert (detail["labels"], detail["active_version"]) == (["source:clinic_export"], 1)
+        revised = await client.put(
+            path + f"/{resource_id}",
+            json={**revision, "labels": ["source:clinic_export", "work"]},
+            headers={"Idempotency-Key": "revise-ok", "If-Match": "1"},
+        )
+        assert revised.status_code == 202, revised.text
+        detail = (await client.get(path + f"/{resource_id}")).json()
+        assert (detail["labels"], detail["active_version"]) == (
+            ["source:clinic_export", "work"],
+            2,
+        )
+
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE sources SET labels = labels || %s::text[] "
+                "WHERE user_id = 'scope' AND source_id = %s",
+                (["owner:self"], resource_id),
+            )
+        matches = await client.get(path, params={"label": "owner:self"})
+        assert matches.status_code == 200, matches.text
+        assert [item["resource_id"] for item in matches.json()["items"]] == [resource_id]
+        assert "owner:self" in (await client.get(path + f"/{resource_id}")).json()["labels"]
+        other_owner = await client.get(path, params={"label": "owner:dependent"})
+        assert other_owner.status_code == 200, other_owner.text
+        assert other_owner.json()["items"] == []
+
+        client.headers["Authorization"] = f"Bearer {other.json()['secret']}"
+        other_items = await client.get("/v1/users/other/resources", params={"label": "owner:self"})
+        assert other_items.status_code == 200, other_items.text
+        assert other_items.json()["items"] == []
+
+
 @pytest.mark.parametrize(
     "core_database,dimensions",
     [(None, 1024), (2048, 2048), (4001, 4001)],

@@ -204,3 +204,65 @@ async def test_label_edit_obeys_resource_request_admission(client, credential, e
     assert stream.consumed < len(raw)
     if expected == 401:
         assert stream.consumed == 0
+
+
+@pytest.mark.parametrize(
+    "labels,code",
+    [
+        (["owner:self"], "InvalidResourceRequest"),
+        (["owner:dependent"], "InvalidResourceRequest"),
+        (["source:"], "InvalidResourceRequest"),
+    ],
+)
+async def test_resource_create_rejects_reserved_policy_labels(client, labels, code):
+    response = await client.post(
+        "/v1/users/lin/resources",
+        json={
+            "input_type": "document",
+            "title": "record",
+            "update_mode": "replace",
+            "text": "record text",
+            "labels": labels,
+        },
+        headers={"Authorization": "Bearer valid", "Idempotency-Key": "reserved-create"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == code
+
+
+async def test_label_update_rejects_owner_assignment(client):
+    response = await client.put(
+        "/v1/users/lin/resources/doc/labels",
+        json={"labels": ["work", " owner:self "]},
+        headers={"Authorization": "Bearer valid"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "InvalidResourceLabelsRequest"
+
+
+@pytest.mark.parametrize("label", ["owner:", "source:"])
+async def test_resource_filter_rejects_empty_reserved_values(client, label):
+    response = await client.get(
+        "/v1/users/lin/resources",
+        params={"label": label},
+        headers={"Authorization": "Bearer valid"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["query", "label", 0]
+
+
+async def test_multipart_resource_create_rejects_owner_label(client):
+    metadata = {
+        "input_type": "document",
+        "title": "record",
+        "update_mode": "replace",
+        "labels": ["owner:self"],
+    }
+    response = await client.post(
+        "/v1/users/lin/resources",
+        data={"metadata": json.dumps(metadata)},
+        files={"original": ("record.txt", b"record text", "text/plain")},
+        headers={"Authorization": "Bearer valid", "Idempotency-Key": "reserved-multipart"},
+    )
+    assert response.status_code == 422
+    assert response.json()["detail"]["code"] == "InvalidResourceRequest"

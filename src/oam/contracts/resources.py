@@ -29,21 +29,36 @@ ResourceDisplayTitle = Annotated[
 ResourceTitle = Annotated[ResourceDisplayTitle, StringConstraints(min_length=1)]
 RESOURCE_TITLE = TypeAdapter(ResourceTitle)
 
+RESERVED_LABEL_NAMESPACES = ("source:", "owner:")
+
+
+def _check_reserved_label(label: str) -> str:
+    for prefix in RESERVED_LABEL_NAMESPACES:
+        if label.startswith(prefix) and not label[len(prefix) :]:
+            raise ValueError(f"{prefix} label requires a non-empty value")
+    return label
+
+
+def _normalize_document_labels(labels: list[str]) -> list[str]:
+    if any(label.startswith("owner:") for label in labels):
+        raise ValueError("owner labels cannot be assigned through public resource requests")
+    return list(dict.fromkeys(labels))
+
+
 # Commas separate labels in the Inspector. Control characters are invalid in label text.
 ResourceLabel = Annotated[
     str,
     StringConstraints(
         strip_whitespace=True, min_length=1, max_length=128, pattern=r"^[^,\p{Cc}]+$"
     ),
+    AfterValidator(_check_reserved_label),
 ]
 
 
-def _unique_labels(labels: list[str]) -> list[str]:
-    return list(dict.fromkeys(labels))
-
-
 DocumentLabels = Annotated[
-    list[ResourceLabel], Field(max_length=MAX_RESOURCE_LABELS), AfterValidator(_unique_labels)
+    list[ResourceLabel],
+    Field(max_length=MAX_RESOURCE_LABELS),
+    AfterValidator(_normalize_document_labels),
 ]
 
 
