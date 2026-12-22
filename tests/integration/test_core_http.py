@@ -660,6 +660,136 @@ async def test_public_pdf_and_image_retain_to_cited_recall(
     assert ("extraction" in models.generation_calls) is uses_vision
 
 
+@pytest.mark.parametrize(
+    ("text", "query", "expected"),
+    [
+        ("Total 1. 25000000", "25000000", "Total 1. 25000000"),
+        ("Nonrefundable.", "Nonrefundable", "Nonrefundable."),
+        ("        Nonrefundable.", "Nonrefundable", "Nonrefundable."),
+        ("Total 1.25000000\n\nTotal 1. 25000000", "25000000", "Total 1. 25000000"),
+        ("Total 1. 250000\n\nTotal 1.250000\n\n", "250000", "Total 1. 250000\n\n"),
+    ],
+)
+async def test_plain_text_recall_preserves_word_boundaries(
+    core_database, tmp_path, text, query, expected
+):
+    import yaml
+
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    # The first input produces a whitespace-only chunk between two values.
+    # The word spans two indexed passages, even after an unindexed blank prefix.
+    values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
+    values["models"]["embedding"]["tokenizer"] = {"type": "oam-unicode-quarter-v1"}
+    values["chunk"]["ingestion"].update(target_estimated_tokens=2, max_estimated_tokens=2)
+    config_path = tmp_path / "short-passages.yaml"
+    config_path.write_text(yaml.safe_dump(values))
+    config = load_config(config_path).config
+    app = create_app(config_path)
+    models = SyntheticIndexModels()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        uploaded = await client.post(
+            "/v1/users/scope/resources",
+            headers={"Idempotency-Key": "terms"},
+            json={"input_type": "document", "text": text, "indexing_mode": "light"},
+        )
+        assert uploaded.status_code == 202, uploaded.text
+        assert process_one(
+            config,
+            make_conninfo(dsn, options="-c role=oam_queue"),
+            make_conninfo(dsn, options="-c role=oam_content"),
+            models=models,
+            worker_id="terms",
+        )
+        app.state.runtime.models = models
+        response = await client.post(
+            "/v1/recall",
+            json={"user_id": "scope", "query": query, "overrides": {"max_results": 1}},
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        (hit,) = result["items"]
+        assert len(hit["citations"]) >= 2
+        assert expected in hit["text"]
+        assert expected in result["context"]
+
+
+async def test_markdown_recall_keeps_the_exception_beside_the_matched_section(core_database):
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    config_path = ROOT / "configs/oam.yaml"
+    config = load_config(config_path).config
+    app = create_app(config_path)
+    models = SyntheticIndexModels()
+    sections = [
+        "# Scope\nAll staff",
+        "# Policy\nOvernight reimbursement requires a receipt.",
+        "# Exception\nLost receipts require a signed declaration.",
+        "# Directory\nBranch addresses",
+    ]
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        uploaded = await client.post(
+            "/v1/users/scope/resources",
+            headers={"Idempotency-Key": "handbook"},
+            data={"metadata": json.dumps({"input_type": "document", "update_mode": "replace"})},
+            files={"original": ("handbook.md", "\n".join(sections).encode(), "text/markdown")},
+        )
+        assert uploaded.status_code == 202, uploaded.text
+        assert process_one(
+            config,
+            make_conninfo(dsn, options="-c role=oam_queue"),
+            make_conninfo(dsn, options="-c role=oam_content"),
+            models=models,
+            worker_id="handbook",
+        )
+        app.state.runtime.models = models
+        for mode in ("fast", "normal", "deep"):
+            response = await client.post(
+                "/v1/recall",
+                json={
+                    "user_id": "scope",
+                    "query": "overnight reimbursement",
+                    "recall_level": mode,
+                    "overrides": {"max_results": 1},
+                },
+            )
+            assert response.status_code == 200, response.text
+            result = response.json()
+            (hit,) = result["items"]
+            assert sections[1] in hit["text"]
+            assert sections[2] in result["context"]
+            assert sections[0] in result["context"] and sections[3] not in result["context"]
+            assert [c["line_start"] for c in hit["citations"]] == [1, 3, 5]
+            assert result["context_tokens"] == len(
+                tiktoken.get_encoding("o200k_base").encode_ordinary(result["context"])
+            )
+            recorded = await client.get(f"/v1/users/scope/debug/traces/{result['trace_id']}")
+            assert recorded.status_code == 200, recorded.text
+            assert recorded.json()["result"]["context"] == result["context"]
+            replay = await client.post(
+                "/v1/users/scope/replays",
+                json={"trace_id": result["trace_id"], "mode": "reassemble_recorded"},
+            )
+            assert replay.status_code == 200, replay.text
+            assert replay.json()["status"] == "exact"
+
+
 @pytest.mark.parametrize("page_recipe", ["off", "pages", "layout", "primary_text", "primary_image"])
 async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context(
     core_database, tmp_path, page_recipe
@@ -904,6 +1034,28 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                     "context": payload["context"],
                 }
             )
+        if page_recipe == "off":
+            for mode in ("fast", "normal", "deep"):
+                single = await client.post(
+                    "/v1/recall",
+                    json={
+                        "user_id": "scope",
+                        "query": "seal broken sealed backup restart",
+                        "recall_level": mode,
+                        "overrides": {"max_results": 1},
+                    },
+                )
+                assert single.status_code == 200, single.text
+                result = single.json()
+                (hit,) = result["items"]
+                assert target in hit["text"]
+                assert result["context"].count("General safety procedure") == 120
+                assert "Manual overview" not in result["context"]
+                assert len(hit["citations"]) > 1
+                assert {citation["page"] for citation in hit["citations"]} == {2}
+                assert result["context_tokens"] == len(
+                    tiktoken.get_encoding("o200k_base").encode_ordinary(result["context"])
+                )
         if primary_reranker:
             from oam.models.runtime import ModelOutputError, Usage
 

@@ -46,6 +46,7 @@ from oam.retrieval.context import (
     context_token_count,
     corroborated_pair,
     corroboration_anchor,
+    expand_resource_context,
     extend_resource_evidence,
     mentioned_time,
     render_context,
@@ -93,6 +94,7 @@ from oam.tokens import estimate_units, estimated_tokens
 USER_PASSAGE_COMPANION_LIMIT = 16
 PDF_COMPANION_SECONDS = 4.75
 PDF_COMPANION_RETURN_RESERVE_SECONDS = 0.1
+RESOURCE_CONTEXT_RETURN_RESERVE_SECONDS = 0.1
 RELATED_SOURCE_WINDOW_OFFSETS = (0, 1, -1, 2, -2, 3)
 # Speculation may borrow an idle SQL connection without queuing behind required recall work.
 RESOURCE_PREFETCH_CHECKOUT_SECONDS = 0.01
@@ -113,6 +115,25 @@ def _plain_text_resource(item):
         and len(item["citations"]) == 1
         and str(item["citations"][0].get("block", "")).startswith("text:")
     )
+
+
+def _resource_context_seeds(items):
+    pages = set()
+    for item in items:
+        if item["kind"] != "resource_passage" or item["origin"] != "evidence":
+            continue
+        citation = item["citations"][0]
+        if citation.get("content_kind") == "image":
+            continue
+        block = citation.get("block", "")
+        if block.startswith("pdf:"):
+            page = cited_pdf_page(item)
+            if not page or page in pages:
+                continue
+            pages.add(page)
+        elif not block.startswith(("text:", "file:")):
+            continue
+        yield item["unit_id"]
 
 
 def _resource_rerank_slate(read, query, generation, arms, global_ids, limit):
@@ -3181,6 +3202,43 @@ class RecallService:
                 items, context, context_tokens, displaced = addition
                 budget_omissions.extend(displaced)
         selected_ids = {item["unit_id"] for item in items}
+        expansion_deadline = deadline - RESOURCE_CONTEXT_RETURN_RESERVE_SECONDS
+        if (
+            chunks
+            and request.time_window is None
+            and resource_rerank_ids is None
+            and context_tokens < context_limit
+            and time.monotonic() < expansion_deadline
+            and (seeds := tuple(_resource_context_seeds(items)))
+        ):
+
+            def expand_resources():
+                windows, space_before = read("resource_context_members", seeds, generation_id)
+                missing = tuple(
+                    dict.fromkeys(
+                        node
+                        for ids in windows.values()
+                        for node in ids
+                        if node not in hydrated_rows
+                    )
+                )
+                if missing:
+                    hydrated_rows.update((row["unit_id"], row) for row in read("hydrate", missing))
+                return expand_resource_context(
+                    items,
+                    context,
+                    context_tokens,
+                    windows,
+                    hydrated_rows,
+                    context_limit,
+                    expansion_deadline,
+                    space_before,
+                )
+
+            expanded = stage("resource_context", expand_resources)
+            if expanded is not None:
+                items, context, context_tokens, added = expanded
+                selected_ids.update(added)
         context, context_tokens = report_calendar(items, context, context_tokens)
         # A rejected full passage may still appear as a selected adjacent excerpt.
         budget_omissions = [node for node in budget_omissions if node not in selected_ids]
@@ -3324,6 +3382,7 @@ class RecallService:
                         "resource_navigation",
                         "resource_document_guidance",
                         "resource_neighbors",
+                        "resource_context",
                         "source_user_originals",
                         "l2_source_expansion",
                         "local_context_selection",

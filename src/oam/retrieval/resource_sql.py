@@ -344,6 +344,67 @@ OPENINGS = (
     """
 )
 
+# The caller supplies one seed per physical PDF page, or one per admitted text hit.
+CONTEXT_MEMBERS = (
+    "WITH eligible AS NOT MATERIALIZED ("
+    + ELIGIBLE_PASSAGE_UNITS
+    + """), seeds AS MATERIALIZED (
+        SELECT u.tenant_id,u.user_id,u.source_id,u.source_version,u.evidence_id,u.generation_id,
+               u.unit_id,u.ordinal,COALESCE(u.locator->>'page',(u.ordinal+delta)::text) AS position,
+               CASE WHEN delta<>0 AND starts_with(u.locator->>'block','text:')
+                    THEN u.content_text END AS inline_text
+        FROM eligible u JOIN users owner USING (tenant_id,user_id)
+        CROSS JOIN generate_series(-1,1) delta
+        WHERE u.unit_id=ANY(%(ids)s) AND u.kind='resource_passage' AND u.origin='evidence'
+          AND u.generation_id=owner.index_generation_id AND u.generation_id=%(generation)s
+          AND (delta=0 OR NOT u.locator ? 'page')
+    )
+    SELECT s.unit_id AS seed_id,u.unit_id,greatest(s.ordinal,u.ordinal) AS last_ordinal,
+           CASE WHEN s.inline_text IS NOT NULL AND (
+               CASE WHEN u.ordinal<s.ordinal THEN right(u.content_text,1)||left(s.inline_text,1)
+                    ELSE right(s.inline_text,1)||left(u.content_text,1) END
+           ) !~ '[[:space:]]' THEN s.evidence_id END AS inline_id
+    FROM seeds s JOIN eligible u
+      USING (tenant_id,user_id,source_id,source_version,evidence_id,generation_id)
+    WHERE u.kind='resource_passage' AND u.origin='evidence'
+      AND u.locator->>'content_kind' IS DISTINCT FROM 'image'
+      AND COALESCE(u.locator->>'page',u.ordinal::text)=s.position
+    ORDER BY s.unit_id,u.ordinal,u.unit_id
+    """
+)
+
+# Inline text has no offsets. Only return originals and their indexed prefixes
+# when the indexed byte count leaves room for discarded whitespace.
+INLINE_TEXT_GAPS = (
+    "WITH eligible AS NOT MATERIALIZED ("
+    + ELIGIBLE_PASSAGE_UNITS
+    + """), gapped AS MATERIALIZED (
+        SELECT e.tenant_id,e.user_id,e.source_id,e.source_version,e.evidence_id,w.last
+        FROM unnest(%(evidence)s::text[],%(ordinals)s::int[]) w(evidence_id,last)
+        JOIN evidence e USING (evidence_id)
+        WHERE (e.tenant_id,e.user_id)=(%(ann_tenant)s,%(ann_user)s) AND e.status='active'
+          AND octet_length(e.content_text) <> (
+              SELECT sum(octet_length(u.content_text)) FROM search_units u
+              WHERE (u.tenant_id,u.user_id,u.source_id,u.source_version,u.evidence_id)
+                  = (e.tenant_id,e.user_id,e.source_id,e.source_version,e.evidence_id)
+                AND u.generation_id=%(generation)s AND u.kind='resource_passage'
+          )
+    )
+    SELECT p.ids,p.bodies,e.content_text AS original
+    FROM gapped g JOIN evidence e USING (tenant_id,user_id,evidence_id)
+    CROSS JOIN LATERAL (
+        SELECT array_agg(u.unit_id ORDER BY u.ordinal) AS ids,
+               array_agg(u.content_text ORDER BY u.ordinal) AS bodies
+        FROM eligible u
+        WHERE (u.tenant_id,u.user_id,u.source_id,u.source_version,u.evidence_id)
+            = (g.tenant_id,g.user_id,g.source_id,g.source_version,g.evidence_id)
+          AND u.generation_id=%(generation)s AND u.kind='resource_passage' AND u.origin='evidence'
+          AND u.ordinal<=g.last
+        HAVING count(*)>0
+    ) p
+    """
+)
+
 NEIGHBORS = (
     _PASSAGES
     + """

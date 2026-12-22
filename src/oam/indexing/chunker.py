@@ -149,6 +149,17 @@ def chunk_text(
     return tuple(chunks)
 
 
+def published_spans(text: str, published: list[str]) -> Iterator[tuple[int, int]]:
+    """Locate ordered passages in their source, allowing only skipped whitespace."""
+    offset = 0
+    for content in published:
+        start = text.find(content, offset)
+        if not content or start < 0 or text[offset:start].strip():
+            raise ValueError("published passage does not match the source prefix")
+        offset = start + len(content)
+        yield start, offset
+
+
 def resume_chunks(
     text: str,
     published: list[str],
@@ -161,11 +172,7 @@ def resume_chunks(
     """Keep published passage boundaries and chunk only the unprocessed suffix."""
     chunks = []
     offset = 0
-    for content in published:
-        start = text.find(content, offset)
-        if not content or start < 0 or text[offset:start].strip():
-            raise ValueError("published passage does not match the source prefix")
-        end = start + len(content)
+    for content, (start, end) in zip(published, published_spans(text, published), strict=True):
         chunks.append(
             TextChunk(
                 text=content,

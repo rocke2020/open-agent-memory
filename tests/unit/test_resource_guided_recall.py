@@ -114,6 +114,9 @@ class ResourceRepository(DatedRepository):
         assert "rescue" in unit_ids
         return {"rescue": ["neighbor", "rescue"], "global": ["global"]}
 
+    def resource_context_members(self, unit_ids, generation_id):
+        return {}, set()
+
     def record_trace(self, trace_id, policy_epoch, decisions, result):
         self.trace = decisions
         return super().record_trace(trace_id, policy_epoch, decisions, result)
@@ -858,6 +861,141 @@ def test_other_recall_paths_do_not_fetch_document_candidates(guidance, mode, chu
     assert "resource_rerank_ids" not in service.repo.trace
     if mode == "fast":
         assert not service.models.documents
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal", "deep"])
+def test_text_context_spends_only_spare_tokens_and_preserves_split_words(mode):
+    service = ResourceService(guidance=False)
+    service.repo.rows = {
+        "before": resource("before", "general", 0, "Non"),
+        "global": resource("global", "general", 1, "refundable."),
+        "after": resource("after", "general", 2, " Except for delays."),
+    }
+    service.repo.resource_context_members = lambda *_: (
+        {"global": ["before", "global", "after"]},
+        set(),
+    )
+
+    def search(**overrides):
+        return service.search(
+            object(),
+            RecallRequest(
+                user_id="reader", query=TEST_QUERY, recall_level=mode, overrides=overrides
+            ),
+        )
+
+    expanded = search()
+    (hit,) = expanded["items"]
+    assert hit["text"] == "Nonrefundable. Except for delays."
+    assert [c["block"] for c in hit["citations"]] == ["text:0", "text:1", "text:2"]
+    assert [path["nodes"] for path in hit["paths"] if path["arm"] == "resource_window"] == [
+        ["before", "global", "after"]
+    ]
+    exact = context_token_count(expanded["context"])
+    assert search(context_max_tokens=exact)["context"] == expanded["context"]
+    smaller = search(context_max_tokens=exact - 1)
+    assert smaller["items"][0]["text"] == "Nonrefundable."
+    assert smaller["context_tokens"] <= exact - 1
+    service.repo.rows["before"]["time_evidence"] = [{"role": "created", "at": "2026-01-01"}]
+    assert search()["items"][0]["text"] == "refundable. Except for delays."
+
+
+def test_pdf_context_respects_ranked_hits_and_declines_a_partial_page():
+    service = ResourceService(guidance=False)
+    service.repo.rows = {
+        "global": resource("global", "book", 0, "Part "),
+        "middle": resource("middle", "book", 1, "one. "),
+        "last": resource("last", "book", 2, "Part two."),
+        "other": resource("other", "report", 0, "Different document."),
+    }
+    for node, start in (("global", 0), ("middle", 5), ("last", 10)):
+        hit = service.repo.rows[node]
+        end = start + len(hit["text"])
+        hit["citations"][0].update(
+            page=2, block=f"pdf:page:0002:span:{start}:{end}", start=start, end=end
+        )
+    service.repo.dense = lambda *_: [
+        {"unit_id": node, "kind": "resource_passage"} for node in ("global", "other", "last")
+    ]
+    service.repo.resource_context_members = lambda *_: (
+        {"global": ["global", "middle", "last"]},
+        set(),
+    )
+
+    def search(**overrides):
+        return service.search(
+            object(),
+            RecallRequest(
+                user_id="reader", query=TEST_QUERY, recall_level="fast", overrides=overrides
+            ),
+        )
+
+    expanded = search()
+    assert [item["text"] for item in expanded["items"]] == [
+        "Part one. ",
+        "Different document.",
+        "Part two.",
+    ]
+    assert expanded["context"].count("Part two.") == 1
+    tight = search(context_max_tokens=expanded["context_tokens"] - 1)
+    assert [item["text"] for item in tight["items"]] == [
+        "Part ",
+        "Different document.",
+        "Part two.",
+    ]
+    single = search(max_results=1)
+    assert single["items"][0]["text"] == "Part one. Part two."
+    assert "last" not in single["diagnostics"]["context_budget"]["omitted_ids"]
+    fallback = search(max_results=1, context_max_tokens=single["context_tokens"] - 1)
+    assert fallback["items"][0]["text"] == "Part "
+    ranked = service.search(
+        object(),
+        RecallRequest(
+            user_id="reader",
+            query=TEST_QUERY,
+            recall_level="normal",
+            include={"ranked_pages": True},
+            overrides={"max_results": 1},
+        ),
+    )
+    assert ranked["ranked_pages"] == [{"source_id": "book", "source_version": 1, "page": 2}]
+    assert ranked["items"][0]["text"] == "Part one. Part two."
+
+
+def test_overlapping_text_windows_use_the_shared_passage_once_and_preserve_rank():
+    service = ResourceService(guidance=False)
+    service.repo.rows = {
+        "global": resource("global", "general", 0, "First. "),
+        "middle": resource("middle", "general", 1, "Shared exception. "),
+        "last": resource("last", "general", 2, "Last."),
+    }
+    service.repo.dense = lambda *_: [
+        {"unit_id": node, "kind": "resource_passage"} for node in ("global", "last")
+    ]
+    service.repo.resource_context_members = lambda *_: (
+        {"global": ["global", "middle"], "last": ["middle", "last"]},
+        set(),
+    )
+    result = recall(service, "fast")
+    assert [hit["text"] for hit in result["items"]] == ["First. Shared exception. ", "Last."]
+    assert result["context"].count("Shared exception.") == 1
+
+
+def test_library_context_preserves_the_seed_on_partial_lookup_failure():
+    service = ResourceService(guidance=False)
+
+    def unavailable(*_args):
+        raise RuntimeError("unavailable")
+
+    service.repo.resource_context_members = unavailable
+    result = recall(service, allow_partial=True)
+    assert "General discussion." in result["context"]
+    assert "resource_context" in result["diagnostics"]["degraded"]
+    assert not recall(service, chunks=False)["items"]
+    service.repo.rows["global"]["citations"][0].update(
+        block="pdf:page:0001:image", content_kind="image", page=1
+    )
+    assert "resource_context" not in recall(service)["diagnostics"]["executed_stages"]
 
 
 def test_resource_window_falls_back_to_seed_when_complete_window_does_not_fit():

@@ -937,16 +937,127 @@ def _resource_window(item, neighbors, consumed):
     if first == last:
         return None
     members = [by_block[f"text:{index}"] for index in range(first, last + 1)]
+    return _joined_resource(item, members, "\n\n".join(row["text"] for row in members))
+
+
+def _joined_resource(item, members, text):
     ids = [row["unit_id"] for row in members]
     return {
         **item,
-        "text": "\n\n".join(row["text"] for row in members),
+        "text": text,
         "citations": [row["citations"][0] for row in members],
         "paths": [
             *item.get("paths", ()),
             {"arm": "resource_window", "relation": "adjacent_passage", "nodes": ids},
         ],
     }
+
+
+def _resource_body(members, space_before):
+    parts = []
+    previous = None
+    for row in members:
+        citation = row["citations"][0]
+        # File offsets are absolute. PDF offsets restart for each figure or prose section.
+        if previous is not None:
+            if row["unit_id"] in space_before:
+                parts.append(" ")
+            elif not citation["block"].startswith("text:") and (
+                "start" not in citation or previous.get("end") != citation["start"]
+            ):
+                parts.append("\n\n")
+        parts.append(row["text"])
+        previous = citation
+    return "".join(parts)
+
+
+def _resource_expansions(items, windows, rows):
+    """Assign each extra passage to one ranked hit, keeping source order within each hit."""
+    ranked = {hit["unit_id"] for hit in items}
+    claimed = set(ranked)
+    for hit in items:
+        seed = hit["unit_id"]
+        ids = windows.get(seed, ())
+        if seed not in ids or claimed.issuperset(ids):
+            continue
+        compatible = [
+            node
+            for node in ids
+            if node in rows and rows[node]["time_evidence"] == hit["time_evidence"]
+        ]
+        if hit["citations"][0].get("page"):
+            # A page may have several ranked hits. Keep their positions, attaching
+            # each intervening run to the preceding hit, or the first for a prefix.
+            if compatible != ids:
+                continue
+            owner = next(node for node in ids if node in ranked)
+            groups = {}
+            for node in ids:
+                if node in ranked:
+                    owner = node
+                groups.setdefault(owner, []).append(rows[node])
+            yield groups
+        else:
+            members = [rows[node] for node in compatible if node == seed or node not in claimed]
+            if len(members) > 1:
+                claimed.update(compatible)
+                yield {seed: members}
+
+
+def expand_resource_context(items, context, tokens, windows, rows, budget, deadline, space_before):
+    """Use spare tokens without displacing ranked evidence or exceeding the rendered budget."""
+    expansions = list(_resource_expansions(items, windows, rows))
+    if not expansions or time.monotonic() >= deadline:
+        return items, context, tokens, set()
+
+    positions = {item["unit_id"]: index for index, item in enumerate(items)}
+    original = items
+    renderer = _ContextRenderer()
+    # The renderer keys immutable blocks by object identity, including rejected trials.
+    attempts = []
+    added = set()
+
+    def admit(groups):
+        nonlocal items, context, tokens
+        proposed = items.copy()
+        for seed, members in groups.items():
+            if len(members) > 1:
+                index = positions[seed]
+                body = _resource_body(members, space_before)
+                joined = _joined_resource(original[index], members, body)
+                attempts.append(joined)
+                proposed[index] = joined
+        rendered = renderer.render(proposed)[0]
+        size = context_token_count(rendered)
+        if size > budget:
+            return False
+        items, context, tokens = proposed, rendered, size
+        added.update(
+            row["unit_id"]
+            for members in groups.values()
+            for row in members
+            if row["unit_id"] not in positions
+        )
+        return True
+
+    # A collection of short sections can fit in one render. Only compete for
+    # space in rank order when the complete proposal exceeds the budget.
+    if len(expansions) > 1 and admit(
+        {seed: members for group in expansions for seed, members in group.items()}
+    ):
+        return items, context, tokens, added
+    for group in expansions:
+        if time.monotonic() >= deadline:
+            break
+        if admit(group):
+            continue
+        seed, members = next(iter(group.items()))
+        # For text, try each neighbor independently. A PDF page stays atomic.
+        if len(members) != 3 or members[1]["citations"][0].get("page"):
+            continue
+        if not admit({seed: members[:2]}):
+            admit({seed: members[1:]})
+    return items, context, tokens, added
 
 
 def assemble_context(

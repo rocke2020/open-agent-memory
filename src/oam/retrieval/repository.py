@@ -37,6 +37,7 @@ from oam.db.entity_eligibility import (
 from oam.db.entity_eligibility import fact_only_eligible as _fact_only_eligible
 from oam.db.entity_eligibility import scoped_graph_facts as _graph_fact_eligibility
 from oam.db.sources import READ_ORIGINAL_SQL
+from oam.indexing.chunker import published_spans
 from oam.indexing.entity_names import normalize_entity_text, whole_source_mention
 from oam.indexing.identity import pdf_layout_enabled
 from oam.resources.originals import OriginalDescriptor
@@ -1335,6 +1336,45 @@ class RecallRepository:
                 "radius": resource_sql.NEIGHBOR_RADIUS,
             },
         )
+        return self._resource_members(rows)
+
+    def resource_context_members(
+        self, unit_ids: Sequence[str], generation_id: str
+    ) -> tuple[dict[str, list[str]], set[str]]:
+        """Return page or neighbor IDs and the passages following omitted whitespace."""
+        if not unit_ids or not generation_id:
+            return {}, set()
+        rows = self._execute(
+            resource_sql.CONTEXT_MEMBERS, {"generation": generation_id, "ids": list(unit_ids)}
+        )
+        last = {}
+        for row in rows:
+            if evidence := row["inline_id"]:
+                last[evidence] = max(last.get(evidence, 0), row["last_ordinal"])
+        windows = self._resource_members(rows)
+        if not last:
+            return windows, set()
+        prefixes = self._execute(
+            resource_sql.INLINE_TEXT_GAPS,
+            {"generation": generation_id, "evidence": list(last), "ordinals": list(last.values())},
+        )
+        spaces = set()
+        for prefix in prefixes:
+            spans = published_spans(prefix["original"], prefix["bodies"])
+            previous_end = 0
+            try:
+                for node, (start, end) in zip(prefix["ids"], spans, strict=True):
+                    if start > previous_end:
+                        spaces.add(node)
+                    previous_end = end
+            except ValueError:
+                # Never combine passages if their source prefix is no longer available.
+                for node in prefix["ids"]:
+                    windows.pop(node, None)
+        return windows, spaces
+
+    @staticmethod
+    def _resource_members(rows):
         around: dict[str, list[str]] = defaultdict(list)
         for row in rows:
             around[row["seed_id"]].append(row["unit_id"])

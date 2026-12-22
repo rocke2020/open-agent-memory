@@ -381,6 +381,9 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                         save.click()
                     assert reset.value.json()["effective"]["fast.max_results"] == 64
                     page.get_by_role("button", name="Retrieve", exact=True).click()
+                    mode = page.locator("#recall-level")
+                    assert mode.input_value() == "fast"
+                    mode.select_option("")
                     page.locator("#query").fill(query)
                     with page.expect_response("**/v1/recall") as recalled:
                         page.locator("#search-form button").click()
