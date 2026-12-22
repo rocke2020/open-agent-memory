@@ -1342,6 +1342,7 @@ pre {
 
 .status {
   min-height: 1.7rem;
+  overflow-wrap: anywhere;
   margin: 1rem 0;
   color: var(--muted);
 }
@@ -1577,11 +1578,15 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
   margin: .65rem 0;
   border-bottom: 1px solid var(--collection-rule);
 }
+#memory-collections:lang(en) { flex-wrap: nowrap; }
+#memory-collections:lang(en) [data-collection="insights"] { flex-shrink: 0; }
+#original-query { margin-top: .4rem; }
 #memory-collections button {
   border: 0;
   border-bottom: 2px solid transparent;
   border-radius: 0;
-  padding-inline: .65rem;
+  padding-inline: .45rem;
+  font-size: .86rem;
   color: var(--muted);
 }
 #memory-collections button[aria-pressed="true"] {
@@ -1667,6 +1672,22 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
 .collection-event > :first-child { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .collection-event .list-item { border-inline-start: 2px solid var(--collection-rule); }
 .collection-empty { padding: 1.2rem; text-align: center; color: var(--muted); }
+#original-search .actions { margin-top: .55rem; flex-wrap: wrap; }
+.original-row { padding-block: .3rem; }
+.original-row .list-item { gap: .35rem; min-height: 0; }
+.original-row .item-title { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.original-count, .original-link {
+  display: inline-block;
+  font-size: .82rem;
+  padding: .25rem .7rem;
+  color: var(--muted);
+}
+.original-link { min-height: 2rem; border: 0; background: transparent; color: var(--accent); }
+.original-link:hover { text-decoration: underline; }
+.original-message { margin: .9rem 0; padding: .8rem; scroll-margin-top: 5rem; }
+.original-message.matched-message { background: var(--selected); border-inline-start: 3px solid var(--accent); }
+.original-meta { display: flex; flex-wrap: wrap; gap: .6rem; align-items: baseline; color: var(--muted); font-size: .84rem; }
+.original-message .source-text { margin: .45rem 0 0; line-height: 1.65; }
 .memory-constellation { background: radial-gradient(circle, var(--collection-rule) 1px, transparent 1px) 0 0 / 1.25rem 1.25rem; }
 .memory-constellation p { margin: 0; background: var(--surface); padding: .85rem .3rem; color: var(--muted); font-size: .8rem; }
 .memory-constellation svg { display: block; max-height: 51vh; }

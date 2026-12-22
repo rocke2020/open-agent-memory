@@ -29,9 +29,11 @@ class RequestAdmissionMiddleware:
         search = scope["method"] == "POST" and (
             path.rstrip("/") == "/v1/recall"
             or (
-                len(segments) == 4
-                and segments[:2] == ["v1", "users"]
-                and segments[3] in SEARCH_ACTIONS
+                segments[:2] == ["v1", "users"]
+                and (
+                    (len(segments) == 4 and segments[3] in SEARCH_ACTIONS)
+                    or segments[3:] == ["evidence", "search"]
+                )
             )
         )
         write = scope["method"] not in {"GET", "HEAD", "OPTIONS"} and not search

@@ -218,6 +218,10 @@ class APIRuntime(Protocol):
 
     def record_request(self, authority, record) -> None: ...
 
+    def search_evidence(
+        self, actor: RequestActor, user_id: str, *, query: str, after: str | None, limit: int
+    ) -> dict: ...
+
     def list_memories(
         self,
         actor: RequestActor,
@@ -1163,6 +1167,15 @@ class DatabaseRuntime:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
             return entity_graph(connection, authority, query=query)
+
+    def search_evidence(
+        self, actor: RequestActor, user_id: str, *, query: str, after: str | None, limit: int
+    ) -> dict:
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            return SourceInspector().search_evidence(
+                connection, authority, query=query, after=after, limit=limit
+            )
 
     def list_memories(
         self,

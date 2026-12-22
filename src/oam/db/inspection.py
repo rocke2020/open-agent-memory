@@ -20,7 +20,12 @@ from oam.contracts.memory import (
     insight_title,
 )
 from oam.db.context import bind_user
-from oam.db.eligibility import ELIGIBLE_SUPPORT, ELIGIBLE_UNITS
+from oam.db.eligibility import (
+    ELIGIBLE_PASSAGE_UNITS,
+    ELIGIBLE_SUPPORT,
+    ELIGIBLE_UNITS,
+    ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS,
+)
 from oam.db.inspection_relationships import list_memory_entities, memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
 
@@ -39,6 +44,50 @@ RESOURCE_ORIGINAL_VERSION = """NOT EXISTS (
 RESOURCE_METADATA_EVIDENCE = """e.status='active' AND NOT EXISTS (
     SELECT 1 FROM passages p WHERE (p.tenant_id,p.user_id,p.evidence_id)=
     (e.tenant_id,e.user_id,e.evidence_id))"""
+
+EVIDENCE_PREVIEW_CHARS = 240
+_EVIDENCE_PAGE = f"""
+WITH candidates AS (
+    SELECT s.tenant_id,s.user_id,s.source_id,s.active_version,s.created_at,u.unit_id,u.passage_id,
+           (u.locator->>'message_index')::int AS message_index,
+           (u.locator->>'passage_index')::int AS passage_index,
+           u.locator->>'role' AS role,
+           CASE WHEN %(query)s::text='' OR s.source_id=%(query)s THEN NULL
+                ELSE strpos(lower(u.content_text),lower(%(query)s)) END AS hit
+    FROM ({ELIGIBLE_PASSAGE_UNITS}) u
+    JOIN sources s USING (tenant_id,user_id,source_id)
+    WHERE u.kind='passage' AND u.origin='memory' AND s.active_version=u.source_version
+), matched AS (
+    SELECT DISTINCT ON (source_id,active_version) *
+    FROM candidates WHERE hit IS NULL OR hit>0
+    ORDER BY source_id,active_version,
+             CASE WHEN hit IS NULL AND role='user' THEN 0 ELSE 1 END,
+             message_index,passage_index,passage_id
+), boundary AS (
+    SELECT created_at FROM matched WHERE source_id=%(after)s::text
+    UNION ALL SELECT NULL WHERE %(after)s::text IS NULL
+), page AS (
+    SELECT m.* FROM matched m CROSS JOIN boundary b
+    WHERE b.created_at IS NULL OR (m.created_at,m.source_id)<(b.created_at,%(after)s)
+    ORDER BY m.created_at DESC,m.source_id DESC LIMIT %(take)s
+), counts AS (
+    SELECT sp.source_id,count(DISTINCT sp.memory_id) AS memory_count
+    FROM page JOIN ({ELIGIBLE_SUPPORT}) sp USING (tenant_id,user_id,source_id)
+    JOIN ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) f USING (tenant_id,user_id,memory_id)
+    WHERE f.kind='fact'
+    GROUP BY sp.source_id
+)
+SELECT page.source_id,page.active_version,page.created_at,page.passage_id,
+       page.message_index,page.role,
+       substr(u.content_text,greatest(1,least(
+           coalesce(page.hit,1)-greatest(0,%(width)s-length(%(query)s))/2,
+           length(u.content_text)-%(width)s+1)),%(width)s) AS preview,
+       coalesce(counts.memory_count,0) AS memory_count
+FROM boundary LEFT JOIN page ON true
+LEFT JOIN search_units u USING (tenant_id,user_id,unit_id)
+LEFT JOIN counts ON counts.source_id=page.source_id
+ORDER BY page.created_at DESC,page.source_id DESC
+"""
 
 _MEMORY_ITEMS = """
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
@@ -417,6 +466,33 @@ class SourceInspector:
                 "original": json.loads(bytes(row[1])),
                 "passages": [dict(item) for item in passages[:RESOURCE_PASSAGE_LIMIT]],
                 "passages_truncated": len(passages) > RESOURCE_PASSAGE_LIMIT,
+                "policy_epoch": epoch,
+            }
+
+    def search_evidence(
+        self, connection, authority: AuthorizedUser, *, query: str, after: str | None, limit: int
+    ) -> dict:
+        with connection.transaction():
+            epoch = self._admit(connection, authority)
+            with connection.cursor(row_factory=dict_row) as cursor:
+                cursor.execute(
+                    _EVIDENCE_PAGE,
+                    {
+                        "query": query,
+                        "after": after,
+                        "take": limit + 1,
+                        "width": EVIDENCE_PREVIEW_CHARS,
+                    },
+                )
+                rows = cursor.fetchall()
+            self._check_policy(connection, authority, epoch)
+            # A valid boundary always returns a row, even for an empty page.
+            if not rows:
+                raise ValueError("invalid evidence cursor")
+            items = rows[:limit] if rows[0]["source_id"] is not None else []
+            return {
+                "items": items,
+                "next_after": items[-1]["source_id"] if len(rows) > limit else None,
                 "policy_epoch": epoch,
             }
 

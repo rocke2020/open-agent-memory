@@ -117,7 +117,7 @@ from oam.db.conversation_batching import (
     ConversationTurnTransferred,
     ConversationTurnUnavailable,
 )
-from oam.db.inspection import MemoryNotFound, SourcePolicyChanged
+from oam.db.inspection import INSPECTION_PAGE_SIZE, MemoryNotFound, SourcePolicyChanged
 from oam.db.memory_settings import MemorySettingsConflict, MemorySettingsInvalid
 from oam.db.pdf_renditions import PdfReplacementConflict
 from oam.db.queue_admission import QueueAdmissionFull
@@ -199,6 +199,13 @@ JSONBody = TypeVar("JSONBody", bound=BaseModel)
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
 OPERATOR_MONITORING = "/v1/operator/monitoring"
 OPERATOR_ROUTES = {OPERATOR_MEMORY_SETTINGS, OPERATOR_MONITORING}
+
+
+class EvidenceSearchRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    query: str = Field(default="", max_length=1024, pattern=r"^[^\x00]*$")
+    limit: int = Field(default=INSPECTION_PAGE_SIZE, strict=True, ge=1, le=MAX_MEMORY_PAGE_SIZE)
+    after: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[^\x00]+$")
 
 
 class MemoryLinksRequest(BaseModel):
@@ -1504,6 +1511,35 @@ def _register_reserved_routes(
             )
         )
 
+    @app.post(
+        "/v1/users/{user_id}/evidence/search",
+        tags=["Inspection"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": EvidenceSearchRequest.model_json_schema()}
+                },
+            }
+        },
+    )
+    async def search_evidence(request: Request, user_id: str) -> dict:
+        body = await bounded_json_body(request, EvidenceSearchRequest)
+        return await run_in_threadpool(
+            _memory_read_call,
+            request,
+            lambda: _require_runtime(runtime).search_evidence(
+                request.state.actor,
+                user_id,
+                query=body.query.strip(),
+                after=body.after,
+                limit=body.limit,
+            ),
+            operation="evidence_search",
+            memory_type="evidence",
+            pagination="cursor" if body.after else "first",
+        )
+
     @app.delete("/v1/users/{user_id}/evidence/{source_id}", status_code=202, tags=["Retain"])
     def delete_evidence(request: Request, user_id: str, source_id: str) -> dict:
         return _content_call(
@@ -2061,7 +2097,12 @@ def _validate_limits(body, config: OAMConfig) -> None:
 
 
 def _memory_read_call(
-    request: Request, call: Callable[[], dict], *, operation: str, memory_type: str
+    request: Request,
+    call: Callable[[], dict],
+    *,
+    operation: str,
+    memory_type: str,
+    pagination: str | None = None,
 ):
     began = monotonic()
     result: dict = {}
@@ -2086,7 +2127,7 @@ def _memory_read_call(
             status_code,
             result.get("limit"),
             result.get("offset"),
-            "cursor" if request.query_params.get("after") else "offset",
+            pagination or ("cursor" if request.query_params.get("after") else "offset"),
             returned,
             result.get("total"),
             result.get("policy_epoch"),

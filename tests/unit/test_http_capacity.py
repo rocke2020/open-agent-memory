@@ -8,6 +8,8 @@ import pytest
     ("method", "path"),
     [
         ("POST", "/v1/retain"),
+        ("DELETE", "/v1/users/u/evidence/search"),
+        ("POST", "/v1/users/u/resources/search"),
         ("PUT", "/v1/users/u/resources/search-many"),
         ("DELETE", "/v1/users/u/resources/decompose-and-search"),
     ],
@@ -45,6 +47,7 @@ async def test_capacity_rejection_does_not_read_or_accept_request_body(method, p
         "/v1/users/u/search-many",
         "/v1/users/u/decompose-and-search",
         "/v1/users/u/memory-links",
+        "/v1/users/u/evidence/search",
     ],
 )
 @pytest.mark.parametrize("root_path", ["", "/oam"])

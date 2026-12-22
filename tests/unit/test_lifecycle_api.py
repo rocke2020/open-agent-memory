@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 
 from oam.api.app import create_app
 from oam.db.sources import SourceVersionConflict
@@ -11,10 +12,11 @@ from oam.db.sources import SourceVersionConflict
 ROOT = Path(__file__).parents[2]
 
 
-async def test_delete_source_returns_exclusion_and_cleanup_receipt():
+@pytest.mark.parametrize("identity", ["chat-1", "search"])
+async def test_delete_source_returns_exclusion_and_cleanup_receipt(identity):
     class Runtime:
         def delete_source(self, actor, user_id, source_id, *, resource_only):
-            assert (user_id, source_id, resource_only) == ("lin", "chat-1", False)
+            assert (user_id, source_id, resource_only) == ("lin", identity, False)
             return {
                 "source_id": source_id,
                 "status": "excluded",
@@ -29,7 +31,7 @@ async def test_delete_source_returns_exclusion_and_cleanup_receipt():
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.delete(
-            "/v1/users/lin/evidence/chat-1",
+            f"/v1/users/lin/evidence/{identity}",
             headers={"Authorization": "Bearer synthetic"},
         )
 
@@ -286,10 +288,11 @@ async def test_home_stats_requires_bearer_and_returns_scoped_counts():
     assert unauthenticated.status_code == 401
 
 
-async def test_memory_source_detail_uses_authorized_evidence_route():
+@pytest.mark.parametrize("identity", ["chat-1", "search"])
+async def test_memory_source_detail_uses_authorized_evidence_route(identity):
     class Runtime:
         def get_evidence(self, actor, user_id, source_id):
-            assert (user_id, source_id) == ("lin", "chat-1")
+            assert (user_id, source_id) == ("lin", identity)
             return {
                 "source_id": source_id,
                 "active_version": 1,
@@ -302,7 +305,7 @@ async def test_memory_source_detail_uses_authorized_evidence_route():
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         response = await client.get(
-            "/v1/users/lin/evidence/chat-1", headers={"Authorization": "Bearer synthetic"}
+            f"/v1/users/lin/evidence/{identity}", headers={"Authorization": "Bearer synthetic"}
         )
 
     assert response.status_code == 200

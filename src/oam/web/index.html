@@ -188,9 +188,19 @@
               <button id="remove-profile" type="button" class="secondary" hidden data-i18n="Remove Profile">Remove Profile</button>
             </div>
             <div id="memory-collections" role="group" aria-label="Memories" data-i18n-aria-label="Memories">
+              <button type="button" class="secondary" data-collection="originals" aria-pressed="false" data-i18n="Original evidence">Original evidence</button>
               <button type="button" class="secondary" data-collection="memories" aria-pressed="true" data-i18n="From messages">From messages</button>
               <button type="button" class="secondary" data-collection="insights" aria-pressed="false" data-i18n="Insights">Insights</button>
             </div>
+            <form id="original-search" class="search-form" hidden>
+              <label for="original-query" data-i18n="Search text or source ID">Search text or source ID</label>
+              <input id="original-query" type="search" maxlength="1024" autocomplete="off">
+              <div class="actions">
+                <button type="submit" data-i18n="Search">Search</button>
+                <button id="clear-originals" type="button" class="secondary" data-i18n="Clear search" hidden>Clear search</button>
+              </div>
+            </form>
+            <button id="back-originals" type="button" class="secondary" data-i18n="Back to original evidence" hidden>Back to original evidence</button>
             <div id="memory-categories" class="collection-filters" role="group" aria-label="Category" data-i18n-aria-label="Category" hidden>
               <span data-i18n="Category">Category</span>
               <button type="button" class="secondary" data-category="" aria-pressed="true" data-i18n="All">All</button>
