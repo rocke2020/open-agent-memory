@@ -1,7 +1,9 @@
 import asyncio
+import hashlib
 import json
 import logging
 import os
+import re
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
 from hmac import compare_digest
@@ -740,9 +742,14 @@ def create_app(
         return response
 
     @app.get("/ui/", response_class=HTMLResponse, include_in_schema=False)
-    async def inspector() -> HTMLResponse:
-        page = files("oam.web").joinpath("index.html").read_text(encoding="utf-8")
+    def inspector() -> HTMLResponse:
+        web = files("oam.web")
+        page = web.joinpath("index.html").read_text(encoding="utf-8")
         page = page.replace("__OAM_VERSION__", escape(__version__), 1)
+        # A local update can change the Inspector without changing the package version.
+        for name in re.findall(r'"/ui/([\w-]+\.(?:js|css))"', page):
+            revision = hashlib.sha256(web.joinpath(name).read_bytes()).hexdigest()[:16]
+            page = page.replace(f'"/ui/{name}"', f'"/ui/{name}?v={revision}"')
         return HTMLResponse(
             page,
             headers={"Content-Security-Policy": CSP, "Cache-Control": "private, no-store"},

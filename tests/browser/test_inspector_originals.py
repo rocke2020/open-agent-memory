@@ -47,6 +47,29 @@ def original(version=2):
     }
 
 
+def test_reopening_originals_url_restores_recent_sources_and_search(collection):
+    page = collection
+    older = {**source("older"), "created_at": "2026-01-01T10:00:00Z", "preview": "Older"}
+    page.route(
+        "**/evidence/search",
+        lambda r: r.fulfill(
+            json={"items": [source(), older], "next_after": None, "policy_epoch": 5}
+        ),
+    )
+    # The previous Inspector wrote this URL when it encountered the new tab.
+    page.goto(urlparse(page.url)._replace(query="view=originals").geturl())
+    page.locator("#user").fill("alice")
+    page.locator("#connect-form button").click()
+    page.locator("#item-list .item-title").first.wait_for()
+    assert page.locator("#item-list .item-title").all_text_contents() == [
+        "车票 <b>north</b>",
+        "Older",
+    ]
+    assert page.get_by_label("Search text or source ID").is_visible()
+    assert page.get_by_label("Filter loaded items").is_hidden()
+    assert parse_qs(urlparse(page.url).query) == {"view": ["memories"], "type": ["original"]}
+
+
 @pytest.mark.parametrize("width", [320, 1440])
 def test_search_opens_zero_memory_source_at_matching_message_and_restores_focus(collection, width):
     page = collection

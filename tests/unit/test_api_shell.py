@@ -1,10 +1,13 @@
 import json
+import shutil
 from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
+from bs4 import BeautifulSoup
 
 from oam.api.app import create_app
 from oam.operations.repository import OperationRecord
@@ -81,19 +84,40 @@ async def test_liveness_only_claims_process_health(client) -> None:
 
 async def test_inspector_serves_a_same_origin_script_under_its_csp(client) -> None:
     page = await client.get("/ui/")
-    script = await client.get("/ui/app.js")
-    locales = await client.get("/ui/locales.js")
-
     assert page.status_code == 200
-    assert '<script src="/ui/app.js" defer></script>' in page.text
     assert "script-src 'self'" in page.headers["content-security-policy"]
     assert "no-store" in page.headers["cache-control"]
-    assert script.status_code == 200
-    assert script.headers["content-type"].startswith("text/javascript")
-    assert '<script src="/ui/locales.js" defer></script>' in page.text
-    assert page.text.index("/ui/locales.js") < page.text.index("/ui/app.js")
-    assert locales.status_code == 200
-    assert locales.headers["content-type"].startswith("text/javascript")
+    scripts = BeautifulSoup(page.text, "html.parser").select("script[defer]")
+    urls = [str(script["src"]) for script in scripts]
+    paths = [urlsplit(url).path for url in urls]
+    assert paths.index("/ui/locales.js") < paths.index("/ui/app.js")
+    for url in urls:
+        assert url.startswith("/ui/")
+        script = await client.get(url)
+        assert script.status_code == 200
+        assert script.headers["content-type"].startswith("text/javascript")
+
+
+async def test_inspector_replaces_cached_assets_after_an_in_place_update(
+    client, tmp_path, monkeypatch
+) -> None:
+    web = shutil.copytree(REPOSITORY_ROOT / "src/oam/web", tmp_path / "web")
+    monkeypatch.setattr("oam.api.app.files", lambda package: web)
+
+    async def assets():
+        page = await client.get("/ui/")
+        tags = BeautifulSoup(page.text, "html.parser").select('script[src], link[rel="stylesheet"]')
+        urls = [str(tag.get("src") or tag["href"]) for tag in tags]
+        return {urlsplit(url).path: url for url in urls}
+
+    changed = ("/ui/app.js", "/ui/locales.js", "/ui/styles.css")
+    before = await assets()
+    for path in changed:
+        web.joinpath(Path(path).name).write_text("/* updated */")
+    after = await assets()
+    for path in changed:
+        assert after[path] not in (path, before[path])
+        assert (await client.get(after[path])).text == "/* updated */"
 
 
 async def test_inspector_serves_its_logo_and_uses_it_as_the_favicon(client) -> None:
@@ -754,6 +778,8 @@ async def test_inspector_shell_has_same_origin_policy_and_no_embedded_memory(cli
     assert "sessionStorage" not in response.text
     assert "Open Agent Memory Inspector" in response.text
     assert '<meta name="color-scheme" content="light dark">' in response.text
-    assert 'href="/ui/styles.css"' in response.text
+    assert BeautifulSoup(response.text, "html.parser").select_one(
+        'link[rel="stylesheet"][href^="/ui/styles.css"]'
+    )
     assert styles.status_code == 200
     assert "prefers-color-scheme: dark" in styles.text

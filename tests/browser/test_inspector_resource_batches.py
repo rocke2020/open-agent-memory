@@ -133,7 +133,7 @@ def resources_page(tmp_path, monkeypatch):
                 errors = []
                 assets = {}
                 page.on("pageerror", lambda error: errors.append(str(error)))
-                page.on("response", lambda response: assets.update({response.url: response.status}))
+                page.on("response", lambda r: assets.update({r.url.partition("?")[0]: r.status}))
                 page.goto(url + "?view=resources", timeout=10000)
                 page.locator("#user").fill("alice")
                 page.locator("#credential").fill("synthetic-key")

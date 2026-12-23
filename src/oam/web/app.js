@@ -1213,7 +1213,7 @@
     status(operator ? "" : msg("Signed out. Page-held content and credential were cleared."));
   }
 
-  const personalViews = new Set(["home", "memories", "insights", "entities", "retrieve", "reflect", "resources", "profiles", "request-logs", "configs"]);
+  const personalViews = new Set(["home", "memories", "originals", "insights", "entities", "retrieve", "reflect", "resources", "profiles", "request-logs", "configs"]);
 
   function personalViewFromURL() {
     const params = new URL(window.location.href).searchParams;
