@@ -387,6 +387,8 @@ class OperationRepository:
                 "(root.tenant_id,root.user_id,root.operation_id)="
                 "(operations.tenant_id,operations.user_id,operations.stage_state->>'l2_batch_id')) "
                 "WHEN kind='consolidate' THEN %s::jsonb "
+                "WHEN kind='refresh_profile' AND stage_state ? 'profile_settings' THEN "
+                "jsonb_build_object('profile_settings',stage_state->'profile_settings') "
                 "WHEN kind='convert_pdf_page' THEN jsonb_strip_nulls(jsonb_build_object("
                 "'pdf_page',stage_state->'pdf_page','pdf_method',stage_state->'pdf_method',"
                 "'pdf_root_operation_id',stage_state->'pdf_root_operation_id',"

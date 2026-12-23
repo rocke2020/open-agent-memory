@@ -9,6 +9,14 @@ from test_inspector_ui import playwright
 def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
     browser, url = inspector_browser
     baseline = {
+        "profile_enabled": True,
+        "profile_max_output_tokens": 4096,
+        "profile_max_input_tokens": 1000000,
+        "profile_max_memory_tokens": 32768,
+        "profile_refresh_mode": "incremental",
+        "profile_refresh_after_consolidation": True,
+        "profile_refresh_cron": None,
+        "profile_min_refresh_interval_seconds": 86400,
         "default_recall_level": "deep",
         "fast_context_max_tokens": 1800,
         "normal_context_max_tokens": 2700,
@@ -83,12 +91,15 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
                     overrides.pop(key, None)
                 else:
                     overrides[key] = value
+        effective = baseline | overrides
+        if overrides.get("profile_refresh_cron"):
+            effective["profile_refresh_after_consolidation"] = False
         route.fulfill(
             json={
                 "revision": 1 + len(patches),
                 "baseline": baseline,
                 "overrides": overrides,
-                "effective": baseline | overrides,
+                "effective": effective,
             }
         )
 
@@ -143,6 +154,15 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         assert abs(float(idle.input_value()) * 60 - 125) < 0.00001
         assert turns.input_value() == "30"
         assert tokens.input_value() == "100000"
+        page.locator("#language").select_option("zh-CN")
+        maximum = page.get_by_label("最大输入 Token", exact=True)
+        assert maximum.input_value() == "1000000"
+        maximum.fill("850000")
+        page.locator("#language").select_option("en")
+        settings.get_by_label("Refresh mode", exact=True).select_option("full")
+        settings.get_by_label("Minimum refresh interval (seconds)", exact=True).fill("0")
+        settings.get_by_label("Refresh after consolidation", exact=True).uncheck()
+        settings.get_by_label("Refresh schedule (UTC cron)", exact=True).fill("0 3 * * *")
         batching.check()
         window.fill("120")
         turns.fill("25")
@@ -155,6 +175,11 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         assert patches == [
             {
                 "expected_revision": 1,
+                "profile_max_input_tokens": 850000,
+                "profile_refresh_mode": "full",
+                "profile_min_refresh_interval_seconds": 0,
+                "profile_refresh_after_consolidation": False,
+                "profile_refresh_cron": "0 3 * * *",
                 "default_recall_level": "normal",
                 "chunk_ingestion_target_estimated_tokens": 1600,
                 "index_generation_token_budget": 250000,
@@ -165,6 +190,29 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
             }
         ]
         assert mode.input_value() == "normal"
+        page.locator("#language").select_option("es")
+        profile = page.locator("#operator-profile-fields")
+        assert "Override active" not in profile.inner_text()
+        assert "Inherit YAML" not in profile.locator(
+            "[name=profile_max_output_tokens]"
+        ).get_attribute("placeholder")
+        page.locator("#language").select_option("en")
+        settings.get_by_role("button", name="Reset Maximum input tokens").click()
+        after = settings.get_by_label("Refresh after consolidation", exact=True)
+        cron = settings.get_by_label("Refresh schedule (UTC cron)", exact=True)
+        settings.get_by_role("button", name="Reset Refresh after consolidation").click()
+        assert not after.is_checked()  # A custom schedule suppresses the inherited trigger.
+        cron.fill("")
+        assert after.is_checked()
+        cron.fill("0 3 * * *")
+        assert not after.is_checked()
+        with page.expect_response("**/v1/operator/memory-settings"):
+            settings.get_by_role("button", name="Save changes").click()
+        assert patches[-1] == {
+            "expected_revision": 2,
+            "profile_max_input_tokens": None,
+            "profile_refresh_after_consolidation": None,
+        }
         page.get_by_role("button", name="Monitoring", exact=True).click()
         monitoring = page.get_by_role("region", name="Monitoring", exact=True)
         monitoring.get_by_text("Due now", exact=True).wait_for()
@@ -191,7 +239,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         settings.get_by_role("button", name="Save changes", exact=True).click()
         page.get_by_text("Settings saved.", exact=True).wait_for()
         assert patches[-1] == {
-            "expected_revision": 2,
+            "expected_revision": 3,
             "index_generation_token_budget": None,
             "conversation_batching_enabled": None,
             "conversation_batching_idle_seconds": 123,
@@ -666,5 +714,87 @@ def test_collection_editor_distinguishes_saved_limits_from_effective_limits(insp
         with page.expect_response("**/retrieval-settings"):
             save.click()
         assert patches[-1] == {"fast.fused_candidates": 110, "fast.max_results": 100}
+    finally:
+        page.close()
+
+
+def test_user_settings_localize_field_names_except_short_identifiers(inspector_browser):
+    browser, url = inspector_browser
+    baseline = {
+        "rrf_k": 60,
+        "lexical_ranking": "whole_query",
+        "resource_document_guidance": False,
+        "adjacent_user_context": True,
+        "adjacent_user_context_max_chars": 1000,
+        "causal_graph": True,
+        "fast.context_max_tokens": 1800,
+        "fast.max_results": 8,
+        "fast.fused_candidates": 100,
+        "fast.entity_semantic_graph": "off",
+        "fast.channel_candidates": 10,
+        "fast.temporal_nodes": 10,
+        "fast.source_seed_results": 5,
+        "fast.personal_evidence_candidates": 0,
+    }
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(
+                json={
+                    "features": {},
+                    "limits": {
+                        "profile": {
+                            "enabled": True,
+                            "max_input_tokens": 1000000,
+                            "max_memory_tokens": 32768,
+                        }
+                    },
+                }
+            )
+        elif path == "/v1/users/alice/retrieval-settings":
+            route.fulfill(
+                json={"revision": 0, "baseline": baseline, "overrides": {}, "effective": baseline}
+            )
+        elif path == "/v1/users/alice/memory-stats":
+            route.fulfill(json={"resource_count": 0})
+        elif path == "/v1/users/alice/profile":
+            route.fulfill(json={"profile_revision": None, "updated_at": None})
+        else:
+            route.fulfill(json={"items": [], "next_after": None})
+
+    page = browser.new_page(locale="en-US")
+    try:
+        page.set_default_timeout(4000)
+        page.route("**/v1/**", respond)
+        page.goto(url + "?view=configs")
+        page.locator("#user").fill("alice")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        page.locator("#language").select_option("zh-CN")
+        defaults = page.locator("#profile-defaults")
+        defaults.locator("summary").click()
+        playwright.expect(defaults.get_by_text("最大输入 Token", exact=True)).to_be_visible()
+        assert "1000000" in defaults.inner_text()
+        assert not defaults.locator("input, textarea, select").count()
+        form = page.locator("form.retrieval-settings")
+        form.locator("summary", has_text="共享检索设置").click()
+        form.locator("summary", has_text="快速检索设置").click()
+        for label in (
+            "RRF k",
+            "词法排序",
+            "资源文档引导",
+            "相邻用户上下文",
+            "因果图",
+            "实体语义图谱",
+            "各通道候选数",
+            "融合候选数",
+            "时间节点数",
+            "来源种子结果数",
+            "最大结果数",
+            "快速模式上下文预算（token）",
+        ):
+            playwright.expect(form.get_by_label(label, exact=True)).to_be_visible()
+        assert not form.get_by_text("Lexical ranking", exact=True).count()
+        assert not form.get_by_text("Max results", exact=True).count()
     finally:
         page.close()

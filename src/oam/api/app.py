@@ -576,6 +576,9 @@ def create_app(
                     return payload
         if probe is None:
             return payload
+        if payload["missing_required_roles"]:
+            payload["reason"] = "model_configuration_invalid"
+            return payload
         try:
             validate_model_environment(resolved.config, os.environ)
         except ConfigurationError:
@@ -1693,15 +1696,22 @@ def _register_reserved_routes(
             )
         )
 
+    def profile_read_budget(max_tokens: int | None) -> int | None:
+        # DatabaseRuntime resolves the limit alongside the authorized Profile read.
+        if isinstance(runtime, DatabaseRuntime):
+            return max_tokens
+        budget = max_tokens if max_tokens is not None else config.profile.max_response_tokens
+        if budget > config.profile.max_response_tokens:
+            raise HTTPException(422, detail={"code": "InputLimitExceeded"})
+        return budget
+
     @app.get("/v1/users/{user_id}/profile", tags=["User Profile"])
     async def get_profile(
         request: Request,
         user_id: str,
         max_tokens: int | None = Query(default=None, ge=0),
     ) -> dict:
-        budget = max_tokens if max_tokens is not None else config.profile.max_response_tokens
-        if budget > config.profile.max_response_tokens:
-            raise HTTPException(422, detail={"code": "InputLimitExceeded"})
+        budget = profile_read_budget(max_tokens)
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).get_profile(request.state.actor, user_id, budget)
@@ -1765,9 +1775,7 @@ def _register_reserved_routes(
         profile_id: str,
         max_tokens: int | None = Query(default=None, ge=0),
     ) -> dict:
-        budget = max_tokens if max_tokens is not None else config.profile.max_response_tokens
-        if budget > config.profile.max_response_tokens:
-            raise HTTPException(422, detail={"code": "InputLimitExceeded"})
+        budget = profile_read_budget(max_tokens)
         return _content_call(
             lambda: _require_runtime(runtime).get_profile(
                 request.state.actor, user_id, budget, profile_id

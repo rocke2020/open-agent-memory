@@ -210,6 +210,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     profile_id or "user",
                     admitted_principal,
                     False,
+                    None,
                 )
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params

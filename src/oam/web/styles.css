@@ -997,18 +997,12 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
   display: none;
 }
 
-.profile-form fieldset {
-  display: grid;
-  gap: 0.35rem;
-  border: 1px solid var(--border);
-  border-radius: 0.35rem;
-}
-
-.profile-form fieldset label {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-}
+#operator-profile-settings { grid-column: 1 / -1; }
+#profile-policy-scope { width: auto; max-width: 100%; }
+#profile-policy-fields, #operator-profile-fields { margin-block: 0.75rem; }
+#profile-policy-fields .config-input, #operator-profile-fields .config-input { min-width: 0; }
+#profile-defaults .detail-row { margin: 0; }
+#profile-defaults .detail-row span { overflow-wrap: anywhere; }
 
 .profile-form input[type="checkbox"] {
   width: auto;
@@ -1870,7 +1864,7 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
 #memory-link-types button[aria-pressed="false"]::before { background: transparent; box-shadow: inset 0 0 0 1.5px var(--kind-color); }
 #memory-link-types button:disabled { --kind-color: var(--muted); opacity: .45; cursor: not-allowed; filter: grayscale(1); }
 
-.retrieval-settings fieldset {
+.retrieval-settings fieldset, #profile-policy-fields {
   min-width: 0;
   margin: 0;
   padding: 0;
@@ -1891,17 +1885,31 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
   margin-bottom: 1rem;
 }
 
-.retrieval-settings details {
+.profile-schedules {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border);
+  row-gap: 0.6rem;
+}
+
+.profile-schedules > .form-note {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+
+.retrieval-settings details, #profile-defaults {
   border-top: 1px solid var(--border);
 }
 
-.retrieval-settings summary {
+.retrieval-settings summary, #profile-defaults summary {
   padding-block: 0.8rem;
   font-weight: 650;
   cursor: pointer;
 }
 
-.retrieval-settings .custom .form-note {
+.retrieval-settings .custom .form-note, #profile-policy-fields .custom .form-note {
   color: var(--accent);
   font-weight: 600;
 }
@@ -1911,6 +1919,6 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
   color: var(--accent);
 }
 
-.retrieval-settings :user-invalid {
+.retrieval-settings :user-invalid, #profile-policy-fields :user-invalid {
   border-color: var(--error);
 }

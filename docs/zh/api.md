@@ -47,6 +47,8 @@ OAM 忽略 `X-OAM-Tenant`、`X-OAM-User` 和 `X-OAM-Role`。例如，甲乙两�
 
 `GET /v1/operator/memory-settings` 返回 `revision`、`baseline`、`overrides` 和 `effective`。三个映射分别给出 `default_recall_level`、`fast_context_max_tokens`、`normal_context_max_tokens`、`deep_context_max_tokens`、`chunk_ingestion_target_estimated_tokens`、`chunk_ingestion_max_estimated_tokens` 和 `index_generation_token_budget` 的 YAML 默认值、已保存覆盖值与生效值。`GET /v1/capabilities` 在 `limits.search` 下公开部署级召回默认值，其中 `config_sha256` 标识启动配置。 即使运维登录未启用，能力接口仍公开生效召回设置。
 
+画像默认值使用 `profile_` 前缀，对应服务器配置文件中 `profile` 下的字段。例如，`profile_max_input_tokens` 表示完整模型输入的 Token 上限，默认值为 1,000,000。可在 `GET /v1/capabilities` 的 `limits.profile` 查看全部生效值。`profile_max_output_tokens` 为输出指导值，设置时不得小于 1,024。清空定时计划会停用它，传入 `null` 会恢复配置文件中的值。新请求和下一轮调度会使用新设置，已接收的刷新任务及其重试保留接收时记录的部署级画像默认值。运维接口要求单次尝试超时大于 0 秒，且不超过 PostgreSQL 语句超时上限 2,147,483.647 秒。升级前未记录设置的任务使用启动配置。用户和单个画像的刷新策略响应通过 `baseline` 返回上一级设置。
+
 `PATCH /v1/operator/memory-settings` 接收变更字段及最近一次读取所得的 `expected_revision`。Token 数值须为不超过 9,007,199,254,740,991 的正整数，生效的切块目标不能超过生效上限。模式须为 `fast`、`normal` 或 `deep`。值为 `null` 时恢复 YAML 默认值，省略字段时保留已保存的值。过期修订返回 `409 MemorySettingsConflict`，无效值返回 `422`。召回覆盖对新请求生效。新接收的来源版本会记录索引设置，供工作进程及重试使用。已完成的索引仍可搜索，先前任务沿用已记录的设置，旧版任务沿用启动默认值。
 
 OAM 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 `false`，会使用 `conversation_batching_window_seconds` 指定的固定窗口，默认 180 秒。开启后使用轮次数、空闲时长和估算 token 三个阈值，对应的 `conversation_batching_max_turns`、`conversation_batching_idle_seconds` 和 `conversation_batching_max_estimated_tokens` 默认分别为 30、1800 和 100000。YAML 基准来自 `ingest.conversation_batching`：将 API 字段前缀 `conversation_batching_` 替换为 `ingest.conversation_batching.` 即为对应配置。此开关选择策略，不关闭采集。新建批次时应用最新设置；已打开批次保留记录的策略。

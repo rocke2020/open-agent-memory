@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import OAMConfig
+from oam.config import OAMConfig, ProfileConfig
 from oam.db.context import bind_user
 from oam.db.pools import direct_transaction, worker_content_transaction
 from oam.models.protocols import system_for_generation_input
@@ -167,18 +167,23 @@ def process_profile_claim(
                 profile_id,
                 principal_id,
                 interrupted,
+                profile_settings,
             ) = connection.execute(
                 "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
                 "o.stage_state->>'instruction',o.stage_state->>'mode',"
                 f"{PROFILE_REFRESH_ID_SQL},o.principal_id,"  # noqa: S608
                 "EXISTS (SELECT 1 FROM attempts a WHERE (a.tenant_id,a.user_id,a.work_unit_id)="
                 "(w.tenant_id,w.user_id,w.work_unit_id) AND a.disposition='failed' "
-                "AND a.usage->>'coverage'='partial') "
+                "AND a.usage->>'coverage'='partial'),o.stage_state->'profile_settings' "
                 "FROM work_units w JOIN operations o "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
                 (*key, claim.work_unit_id),
             ).fetchone()
+            if profile_settings is not None:
+                config = config.model_copy(
+                    update={"profile": ProfileConfig.model_validate(profile_settings)}
+                )
             if profile_id != "user" and scope_identity is None:
                 raise StaleProfileWork("Named Profile retry requires a fresh refresh request")
             baseline = _latest_snapshot(connection, authority, profile_id)

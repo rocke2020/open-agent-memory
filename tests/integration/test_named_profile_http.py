@@ -222,6 +222,9 @@ async def test_legacy_retry_stays_bound_to_its_named_profile(
             default_operation + "/retry", headers={"Idempotency-Key": "default-retry"}
         )
         assert default_retry.status_code == 201, default_retry.text
+        retry_state = default_retry.json()["stage_state"]
+        assert retry_state["profile_settings"] == config.profile.model_dump(mode="json")
+        assert "instruction" not in retry_state
         assert process_one(config, queue_dsn, content_dsn, models=object(), worker_id="default")
         assert (await client.get(base + "/profile")).json()["refresh_operation"]["status"] == (
             "succeeded"

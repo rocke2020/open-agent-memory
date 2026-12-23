@@ -18,6 +18,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
     Thread(target=server.serve_forever, daemon=True).start()
     calls, held, pending_list = [], [], []
     deletion_attempts = []
+    policies = {}
     refresh = {"operation_id": "work-refresh", "status": "accepted"}
     long_name = "🔬" * 128
     saved = [
@@ -41,7 +42,25 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             route.fulfill(status=204, body="")
             return
         if path.endswith("/policy"):
-            data = {"policy": {"min_refresh_interval_seconds": 86400}, "overrides": {}}
+            parent = {
+                "mode": "incremental",
+                "refresh_cron": None,
+                "full_refresh_cron": "0 3 * * *",
+                "refresh_after_consolidation": True,
+                "min_refresh_interval_seconds": 86400,
+            }
+            if "/profiles/" in path:
+                parent.update(refresh_after_consolidation=False, refresh_cron="0 2 * * *")
+            overrides = policies.setdefault(path, {} if "/profile/" in path else {"mode": "full"})
+            if route.request.method == "PATCH":
+                for key, value in route.request.post_data_json.items():
+                    if value is None:
+                        overrides.pop(key, None)
+                    else:
+                        overrides[key] = value
+            effective = parent | overrides
+            effective["full_refresh_cron"] = effective["full_refresh_cron"] or None
+            data = {"baseline": parent, "policy": effective, "overrides": overrides}
         elif path.endswith("/profiles"):
             if route.request.method != "POST":
                 if not pending_list:
@@ -165,25 +184,70 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
                 "name": "科技新闻小结",
                 "instruction": "根据记忆，总结最新的科技新闻",
             }
+            assert page.locator("#profile-policy-settings").is_visible()
             page.locator("#profile-policy-settings > summary").click()
-            page.locator("#load-profile-policy").click()
-            playwright.expect(page.locator("#profile-policy-effective")).to_contain_text("86400")
-            page.locator("#profile-policy-patch").fill(
-                '{"min_refresh_interval_seconds":0,"refresh_cron":null}'
+            fields = page.locator("#profile-policy-fields")
+            playwright.expect(fields.locator(".config-setting")).to_have_count(5)
+            assert not fields.locator("textarea, pre").count()
+            schedules = fields.locator(".profile-schedules")
+            assert schedules.locator("input").count() == 2
+            hint = schedules.locator(".form-note[id]")
+            assert "0 3 * * * runs daily at 03:00 UTC" in hint.inner_text()
+            for schedule in schedules.locator("input").all():
+                assert schedule.get_attribute("aria-describedby") == hint.get_attribute("id")
+            page.locator("#language").select_option("zh-CN")
+            assert fields.inner_text().count("每天 UTC 03:00") == 1
+            page.locator("#language").select_option("en")
+            after = fields.get_by_label("Refresh after consolidation", exact=True)
+            cron = fields.get_by_label("Refresh schedule (UTC cron)", exact=True)
+            after.check()
+            assert cron.input_value() == ""
+            fields.get_by_role("button", name="Reset Refresh after consolidation").click()
+            assert cron.input_value() == "0 2 * * *"
+            fields.get_by_role("button", name="Reset Refresh mode").click()
+            assert fields.get_by_label("Refresh mode", exact=True).input_value() == "incremental"
+            interval = fields.get_by_label("Minimum refresh interval (seconds)", exact=True)
+            interval.fill("-1")
+            page.locator("#save-profile-policy").click()
+            assert not any(method == "PATCH" for method, *_ in calls)
+            interval.fill("0")
+            fields.get_by_label("Full refresh schedule (UTC cron)", exact=True).fill("")
+            page.locator("#save-profile-policy").click()
+            playwright.expect(page.locator("#profile-policy-status")).to_have_text(
+                "Settings saved."
             )
-            page.locator("#save-profile-policy").click()
-            page.wait_for_timeout(50)
+            save_policy = page.locator("#save-profile-policy")
+            playwright.expect(save_policy).to_be_disabled()
+            interval.fill("30")
+            with page.expect_response("**/profiles/generated-news-id/policy"):
+                save_policy.click()
+            playwright.expect(save_policy).to_be_disabled()
+            fields.get_by_role("button", name="Reset Full refresh schedule").click()
+            with page.expect_response("**/profiles/generated-news-id/policy"):
+                save_policy.click()
+            playwright.expect(fields.locator("[name=full_refresh_cron]")).to_have_value("0 3 * * *")
             page.locator("#profile-policy-scope").select_option("user")
-            page.locator("#profile-policy-patch").fill('{"refresh_after_consolidation":false}')
+            playwright.expect(interval).to_have_value("86400")
+            fields.get_by_label("Refresh after consolidation", exact=True).uncheck()
             page.locator("#save-profile-policy").click()
-            page.wait_for_timeout(50)
+            playwright.expect(page.locator("#profile-policy-status")).to_have_text(
+                "Settings saved."
+            )
             patches = [
                 (path, json.loads(body)) for method, path, body in calls if method == "PATCH"
             ]
             assert patches == [
                 (
                     "/v1/users/synthetic/profiles/generated-news-id/policy",
-                    {"min_refresh_interval_seconds": 0, "refresh_cron": None},
+                    {"min_refresh_interval_seconds": 0, "mode": None, "full_refresh_cron": ""},
+                ),
+                (
+                    "/v1/users/synthetic/profiles/generated-news-id/policy",
+                    {"min_refresh_interval_seconds": 30},
+                ),
+                (
+                    "/v1/users/synthetic/profiles/generated-news-id/policy",
+                    {"full_refresh_cron": None},
                 ),
                 ("/v1/users/synthetic/profile/policy", {"refresh_after_consolidation": False}),
             ]
@@ -234,8 +298,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             page.locator("#sign-out").click()
             assert page.locator("#new-profile-name").input_value() == ""
             assert page.locator("#new-profile-instruction").input_value() == ""
-            assert page.locator("#profile-policy-effective").inner_text() == ""
-            assert page.locator("#profile-policy-patch").input_value() == "{}"
+            assert page.locator("#profile-policy-fields").inner_text() == ""
             context.close()
     finally:
         server.shutdown()

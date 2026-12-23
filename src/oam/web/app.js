@@ -71,6 +71,142 @@
     [batchingIdle]: "Idle timeout (minutes)",
     conversation_batching_max_estimated_tokens: "Maximum batch size (estimated tokens)",
   };
+  const refreshModes = { incremental: "Incremental refresh", full: "Full refresh" };
+  const policyFields = {
+    mode: "Refresh mode",
+    refresh_after_consolidation: "Refresh after consolidation",
+    min_refresh_interval_seconds: "Minimum refresh interval (seconds)",
+    refresh_cron: "Refresh schedule (UTC cron)",
+    full_refresh_cron: "Full refresh schedule (UTC cron)",
+  };
+  const profileFields = {
+    enabled: "Profile enabled",
+    max_input_tokens: "Maximum input tokens",
+    max_memory_tokens: "Maximum memory tokens",
+    max_response_tokens: "Maximum response tokens",
+    max_content_bytes: "Maximum content size (bytes)",
+    max_output_tokens: "Output target (tokens)",
+    attempt_timeout_seconds: "Attempt timeout (seconds)",
+    ...Object.fromEntries(Object.entries(policyFields).map(([key, name]) => [key === "mode" ? "refresh_mode" : key, name])),
+    schedule_poll_seconds: "Schedule polling interval (seconds)",
+    schedule_batch_size: "Schedule batch size",
+  };
+
+  function profileValue(key, value) {
+    if (typeof value === "boolean") return msg(value ? "Enabled" : "Disabled");
+    if (key === "refresh_mode" || key === "mode") return msg(refreshModes[value]);
+    if (key.endsWith("_cron")) return value || msg("Not scheduled");
+    return value ?? msg("No limit");
+  }
+
+  function profileField(key, name, value, baseline, saved, change, global = false) {
+    const field = global ? "profile_" + key : key;
+    // A saved empty schedule disables inheritance. Only Reset sends null.
+    const original = saved ? (value ?? "") : null;
+    const mode = key === "mode" || key === "refresh_mode";
+    const checkbox = typeof value === "boolean";
+    const control = element(mode ? "select" : "input");
+    control.id = (global ? "operator-" : "profile-policy-") + field;
+    control.name = field;
+    if (mode) {
+      for (const [id, title] of Object.entries(refreshModes)) {
+        const option = element("option", msg(title));
+        option.value = id;
+        control.append(option);
+      }
+    } else if (checkbox) control.type = "checkbox";
+    else if (key.endsWith("_cron")) setAttribute(control, "placeholder", msg("Not scheduled"));
+    else {
+      control.type = "number";
+      control.required = key !== "max_output_tokens";
+      control.min = key === "min_refresh_interval_seconds" ? "0" : "1";
+      control.max = ({schedule_poll_seconds: 3600, schedule_batch_size: 1000})[key] || Number.MAX_SAFE_INTEGER;
+      if (key === "max_output_tokens") control.min = "1024";
+      if (key === "attempt_timeout_seconds") {
+        control.min = String(Number.MIN_VALUE);
+        control.max = (2 ** 31 - 1) / 1000; // PostgreSQL statement_timeout in seconds.
+        control.step = "any";
+      }
+      if (!control.required) setAttribute(control, "placeholder", msg("Inherit YAML default"));
+    }
+    const label = element("label", msg(name));
+    label.htmlFor = control.id;
+    const input = element("div", undefined, checkbox ? "config-input credential-visibility" : "config-input");
+    input.append(...(checkbox ? [control, label] : [label, control]));
+    const row = element("div", undefined, "config-setting");
+    const note = element("p", undefined, "form-note");
+    const reset = button(msg("Reset"), () => {
+      display(baseline);
+      update(null);
+    });
+    setAttribute(reset, "aria-label", msg(global ? "Reset {setting} to YAML default" : "Reset {setting}", { setting: msg(name) }));
+    function display(next) {
+      if (checkbox) control.checked = next;
+      else control.value = next ?? "";
+    }
+    function update(next) {
+      const custom = next !== null;
+      reset.disabled = !custom && control.validity.valid;
+      row.classList.toggle("custom", custom);
+      const source = global ? (custom ? "Override active. YAML default is {value}" : "YAML default is {value}") : null;
+      setText(note, source ? msg(source, {value: profileValue(key, baseline)}) :
+        () => [custom && msg("Custom"), msg("Inherited"), profileValue(key, baseline)].filter(v => v !== false).map(translate).join(" · "));
+      change(field, next === original ? undefined : next);
+    }
+    display(value);
+    update(original);
+    control.addEventListener("input", () => {
+      const next = checkbox ? control.checked : control.type === "number" ?
+        (control.value === "" ? null : control.valueAsNumber) : control.value.trim();
+      update(next);
+    });
+    row.append(input, reset, note);
+    return row;
+  }
+
+  function groupProfileSchedules(fields) {
+    const schedules = fields.querySelectorAll('input[name$="_cron"]');
+    if (!schedules.length) return;
+    const group = element("div", undefined, "profile-schedules retrieval-fields");
+    const hint = element("p", msg("For example, 0 3 * * * runs daily at 03:00 UTC. Clear a schedule to turn it off. Reset restores the inherited schedule."), "form-note");
+    hint.id = fields.id + "-schedule-hint";
+    for (const control of schedules) {
+      control.setAttribute("aria-describedby", hint.id);
+      group.append(control.closest(".config-setting"));
+    }
+    group.append(hint);
+    fields.append(group);
+  }
+
+  // An explicit trigger suppresses the other inherited trigger. Preview that
+  // effect without saving the inherited field as a second override.
+  function previewProfileTriggers(fields, baseline, prefix = "") {
+    const after = fields.querySelector(`[name="${prefix}refresh_after_consolidation"]`);
+    const cron = fields.querySelector(`[name="${prefix}refresh_cron"]`);
+    if (!after || !cron) return;
+    const afterRow = after.closest(".config-setting");
+    const cronRow = cron.closest(".config-setting");
+    function preview() {
+      const customAfter = afterRow.classList.contains("custom");
+      const customCron = cronRow.classList.contains("custom");
+      if (!customAfter) after.checked = baseline[after.name] && !(customCron && cron.value.trim());
+      if (!customCron) cron.value = customAfter && after.checked ? "" : baseline[cron.name] ?? "";
+    }
+    for (const row of [afterRow, cronRow]) {
+      row.addEventListener("input", preview);
+      row.querySelector("button").addEventListener("click", preview);
+    }
+  }
+
+  function validProfileTriggers(form, prefix = "") {
+    if (form.elements.namedItem(prefix + "refresh_after_consolidation")?.checked &&
+        form.elements.namedItem(prefix + "refresh_cron")?.value.trim()) {
+      status(msg("Choose a schedule or refresh after consolidation."), true);
+      return false;
+    }
+    return true;
+  }
+
   const secondsPerMinute = 60;
 
   function idleMinutes(seconds) {
@@ -171,6 +307,7 @@
     operatorCredential: "",
     operatorSettings: null,
     operatorResets: new Set(),
+    operatorProfileChanges: {},
     operatorConflict: false,
     operatorMonitoringPending: false,
     user: "",
@@ -187,6 +324,7 @@
     profileListRequest: 0,
     profileRemovalPending: false,
     profilePolicyRequest: 0,
+    profileChanges: {},
     detailRequest: 0,
     listRequest: 0,
     browsePath: null,
@@ -337,8 +475,9 @@
     setText(byId("create-profile-error"), "");
     byId("profile-policy-settings").open = false;
     byId("profile-policy-scope").value = "profile";
-    byId("profile-policy-effective").replaceChildren();
-    byId("profile-policy-patch").value = "{}";
+    state.profileChanges = {};
+    setText(byId("profile-policy-status"), "");
+    byId("profile-policy-fields").replaceChildren();
     byId("profile-instruction").value = "";
     setText(byId("profile-instruction-status"), "");
     setText(byId("profile-default-prompt"), "");
@@ -532,8 +671,8 @@
       const field = key.split(".").at(-1);
       if (field === "personal_evidence_candidates" || field === "personal_evidence") continue;
       const labelKey = key.startsWith("normal_arm_weights.") ? retrievalMethods[field] : configFields[key.replace(".", "_")];
-      const title = labelKey ? msg(labelKey) : field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
-        .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)");
+      const title = labelKey ? msg(labelKey) : msg(field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
+        .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)"));
       const boolean = typeof value === "boolean";
       const weights = key === "fts_rank_weights";
       const options = boolean ? [true, false] : choices[field];
@@ -566,7 +705,6 @@
       }
       const label = element("label", title);
       label.htmlFor = control.id;
-      label.title = key;
       const input = element("div", undefined, "config-input");
       input.append(label, control);
       const row = element("div", undefined, "config-setting");
@@ -588,7 +726,7 @@
       };
       resets.push(inherit);
       const reset = button(msg("Reset"), inherit);
-      setAttribute(reset, "aria-label", msg("Reset {setting} to server default", { setting: labelKey ? title : key }));
+      setAttribute(reset, "aria-label", msg("Reset {setting} to server default", { setting: title }));
       control.value = value ?? "";
       if (baseline[key] === null) setAttribute(control, "placeholder", msg("No limit"));
       update(saved ? value : null);
@@ -655,6 +793,22 @@
       }
     });
     byId("detail").replaceChildren(form);
+    capabilities().then(({ limits, features }) => {
+      if (!active() || !form.isConnected || !limits?.profile) return;
+      const section = element("details");
+      section.id = "profile-defaults";
+      section.append(element("summary", msg("Profile defaults")),
+        element("p", msg("Applies to all users. Only administrators can edit these defaults."), "form-note"));
+      const grid = element("div", undefined, "retrieval-fields");
+      for (const [key, name] of Object.entries(profileFields)) {
+        if (Object.hasOwn(limits.profile, key)) grid.append(labelValue(msg(name), profileValue(key, limits.profile[key])));
+      }
+      section.append(grid);
+      if (features?.operator_memory_settings) {
+        section.append(button(msg(features.administrator_memory_settings ? "Administrator sign-in" : "Operator sign-in"), () => signOut(true)));
+      }
+      form.after(section);
+    }).catch(error => { if (active() && form.isConnected) showError(error); });
   }
 
   function setCredentialVisibility(toggle, visible) {
@@ -684,10 +838,11 @@
     state.directory = null;
     state.operatorCredential = "";
     state.operatorSettings = null;
+    state.operatorProfileChanges = {};
     state.operatorResets.clear();
     state.operatorConflict = false;
     state.operatorMonitoringPending = false;
-    for (const id of ["operator-recall-fields", "operator-index-fields", "operator-batching-fields", "operator-monitoring-data", "operator-usage-data", "operator-monitoring-status", "operator-model-status", "operator-service"]) {
+    for (const id of ["operator-profile-fields", "operator-recall-fields", "operator-index-fields", "operator-batching-fields", "operator-monitoring-data", "operator-usage-data", "operator-monitoring-status", "operator-model-status", "operator-service"]) {
       byId(id).replaceChildren();
     }
     setOperatorView("configuration");
@@ -937,6 +1092,21 @@
     const batching = Object.entries(batchingFields).filter(([key]) => Object.hasOwn(settings.effective, key));
     byId("operator-batching-fields").replaceChildren(...batching.map(renderField));
     byId("operator-batching-settings").hidden = !batching.length;
+    state.operatorProfileChanges = {};
+    const profile = byId("operator-profile-fields");
+    profile.replaceChildren();
+    for (const [key, name] of Object.entries(profileFields)) {
+      const field = "profile_" + key;
+      if (!Object.hasOwn(settings.effective, field)) continue;
+      profile.append(profileField(key, name, settings.effective[field], settings.baseline[field],
+        Object.hasOwn(settings.overrides, field), (id, value) => {
+          if (value === undefined) delete state.operatorProfileChanges[id];
+          else state.operatorProfileChanges[id] = value;
+        }, true));
+    }
+    groupProfileSchedules(profile);
+    previewProfileTriggers(profile, settings.baseline, "profile_");
+    byId("operator-profile-settings").hidden = !profile.childElementCount;
   }
 
   function setOperatorView(view) {
@@ -1094,7 +1264,8 @@
       status(msg("Chunk target cannot exceed the maximum."), true);
       return;
     }
-    const patch = { expected_revision: settings.revision };
+    if (!validProfileTriggers(event.currentTarget, "profile_")) return;
+    const patch = { expected_revision: settings.revision, ...state.operatorProfileChanges };
     for (const key of Object.keys({ ...configFields, ...indexingFields, ...batchingFields })) {
       const control = fields.namedItem(key);
       if (!control) continue;
@@ -1419,6 +1590,7 @@
     if (view === "profiles") {
       renderSavedProfiles();
       listSavedProfiles();
+      if (byId("profile-policy-settings").open) profilePolicy();
       loadProfile();
       return;
     }
@@ -1634,8 +1806,8 @@
     state.profileRevision = null;
     renderCollectionUpdated();
     state.profilePolicyRequest += 1;
-    byId("profile-policy-effective").replaceChildren();
-    byId("profile-policy-patch").value = "{}";
+    byId("profile-policy-fields").replaceChildren();
+    if (byId("profile-policy-settings").open) profilePolicy();
     loadProfile();
   }
 
@@ -1715,23 +1887,55 @@
   }
 
   async function profilePolicy(save = false) {
+    const form = byId("profile-policy-form");
+    const fields = byId("profile-policy-fields");
+    const apply = byId("save-profile-policy");
+    const info = byId("profile-policy-status");
+    if (save && (apply.disabled || !validProfileTriggers(form))) return;
     const generation = state.generation;
     const profileId = state.profileId;
     const scope = byId("profile-policy-scope").value;
     const requestId = ++state.profilePolicyRequest;
+    const active = () => current(generation) && state.view === "profiles" &&
+      profileId === state.profileId && requestId === state.profilePolicyRequest;
     const path = scope === "user" ? "profile/policy" : `profiles/${encodeURIComponent(profileId)}/policy`;
+    if (!save) {
+      fields.replaceChildren();
+      state.profileChanges = {};
+    }
+    apply.disabled = fields.disabled = true;
+    setText(info, msg(save ? "Saving settings…" : "Loading settings…"));
     try {
-      if (save) {
-        const patch = JSON.parse(byId("profile-policy-patch").value);
-        if (!patch || Array.isArray(patch) || typeof patch !== "object") throw new Error("Policy overrides must be a JSON object");
-        await json(route(path), { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
+      const result = await json(route(path), {
+        shouldHandleUnauthorized: active,
+        ...(save && { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(state.profileChanges) }),
+      });
+      if (!active()) return;
+      state.profileChanges = {};
+      const change = (key, value) => {
+        if (value === undefined) delete state.profileChanges[key];
+        else state.profileChanges[key] = value;
+        apply.disabled = !Object.keys(state.profileChanges).length;
+      };
+      const parent = result.baseline || result.policy;
+      fields.replaceChildren(...Object.entries(policyFields).map(([key, name]) => {
+        return profileField(key, name, result.policy[key], parent[key], Object.hasOwn(result.overrides, key), change);
+      }));
+      groupProfileSchedules(fields);
+      previewProfileTriggers(fields, parent);
+      if (result.paused) fields.append(element("strong", msg("Paused")));
+      if (result.pending_mode) fields.append(labelValue(msg("Pending mode"), profileValue("mode", result.pending_mode)));
+      if (result.last_success_at) fields.append(labelValue(msg("Last successful refresh"), () => displayTime(result.last_success_at)));
+      if (result.last_full_at) fields.append(labelValue(msg("Last full refresh"), () => displayTime(result.last_full_at)));
+      setText(info, save ? msg("Settings saved.") : "");
+    } catch (error) {
+      if (active()) setText(info, errorMessage(error));
+    } finally {
+      if (active()) {
+        fields.disabled = false;
+        apply.disabled = !Object.keys(state.profileChanges).length;
       }
-      if (!current(generation) || state.view !== "profiles" || profileId !== state.profileId || scope !== byId("profile-policy-scope").value || requestId !== state.profilePolicyRequest) return;
-      const result = await json(route(path));
-      if (!current(generation) || state.view !== "profiles" || profileId !== state.profileId || scope !== byId("profile-policy-scope").value || requestId !== state.profilePolicyRequest) return;
-      setText(byId("profile-policy-effective"), JSON.stringify(result, null, 2));
-      byId("profile-policy-patch").value = JSON.stringify(result.overrides || {}, null, 2);
-    } catch (error) { if (current(generation) && requestId === state.profilePolicyRequest) showError(error); }
+    }
   }
 
   function profileReadCurrent(generation, requestId) {
@@ -5543,12 +5747,11 @@
   byId("new-profile-name").addEventListener("input", () => setText(byId("create-profile-error"), ""));
   byId("create-profile-form").addEventListener("submit", event => { event.preventDefault(); createSavedProfile(); });
   byId("load-profile-policy").addEventListener("click", () => profilePolicy());
-  byId("save-profile-policy").addEventListener("click", () => profilePolicy(true));
-  byId("profile-policy-scope").addEventListener("change", () => {
-    state.profilePolicyRequest += 1;
-    byId("profile-policy-effective").replaceChildren();
-    byId("profile-policy-patch").value = "{}";
+  byId("profile-policy-settings").addEventListener("toggle", event => {
+    if (event.target.open && state.view === "profiles" && !byId("profile-policy-fields").childElementCount) profilePolicy();
   });
+  byId("profile-policy-form").addEventListener("submit", event => { event.preventDefault(); profilePolicy(true); });
+  byId("profile-policy-scope").addEventListener("change", () => profilePolicy());
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
   byId("refresh-home").addEventListener("click", () => loadHome(true));
   document.addEventListener("visibilitychange", () => {

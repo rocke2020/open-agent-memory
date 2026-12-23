@@ -150,6 +150,10 @@ class WorkerRunner:
             self.request_stop()
             self._close_resources()
 
+    def _set_profile_interval(self, seconds: int) -> None:
+        with self._lock:
+            self._next_profile_poll = time.monotonic() + seconds
+
     def _process_claims(self, *, once: bool = False) -> int:
         while not self.stop_event.is_set():
             try:
@@ -182,7 +186,11 @@ class WorkerRunner:
                 if poll_profile:
                     try:
                         run_profile_schedule_tick(
-                            self.config, pools.queue, pools.content, stop_event=self.stop_event
+                            self.config,
+                            pools.queue,
+                            pools.content,
+                            stop_event=self.stop_event,
+                            on_poll_interval=self._set_profile_interval,
                         )
                     except Exception as error:
                         print(

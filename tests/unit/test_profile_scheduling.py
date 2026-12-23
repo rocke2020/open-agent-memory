@@ -187,6 +187,10 @@ def test_admission_uses_server_policy_and_eligible_changes(
 
     assert any("pending_mode=NULL" in sql for sql, _ in writes) is expected
 
+    # The largest supported interval exceeds Python's timedelta range.
+    state["overrides"] = {"min_refresh_interval_seconds": 2**53 - 1}
+    assert not scheduling.admit_scheduled_profile(config, pool, "t", "u")
+
 
 def test_profile_inherits_current_parent_and_can_disable_parent_cron():
     from oam.profiles.scheduling import resolve_profile_policy

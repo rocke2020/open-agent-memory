@@ -233,8 +233,10 @@ class ProfilePolicyService:
                             overrides.pop(name, None)
                         else:
                             overrides[name] = value
-                levels = (overrides,) if profile_id is None else (user_overrides, overrides)
-                settings = resolve_profile_policy(self.config.profile, *levels)
+                parent = self.config.profile
+                if profile_id is not None:
+                    parent = resolve_profile_policy(parent, user_overrides)
+                settings = resolve_profile_policy(parent, overrides)
                 if patch is not None and profile_id is None:
                     cursor.execute(
                         "UPDATE users SET profile_refresh_overrides=%s "
@@ -249,6 +251,7 @@ class ProfilePolicyService:
                         (Jsonb(overrides), *key, profile_id),
                     )
                 return {
+                    "baseline": _policy_fields(parent),
                     "policy": _policy_fields(settings),
                     "overrides": overrides,
                     "paused": row["paused"],
@@ -320,7 +323,7 @@ def admit_scheduled_profile(
             ),
             default=None,
         )
-        if floor and now < floor + timedelta(seconds=settings.min_refresh_interval_seconds):
+        if floor and (now - floor).total_seconds() < settings.min_refresh_interval_seconds:
             return False
         service = ProfileService(config, _TransactionPool(connection))
         view, eligible = service.read_with_eligibility(
@@ -369,8 +372,14 @@ def admit_scheduled_profile(
 
 
 def run_profile_schedule_tick(
-    config: OAMConfig, queue_pool, content_pool, *, stop_event=None
+    config: OAMConfig, queue_pool, content_pool, *, stop_event=None, on_poll_interval=None
 ) -> int:
+    from oam.db.memory_settings import read_memory_settings
+
+    with worker_content_transaction(content_pool) as connection:
+        config = read_memory_settings(connection, for_share=True).with_profile(config)
+    if on_poll_interval is not None:
+        on_poll_interval(config.profile.schedule_poll_seconds)
     if not config.profile.enabled:
         return 0
     with queue_pool.connection() as connection, connection.transaction():

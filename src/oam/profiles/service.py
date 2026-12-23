@@ -564,6 +564,7 @@ class ProfileService:
                     Jsonb(
                         {
                             "profile_id": profile_id,
+                            "profile_settings": self.config.profile.model_dump(mode="json"),
                             "pending_inputs": inputs.pending_inputs,
                             "failed_inputs": inputs.failed_inputs,
                             "blocked_inputs": inputs.blocked_inputs,

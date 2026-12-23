@@ -140,6 +140,20 @@ pytestmark = pytest.mark.integration
 SETTINGS = "/v1/operator/memory-settings"
 QUERY = f"Synthetic claim {SURVIVING_MEMORY}"
 BASELINE = {
+    "profile_enabled": True,
+    "profile_max_input_tokens": 1_000_000,
+    "profile_max_memory_tokens": 32768,
+    "profile_max_response_tokens": 18000,
+    "profile_max_content_bytes": 16384,
+    "profile_max_output_tokens": 4096,
+    "profile_attempt_timeout_seconds": 180,
+    "profile_refresh_mode": "incremental",
+    "profile_refresh_cron": None,
+    "profile_full_refresh_cron": None,
+    "profile_refresh_after_consolidation": True,
+    "profile_min_refresh_interval_seconds": 86400,
+    "profile_schedule_poll_seconds": 30,
+    "profile_schedule_batch_size": 100,
     "default_recall_level": "fast",
     "fast_context_max_tokens": 512,
     "normal_context_max_tokens": 1000,
@@ -873,3 +887,100 @@ async def test_collection_overrides_reset_and_reach_recall(removal_database, ope
             assert diagnostic["search_config"]["personal_evidence_candidates"] == candidates
             assert ("personal_evidence" in diagnostic["timing_ms"]) == bool(candidates)
         assert _ok(await client.get(path, headers=user)) == restored
+
+
+async def test_profile_defaults_apply_to_reads_policies_and_worker(
+    core_database, operator_settings
+):
+    from psycopg.conninfo import make_conninfo
+    from psycopg_pool import ConnectionPool
+
+    from oam.config import load_config
+    from oam.profiles.scheduling import run_profile_schedule_tick
+    from oam.workers.index_source import process_one
+
+    dsn, _, admin = core_database
+    operator, path = operator_settings
+    config = load_config(path).config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    base = "/v1/users/demo"
+    async with _client(path) as client:
+        created = await client.post("/v1/users", headers=admin, json={"user_id": "demo"})
+        user = {"Authorization": f"Bearer {created.json()['secret']}"}
+
+        async def edit(revision, **values):
+            return await client.patch(
+                SETTINGS, headers=operator, json={"expected_revision": revision, **values}
+            )
+
+        initial = _ok(await client.get(SETTINGS, headers=operator))
+        assert initial["baseline"]["profile_max_input_tokens"] == 1_000_000
+        for invalid in [
+            {"profile_max_input_tokens": True},
+            {"profile_max_output_tokens": 1023},
+            {"profile_attempt_timeout_seconds": 2147483.648},
+            {"profile_refresh_cron": "bad"},
+            {"profile_schedule_batch_size": 1001},
+            {"profile_refresh_cron": "0 3 * * *", "profile_refresh_after_consolidation": True},
+        ]:
+            assert (await edit(0, **invalid)).status_code == 422
+        result = _ok(await edit(0, profile_enabled=False))
+        assert not result["effective"]["profile_enabled"]
+        assert not _ok(await client.get("/v1/capabilities"))["features"]["profiles"]
+        assert (await client.get(base + "/profile", headers=user)).status_code == 503
+        assert (await edit(0, profile_enabled=True)).status_code == 409
+        _ok(
+            await edit(
+                1,
+                profile_enabled=None,
+                profile_max_response_tokens=12,
+                profile_max_input_tokens=900000,
+                profile_schedule_poll_seconds=45,
+                profile_attempt_timeout_seconds=2147483.647,
+                profile_refresh_mode="full",
+                profile_min_refresh_interval_seconds=0,
+            )
+        )
+        for suffix in ["/profile", "/profiles/user"]:
+            assert (
+                await client.get(base + suffix + "?max_tokens=13", headers=user)
+            ).status_code == 422
+            _ok(await client.get(base + suffix + "?max_tokens=12", headers=user))
+        policy = _ok(await client.get(base + "/profile/policy", headers=user))
+        assert policy["policy"]["mode"] == "full"
+        assert policy["policy"]["min_refresh_interval_seconds"] == 0
+        submitted = await client.post(
+            base + "/profile-data",
+            headers={**user, "Idempotency-Key": "sample"},
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+        )
+        assert submitted.status_code == 202
+        assert process_one(config, queue, content, models=object(), worker_id="input")
+        with ConnectionPool(queue) as q, ConnectionPool(content) as pool:
+            intervals: list[int] = []
+            assert (
+                run_profile_schedule_tick(config, q, pool, on_poll_interval=intervals.append) == 1
+            )
+            assert intervals == [45]
+        _ok(await edit(2, profile_max_input_tokens=None, profile_max_response_tokens=None))
+        assert process_one(config, queue, content, models=object(), worker_id="profile")
+    async with _client(path) as client:
+        view = _ok(await client.get(base + "/profile", headers=user))
+        assert "1990-05-10" in view["content"]
+        assert view["freshness"] == "dirty"
+        _ok(
+            await client.patch(
+                SETTINGS,
+                headers=operator,
+                json={
+                    "expected_revision": 3,
+                    "profile_max_input_tokens": 900000,
+                },
+            )
+        )
+        assert _ok(await client.get(base + "/profile", headers=user))["freshness"] == "current"

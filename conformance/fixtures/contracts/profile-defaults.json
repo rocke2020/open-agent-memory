@@ -1,0 +1,6 @@
+{
+  "expected_revision": 0,
+  "profile_max_input_tokens": 1000000,
+  "profile_refresh_after_consolidation": false,
+  "profile_refresh_cron": "0 3 * * *"
+}

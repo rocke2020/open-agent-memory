@@ -125,6 +125,10 @@
               <p class="form-note" data-i18n="Changes apply when a new conversation batch opens. Existing batches keep their settings.">Changes apply when a new conversation batch opens. Existing batches keep their settings.</p>
               <div id="operator-batching-fields" class="operator-config-fields"></div>
             </div>
+            <div id="operator-profile-settings" hidden>
+              <h3 data-i18n="Profile defaults">Profile defaults</h3>
+              <div id="operator-profile-fields" class="retrieval-fields"></div>
+            </div>
           </fieldset>
           <button id="save-operator-settings" type="submit" data-i18n="Save changes">Save changes</button>
         </form>
@@ -323,16 +327,20 @@
             <div id="profile-form" class="profile-form" hidden>
                 <details id="profile-policy-settings">
                   <summary data-i18n="Automatic refresh settings">Automatic refresh settings</summary>
-                  <select id="profile-policy-scope" aria-label="Policy scope" data-i18n-aria-label="Policy scope">
-                    <option value="profile" data-i18n="Selected Profile">Selected Profile</option>
-                    <option value="user" data-i18n="All user Profiles">All user Profiles</option>
-                  </select>
-                  <button id="load-profile-policy" type="button" data-i18n="Load settings">Load settings</button>
-                  <pre id="profile-policy-effective" class="source-text"></pre>
-                  <label for="profile-policy-patch" data-i18n="Policy overrides (JSON)">Policy overrides (JSON)</label>
-                  <textarea id="profile-policy-patch" rows="4">{}</textarea>
-                  <p class="form-note" data-i18n="Omitted fields stay unchanged; null inherits. False and zero are explicit; an empty cron disables inheritance.">Omitted fields stay unchanged; null inherits. False and zero are explicit; an empty cron disables inheritance.</p>
-                  <button id="save-profile-policy" type="button" data-i18n="Apply settings">Apply settings</button>
+                  <form id="profile-policy-form" class="profile-customization-fields">
+                    <div class="actions">
+                      <select id="profile-policy-scope" aria-label="Policy scope" data-i18n-aria-label="Policy scope">
+                        <option value="profile" data-i18n="Selected Profile">Selected Profile</option>
+                        <option value="user" data-i18n="All user Profiles">All user Profiles</option>
+                      </select>
+                      <button id="load-profile-policy" type="button" class="secondary" data-i18n="Reload settings">Reload settings</button>
+                    </div>
+                    <fieldset id="profile-policy-fields" class="retrieval-fields"></fieldset>
+                    <div class="actions">
+                      <button id="save-profile-policy" type="submit" disabled data-i18n="Apply settings">Apply settings</button>
+                      <span id="profile-policy-status" class="form-note" role="status"></span>
+                    </div>
+                  </form>
                 </details>
               <form id="profile-instruction-form">
                 <details id="profile-customization">

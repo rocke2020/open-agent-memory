@@ -19,6 +19,11 @@ INDEXING_FIELDS = (
     "chunk_ingestion_max_estimated_tokens",
     "index_generation_token_budget",
 )
+PROFILE_FIELDS = {
+    key: key.removeprefix("profile_")
+    for key in MemorySettingsPatch.model_fields
+    if key.startswith("profile_")
+}
 BATCHING_PREFIX = "conversation_batching_"
 
 
@@ -65,19 +70,40 @@ class MemorySettings:
             }
         )
 
+    def with_profile(self, config: OAMConfig) -> OAMConfig:
+        from oam.profiles.scheduling import resolve_profile_policy
+
+        overrides = {
+            field: self.overrides[key]
+            for key, field in PROFILE_FIELDS.items()
+            if key in self.overrides
+        }
+        if not overrides:
+            return config
+        try:
+            profile = resolve_profile_policy(config.profile, overrides)
+        except ValueError as exc:
+            raise MemorySettingsInvalid(str(exc)) from exc
+        return config.model_copy(update={"profile": profile})
+
     def response(self, config: OAMConfig) -> dict:
         baseline = _values(config)
         return {
             "revision": self.revision,
             "baseline": baseline,
             "overrides": self.overrides,
-            "effective": {key: self.overrides.get(key, value) for key, value in baseline.items()},
+            "effective": baseline | self.overrides | _profile_values(self.with_profile(config)),
         }
+
+
+def _profile_values(config: OAMConfig) -> dict:
+    return {key: getattr(config.profile, field) for key, field in PROFILE_FIELDS.items()}
 
 
 def _values(config: OAMConfig) -> dict:
     search = config.search
     return {
+        **_profile_values(config),
         "default_recall_level": search.default_recall_level,
         **{
             f"{mode}_context_max_tokens": getattr(search, mode).context_max_tokens
@@ -150,7 +176,15 @@ def patch_memory_settings(
     proposed = {
         key: value for key, value in (current.overrides | changes).items() if value is not None
     }
-    MemorySettings(current.revision, proposed).indexing_snapshot(config)
+    candidate = MemorySettings(current.revision, proposed)
+    candidate.indexing_snapshot(config)
+    effective = candidate.with_profile(config)
+    if (
+        effective.profile.enabled
+        and not config.profile.enabled
+        and effective.models.binding_for("profile") is None
+    ):
+        raise MemorySettingsInvalid("Enable a Profile model in the server configuration first")
     row = connection.execute(
         "UPDATE memory_settings "
         "SET revision = revision + 1, overrides = jsonb_strip_nulls(overrides || %s) "
