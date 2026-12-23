@@ -22,6 +22,7 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
 
 def stub_operator_discovery(page, *, default_mode="fast"):
+    page.route("**/memory-stats", lambda route: route.fulfill(json={"resource_count": 0}))
     page.route(
         "**/v1/capabilities",
         lambda route: route.fulfill(json={"features": {"operator_memory_settings": False}}),
@@ -144,6 +145,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                         page.locator("#item-list .list-item").nth(1).click()
                 else:
                     hold_lists = True
+                    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
                     page.locator('[data-view="retrieve"]').click()
                     with page.expect_request(
                         lambda request: urlparse(request.url).path.endswith("/" + destination)
@@ -529,6 +531,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert "include_profile" not in json.loads(calls[-1][2])
 
                 pause_resource_list = True
+                page.clock.set_fixed_time("2026-10-15T12:31:00Z")
                 page.locator('[data-view="resources"]').click()
                 page.get_by_role("button", name="Add Resource", exact=True).click()
                 assert page.get_by_label("Resource type", exact=True).count() == 0
@@ -1070,6 +1073,12 @@ def test_unit_removal_preserves_sources_and_invalidates_pending_reads(
                 page.evaluate("() => new Promise(requestAnimationFrame)")
                 assert json.loads(detail.locator("pre").inner_text()) == receipt
                 assert page.locator("#item-list button").count() == 0
+                page.locator('[data-view="memories"]').click()
+                page.locator('[data-collection="insights"]').click()
+                page.get_by_text("No current insights are available.", exact=True).wait_for()
+                if target_kind == "memory":
+                    page.locator('[data-view="home"]').click()
+                    page.get_by_text("No current memories are available.", exact=True).wait_for()
                 if target_kind == "insight" and not navigate_while_removing:
                     page.locator('[data-view="memories"]').click()
                     page.locator("#item-list .list-item").first.click()

@@ -265,6 +265,8 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
             )
         elif path in {"/v1/users/alice/memories", "/v1/users/alice/resources"}:
             route.fulfill(json={"items": [], "next_after": None})
+        elif path == "/v1/users/alice/memory-stats":
+            route.fulfill(json={"resource_count": 0})
         elif path == "/v1/users/alice/profile":
             route.fulfill(json={"profile_revision": None, "updated_at": None})
         else:
@@ -629,6 +631,8 @@ def test_collection_editor_distinguishes_saved_limits_from_effective_limits(insp
                     "effective": effective,
                 }
             )
+        elif path == "/v1/users/alice/memory-stats":
+            route.fulfill(json={"resource_count": 0})
         elif path == "/v1/users/alice/profile":
             route.fulfill(json={"profile_revision": None, "updated_at": None})
         else:

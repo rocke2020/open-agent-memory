@@ -97,11 +97,16 @@ def collection(inspector_browser, request):
     )
     try:
         page.goto(url)
-        page.locator("#user").fill("alice")
-        page.locator("#connect-form button").click()
+        connect_collection(page)
         yield page
     finally:
         context.close()
+
+
+def connect_collection(page):
+    page.locator("#user").fill("alice")
+    page.locator("#connect-form button").click()
+    page.locator("#workspace").wait_for()
 
 
 def test_collection_filters_across_layouts_and_opens_the_matching_record(collection):
@@ -411,6 +416,156 @@ def test_memory_id_finds_an_exact_record_outside_the_loaded_page(collection):
     assert page.get_by_label("Filter loaded items").is_visible()
 
 
+def test_fresh_navigation_reuses_preloaded_home_and_first_pages(collection):
+    page = collection
+    page.locator("#item-list .item-title").first.wait_for()
+    pending = []
+    page.route("**/v1/users/alice/**", lambda route: pending.append(route))
+    for _ in range(2):
+        page.locator('[data-view="home"]').click()
+        page.get_by_role("button", name="Resources 7", exact=True).wait_for()
+        assert page.locator(".home-record").first.inner_text() == "A red notebook"
+        page.locator('[data-view="memories"]').click()
+        assert page.locator("#item-list .item-title").first.inner_text() == "A red notebook"
+        page.locator('[data-collection="insights"]').click()
+        page.locator("#item-list").get_by_text("Office supplies", exact=True).wait_for()
+        page.locator('[data-view="resources"]').click()
+        page.get_by_text("0 shown", exact=True).wait_for()
+    assert not pending
+
+
+def test_stale_navigation_joins_refresh_and_never_blanks_the_list(collection):
+    page = collection
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    basic = "**/memories?memory_type=basic"
+    with page.expect_response(basic):
+        page.locator("#refresh-list").click()
+    page.get_by_text("2 current memories shown.", exact=True).wait_for()
+    pending = []
+    page.route(basic, lambda route: pending.append(route))
+    memories = page.locator('[data-view="memories"]')
+    first = page.locator("#item-list .item-title").first
+    page.clock.set_fixed_time("2030-01-01T00:00:59Z")
+    page.locator('[data-collection="insights"]').click()
+    memories.click()
+    assert first.inner_text() == "A red notebook"
+    assert not pending
+    page.clock.set_fixed_time("2030-01-01T00:01:00Z")
+    with page.expect_request(basic):
+        memories.click()
+    assert first.inner_text() == "A red notebook"
+    page.locator('[data-view="home"]').click()
+    assert page.locator(".home-record").first.inner_text() == "A red notebook"
+    memories.click()
+    assert first.inner_text() == "A red notebook"
+    assert len(pending) == 1
+    pending.pop().fulfill(json={"items": [{"unit_id": "u4", "kind": "fact", "text": "New"}]})
+    page.locator("#item-list").get_by_text("New", exact=True).wait_for()
+    with page.expect_request(basic):
+        page.locator("#refresh-list").click()
+    assert first.inner_text() == "New"
+    pending.pop().fulfill(status=503, json={})
+    page.locator('#status[data-state="error"]').wait_for()
+    assert first.inner_text() == "New"
+
+
+def test_return_to_visible_home_updates_counts_in_place_and_handles_denial(collection):
+    page = collection
+    page.locator('[data-view="home"]').click()
+    resources = page.get_by_role("button", name="Resources 7", exact=True)
+    resources.wait_for()
+    stats = "**/memory-stats"
+    pending = []
+    page.route(stats, lambda route: pending.append(route))
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    with page.expect_request(stats):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert resources.is_visible()
+    pending.pop().fulfill(json={"resource_count": 9})
+    updated = page.get_by_role("button", name="Resources 9", exact=True)
+    updated.wait_for()
+    with page.expect_request(stats):
+        page.locator("#refresh-home").click()
+    assert updated.is_visible()
+    pending.pop().fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}})
+    page.locator("#connection").wait_for()
+    assert page.locator("#home-content").text_content() == ""
+    assert page.locator("#item-list").text_content() == ""
+
+
+@pytest.mark.parametrize("view", ["retrieve", "request-logs", "reflect"])
+def test_collection_denial_outside_cached_views_also_clears_preloads(collection, view):
+    page = collection
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="Resources 7", exact=True).wait_for()
+    page.route(
+        "**/request-logs?*",
+        lambda r: r.fulfill(status=404, json={"detail": {"code": "UserUnavailable"}}),
+    )
+    page.route(
+        "**/v1/recall",
+        lambda r: r.fulfill(status=401, json={"detail": {"code": "AuthenticationFailed"}}),
+    )
+    page.route(
+        "**/profile/generate",
+        lambda r: r.fulfill(status=404, json={"detail": {"code": "UserUnavailable"}}),
+    )
+    page.locator(f'[data-view="{view}"]').click()
+    if view == "retrieve":
+        page.locator("#query").fill("test")
+        page.locator("#query").press("Enter")
+    elif view == "reflect":
+        page.locator("#reflect-instruction").fill("test")
+        page.locator("#reflect-form button[type=submit]").click()
+    page.locator("#connection").wait_for()
+    assert page.locator("#home-content").text_content() == ""
+
+
+def test_return_to_tab_preserves_inflight_memory_search(collection):
+    page = collection
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    pending = []
+    page.route("**/v1/recall", pending.append)
+    page.locator("#query").fill("notebook")
+    with page.expect_request("**/v1/recall"):
+        page.locator("#search-form button").click()
+    with page.expect_response("**/memories?memory_type=basic"):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    pending.pop().fulfill(json={"items": [], "context": "Notebook found", "context_tokens": 2})
+    page.locator("#detail").get_by_text("Notebook found", exact=True).wait_for()
+
+
+def test_home_updates_preview_and_counts_when_insights_fail(collection):
+    page = collection
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="Resources 7", exact=True).wait_for()
+    page.route("**/memories?memory_type=insight", lambda r: r.fulfill(status=503, json={}))
+    page.route("**/memory-stats", lambda r: r.fulfill(json={"resource_count": 9}))
+    page.route(
+        "**/memories?memory_type=basic",
+        lambda r: r.fulfill(json={"items": [{"kind": "fact", "text": "Updated memory"}]}),
+    )
+    page.locator("#refresh-home").click()
+    page.locator('#status[data-state="error"]').wait_for()
+    page.get_by_role("button", name="Resources 9", exact=True).wait_for()
+    assert page.locator(".home-record").first.inner_text() == "Updated memory"
+    assert page.get_by_role("button", name="Insights 12", exact=True).is_visible()
+
+
+def test_collection_denial_on_detail_clears_preloaded_pages(collection):
+    page = collection
+    page.locator('[data-view="home"]').click()
+    page.get_by_role("button", name="Resources 7", exact=True).wait_for()
+    page.route(
+        "**/memories/m1?memory_type=basic",
+        lambda route: route.fulfill(status=404, json={"detail": {"code": "UserUnavailable"}}),
+    )
+    page.locator(".home-record").first.click()
+    page.locator("#connection").wait_for()
+    assert page.locator("#home-content").text_content() == ""
+    assert page.locator("#item-list").text_content() == ""
+
+
 def test_home_totals_and_recent_insight_open_the_same_record(collection):
     page = collection
     page.set_viewport_size({"width": 1440, "height": 900})
@@ -504,6 +659,15 @@ def test_home_memory_links_total_opens_constellation(collection):
     assert graph.locator(".memory-link-edge:not([hidden])").count() == 3
     page.go_back()
     page.get_by_role("heading", name="Memory composition", exact=True).wait_for()
+    edges = []
+    page.route("**/memory-links", edges.append)
+    page.locator('[data-view="memories"]').click()
+    graph.wait_for()
+    assert not edges
+    page.unroute("**/memory-links")
+    with page.expect_response("**/memory-links"):
+        page.locator("#refresh-list").click()
+    graph.wait_for()
 
 
 @pytest.mark.parametrize("collection", [True, False], indirect=True)
@@ -627,6 +791,7 @@ def test_home_summary_uses_full_scope_counts_and_csp_safe_segments(collection):
 
 def test_home_link_types_hide_only_zero_count_causal_links(collection):
     page = collection
+    page.locator("#sign-out").click()
     page.route(
         "**/memory-stats",
         lambda route: route.fulfill(
@@ -637,6 +802,7 @@ def test_home_link_types_hide_only_zero_count_causal_links(collection):
             }
         ),
     )
+    connect_collection(page)
     page.locator('[data-view="home"]').click()
     links = page.get_by_role("region", name="Link types", exact=True)
     links.get_by_text("4 memory links", exact=True).wait_for()
@@ -676,6 +842,7 @@ def test_home_stats_zero_or_unavailable_preserves_recent_memories(collection, st
         "memory_categories": {"fact": 0, "preference": 0, "experience": 0},
         "link_types": {"temporal": 0, "semantic": 0, "entity": 0, "causal": 0},
     }
+    page.locator("#sign-out").click()
     page.route(
         "**/memory-stats",
         lambda route: route.fulfill(
@@ -683,6 +850,7 @@ def test_home_stats_zero_or_unavailable_preserves_recent_memories(collection, st
             json={} if stats_state == "malformed" else payload,
         ),
     )
+    connect_collection(page)
     page.locator('[data-view="home"]').click()
     home = page.locator("#inspector-home")
     home.get_by_role("heading", name="Memory composition", exact=True).wait_for()
@@ -701,10 +869,17 @@ def test_home_stats_zero_or_unavailable_preserves_recent_memories(collection, st
 def test_home_previews_are_usable_before_statistics_return(collection):
     page = collection
     pending = []
+    insights = []
+    page.locator("#sign-out").click()
     page.route("**/memory-stats", lambda route: pending.append(route))
+    page.route("**/memories?memory_type=insight", insights.append)
+    connect_collection(page)
     page.locator('[data-view="home"]').click()
     home = page.locator("#inspector-home")
     home.locator("button.home-record").get_by_text("A red notebook", exact=True).wait_for()
+    assert len(insights) == 1
+    insights.pop().fallback()
+    home.get_by_role("button", name="Keeps paper records.", exact=True).wait_for()
     assert len(pending) == 1
     pending[0].fulfill(
         json={

@@ -79,6 +79,8 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
                     ],
                     "next_after": None,
                 }
+            elif action == "memory-stats":
+                data = {"resource_count": 0}
             elif action == "resources":
                 data = {"items": [], "next_after": None}
             else:

@@ -142,6 +142,40 @@ def test_resource_labels_and_filters(inspector_browser):
         context.close()
 
 
+def test_label_save_during_filter_load_discards_the_old_page(inspector_browser):
+    browser, url = inspector_browser
+    row = {"resource_id": "a", "title": "Report", "media_type": "text/plain", "active_version": 1}
+    with browser.new_context(locale="en-US") as context:
+        page = context.new_page()
+        page.set_default_timeout(3500)
+        page.route("**/v1/**", lambda r: r.fulfill(json={"items": []}))
+        stub_operator_discovery(page)
+        page.route("**/resources", lambda r: r.fulfill(json={"items": [row]}))
+        page.route("**/resources/a?*", lambda r: r.fulfill(json=row))
+        saved, pending = [], []
+        page.route("**/resources/a/labels", saved.append)
+        page.route(
+            "**/resources?q=Report",
+            lambda r: r.fulfill(json={"items": [{**row, "labels": ["new"]}]}),
+        )
+        page.route("**/resources?q=Report", pending.append, times=1)
+        page.goto(url + "?view=resources")
+        page.locator("#user").fill("alice")
+        page.locator("#connect-form button").click()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill("new")
+        with page.expect_request("**/resources/a/labels"):
+            page.get_by_role("button", name="Save labels").click()
+        query = page.get_by_label("Content or filename", exact=True)
+        query.fill("Report")
+        with page.expect_request("**/resources?q=Report"):
+            query.press("Enter")
+        with page.expect_response("**/resources/a/labels") as response:
+            saved.pop().fulfill(json={"labels": ["new"]})
+        response.value.finished()
+        pending.pop().fulfill(json={"items": [{**row, "labels": ["old"]}]})
+        page.locator("#item-list").get_by_text("new", exact=True).wait_for()
+
+
 def test_title_edit_rechecks_library_filter_membership(inspector_browser):
     browser, url = inspector_browser
     item = {

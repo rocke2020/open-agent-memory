@@ -45,6 +45,10 @@ class ResourceRuntime:
         self.check_scope(actor, user_id)
         return {"items": []}
 
+    def memory_stats(self, actor, user_id):
+        self.check_scope(actor, user_id)
+        return {"resource_count": 2}
+
     def get_profile(self, actor, user_id, *options):
         self.check_scope(actor, user_id)
         return {"profile_revision": None}
@@ -288,6 +292,80 @@ def test_zip_import_still_shows_receipt_after_resource_deletion(resources_page):
     runtime.import_status = "partial_failed"
     page.get_by_role("button", name="Refresh import status", exact=True).click()
     page.get_by_text("Operation partial.", exact=True).wait_for()
+
+
+@pytest.mark.parametrize("trigger", ["tab_return", "navigation"])
+def test_library_recheck_preserves_edits_to_automatic_detail(resources_page, trigger):
+    page, runtime = resources_page
+    pending = []
+    page.route("**/users/alice/resources", pending.append)
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    with page.expect_request("**/users/alice/resources"):
+        if trigger == "navigation":
+            page.locator('[data-view="memories"]').click()
+            page.locator('[data-view="resources"]').click()
+        else:
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    title = page.get_by_label("Resource title", exact=True)
+    page.get_by_text("Edit title", exact=True).click()
+    title.fill("My draft title")
+    labels = page.get_by_label("Labels (comma-separated)", exact=True)
+    labels.fill("work in progress")
+    pending.pop().fulfill(json={"items": [runtime.item("second")]})
+    page.locator("#item-list").get_by_text("Second resource", exact=True).wait_for()
+    assert labels.input_value() == "work in progress"
+    assert title.input_value() == "My draft title"
+
+
+def test_empty_library_rechecks_automatic_detail_on_tab_return(resources_page):
+    page, _ = resources_page
+    page.route("**/users/alice/resources", lambda r: r.fulfill(json={"items": []}), times=1)
+    page.locator("#refresh-list").click()
+    page.locator("#detail").get_by_text("No current resources are available.").wait_for()
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    page.locator("#item-list").get_by_text("First resource", exact=True).wait_for()
+    page.locator("#detail").get_by_role("heading", name="First resource", exact=True).wait_for()
+
+
+def test_stale_library_reconciles_automatic_detail_after_refresh(resources_page):
+    page, runtime = resources_page
+    page.locator('[data-view="memories"]').click()
+    page.clock.set_fixed_time("2030-01-01T00:00:00Z")
+    pending = []
+    page.route("**/users/alice/resources", pending.append)
+    page.locator('[data-view="resources"]').click()
+    page.locator("#item-list").get_by_text("First resource", exact=True).wait_for()
+    pending.pop().fulfill(json={"items": [runtime.item("second")]})
+    page.locator("#item-list").get_by_text("Second resource", exact=True).wait_for()
+    page.locator("#detail").get_by_role("heading", name="Second resource", exact=True).wait_for()
+
+
+@pytest.mark.parametrize("obsolete_status", [200, 503])
+def test_filtered_library_survives_upload_and_status_invalidations(resources_page, obsolete_status):
+    page, runtime = resources_page
+    choose_zip(page, {"test.txt": b"Test"})
+    filtered = "**/resources?q=second"
+    upload = "**/resource-collections/*/imports*"
+    status = "**/resource-collection-imports/*"
+    lists, uploads, statuses = [], [], []
+    page.route(filtered, lambda r: r.fulfill(json={"items": [runtime.item("second")]}))
+    page.route(filtered, lists.append, times=2)
+    page.route(upload, uploads.append)
+    page.route(status, statuses.append)
+    with page.expect_request(upload):
+        page.get_by_role("button", name="Upload ZIP", exact=True).click()
+    page.get_by_label("Content or filename", exact=True).fill("second")
+    with page.expect_request(filtered):
+        page.get_by_role("button", name="Apply filters").click()
+    with page.expect_request(status):
+        uploads.pop().fulfill(json={"operation_id": "op_zip", "reused": False})
+    with page.expect_request(filtered):
+        lists.pop().fulfill(status=obsolete_status, json={"items": []})
+    statuses.pop().fulfill(json={"status": "succeeded", "members": []})
+    playwright.expect(page.get_by_role("button", name="Refresh import status")).to_be_enabled()
+    lists.pop().fulfill(json={"items": []})
+    page.locator("#item-list").get_by_text("Second resource", exact=True).wait_for()
 
 
 def test_refresh_does_not_select_a_revised_original_for_export(resources_page):

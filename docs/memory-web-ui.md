@@ -31,6 +31,10 @@ In `api_key` mode, a tenant administrator creates a user with `POST /v1/users` a
 
 ## 3. Use the views
 
+On connection, the Inspector loads Memories and the Library, then preloads Insights and Home statistics. Home shares the first five entries from each unfiltered memory list. The tab keeps Home data and recent first pages of Memories, Insights, Entities and the Library in memory for this connection. Switching collections, signing out or reloading the page clears this cache.
+
+When you revisit a view or return to the browser tab, cached results appear immediately. The Inspector checks results that are at least 60 seconds old in the background. Choose **Refresh** to check immediately, even within those 60 seconds. The page does not poll every minute. Loading more pages, opening details and following links can still request data. Browsing never triggers **Refresh profile** or reruns a search or reflection.
+
 The compact header contains the OAM logo, current collection, language selector and GitHub repository link. The sidebar footer shows the installed server distribution version; use it to identify the API serving this page. Use the labeled sidebar to choose a view; on narrow screens it becomes horizontal navigation. Use **Language** to select English, 简体中文, 繁體中文, Español, Português, Русский, 日本語, 한국어, Deutsch, Français, Українська or Čeština. The page initially follows the browser's first supported language and remembers an explicit choice. Switching updates labels, accessible names, status messages and date/time displays without clearing the current connection, selected memory, form entries or retrieved results. Memories, original messages and retrieved content retain their stored language.
 
 **Memories** opens **From messages** by default. It lists current learned facts, preferences and experiences. **Insights** shows conclusions drawn from related memories. Both views let you inspect supporting messages.

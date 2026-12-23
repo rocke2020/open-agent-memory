@@ -189,6 +189,8 @@
     profilePolicyRequest: 0,
     detailRequest: 0,
     listRequest: 0,
+    browsePath: null,
+    automaticResourceDetail: null,
     pendingListRequest: null,
     retrievalRequest: 0,
     defaultModeRequest: 0,
@@ -228,7 +230,53 @@
     node.dataset.state = isError ? "error" : "info";
   }
 
+  // First pages only. A connection owns both the results and any pending reads.
+  const browseCache = new Map();
+  const browseFreshMs = 60_000;
+  const browseCacheLimit = 16;
+  const basicPage = "memories?memory_type=basic";
+  const insightPage = "memories?memory_type=insight";
+  const statsPath = "memory-stats";
+  const fresh = entry => entry?.data && Date.now() - entry.at < browseFreshMs;
+
+  function browseRead(path, force = false) {
+    const previous = browseCache.get(path);
+    browseCache.delete(path);
+    if (!force && (previous?.pending || fresh(previous))) {
+      browseCache.set(path, previous);
+      return previous;
+    }
+    const entry = { data: previous?.data, at: previous?.at, linkRequest: previous?.linkRequest };
+    browseCache.set(path, entry);
+    if (browseCache.size > browseCacheLimit) browseCache.delete(browseCache.keys().next().value);
+    const active = () => browseCache.get(path) === entry;
+    entry.pending = json(route(path), { shouldHandleUnauthorized: active }).then(data => {
+      if (!active()) return;
+      entry.data = data;
+      entry.linkRequest = null;
+      entry.at = Date.now();
+    }).finally(() => { entry.pending = null; });
+    return entry;
+  }
+
+  function invalidateLibrary(countChanged = false) {
+    for (const path of browseCache.keys()) {
+      if (path === "resources" || path.startsWith("resources?")) browseCache.delete(path);
+    }
+    if (countChanged) {
+      browseCache.delete(statsPath);
+      if (state.view === "home") loadHome();
+    }
+  }
+
+  function invalidateAfterRemoval() {
+    browseCache.clear();
+    state.linkRequest = null;
+    if (state.view === "home") loadHome();
+  }
+
   function resetContent() {
+    browseCache.clear();
     state.linkRequest = null;
     byId("home-content").replaceChildren();
     clearSourceMessages();
@@ -358,9 +406,17 @@
       }
       const error = new Error(code);
       error.status = response.status;
-      if (response.status === 401 && directory && directory === state.directory &&
-          current(generation) && !options.signal?.aborted && (shouldHandleUnauthorized?.() ?? true) &&
-          (session || (directory.credential && headers.get("Authorization") === `Bearer ${directory.credential}`))) {
+      const directoryDenied = response.status === 401 && directory && directory === state.directory &&
+        (session || (directory.credential && headers.get("Authorization") === `Bearer ${directory.credential}`));
+      // Recall uses the connected user's memory grant. Debug and write grants are separate.
+      const recall = path === "/v1/recall";
+      const collection = path.startsWith(route(""));
+      const readingMemory = recall || path === route("memory-links") || path === route("evidence/search") || path === route("profile/generate") ||
+        (!options.method && !path.startsWith(route("debug/")) && !path.startsWith(route("operations/")));
+      const collectionDenied = !byId("workspace").hidden && (collection || recall) &&
+        (response.status === 401 || (readingMemory && (code === "UserUnavailable" || response.status === 403)));
+      if ((directoryDenied || collectionDenied) && current(generation) && !options.signal?.aborted &&
+          (shouldHandleUnauthorized?.() ?? true)) {
         showConnection();
         showError(error);
       }
@@ -1055,10 +1111,9 @@
     const generation = state.generation;
     status(msg("Checking access…"));
     try {
-      const [memories, resources] = await Promise.all([
-        json(route("memories?memory_type=basic")),
-        json(route("resources")),
-      ]);
+      const memories = browseRead(basicPage);
+      const resources = browseRead("resources");
+      await Promise.all([memories.pending, resources.pending]);
       if (generation !== state.generation) return;
       const { key = null, saved = null } = await loadSavedRetrieval();
       if (generation !== state.generation) return;
@@ -1083,12 +1138,13 @@
       byId("account").hidden = false;
       byId("switch-collection").hidden = false;
       byId("sign-out").hidden = state.authMode === "none";
-      state.collectionUpdatedAt.memories = memories.updated_at || null;
-      state.collectionUpdatedAt.resources = resources.updated_at || null;
+      state.collectionUpdatedAt.memories = memories.data.updated_at || null;
+      state.collectionUpdatedAt.resources = resources.data.updated_at || null;
       state.view = "memories";
-      const requestedView = personalViewFromURL();
-      setView(requestedView, ["memories", "home"].includes(requestedView) ? memories : undefined, "replace");
+      setView(personalViewFromURL(), "replace");
       loadProfileHeader();
+      // Home and Insights share these reads. Opening either joins a pending preload.
+      for (const path of [insightPage, statsPath]) browseRead(path).pending?.catch(() => {});
       status(msg("Connected."));
     } catch (error) {
       if (generation !== state.generation) return;
@@ -1167,7 +1223,7 @@
     return personalViews.has(view) ? view : "memories";
   }
 
-  function setView(view, initial, historyMode = "push", { category = "", sourceRole = "", sourceId = state.collectionSourceId, memoryId = "" } = {}) {
+  function setView(view, historyMode = "push", { category = "", sourceRole = "", sourceId = state.collectionSourceId, memoryId = "", refresh = false } = {}) {
     const originals = view === "originals";
     const collection = isMemoryCollection(view);
     const returning = originals && state.view === "memories" ? state.originalReturn : null;
@@ -1241,6 +1297,7 @@
     state.logOffset = 0;
     if (view === "reflect" || state.view === "reflect" || (state.view === "retrieve" && view !== "retrieve")) status("");
     state.view = view;
+    state.browsePath = null;
     byId("retrieval-views").hidden = true;
     renderCollectionUpdated();
     state.detailRequest += 1;
@@ -1301,7 +1358,7 @@
     }
     if (originals) return loadOriginals(false, returning);
     if (view === "home") {
-      loadHome(initial);
+      loadHome();
       return;
     }
     if (view === "retrieve") {
@@ -1327,34 +1384,47 @@
       loadUserConfigs();
       return;
     }
-    if (initial && !nextCategory && !nextRole && !(view === "memories" && (sourceId || memoryId))) {
-      state.collectionUpdatedAt[view] = initial.updated_at || null;
-      renderCollectionUpdated();
-      applyList(initial, false);
-    } else {
-      loadList(false).catch(showError);
-    }
+    loadList(false, true, { navigate: !refresh }).catch(showError);
   }
 
   let homeRequest = 0;
   const homePreviewLimit = 5;
-  async function loadHome(initial) {
+  function loadHome(force = false) {
     const request = ++homeRequest;
-    const generation = state.generation;
-    const current = () => generation === state.generation && request === homeRequest && state.view === "home";
     const content = byId("home-content");
-    content.replaceChildren(element("p", msg("Loading details…")));
-    try {
-      const statsRequest = json(route("memory-stats")).catch(() => null);
-      const [facts, insights] = await Promise.all([
-        initial || json(route(`memories?memory_type=basic&limit=${homePreviewLimit}`)),
-        json(route(`memories?memory_type=insight&limit=${homePreviewLimit}`)),
-      ]);
-      if (!current()) return;
+    const facts = browseRead(basicPage, force);
+    const insights = browseRead(insightPage, force);
+    const stats = browseRead(statsPath, force);
+    const current = () => request === homeRequest && state.view === "home" &&
+      browseCache.get(basicPage) === facts && browseCache.get(insightPage) === insights &&
+      browseCache.get(statsPath) === stats;
+    // Each panel can show its last successful data even when another read fails.
+    if (!force) renderAvailable();
+    for (const entry of [facts, insights, stats]) {
+      entry.pending?.then(() => {
+        if (current()) renderAvailable(entry);
+      }, error => {
+        if (!current()) return;
+        if (!entry.data) renderAvailable(entry);
+        if (force || entry !== stats) showError(error);
+      });
+    }
+
+    function renderAvailable(changed) {
+      if (changed !== stats) {
+        if (facts.data) renderPreview(facts.data, insights.data);
+        else content.replaceChildren(element("p", msg(facts.pending ? "Loading details…" : "Unable to load overview.")));
+      }
+      if (stats.data || !stats.pending) renderSummary(facts.data, insights.data, stats.data);
+    }
+
+    function renderPreview(facts, insights) {
+      state.collectionUpdatedAt.memories = facts.updated_at || null;
+      renderCollectionUpdated();
       content.replaceChildren();
       const overview = element("div", undefined, "home-overview");
       const recentMemories = (facts.items || []).slice(0, homePreviewLimit).map(memoryDisplayItem);
-      const recentItems = [...recentMemories, ...(insights.items || []).slice(0, homePreviewLimit)];
+      const recentItems = [...recentMemories, ...(insights?.items || []).slice(0, homePreviewLimit)];
       const selectRecord = item => openMemory(item.insight_id || item.memory_id, item.kind);
       if (recentItems.length) {
         const mapCard = element("section", undefined, "card home-map");
@@ -1378,8 +1448,10 @@
       if (!recentMemories.length) section.append(element("p", msg("No current {view} are available.", { view: viewLabel("memories") })));
       overview.append(section);
       content.append(overview);
-      const stats = await statsRequest;
-      if (!current()) return;
+    }
+
+    function renderSummary(facts, insights, stats) {
+      content.querySelector(".home-summary")?.remove();
       const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
       const validCount = value => Number.isSafeInteger(value) && value >= 0;
       const categories = ["fact", "preference", "experience"];
@@ -1393,13 +1465,13 @@
           control.setAttribute("aria-pressed", String(kind ? control.dataset.linkKind === kind : !control.disabled));
         }
         state.collectionLayout = "links";
-        setView("memories", undefined, "push", { sourceId: "" });
+        setView("memories", "push", { sourceId: "" });
       };
       const summary = element("div", undefined, "card home-summary");
       const totals = element("div", undefined, "home-totals");
       for (const [label, count, open] of [
-        ["Memories from messages", totalOf(memoryCounts) ?? facts.total, () => setView("memories")],
-        ["Insights", insights.total, () => setView("insights")],
+        ["Memories from messages", totalOf(memoryCounts) ?? facts?.total, () => setView("memories")],
+        ["Insights", insights?.total, () => setView("insights")],
         ["Resources", validCount(stats?.resource_count) ? stats.resource_count : null, () => setView("resources")],
         ["Memory links", totalOf(linkCounts), () => openMemoryLinks()],
       ]) {
@@ -1455,16 +1527,12 @@
         distribution("Memory composition", categories, ["Facts", "Preferences", "Experiences"], memoryCounts, "{count} memories from messages", "No memories from messages yet.",
           category => {
             state.collectionLayout = "table";
-            setView("memories", undefined, "push", { category, sourceId: "" });
+            setView("memories", "push", { category, sourceId: "" });
           }),
         distribution("Link types", linkKinds, ["Temporal", "Semantic", "Entity", "Causal"], linkCounts, "{count} memory links", "No memory links yet.", openMemoryLinks),
       );
       summary.append(totals, distributions);
       content.prepend(summary);
-    } catch (error) {
-      if (!current()) return;
-      content.replaceChildren(element("p", msg("Unable to load overview.")));
-      showError(error);
     }
   }
 
@@ -1891,14 +1959,14 @@
     return { items, total: items.length, next_after: null };
   }
 
-  async function loadList(append, updateDetail = true, { background = false } = {}) {
+  async function loadList(append, updateDetail = true, { background = false, navigate = false } = {}) {
     const view = state.view;
     if (view === "originals") return loadOriginals(append, null, updateDetail);
     if (!["memories", "insights", "resources", "profile-data", "entities", "request-logs"].includes(view)) return;
-    // Import status refreshes must yield to active browse requests.
+    // Rechecking a visible tab must not supersede a foreground search or a pending list.
     if (background && state.pendingListRequest === state.listRequest) return;
     const generation = state.generation;
-    const requestId = ++state.listRequest;
+    const requestId = background && navigate ? state.listRequest : ++state.listRequest;
     state.pendingListRequest = requestId;
     const detailRequest = state.detailRequest;
     const isCurrent = () => current(generation) && view === state.view && requestId === state.listRequest &&
@@ -1930,31 +1998,33 @@
     const isGraph = view === "entities" && state.entityLayout === "relationships";
     const endpoint = isGraph ? "entities/graph" : view === "insights" ? "memories" : view;
     const suffix = params.size ? `?${params}` : "";
-    if (!background) status(msg("Loading {view}…", { view: viewLabel(view) }));
+    const path = background && navigate ? state.browsePath : endpoint + suffix;
+    const cacheable = !append && !memoryId && ["memories", "insights", "resources", "entities"].includes(view);
+    state.browsePath = cacheable ? path : null;
+    let entry = cacheable && browseRead(path, !navigate);
+    const cached = navigate && entry?.data;
+    if (!background && !cached) status(msg("Loading {view}…", { view: viewLabel(view) }));
     try {
-      const data = memoryId ? await lookupMemory(memoryId) : await json(route(`${endpoint}${suffix}`));
-      if (isCurrent()) {
-        // A replacement page can omit selected rows or contain newer versions.
-        if (view === "resources" && !append) state.resourceExport?.selected.clear();
-        // A title saved during this request takes precedence over its older list snapshot.
-        if (savedTitles?.size) {
-          for (const row of data.items) {
-            if (savedTitles.has(row.resource_id)) row.title = savedTitles.get(row.resource_id);
+      if (cached && !background) display(cached);
+      if (entry) {
+        if (!entry.pending) return;
+        // Only an intervening write can evict the active page. Never retry a current failure.
+        while (isCurrent()) {
+          try {
+            await entry.pending;
+          } catch (error) {
+            if (browseCache.get(path) === entry) throw error;
           }
+          if (!isCurrent() || (cached && state.resourceExport)) return;
+          if (browseCache.get(path) === entry) {
+            display(entry.data, navigate && (background || Boolean(cached)));
+            return;
+          }
+          entry = browseRead(path);
         }
-        if (!append && !memoryId && !params.has("category") && !params.has("source_role") && !params.has("source_id") && ["memories", "insights", "resources"].includes(view)) {
-          state.collectionUpdatedAt[view] = data.updated_at || null;
-          renderCollectionUpdated();
-        }
-        if (isGraph) {
-          disposeEntityGraph();
-          state.items = data.nodes;
-          state.graphDispose = drawEntityGraph(byId("entity-graph"), data, { element, button, msg, setAttribute, setText, onSelect: openEntity, onError: showError });
-          setText(byId("list-summary"), msg("{count} entities", { count: data.total }));
-          if (data.truncated || data.edges_truncated) byId("entity-graph").append(element("p", msg("Showing up to 500 entities and 5,000 co-occurrences. Search to narrow the graph."), "graph-bound-note"));
-          if (!data.nodes.length) byId("entity-graph").append(element("p", msg("No entities found."), "graph-empty"));
-        } else applyList(data, append, updateDetail && detailRequest === state.detailRequest);
-        if (!background) status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
+      } else {
+        const data = memoryId ? await lookupMemory(memoryId) : await json(route(path));
+        if (isCurrent()) display(data);
       }
     } catch (error) {
       if (isCurrent()) {
@@ -1964,6 +2034,35 @@
     } finally {
       if (state.pendingListRequest === requestId) state.pendingListRequest = null;
       if (pendingResourceListTitles === savedTitles) pendingResourceListTitles = null;
+    }
+
+    function display(data, rechecking = false) {
+      // A replacement page can omit selected rows or contain newer versions.
+      if (view === "resources" && !append) state.resourceExport?.selected.clear();
+      // A title saved during this request takes precedence over its older list snapshot.
+      if (savedTitles?.size) {
+        for (const row of data.items) {
+          if (savedTitles.has(row.resource_id)) row.title = savedTitles.get(row.resource_id);
+        }
+      }
+      if (!append && !memoryId && !params.has("category") && !params.has("source_role") && !params.has("source_id") && ["memories", "insights", "resources"].includes(view)) {
+        state.collectionUpdatedAt[view] = data.updated_at || null;
+        renderCollectionUpdated();
+      }
+      if (isGraph) {
+        disposeEntityGraph();
+        state.items = data.nodes;
+        state.graphDispose = drawEntityGraph(byId("entity-graph"), data, { element, button, msg, setAttribute, setText, onSelect: openEntity, onError: showError });
+        setText(byId("list-summary"), msg("{count} entities", { count: data.total }));
+        if (data.truncated || data.edges_truncated) byId("entity-graph").append(element("p", msg("Showing up to 500 entities and 5,000 co-occurrences. Search to narrow the graph."), "graph-bound-note"));
+        if (!data.nodes.length) byId("entity-graph").append(element("p", msg("No entities found."), "graph-empty"));
+      } else {
+        const followList = rechecking && view === "resources"
+          ? state.automaticResourceDetail === state.detailRequest
+          : updateDetail && detailRequest === state.detailRequest;
+        applyList(data, append, followList);
+      }
+      if (!background) status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
     }
   }
 
@@ -2016,7 +2115,7 @@
           ...originalPosition(link),
         };
         state.collectionLayout = "table";
-        setView("memories", undefined, "push", { sourceId: item.source_id });
+        setView("memories", "push", { sourceId: item.source_id });
       }, "original-link");
       row.append(link);
     } else row.append(element("small", count, "original-count"));
@@ -2118,28 +2217,31 @@
   async function renderLinkGraph(container, items) {
     const shown = items.slice(0, 200);
     const ids = shown.map(item => item.unit_id);
-    const cached = state.linkRequest;
+    // Links belong to the exact displayed page. Appended pages stay view-local.
+    const page = browseCache.get(state.browsePath);
+    const owner = page?.data?.items === state.items ? page : state;
+    const cached = owner.linkRequest;
     // A complete graph contains every edge of its subsets. A truncated graph only serves its exact set.
     if (!cached || (!cached.complete && cached.ids.size !== ids.length) || !ids.every(id => cached.ids.has(id))) {
       const result = json(route("memory-links"), {
         method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ unit_ids: ids }),
       });
-      state.linkRequest = { ids: new Set(ids), result, complete: false };
+      owner.linkRequest = { ids: new Set(ids), result, complete: false };
     }
-    const request = state.linkRequest;
+    const request = owner.linkRequest;
     container.append(element("p", msg("Loading links…"), "form-note"));
     try {
       const { edges, truncated } = await request.result;
       request.complete = !truncated;
-      if (!container.isConnected || state.linkRequest !== request) return;
+      if (!container.isConnected || owner.linkRequest !== request) return;
       drawMemoryLinkGraph(container, shown, edges, { element, msg, setAttribute, onSelect: openItem });
       updateGraphSelection(container);
       applyLinkVisibility(container);
       if (items.length > shown.length) container.append(element("p", msg("Showing {count} of {total} matching memories.", { count: shown.length, total: items.length }), "form-note"));
       if (truncated) container.append(element("p", msg("Showing the first {count} links.", { count: edges.length }), "form-note"));
     } catch (error) {
-      if (!container.isConnected || state.linkRequest !== request) return;
-      state.linkRequest = null;
+      if (owner.linkRequest === request) owner.linkRequest = null;
+      if (!container.isConnected) return;
       container.replaceChildren(element("p", errorMessage(error), "form-note"));
     }
   }
@@ -2333,7 +2435,8 @@
           state.selectedItemKey = null;
           byId("detail").replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
         } else openItem(state.items[0]);
-      }
+      } else return;
+      state.automaticResourceDetail = state.detailRequest;
     }
   }
 
@@ -3019,6 +3122,7 @@
       const receipt = await json(route(endpoint), { method: "DELETE" });
       if (!current(generation)) return;
       const removalGeneration = ++state.generation;
+      invalidateAfterRemoval();
       state.detailRequest += 1;
       state.items = [];
       state.nextAfter = null;
@@ -3278,7 +3382,9 @@
       pendingResourceTitles.set(key, pending);
       try {
         const result = await pending;
-        if (!current(generation) || state.view !== view) return;
+        if (!current(generation)) return;
+        invalidateLibrary();
+        if (state.view !== view) return;
         pendingResourceListTitles?.set(item.resource_id, result.title);
         item.title = result.title;
         if (currentDetail(generation, view, requestId)) {
@@ -3377,6 +3483,7 @@
         save.disabled = true;
         try {
           const result = await json(route(`${resourcePath(item)}/labels`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels: parseLabels(labels.value) }) });
+          if (current(generation)) invalidateLibrary();
           if (!currentDetail(generation, view, requestId)) return;
           if (state.resourceLabels.some(label => !result.labels.includes(label))) {
             await loadList(false);
@@ -4552,6 +4659,7 @@
       try {
         const data = await json(route(`resource-collection-imports/${encodeURIComponent(operationId)}`));
         if (!form.isConnected || !results.contains(summary)) return;
+        invalidateLibrary(true);
         const label = data.status === "accepted" ? "pending" : operationFailureLabels[data.status] || data.status;
         setText(summary, msg("Operation {status}.", { status: msg(label) }));
         const members = element("ul", undefined, "archive-members");
@@ -4593,6 +4701,7 @@
           body: archive,
         });
         if (!form.isConnected) return;
+        invalidateLibrary(true);
         form.reset();
         uploadKey = undefined;
         setText(notice, msg("ZIP accepted for processing."));
@@ -4730,6 +4839,7 @@
       try {
         const receipt = await json(path, { method: verb, headers, body });
         if (!current(generation)) return;
+        if (!profileData) invalidateLibrary(!existing);
         state.draftKey = null;
         status(msg("Accepted version {version}; operation {id}.", { version: receipt.revision, id: receipt.operation_id }));
         if (currentDetail(generation, view, requestId)) showReceipt(receipt.operation_id, receipt);
@@ -4795,6 +4905,8 @@
     try {
       const endpoint = `${collection || "evidence"}/${encodeURIComponent(sourceId)}`;
       const receipt = await json(route(endpoint), { method: "DELETE" });
+      if (!current(generation)) return;
+      invalidateAfterRemoval();
       if (!currentDetail(generation, view, requestId)) return;
       const deletionGeneration = ++state.generation;
       state.items = [];
@@ -5171,24 +5283,24 @@
   byId("memory-categories").addEventListener("click", event => {
     const control = event.target.closest("[data-category]");
     if (control && control.dataset.category !== state.collectionCategory) {
-      setView("memories", undefined, "push", { category: control.dataset.category, sourceRole: state.collectionRole });
+      setView("memories", "push", { category: control.dataset.category, sourceRole: state.collectionRole });
     }
   });
   byId("memory-source-role").addEventListener("change", event => {
-    setView("memories", undefined, "push", { category: state.collectionCategory, sourceRole: event.target.value });
+    setView("memories", "push", { category: state.collectionCategory, sourceRole: event.target.value });
   });
   byId("memory-id-filter").addEventListener("submit", event => {
     event.preventDefault();
     const id = byId("memory-id").value.trim();
     // Indexed memories have a memory_ prefix; interaction sources use src_.
     if (id.startsWith("memory_")) {
-      setView("memories", undefined, "push", { sourceId: "", memoryId: id });
+      setView("memories", "push", { sourceId: "", memoryId: id });
       return;
     }
-    setView("memories", undefined, "push", {
+    setView("memories", "push", {
       category: state.collectionCategory,
       sourceRole: state.collectionRole,
-      sourceId: id,
+      sourceId: id, refresh: true,
     });
   });
   byId("memory-link-types").addEventListener("click", event => {
@@ -5300,6 +5412,9 @@
     }
   });
   byId("new-resource").addEventListener("click", () => showResourceForm());
+  byId("detail").addEventListener("input", event => {
+    if (event.target.closest(".resource-metadata-editor")) state.automaticResourceDetail = null;
+  });
   byId("batch-upload").addEventListener("click", showArchiveForm);
   byId("select-originals").addEventListener("click", () => {
     state.resourceExport = state.resourceExport ? null : { selected: new Set(), busy: false };
@@ -5391,10 +5506,18 @@
     byId("profile-policy-patch").value = "{}";
   });
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
-  byId("refresh-home").addEventListener("click", () => loadHome());
+  byId("refresh-home").addEventListener("click", () => loadHome(true));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden || byId("workspace").hidden) return;
+    if (state.view === "home") {
+      if (![basicPage, insightPage, statsPath].every(path => fresh(browseCache.get(path)))) loadHome();
+    } else if (state.browsePath && !state.resourceExport && !fresh(browseCache.get(state.browsePath))) {
+      loadList(false, false, { background: true, navigate: true }).catch(showError);
+    }
+  });
   byId("profile-use-default").addEventListener("click", () => refreshProfile({ reset_instruction: true }));
   window.addEventListener("popstate", () => {
-    if (!byId("workspace").hidden) setView(personalViewFromURL(), undefined, "replace");
+    if (!byId("workspace").hidden) setView(personalViewFromURL(), "replace");
   });
   for (const tab of document.querySelectorAll("[data-collection]")) {
     tab.addEventListener("click", () => setView(tab.dataset.collection));
