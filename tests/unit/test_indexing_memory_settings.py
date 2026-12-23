@@ -5,7 +5,7 @@ import pytest
 from oam.config import load_config
 from oam.contracts.memory_settings import MemorySettingsPatch
 from oam.db import memory_settings
-from oam.db.memory_settings import MemorySettings
+from oam.db.memory_settings import LibrarySettings, MemorySettings
 
 
 def test_indexing_settings_snapshot_keeps_accepted_values_after_later_edit():
@@ -68,3 +68,24 @@ def test_yaml_chunk_conflict_keeps_recall_and_repair_settings_readable():
     assert settings.response(config)["effective"]["chunk_ingestion_max_estimated_tokens"] == 100
     with pytest.raises(memory_settings.MemorySettingsInvalid, match="target_estimated_tokens"):
         settings.indexing_snapshot(config)
+
+
+def test_library_retains_saved_abstract_preference_when_model_is_unavailable():
+    config = load_config("configs/oam.yaml").config
+    models = config.models.model_copy(
+        update={
+            "reasoning_effort": config.models.reasoning_effort.model_copy(update={"abstract": None})
+        }
+    )
+    config = config.model_copy(
+        update={
+            "models": models,
+            "resource": config.resource.model_copy(update={"generate_abstract": False}),
+        }
+    )
+    settings = LibrarySettings(1, {"generate_abstract": True, "indexing_mode": "default"})
+
+    assert settings.apply(config).resource.generate_abstract is False
+    response = settings.response(config, can_write=True)
+    assert response["overrides"]["generate_abstract"] is True
+    assert response["effective"]["generate_abstract"] is False

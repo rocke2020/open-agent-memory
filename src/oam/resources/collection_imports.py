@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
 from uuid import uuid4
@@ -267,23 +268,31 @@ def _accept_prepared(
         request_hash.update(b"\0" + indexing_mode.encode() + b"\0")
     request_hash.update(collection_id.encode() + b"\0")
     request_hash.update(content)
-    resolved_mode = indexing_mode or config.resource.indexing_mode
+    manifest = {
+        "collection_id": collection_id,
+        "input_sha256": hashlib.sha256(content).hexdigest(),
+        "member_count": len(prepared),
+    }
+
+    def prepare_resource(command, config):
+        mode = indexing_mode or config.resource.indexing_mode
+        original = json.dumps(
+            {
+                **manifest,
+                "indexing_mode": mode,
+                "pdf_markdown_method": config.resource.inherited_pdf_method(mode),
+            },
+            sort_keys=True,
+        ).encode()
+        return replace(command, original_bytes=original)
+
     command = AcceptSource(
         source_id=source_id,
         source_version=None,
         input_role="evidence_resource",
         resource_type="evidence",
         media_type="application/json",
-        original_bytes=json.dumps(
-            {
-                "collection_id": collection_id,
-                "input_sha256": hashlib.sha256(content).hexdigest(),
-                "member_count": len(prepared),
-                "indexing_mode": resolved_mode,
-                "pdf_markdown_method": config.resource.inherited_pdf_method(resolved_mode),
-            },
-            sort_keys=True,
-        ).encode(),
+        original_bytes=b"",
         evidence_id="envelope_" + identifier,
         content_text=json.dumps({"collection_id": collection_id}),
         learning_eligible=False,
@@ -305,6 +314,7 @@ def _accept_prepared(
             command,
             max_pending_per_user=config.queue.max_pending_per_user,
             indexing_config=config,
+            prepare_resource=prepare_resource,
         )
         if not receipt.reused:
             if remote_request is not None:

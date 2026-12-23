@@ -6,6 +6,87 @@ from test_inspector_languages import inspector_browser as inspector_browser
 from test_inspector_ui import playwright
 
 
+def test_collection_saves_and_resets_its_library_defaults(inspector_browser):
+    browser, url = inspector_browser
+    baseline = {
+        "indexing_mode": "default",
+        "generate_abstract": True,
+        "pdf_markdown_method": "local",
+    }
+    overrides = {}
+    patches = []
+
+    def respond(route):
+        if route.request.method == "PATCH":
+            patch = route.request.post_data_json
+            patches.append(patch)
+            for key, value in patch.items():
+                if key != "expected_revision":
+                    if value is None:
+                        overrides.pop(key, None)
+                    else:
+                        overrides[key] = value
+        route.fulfill(
+            json={
+                "revision": len(patches),
+                "can_write": True,
+                "baseline": baseline,
+                "effective": baseline | overrides,
+                "overrides": overrides,
+            }
+        )
+
+    with browser.new_context(locale="en-US", viewport={"width": 320, "height": 844}) as context:
+        page = context.new_page()
+        page.set_default_timeout(3000)
+        page.route("**/v1/**", lambda route: route.fulfill(json={"items": []}))
+        retrieval = {"default_recall_level": "fast"}
+        page.route(
+            "**/retrieval-settings",
+            lambda route: route.fulfill(
+                json={
+                    "revision": 0,
+                    "baseline": retrieval,
+                    "effective": retrieval,
+                    "overrides": {},
+                }
+            ),
+        )
+        page.route("**/v1/users/alice/library-settings", respond)
+        page.goto(url + "?view=configs")
+        page.locator("#user").fill("alice")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        library = page.locator("#library-settings")
+        library.get_by_text("Library settings", exact=True).click()
+        mode = library.get_by_role("combobox", name="Indexing mode", exact=True)
+        playwright.expect(mode).to_have_value("default")
+        recall = page.get_by_role("combobox", name="Default recall mode", exact=True)
+        recall.select_option("deep")
+        mode.select_option("light")
+        library.get_by_role("checkbox", name="Generate abstracts", exact=True).uncheck()
+        library.get_by_role("combobox", name="PDF reading method", exact=True).select_option(
+            "mineru"
+        )
+        save = library.get_by_role("button", name="Save changes", exact=True)
+        with page.expect_response("**/v1/users/alice/library-settings"):
+            save.click()
+        playwright.expect(mode).to_have_value("light")
+        playwright.expect(recall).to_have_value("deep")
+        assert patches == [
+            {
+                "expected_revision": 0,
+                "indexing_mode": "light",
+                "generate_abstract": False,
+                "pdf_markdown_method": "mineru",
+            }
+        ]
+        library.get_by_role("button", name="Reset Indexing mode to server default").click()
+        with page.expect_response("**/v1/users/alice/library-settings"):
+            save.click()
+        playwright.expect(mode).to_have_value("default")
+        assert patches[-1] == {"expected_revision": 1, "indexing_mode": None}
+
+
 def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
     browser, url = inspector_browser
     baseline = {
@@ -136,7 +217,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         key = form.get_by_label("API credential", exact=True)
         key.fill("synthetic-admin-key")
         form.get_by_role("button", name="Sign in", exact=True).click()
-        settings = page.get_by_role("region", name="OAM Configs", exact=True)
+        settings = page.get_by_role("region", name="Configs", exact=True)
         mode = settings.get_by_label("Default recall mode", exact=True)
         mode.wait_for()
         assert mode.input_value() == "deep"
@@ -317,6 +398,8 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
             route.fulfill(json={"resource_count": 0})
         elif path == "/v1/users/alice/profile":
             route.fulfill(json={"profile_revision": None, "updated_at": None})
+        elif path == "/v1/users/alice/library-settings":
+            route.fulfill(status=404, json={})
         else:
             raise AssertionError(f"Unexpected request: {path}")
 
@@ -331,8 +414,8 @@ def test_user_reads_effective_defaults_and_can_use_or_override_server_mode(inspe
         assert not page.get_by_role("button", name="Operator sign-in").is_visible()
         page.get_by_label("User ID", exact=True).fill("alice")
         page.get_by_role("button", name="Connect", exact=True).click()
-        page.get_by_role("button", name="OAM Configs", exact=True).click()
-        settings = page.get_by_role("region", name="OAM Configs")
+        page.get_by_role("button", name="Configs", exact=True).click()
+        settings = page.get_by_role("region", name="Configs", exact=True)
         default_mode = settings.get_by_label("Default recall mode", exact=True)
         assert default_mode.input_value() == "normal"
         assert default_mode.locator("option").all_text_contents() == ["Fast", "Normal", "Deep"]
@@ -516,7 +599,7 @@ def test_user_reload_settings_only_appears_after_conflict_or_load_failure(inspec
         page.goto(url + "?view=configs")
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()
-        settings = page.get_by_role("region", name="OAM Configs", exact=True)
+        settings = page.get_by_role("region", name="Configs", exact=True)
         mode = settings.get_by_label("Default recall mode", exact=True)
         reload_settings = settings.get_by_role("button", name="Reload settings", exact=True)
         save = settings.get_by_role("button", name="Save changes", exact=True)
@@ -589,7 +672,7 @@ def test_operator_saves_and_resets_settings_with_an_independent_credential(inspe
         key = page.get_by_label("Operator credential", exact=True)
         key.fill("synthetic-operator-key")
         page.get_by_role("button", name="Sign in", exact=True).click()
-        settings = page.get_by_role("region", name="OAM Configs")
+        settings = page.get_by_role("region", name="Configs", exact=True)
         mode = settings.get_by_label("Default recall mode", exact=True)
         budget = settings.get_by_label("Deep context budget (tokens)", exact=True)
         save = settings.get_by_role("button", name="Save changes", exact=True)
@@ -771,6 +854,8 @@ def test_user_settings_localize_field_names_except_short_identifiers(inspector_b
         page.locator("#user").fill("alice")
         page.get_by_role("button", name="Connect", exact=True).click()
         page.locator("#language").select_option("zh-CN")
+        playwright.expect(page.get_by_role("button", name="配置", exact=True)).to_be_visible()
+        playwright.expect(page.get_by_role("region", name="配置", exact=True)).to_be_visible()
         defaults = page.locator("#profile-defaults")
         defaults.locator("summary").click()
         playwright.expect(defaults.get_by_text("最大输入 Token", exact=True)).to_be_visible()

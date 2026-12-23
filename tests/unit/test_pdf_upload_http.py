@@ -12,10 +12,12 @@ import httpx
 import pytest
 from pypdf import PdfWriter
 
+from oam.api import runtime as runtime_module
 from oam.api.app import create_app
 from oam.api.runtime import DatabaseRuntime
 from oam.auth.credentials import AuthorizedUser
 from oam.config import load_config
+from oam.db.memory_settings import LibrarySettings
 from oam.db.sources import AcceptanceReceipt, IdempotencyConflict, SourceRepository
 from oam.resources.collection_imports import accept_archive, process_collection
 from oam.resources.originals import AcceptedEvidenceResource
@@ -85,11 +87,16 @@ def admission(monkeypatch):
             request_hash=command.request_hash,
         ):
             return receipt
+        if prepare_resource := kw.get("prepare_resource"):
+            command = prepare_resource(command, kw["indexing_config"])
         accepted[command.idempotency_key] = command
         return AcceptanceReceipt(command.operation_id, 1, reused=False)
 
     monkeypatch.setattr(SourceRepository, "find_idempotent", find_idempotent)
     monkeypatch.setattr(SourceRepository, "accept", accept)
+    monkeypatch.setattr(
+        runtime_module, "read_library_settings", lambda *args, **kwargs: LibrarySettings(0, {})
+    )
     return accepted
 
 

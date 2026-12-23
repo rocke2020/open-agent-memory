@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Protocol
@@ -14,6 +15,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.contracts.evidence import ResourceRef
 from oam.db.context import bind_user
+from oam.db.memory_settings import LibrarySettings, read_memory_settings
 from oam.db.queue_admission import require_queue_capacity
 from oam.resources.markdown_images import MarkdownImage
 
@@ -177,7 +179,7 @@ WHERE tenant_id = %s
 """.strip()
 
 LOCK_USER_SQL = """
-SELECT accepted_seq, index_generation_id
+SELECT accepted_seq, index_generation_id, library_revision, library_overrides
 FROM users
 WHERE tenant_id = %s AND user_id = %s AND state = 'active'
 FOR UPDATE
@@ -444,6 +446,7 @@ class SourceRepository:
         *,
         max_pending_per_user: int | None = None,
         indexing_config: OAMConfig | None = None,
+        prepare_resource: Callable[[AcceptSource, OAMConfig], AcceptSource] | None = None,
     ) -> AcceptanceReceipt:
         capability = (
             "resource:write"
@@ -484,11 +487,18 @@ class SourceRepository:
             require_resource_refs(cursor, authority, command.refs_to_check)
             stage_state = {"resource_candidate": True} if command.stage_candidate else {}
             if indexing_config is not None:
-                from oam.db.memory_settings import read_memory_settings
                 from oam.models.embedding_text import passage_prefix
 
                 settings = read_memory_settings(connection, for_share=True)
+                if prepare_resource is not None:
+                    library = LibrarySettings(user_row[2], user_row[3])
+                    indexing_config = library.apply(indexing_config)
+                    command = prepare_resource(command, indexing_config)
                 snapshot = settings.indexing_snapshot(indexing_config)
+                if command.input_role == "evidence_resource":
+                    snapshot["resource_generate_abstract"] = (
+                        indexing_config.resource.generate_abstract
+                    )
                 resource_format = indexing_config.resource.passage_embedding_format
                 snapshot["passage_embedding_format"] = resource_format
                 if (

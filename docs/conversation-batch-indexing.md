@@ -48,7 +48,7 @@ The plugin retries failed deliveries after 5, 10, and 20 seconds. An interrupted
 
 ## 3. Configure the OAM service
 
-Sign in to the Inspector as an authorized administrator or operator. Open **Configuration** and find **Conversation batching** on the **OAM Configs** page. You can also set the baseline in the operator YAML used by the API and workers. The following values keep the fixed 180-second policy.
+Sign in to the Inspector as an authorized administrator or operator. Open **Configuration** and find **Conversation batching** on the **Configs** page. You can also set the baseline in the operator YAML used by the API and workers. The following values keep the fixed 180-second policy.
 
 ```yaml
 ingest:

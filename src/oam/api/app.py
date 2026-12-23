@@ -74,7 +74,11 @@ from oam.contracts.memory import (
     MemorySourceRole,
     MemoryType,
 )
-from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
+from oam.contracts.memory_settings import (
+    LibrarySettingsPatch,
+    MemorySettingsPatch,
+    RetrievalSettingsPatch,
+)
 from oam.contracts.operations import (
     OperationError,
     OperationReadiness,
@@ -809,6 +813,7 @@ def create_app(
     )
     schemas.update(conversation_schema.pop("$defs"))
     schemas["ConversationTurnAppend"] = conversation_schema
+    schemas["LibrarySettingsPatch"] = LibrarySettingsPatch.model_json_schema()
     schemas["RetrievalSettingsPatch"] = RetrievalSettingsPatch.model_json_schema()
     schemas["EvidenceTextResourceRequest"] = _resource_evidence_schema(RetainTextDocument)
     schemas["EvidenceURLResourceRequest"] = _resource_evidence_schema(RetainURLDocument)
@@ -1664,6 +1669,36 @@ def _register_reserved_routes(
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).retrieval_settings(
+                    request.state.actor, user_id, body
+                )
+            )
+        )
+
+    @app.get("/v1/users/{user_id}/library-settings", tags=["Resources"])
+    def get_library_settings(request: Request, user_id: str) -> dict:
+        return _content_call(
+            lambda: _require_runtime(runtime).library_settings(request.state.actor, user_id)
+        )
+
+    @app.patch(
+        "/v1/users/{user_id}/library-settings",
+        tags=["Resources"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {
+                        "schema": {"$ref": "#/components/schemas/LibrarySettingsPatch"}
+                    }
+                },
+            }
+        },
+    )
+    async def update_library_settings(request: Request, user_id: str) -> dict:
+        body = await bounded_json_body(request, LibrarySettingsPatch)
+        return await run_in_threadpool(
+            lambda: _content_call(
+                lambda: _require_runtime(runtime).library_settings(
                     request.state.actor, user_id, body
                 )
             )

@@ -34,7 +34,7 @@
     return msg({
       home: "Home", resources: "Library", "profile-data": "Profile Data", profiles: "Profiles",
       memories: "Memories", originals: "Original evidence", insights: "Insights", retrieve: "Retrieved evidence", reflect: "Reflect",
-      entities: "Entities", "request-logs": "Request Logs", configs: "OAM Configs",
+      entities: "Entities", "request-logs": "Request Logs", configs: "Configs",
     }[view]);
   };
   const enumValues = new Set([
@@ -61,6 +61,16 @@
     chunk_ingestion_target_estimated_tokens: "Chunk target (estimated tokens)",
     chunk_ingestion_max_estimated_tokens: "Chunk maximum (estimated tokens)",
     index_generation_token_budget: "Indexing generation budget (tokens)",
+  };
+  const libraryFields = {
+    indexing_mode: "Indexing mode",
+    generate_abstract: "Generate abstracts",
+    pdf_markdown_method: "PDF reading method",
+  };
+  const configChoices = {
+    default_recall_level: recallLabels,
+    indexing_mode: { default: "Default (with generation)", light: "Light (no generation)" },
+    pdf_markdown_method: { local: "Local", vlm: "VLM", mineru: "MinerU" },
   };
   const batchingEnabled = "conversation_batching_enabled";
   const batchingIdle = "conversation_batching_idle_seconds";
@@ -227,8 +237,8 @@
   }
 
   function configValue(key, value) {
-    if (key === "default_recall_level" && Object.hasOwn(recallLabels, value)) return msg(recallLabels[value]);
-    if (key === batchingEnabled) return msg(value ? "Enabled" : "Disabled");
+    if (Object.hasOwn(configChoices[key] || {}, value)) return msg(configChoices[key][value]);
+    if (typeof value === "boolean") return msg(value ? "Enabled" : "Disabled");
     if (key === batchingIdle) return idleMinutes(value);
     return value ?? msg("No limit");
   }
@@ -610,20 +620,29 @@
     const requestId = ++state.detailRequest;
     const active = () => currentDetail(generation, "configs", requestId);
     const detail = byId("detail");
-    detail.replaceChildren(element("p", msg("Loading settings…")));
+    const retrieval = element("div");
+    const library = element("details");
+    library.id = "library-settings";
+    detail.replaceChildren(retrieval, library);
+    loadLibrarySettings(library, active);
+    await loadUserRetrievalSettings(retrieval, active);
+  }
+
+  async function loadUserRetrievalSettings(panel, active) {
+    panel.replaceChildren(element("p", msg("Loading settings…")));
     try {
       const settings = await json(route("retrieval-settings"), { shouldHandleUnauthorized: active });
       if (!active()) return;
-      renderUserConfigs(settings, active);
+      renderUserConfigs(settings, panel, active);
       status(msg("Settings loaded."));
     } catch (error) {
       if (!active()) return;
-      detail.replaceChildren(element("p", msg("Server settings are unavailable.")), button(msg("Reload settings"), loadUserConfigs));
+      panel.replaceChildren(element("p", msg("Server settings are unavailable.")), button(msg("Reload settings"), () => loadUserRetrievalSettings(panel, active)));
       showError(error);
     }
   }
 
-  function renderUserConfigs(settings, active) {
+  function renderUserConfigs(settings, panel, active) {
     const { baseline, effective, overrides } = settings;
     const form = element("form", undefined, "retrieval-settings");
     const fields = element("fieldset");
@@ -779,7 +798,7 @@
           body: JSON.stringify({ expected_revision: settings.revision, overrides: Object.fromEntries(changes) }),
         });
         if (!active()) return;
-        renderUserConfigs(result, active);
+        renderUserConfigs(result, panel, active);
         status(msg("Settings saved."));
       } catch (error) {
         if (!active()) return;
@@ -787,12 +806,12 @@
         if (error.message === "MemorySettingsConflict") {
           conflict = true;
           save.disabled = true;
-          actions.append(button(msg("Reload settings"), loadUserConfigs));
+          actions.append(button(msg("Reload settings"), () => loadUserRetrievalSettings(panel, active)));
           status(msg("Settings changed on the server. Reload settings before saving again."), true);
         } else showError(error);
       }
     });
-    byId("detail").replaceChildren(form);
+    panel.replaceChildren(form);
     capabilities().then(({ limits, features }) => {
       if (!active() || !form.isConnected || !limits?.profile) return;
       const section = element("details");
@@ -814,6 +833,112 @@
   function setCredentialVisibility(toggle, visible) {
     toggle.checked = visible;
     byId(toggle.getAttribute("aria-controls")).type = visible ? "text" : "password";
+  }
+
+
+  async function loadLibrarySettings(panel, active) {
+    const body = element("div");
+    panel.replaceChildren(element("summary", msg("Library settings")), body);
+    body.append(element("p", msg("Loading settings…"), "form-note"));
+    try {
+      const settings = await json(route("library-settings"), { shouldHandleUnauthorized: active });
+      if (active() && settings.effective) renderLibrarySettings(settings, panel, body, active);
+      else if (active()) panel.hidden = true;
+    } catch (error) {
+      if (!active()) return;
+      if (error.status === 404) {
+        panel.hidden = true;
+        return;
+      }
+      body.replaceChildren(element("p", msg("Server settings are unavailable."), "form-note"),
+        button(msg("Reload settings"), () => loadLibrarySettings(panel, active)));
+    }
+  }
+
+  function renderLibrarySettings(settings, panel, body, active) {
+    const form = element("form", undefined, "retrieval-settings");
+    const fields = element("fieldset");
+    const grid = element("div", undefined, "retrieval-fields");
+    const save = element("button", msg("Save changes"));
+    save.type = "submit";
+    const changes = new Map();
+    fields.append(element("p", msg("Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees."), "form-note"));
+    for (const [key, title] of Object.entries(libraryFields)) {
+      const baseline = settings.baseline[key];
+      const saved = Object.hasOwn(settings.overrides, key);
+      const original = settings.effective[key];
+      const choices = configChoices[key];
+      const control = element(choices ? "select" : "input");
+      if (choices) {
+        for (const [value, name] of Object.entries(choices)) {
+          const option = element("option", msg(name));
+          option.value = value;
+          control.append(option);
+        }
+        control.value = original;
+      } else {
+        control.type = "checkbox";
+        control.checked = original;
+      }
+      function update(value) {
+        if (value === null ? !saved : value === original) changes.delete(key);
+        else changes.set(key, value);
+        reset.disabled = value === null || (!saved && value === baseline);
+        save.disabled = !changes.size;
+      }
+      const reset = button(msg("Reset"), () => {
+        if (choices) control.value = baseline;
+        else control.checked = baseline;
+        update(null);
+      });
+      setAttribute(reset, "aria-label", msg("Reset {setting} to server default", { setting: msg(title) }));
+      reset.disabled = !saved;
+      control.addEventListener("input", () => {
+        const value = choices ? control.value : control.checked;
+        update(!saved && value === baseline ? null : value);
+      });
+      const row = element("div", undefined, "config-setting");
+      const input = field(msg(title), control);
+      if (!choices) {
+        input.classList.add("credential-visibility");
+        input.prepend(control);
+      }
+      row.append(input);
+      if (settings.can_write) row.append(reset);
+      row.append(element("p", msg("Server default · {value}", { value: configValue(key, baseline) }), "form-note"));
+      grid.append(row);
+    }
+    fields.append(grid);
+    fields.disabled = !settings.can_write;
+    form.append(fields);
+    if (settings.can_write) form.append(save);
+    save.disabled = true;
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      if (!active() || fields.disabled || !changes.size) return;
+      fields.disabled = save.disabled = true;
+      try {
+        const result = await json(route("library-settings"), {
+          shouldHandleUnauthorized: active,
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ expected_revision: settings.revision, ...Object.fromEntries(changes) }),
+        });
+        if (!active()) return;
+        renderLibrarySettings(result, panel, body, active);
+        status(msg("Settings saved."));
+      } catch (error) {
+        if (!active()) return;
+        if (error.message === "MemorySettingsConflict") {
+          form.append(button(msg("Reload settings"), () => loadLibrarySettings(panel, active)));
+          status(msg("Settings changed on the server. Reload settings before saving again."), true);
+        } else {
+          fields.disabled = save.disabled = false;
+          showError(error);
+        }
+      }
+    });
+    body.replaceChildren(form);
   }
 
   function renderConnection(usePersonalKey = false) {
@@ -1556,7 +1681,7 @@
     byId("profile-form").hidden = view !== "profiles";
     byId("refresh-profile").hidden = view !== "profiles";
     byId("profile-refresh-controls").hidden = view !== "profiles";
-    const detailTitle = view === "profiles" ? savedProfileName(state.profileId) : msg(view === "configs" ? "OAM Configs" : "Details");
+    const detailTitle = view === "profiles" ? savedProfileName(state.profileId) : view === "configs" ? viewLabel(view) : msg("Details");
     setText(byId("detail-title"), detailTitle);
     byId("add-profile").hidden = view !== "profiles";
     byId("remove-profile").hidden = view !== "profiles" || state.profileId === "user";
@@ -4861,7 +4986,7 @@
 
   function appendIndexingMode(form, noteId, currentMode = "") {
     const mode = element("select");
-    for (const [value, label] of [["", msg("Use server setting")], ["default", msg("Default")], ["light", msg("Light")]]) {
+    for (const [value, label] of [["", msg("Use collection default")], ["default", msg("Default")], ["light", msg("Light")]]) {
       const option = element("option", label);
       option.value = value;
       option.selected = value === currentMode;

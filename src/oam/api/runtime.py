@@ -52,7 +52,11 @@ from oam.contracts.credentials import (
 )
 from oam.contracts.debug import ReplayRequest
 from oam.contracts.memory import MemoryCategory, MemoryKind, MemorySourceRole, MemoryType
-from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
+from oam.contracts.memory_settings import (
+    LibrarySettingsPatch,
+    MemorySettingsPatch,
+    RetrievalSettingsPatch,
+)
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
 from oam.contracts.resources import ResourceMediaType
@@ -70,8 +74,10 @@ from oam.db.conversation_batching import append_turn, turn_status
 from oam.db.inspection import MemoryNotFound, SourceInspector
 from oam.db.interaction_admission import interaction_command
 from oam.db.memory_settings import (
+    patch_library_settings,
     patch_memory_settings,
     patch_retrieval_settings,
+    read_library_settings,
     read_memory_settings,
     read_retrieval_settings,
 )
@@ -341,6 +347,10 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, patch: RetrievalSettingsPatch | None = None
     ) -> dict: ...
 
+    def library_settings(
+        self, actor: RequestActor, user_id: str, patch: LibrarySettingsPatch | None = None
+    ) -> dict: ...
+
     def search_many(
         self, actor: RequestActor, user_id: str, request: SearchManyRequest
     ) -> dict: ...
@@ -584,6 +594,23 @@ class DatabaseRuntime:
             if patch is not None:
                 current = patch_retrieval_settings(connection, authority, current, patch)
             return current.response()
+
+    def library_settings(
+        self, actor: RequestActor, user_id: str, patch: LibrarySettingsPatch | None = None
+    ) -> dict:
+        with self.pool.connection() as connection, connection.transaction():
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            try:
+                self._authorize(connection, actor, user_id, "resource:write")
+                can_write = True
+            except AuthorizationFailed:
+                if patch is not None:
+                    raise
+                can_write = False
+            current = read_library_settings(connection, authority)
+            if patch is not None:
+                current = patch_library_settings(connection, authority, current, patch, self.config)
+            return current.response(self.config, can_write=can_write)
 
     def effective_capability_config(self) -> OAMConfig:
         with self.pool.connection() as connection:
@@ -1577,8 +1604,6 @@ class DatabaseRuntime:
             caller["markdown_images"] = {
                 image.path: hashlib.sha256(image.content).hexdigest() for image in markdown_images
             }
-        indexing_mode = body.indexing_mode or self.config.resource.indexing_mode
-        conflicting_method = indexing_mode == "light" and pdf_markdown_method == "vlm"
         if isinstance(body, RetainURLDocument):
             request_bytes = json.dumps(
                 caller, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -1600,7 +1625,7 @@ class DatabaseRuntime:
             )
         request_hash = hashlib.sha256(request_bytes).digest()
         # Honor earlier receipts before fetching or applying a changed server default.
-        if isinstance(body, RetainURLDocument) or conflicting_method:
+        if isinstance(body, RetainURLDocument):
             with self.pool.connection() as connection:
                 authority = self._authorize_intake(
                     connection,
@@ -1609,6 +1634,17 @@ class DatabaseRuntime:
                     "resource:write",
                     new_source=body.document_id is None,
                     preflight=True,
+                )
+                config = (
+                    read_library_settings(connection, authority, allow_missing=True).apply(
+                        self.config
+                    )
+                    if pdf_markdown_method == "vlm" and body.indexing_mode is None
+                    else self.config
+                )
+                conflicting_method = (
+                    pdf_markdown_method == "vlm"
+                    and (body.indexing_mode or config.resource.indexing_mode) == "light"
                 )
                 prior = SourceRepository().find_idempotent(
                     connection,
@@ -1624,52 +1660,55 @@ class DatabaseRuntime:
                     return self._retain_response(connection, authority, prior)
             if conflicting_method:
                 raise ValueError("light indexing does not support pdf_markdown_method=vlm")
-        if isinstance(body, RetainURLDocument):
             original = self.url_fetcher(
                 body.url,
                 body.media_type,
                 max_bytes=self.config.resource.max_bytes,
                 timeout_seconds=self.config.resource.url_fetch_timeout_seconds,
             )
-        if stored_media_type == ResourceMediaType.PDF:
-            pdf_markdown_method = pdf_markdown_method or self.config.resource.inherited_pdf_method(
-                indexing_mode
+        content_hash = hashlib.sha256(original).hexdigest()
+
+        def prepare_resource(command: AcceptSource, config: OAMConfig) -> AcceptSource:
+            indexing_mode = body.indexing_mode or config.resource.indexing_mode
+            method = pdf_markdown_method
+            if indexing_mode == "light" and method == "vlm":
+                raise ValueError("light indexing does not support pdf_markdown_method=vlm")
+            if stored_media_type == ResourceMediaType.PDF:
+                method = method or config.resource.inherited_pdf_method(indexing_mode)
+            elif method is not None:
+                raise ValueError("pdf_markdown_method requires a PDF original")
+            accepted_resource = AcceptedEvidenceResource(
+                resource_id=source_id,
+                indexing_mode=indexing_mode,
+                media_type=stored_media_type,
+                filename=stored_filename,
+                cloud_source=body.cloud_source if isinstance(body, RetainFileDocument) else None,
+                file_upload=isinstance(body, (RetainFileDocument, RetainURLDocument))
+                and (
+                    stored_media_type == ResourceMediaType.TEXT
+                    or (
+                        stored_media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}
+                        and self.config.resource_page_embeddings_enabled
+                    )
+                ),
+                byte_length=len(original),
+                sha256=content_hash,
+                temporal_annotations=body.temporal_annotations,
+                pdf_parser=(
+                    self.config.resource.pdf_parser
+                    if stored_media_type == ResourceMediaType.PDF
+                    else "builtin"
+                ),
+                **metadata_fields,
             )
-        elif pdf_markdown_method is not None:
-            raise ValueError("pdf_markdown_method requires a PDF original")
-        accepted_resource = AcceptedEvidenceResource(
-            resource_id=source_id,
-            indexing_mode=indexing_mode,
-            media_type=stored_media_type,
-            filename=stored_filename,
-            cloud_source=body.cloud_source if isinstance(body, RetainFileDocument) else None,
-            file_upload=isinstance(body, (RetainFileDocument, RetainURLDocument))
-            and (
-                stored_media_type == ResourceMediaType.TEXT
-                or (
-                    stored_media_type in {ResourceMediaType.PNG, ResourceMediaType.JPEG}
-                    and self.config.resource_page_embeddings_enabled
-                )
-            ),
-            byte_length=len(original),
-            sha256=hashlib.sha256(original).hexdigest(),
-            temporal_annotations=body.temporal_annotations,
-            pdf_parser=(
-                self.config.resource.pdf_parser
-                if stored_media_type == ResourceMediaType.PDF
-                else "builtin"
-            ),
-            **metadata_fields,
-        )
-        omitted = {"cloud_source"} if accepted_resource.cloud_source is None else set()
-        if accepted_resource.pdf_parser == "builtin":
-            omitted.add("pdf_parser")
-        if not accepted_resource.file_upload:
-            omitted.add("file_upload")
-        metadata = accepted_resource.model_dump_json(exclude=omitted)
-        input_role, resource_type = "evidence_resource", "evidence"
-        update_mode, operation_kind = body.update_mode, "index_resource"
-        max_bytes = self.config.resource.max_bytes
+            omitted = {"cloud_source"} if accepted_resource.cloud_source is None else set()
+            if accepted_resource.pdf_parser == "builtin":
+                omitted.add("pdf_parser")
+            if not accepted_resource.file_upload:
+                omitted.add("file_upload")
+            metadata = accepted_resource.model_dump_json(exclude=omitted)
+            return replace(command, content_text=metadata, pdf_markdown_method=method)
+
         with self.pool.connection() as connection:
             authority = self._authorize_intake(
                 connection,
@@ -1684,15 +1723,15 @@ class DatabaseRuntime:
                 AcceptSource(
                     source_id=source_id,
                     source_version=1 if body.document_id is None else None,
-                    input_role=input_role,
-                    resource_type=resource_type,
+                    input_role="evidence_resource",
+                    resource_type="evidence",
                     media_type=stored_media_type,
                     original_bytes=original,
                     evidence_id=f"envelope_{identifier}",
-                    content_text=metadata,
+                    content_text=None,
                     learning_eligible=False,
                     operation_id=f"op_{identifier}",
-                    operation_kind=operation_kind,
+                    operation_kind="index_resource",
                     schema_version=1,
                     idempotency_key=idempotency_key,
                     request_hash=request_hash,
@@ -1701,17 +1740,17 @@ class DatabaseRuntime:
                     generation_id=index_generation(self.config, os.environ),
                     attempts_remaining=self.config.retry.max_attempts,
                     expected_active_version=expected_active_version,
-                    update_mode=update_mode,
-                    max_bytes=max_bytes,
+                    update_mode=body.update_mode,
+                    max_bytes=self.config.resource.max_bytes,
                     labels=body.labels,
                     title=body.title,
                     require_existing=body.document_id is not None,
-                    pdf_markdown_method=pdf_markdown_method,
                     markdown_images=markdown_images,
                     passage_prefix=body.passage_prefix,
                 ),
                 max_pending_per_user=self.config.queue.max_pending_per_user,
                 indexing_config=self.config,
+                prepare_resource=prepare_resource,
             )
             return self._retain_response(connection, authority, receipt)
 

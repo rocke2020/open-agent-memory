@@ -169,6 +169,157 @@ BASELINE = {
 }
 
 
+async def test_library_defaults_apply_only_to_the_selected_user(core_database, operator_settings):
+    from psycopg.conninfo import make_conninfo
+
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, tenant, administrator = core_database
+    _, config_path = operator_settings
+    config = load_config(config_path).config
+    models = SyntheticIndexModels()
+    fetching, fetched = Event(), Event()
+
+    def fetch(*args, **kwargs):
+        fetching.set()
+        assert fetched.wait(timeout=5)
+        return b"Library evidence loaded from a URL."
+
+    async with _client(config_path, models=models, url_fetcher=fetch) as client:
+        created = await client.post("/v1/users", headers=administrator, json={"user_id": "library"})
+        assert created.status_code == 201, created.text
+        headers = {"Authorization": f"Bearer {created.json()['secret']}"}
+        other = await client.post("/v1/users", headers=administrator, json={"user_id": "other"})
+        assert other.status_code == 201, other.text
+        other_headers = {"Authorization": f"Bearer {other.json()['secret']}"}
+        preferences = "/v1/users/library/library-settings"
+        path = "/v1/users/library/resources"
+        assert (await client.get(preferences, headers=other_headers)).status_code == 404
+        assert (
+            await client.patch(preferences, headers=other_headers, json={"expected_revision": 0})
+        ).status_code == 404
+        assert (
+            _ok(await client.get(preferences, headers=headers))["effective"]["indexing_mode"]
+            == "default"
+        )
+
+        async def retain(key, **settings):
+            result = await client.post(
+                path,
+                headers={**headers, "Idempotency-Key": key},
+                json={
+                    "input_type": "document",
+                    "text": f"Library evidence about {key}.",
+                    **settings,
+                },
+            )
+            assert result.status_code == 202, result.text
+            return result.json()
+
+        old = await retain("old-default")
+        downloading = asyncio.create_task(
+            client.post(
+                path,
+                headers={**headers, "Idempotency-Key": "url-in-flight"},
+                json={
+                    "input_type": "document_url",
+                    "media_type": "text/plain",
+                    "url": "https://example.test/file.txt",
+                },
+            )
+        )
+        try:
+            assert await asyncio.to_thread(fetching.wait, 5)
+            saved = _ok(
+                await client.patch(
+                    preferences,
+                    headers=headers,
+                    json={
+                        "expected_revision": 0,
+                        "indexing_mode": "light",
+                        "generate_abstract": False,
+                        "pdf_markdown_method": "mineru",
+                    },
+                )
+            )
+        finally:
+            fetched.set()
+            downloaded = await downloading
+        assert downloaded.status_code == 202, downloaded.text
+        assert _ok(await client.get(preferences, headers=headers))["effective"] == {
+            "indexing_mode": "light",
+            "generate_abstract": False,
+            "pdf_markdown_method": "mineru",
+        }
+        other_settings = _ok(
+            await client.get("/v1/users/other/library-settings", headers=other_headers)
+        )
+        assert other_settings["effective"]["indexing_mode"] == "default"
+        assert saved["can_write"] is True and other_settings["can_write"] is True
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE grants SET capabilities=ARRAY['memory:read'] "
+                "WHERE tenant_id=%s AND user_id='other'",
+                (tenant,),
+            )
+        other_settings_path = "/v1/users/other/library-settings"
+        assert (
+            _ok(await client.get(other_settings_path, headers=other_headers))["can_write"] is False
+        )
+        assert (
+            await client.patch(
+                other_settings_path,
+                headers=other_headers,
+                json={"expected_revision": 0, "indexing_mode": "light"},
+            )
+        ).status_code == 404
+        assert (
+            await client.patch(
+                preferences,
+                headers=headers,
+                json={"expected_revision": 0, "indexing_mode": "default"},
+            )
+        ).status_code == 409
+        assert (await retain("old-default"))["operation_id"] == old["operation_id"]
+        inherited = await retain("new-default")
+        explicit = await retain("explicit", indexing_mode="default")
+        _ok(
+            await client.patch(
+                preferences,
+                headers=headers,
+                json={
+                    "expected_revision": saved["revision"],
+                    "indexing_mode": None,
+                    "generate_abstract": None,
+                    "pdf_markdown_method": None,
+                },
+            )
+        )
+        for receipt, mode, abstract in (
+            (old, "default", "current"),
+            (downloaded.json(), "light", "skipped"),
+            (inherited, "light", "skipped"),
+            (explicit, "default", "skipped"),
+        ):
+            assert process_one(
+                config,
+                make_conninfo(dsn, options="-c role=oam_queue"),
+                make_conninfo(dsn, options="-c role=oam_content"),
+                models=models,
+                worker_id="library-settings",
+            )
+            document = _ok(await client.get(f"{path}/{receipt['source_id']}", headers=headers))
+            assert document["metadata"]["indexing_mode"] == mode
+            operation = _ok(
+                await client.get(
+                    f"/v1/users/library/operations/{receipt['operation_id']}",
+                    headers=headers,
+                )
+            )
+            assert operation["stage_state"]["abstract_state"] == abstract
+
+
 @pytest.fixture
 def operator_settings(monkeypatch, tmp_path):
     secret = token_hex(32)
@@ -190,9 +341,11 @@ def operator_settings(monkeypatch, tmp_path):
 
 
 @asynccontextmanager
-async def _client(config_path, *, models=None):
+async def _client(config_path, *, models=None, url_fetcher=None):
     app = create_api_only_app(config_path)
     app.state.runtime.models = models if models is not None else SyntheticIndexModels()
+    if url_fetcher is not None:
+        app.state.runtime.url_fetcher = url_fetcher
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,

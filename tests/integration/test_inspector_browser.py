@@ -243,7 +243,9 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on(
                     "response",
-                    lambda response: asset_statuses.update({response.url: response.status}),
+                    lambda response: asset_statuses.update(
+                        {response.url.split("?", 1)[0]: response.status}
+                    ),
                 )
                 try:
                     page.goto(address + "/ui/")
@@ -348,7 +350,7 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     page.get_by_role("button", name="Operator sign-in", exact=True).click()
                     page.get_by_label("Operator credential", exact=True).fill(operator_key)
                     page.get_by_role("button", name="Sign in", exact=True).click()
-                    settings = page.get_by_role("region", name="OAM Configs")
+                    settings = page.get_by_role("region", name="Configs", exact=True)
                     assert page.get_by_role("navigation", name="Inspector views").is_hidden()
                     settings.get_by_label("Default recall mode", exact=True).select_option("normal")
                     settings.get_by_label("Normal context budget (tokens)", exact=True).fill("4000")
@@ -361,7 +363,17 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                         database.headers["Authorization"].removeprefix("Bearer ")
                     )
                     page.locator("#connect-form button").click()
-                    page.get_by_role("button", name="OAM Configs", exact=True).click()
+                    page.get_by_role("button", name="Configs", exact=True).click()
+                    library = settings.locator("#library-settings")
+                    library.locator("summary").click()
+                    library.get_by_role("combobox", name="Indexing mode", exact=True).select_option(
+                        "light"
+                    )
+                    with page.expect_response("**/library-settings") as library_saved:
+                        library.get_by_role("button", name="Save changes", exact=True).click()
+                    assert library_saved.value.status == 200
+                    assert library_saved.value.json()["effective"]["indexing_mode"] == "light"
+                    library.locator("summary").click()
                     settings.get_by_text("Normal retrieval settings", exact=True).click()
                     normal = settings.get_by_label("Normal context budget (tokens)", exact=True)
                     assert normal.input_value() == "4000"
@@ -374,8 +386,10 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     save.click()
                     page.get_by_text("Settings saved.", exact=True).wait_for()
                     fast_settings.click()
-                    settings.get_by_role(
-                        "button", name="Reset fast.max_results to server default"
+                    settings.locator(".config-setting").filter(
+                        has=page.locator('[name="fast.max_results"]')
+                    ).get_by_role(
+                        "button", name="Reset Max results to server default", exact=True
                     ).click()
                     with page.expect_response("**/retrieval-settings") as reset:
                         save.click()

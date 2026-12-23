@@ -4,7 +4,12 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from oam.config import MIN_GENERATION_OUTPUT_TOKENS, SafePositiveInt
+from oam.config import (
+    MIN_GENERATION_OUTPUT_TOKENS,
+    PdfMarkdownMethod,
+    ResourceIndexingMode,
+    SafePositiveInt,
+)
 from oam.contracts.search import RecallLevel
 
 # Transient Profile generation passes the deadline to PostgreSQL in milliseconds.
@@ -50,6 +55,17 @@ class MemorySettingsPatch(BaseModel):
     conversation_batching_max_turns: SafePositiveInt | None = None
     conversation_batching_idle_seconds: SafePositiveInt | None = None
     conversation_batching_max_estimated_tokens: SafePositiveInt | None = None
+
+
+class LibrarySettingsPatch(BaseModel):
+    """Library preferences for one user. Null restores the YAML default."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    expected_revision: Annotated[int, Field(strict=True, ge=0)]
+    indexing_mode: ResourceIndexingMode | None = None
+    generate_abstract: StrictBool | None = None
+    pdf_markdown_method: PdfMarkdownMethod | None = None
 
 
 class RetrievalSettingsPatch(BaseModel):

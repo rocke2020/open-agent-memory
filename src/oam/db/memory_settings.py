@@ -10,7 +10,11 @@ from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
 from oam.config import ConversationBatchingConfig, IngestionChunkConfig, OAMConfig, SearchConfig
-from oam.contracts.memory_settings import MemorySettingsPatch, RetrievalSettingsPatch
+from oam.contracts.memory_settings import (
+    LibrarySettingsPatch,
+    MemorySettingsPatch,
+    RetrievalSettingsPatch,
+)
 from oam.db.context import bind_user
 
 RECALL_MODES = ("fast", "normal", "deep")
@@ -133,9 +137,12 @@ def apply_indexing_snapshot(config: OAMConfig, state: dict[str, Any]) -> OAMConf
             ),
             "resource": config.resource.model_copy(
                 update={
+                    "generate_abstract": snapshot.get(
+                        "resource_generate_abstract", config.resource.generate_abstract
+                    ),
                     "passage_embedding_format": snapshot.get(
                         "passage_embedding_format", config.resource.passage_embedding_format
-                    )
+                    ),
                 }
             ),
         }
@@ -194,6 +201,75 @@ def patch_memory_settings(
     if row is None:
         raise MemorySettingsConflict
     return MemorySettings(*row)
+
+
+@dataclass(frozen=True, slots=True)
+class LibrarySettings:
+    revision: int
+    overrides: dict[str, Any]
+
+    def apply(self, config: OAMConfig) -> OAMConfig:
+        if not self.overrides:
+            return config
+        overrides = self.overrides
+        if overrides.get("generate_abstract") and config.models.binding_for("abstract") is None:
+            overrides = overrides | {"generate_abstract": False}
+        return config.model_copy(update={"resource": config.resource.model_copy(update=overrides)})
+
+    def response(self, config: OAMConfig, *, can_write: bool) -> dict:
+        baseline = {
+            key: getattr(config.resource, key)
+            for key in LibrarySettingsPatch.model_fields
+            if key != "expected_revision"
+        }
+        effective = self.apply(config).resource
+        return {
+            "revision": self.revision,
+            "baseline": baseline,
+            "overrides": self.overrides,
+            "effective": {key: getattr(effective, key) for key in baseline},
+            "can_write": can_write,
+        }
+
+
+def read_library_settings(
+    connection: Connection, authority: AuthorizedUser, *, allow_missing: bool = False
+) -> LibrarySettings:
+    bind_user(connection.cursor(), authority)
+    row = connection.execute(
+        "SELECT library_revision, library_overrides FROM users "
+        "WHERE tenant_id=%s AND user_id=%s AND state='active'",
+        (authority.tenant_id, authority.user_id),
+    ).fetchone()
+    if row is None:
+        if allow_missing:
+            return LibrarySettings(0, {})
+        raise PermissionError("User unavailable")
+    return LibrarySettings(*row)
+
+
+def patch_library_settings(
+    connection: Connection,
+    authority: AuthorizedUser,
+    current: LibrarySettings,
+    patch: LibrarySettingsPatch,
+    config: OAMConfig,
+) -> LibrarySettings:
+    if current.revision != patch.expected_revision:
+        raise MemorySettingsConflict
+    changes = patch.model_dump(mode="json", exclude={"expected_revision"}, exclude_unset=True)
+    if changes.get("generate_abstract") is True and config.models.binding_for("abstract") is None:
+        raise MemorySettingsInvalid("Enable an abstract model in the server configuration first")
+    row = connection.execute(
+        "UPDATE users SET library_revision=library_revision+1, "
+        "library_overrides=jsonb_strip_nulls(library_overrides || %s) "
+        "WHERE tenant_id=%s AND user_id=%s AND state='active' AND library_revision=%s "
+        "RETURNING library_revision, library_overrides",
+        (Jsonb(changes), authority.tenant_id, authority.user_id, current.revision),
+    ).fetchone()
+    if row is None:
+        raise MemorySettingsConflict
+    return LibrarySettings(*row)
 
 
 # Only search behavior is personal. Admission, pool and ANN limits stay global.

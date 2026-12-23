@@ -1899,11 +1899,11 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
   text-wrap: pretty;
 }
 
-.retrieval-settings details, #profile-defaults {
+.retrieval-settings details, #profile-defaults, #library-settings {
   border-top: 1px solid var(--border);
 }
 
-.retrieval-settings summary, #profile-defaults summary {
+.retrieval-settings summary, #profile-defaults summary, #library-settings > summary {
   padding-block: 0.8rem;
   font-weight: 650;
   cursor: pointer;
