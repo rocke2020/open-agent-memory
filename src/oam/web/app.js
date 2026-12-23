@@ -774,9 +774,17 @@
     const row = element("li");
     row.dataset.user = item.user_id;
     row.append(button(item.user_id, () => {
+      const openingFromRoot = !byId("connection").hidden;
       closeCollectionSwitcher();
       if (item.user_id === state.user && !byId("workspace").hidden) return;
-      openCollection(item.user_id, directory.credential);
+      openCollection(item.user_id, directory.credential).then(opened => {
+        if (!opened || !openingFromRoot || state.user !== item.user_id) return;
+        const url = new URL(window.location.href);
+        url.pathname = `/ui/${encodeURIComponent(item.user_id)}`;
+        url.search = "?view=home";
+        window.history.replaceState(window.history.state, "", url);
+        setView("home", "replace");
+      });
     }));
     if (item.last_write_at) {
       const time = element("time", () => displayTime(item.last_write_at));
@@ -1175,12 +1183,14 @@
       // Home and Insights share these reads. Opening either joins a pending preload.
       for (const path of [insightPage, statsPath]) browseRead(path).pending?.catch(() => {});
       status(msg("Connected."));
+      return true;
     } catch (error) {
       if (generation !== state.generation) return;
       state.credential = "";
       resetContent();
       byId("connection").hidden = false;
       showError(error);
+      return false;
     }
   }
 

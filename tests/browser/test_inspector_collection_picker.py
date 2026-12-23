@@ -237,6 +237,41 @@ def test_empty_local_picker_explains_how_collections_appear(inspector):
     assert not page.get_by_role("button", name="Load more collections").is_visible()
 
 
+def test_selecting_collection_navigates_to_user_home_url(inspector):
+    page, url = inspector
+
+    def respond(route):
+        parsed = urlparse(route.request.url)
+        if parsed.path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": "none"})
+        elif parsed.path == "/v1/users":
+            route.fulfill(
+                json={
+                    "items": [{"user_id": "ac-probe-1797934816", "last_write_at": None}],
+                    "total": 1,
+                    "limit": 50,
+                    "offset": 0,
+                }
+            )
+        elif parsed.path == "/v1/users/ac-probe-1797934816/memories":
+            route.fulfill(json={"items": [], "next_after": None})
+        elif parsed.path == "/v1/users/ac-probe-1797934816/resources":
+            route.fulfill(json={"items": [], "next_after": None})
+        elif parsed.path == "/v1/users/ac-probe-1797934816/profile":
+            route.fulfill(json={"profile_revision": None, "updated_at": None})
+        elif parsed.path == "/v1/users/ac-probe-1797934816/memory-stats":
+            route.fulfill(json={"resource_count": 0})
+        else:
+            raise AssertionError(f"Unexpected request: {route.request.url}")
+
+    page.route("**/v1/**", respond)
+    page.goto(f"{url}?view=memories")
+    page.get_by_role("button", name="ac-probe-1797934816", exact=True).click()
+    page.get_by_role("heading", name="Home", exact=True).wait_for()
+
+    assert page.url.endswith("/ui/ac-probe-1797934816?view=home")
+
+
 @pytest.mark.parametrize("mode", ["none", "shared_key", "api_key"])
 def test_user_path_opens_named_collection(inspector, mode):
     page, url = inspector
