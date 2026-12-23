@@ -783,6 +783,12 @@ def create_app(
             headers={"Content-Security-Policy": CSP},
         )
 
+    @app.get("/ui/{user_id}", response_class=HTMLResponse, include_in_schema=False)
+    def inspector_user(user_id: str) -> HTMLResponse:
+        if not user_id.strip():
+            raise HTTPException(status_code=404)
+        return inspector()
+
     from oam.api.resource_collections import register_collection_routes
 
     register_collection_routes(app, runtime, resolved.config)

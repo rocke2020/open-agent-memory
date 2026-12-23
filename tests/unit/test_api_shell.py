@@ -84,7 +84,11 @@ async def test_liveness_only_claims_process_health(client) -> None:
 
 async def test_inspector_serves_a_same_origin_script_under_its_csp(client) -> None:
     page = await client.get("/ui/")
+    user_page = await client.get("/ui/dsh?view=memories")
     assert page.status_code == 200
+    assert user_page.status_code == 200
+    assert user_page.headers["content-security-policy"] == page.headers["content-security-policy"]
+    assert "no-store" in user_page.headers["cache-control"]
     assert "script-src 'self'" in page.headers["content-security-policy"]
     assert "no-store" in page.headers["cache-control"]
     scripts = BeautifulSoup(page.text, "html.parser").select("script[defer]")

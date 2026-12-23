@@ -237,6 +237,111 @@ def test_empty_local_picker_explains_how_collections_appear(inspector):
     assert not page.get_by_role("button", name="Load more collections").is_visible()
 
 
+@pytest.mark.parametrize("mode", ["none", "shared_key", "api_key"])
+def test_user_path_opens_named_collection(inspector, mode):
+    page, url = inspector
+    requested_users = []
+    page.route(
+        "**/ui/dsh?**",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="text/html",
+            body=(WEB / "index.html").read_text(encoding="utf-8"),
+        ),
+    )
+
+    def respond(route):
+        parsed = urlparse(route.request.url)
+        if parsed.path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": mode, "features": {}})
+        elif parsed.path == "/v1/users":
+            offset = int(parse_qs(parsed.query).get("offset", ["0"])[0])
+            if mode in {"none", "shared_key"} and offset == 0:
+                items = [{"user_id": f"user-{index}", "last_write_at": None} for index in range(50)]
+                total = 51
+            elif mode in {"none", "shared_key"}:
+                items = [{"user_id": "dsh", "last_write_at": None}]
+                total = 51
+            else:
+                items = [{"user_id": "dsh", "last_write_at": None}]
+                total = 1
+            route.fulfill(
+                json={
+                    "items": items,
+                    "total": total,
+                    "limit": 50,
+                    "offset": offset,
+                }
+            )
+        elif parsed.path.startswith("/v1/users/dsh/"):
+            requested_users.append(parsed.path)
+            expected_key = {"shared_key": "root-fixture", "api_key": "dsh-fixture"}.get(mode)
+            if expected_key:
+                assert route.request.headers.get("authorization") == f"Bearer {expected_key}"
+            route.fulfill(json={"items": [], "next_after": None})
+        else:
+            raise AssertionError(f"Unexpected request: {route.request.url}")
+
+    page.route("**/v1/**", respond)
+    page.goto(f"{url}dsh?view=memories")
+    if mode == "shared_key":
+        page.get_by_label("Shared API key", exact=True).fill("root-fixture")
+        page.get_by_role("button", name="Unlock collections", exact=True).click()
+    elif mode == "api_key":
+        page.get_by_label("User ID", exact=True).wait_for()
+        assert page.locator("#user").input_value() == "dsh"
+        page.get_by_label("API credential", exact=True).fill("dsh-fixture")
+        page.get_by_role("button", name="Connect", exact=True).click()
+    page.locator("#workspace").wait_for(state="visible")
+    assert page.url.endswith("/ui/dsh?view=memories")
+    assert "/v1/users/dsh/memories" in requested_users
+    assert page.locator("#switch-collection-label").inner_text() == (
+        "dsh" if mode == "none" else "Switch user"
+    )
+
+
+def test_user_path_stops_after_directory_page_failure(inspector):
+    page, url = inspector
+    users_requests = []
+    page.route(
+        "**/ui/dsh?**",
+        lambda route: route.fulfill(
+            status=200,
+            content_type="text/html",
+            body=(WEB / "index.html").read_text(encoding="utf-8"),
+        ),
+    )
+
+    def respond(route):
+        parsed = urlparse(route.request.url)
+        if parsed.path == "/v1/capabilities":
+            route.fulfill(json={"auth_mode": "none", "features": {}})
+        elif parsed.path == "/v1/users":
+            offset = int(parse_qs(parsed.query).get("offset", ["0"])[0])
+            users_requests.append(offset)
+            if offset == 0:
+                route.fulfill(
+                    json={
+                        "items": [
+                            {"user_id": f"user-{index}", "last_write_at": None}
+                            for index in range(50)
+                        ],
+                        "total": 51,
+                        "limit": 50,
+                        "offset": 0,
+                    }
+                )
+            else:
+                route.fulfill(status=503, json={"detail": {"code": "DirectoryUnavailable"}})
+        else:
+            raise AssertionError(f"Unexpected request: {route.request.url}")
+
+    page.route("**/v1/**", respond)
+    page.goto(f"{url}dsh?view=memories")
+    page.get_by_text("Request failed (DirectoryUnavailable).", exact=True).wait_for()
+    assert users_requests == [0, 50]
+
+
 def test_pending_directory_page_remains_available_after_switching_in_same_directory(inspector):
     page, url = inspector
     pending = []

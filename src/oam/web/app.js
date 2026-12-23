@@ -707,17 +707,44 @@
     setCredentialVisibility(byId("show-operator-credential"), false);
     byId("operator-connect-form").querySelector("button[type=submit]").disabled = false;
     byId("operator-credential").disabled = false;
+    const userFromPath = userFromURLPath();
     byId("connection").hidden = operator;
     byId("operator-connection").hidden = !operator;
     if (operator) {
       byId("operator-credential").focus();
     } else if (state.authMode === "none") {
-      state.directory = { credential: "", nextOffset: null };
+      const directory = { credential: "", nextOffset: null };
+      state.directory = directory;
       renderConnection();
-      loadDirectory(state.directory);
+      loadDirectory(directory).then(() => openURLCollection(directory, userFromPath));
     } else {
       renderConnection(personalKey);
+      if (userFromPath && userFromPath !== "ui") byId("user").value = userFromPath;
       byId(state.authMode === "shared_key" && !personalKey ? "shared-credential" : "user").focus();
+    }
+  }
+
+  function userFromURLPath() {
+    const parts = window.location.pathname.split("/").filter(Boolean);
+    if (parts.length !== 2 || parts[0] !== "ui") return "";
+    try {
+      return decodeURIComponent(parts[1]).trim();
+    } catch (_) {
+      return "";
+    }
+  }
+
+  async function openURLCollection(directory, user) {
+    if (!user || state.directory !== directory) return;
+    while (state.directory === directory) {
+      const row = Array.from(byId("collection-picker-items").children).find(item => item.dataset.user === user);
+      if (row) {
+        await openCollection(user, directory.credential);
+        return;
+      }
+      if (directory.nextOffset === null || directory.loading) return;
+      const loaded = await loadDirectory(directory, directory.nextOffset);
+      if (!loaded) return;
     }
   }
 
@@ -793,9 +820,11 @@
         renderConnection();
         status("");
       }
+      return true;
     } catch (error) {
       if (openingWebDirectory) throw error;
       if (current(generation) || (state.directory === directory && collectionPickerActive())) showError(error);
+      return false;
     } finally {
       directory.loading = false;
       if (current(generation) || state.directory === directory) more.disabled = unlock.disabled = false;
@@ -1181,7 +1210,10 @@
     try {
       if (key !== undefined) await updateWebSession("POST", key);
       loadingDirectory = true;
-      await loadDirectory({ credential: "", nextOffset: null });
+      const directory = { credential: "", nextOffset: null };
+      await loadDirectory(directory);
+      const user = userFromURLPath();
+      await openURLCollection(directory, user);
     } catch (error) {
       // A 401 is expected on first load, but a successful exchange has set a cookie.
       if (loadingDirectory && (key !== undefined || error.status !== 401)) {
@@ -5353,7 +5385,9 @@
     const input = byId("shared-credential");
     const credential = input.value;
     input.value = "";
-    if (state.webLogin) openWebDirectory(credential);
+    const user = userFromURLPath();
+    if (user && !state.webLogin) openCollection(user, credential);
+    else if (state.webLogin) openWebDirectory(credential);
     else loadDirectory({ credential, nextOffset: null });
   });
   byId("use-user-key").addEventListener("click", () => {
