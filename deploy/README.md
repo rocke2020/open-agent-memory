@@ -8,6 +8,8 @@ The standard `open-agent-memory` image runs the API, Memory Inspector, worker an
 
 For a first installation, [Your first useful memory](../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
 
+For a company Kubernetes deployment, use the [Helm guide](kubernetes.md) for separate API and worker replicas, managed PostgreSQL and external model services.
+
 ## Docker Image Variants
 
 | Image | PostgreSQL | Semantic embeddings | Use it for | Setup |

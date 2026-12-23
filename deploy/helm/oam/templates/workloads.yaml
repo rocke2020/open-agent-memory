@@ -1,0 +1,115 @@
+{{- $root := . -}}
+{{- $configName := printf "%s-config" .Release.Name -}}
+{{- $config := include "oam.config" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $configName }}
+data:
+  operator.yaml: |
+    {{- $config | nindent 4 }}
+{{- range $role := list "api" "worker" }}
+{{- $isAPI := eq $role "api" }}
+{{- $settings := index $root.Values $role }}
+{{- $name := printf "%s-%s" $root.Release.Name $role }}
+{{- $selector := include "oam.selector" (dict "release" $root.Release.Name "role" $role) }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $selector | nindent 4 }}
+spec:
+  replicas: {{ $settings.replicas }}
+  {{- if not $isAPI }}
+  # Keep older workers through fast startup failures in their replacements.
+  minReadySeconds: 30
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/oam-config: {{ $config | sha256sum }}
+      labels:
+        {{- $selector | nindent 8 }}
+    spec:
+      {{- include "oam.podSettings" $root | nindent 6 }}
+      {{- if not $isAPI }}
+      terminationGracePeriodSeconds: {{ $settings.terminationGracePeriodSeconds }}
+      {{- end }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
+          labelSelector:
+            matchLabels:
+              {{- $selector | nindent 14 }}
+      containers:
+        - name: {{ $role }}
+          image: {{ include "oam.image" $root }}
+          {{- include "oam.containerSecurity" $root | nindent 10 }}
+          {{- if $isAPI }}
+          args: [api, --host, "0.0.0.0"]
+          ports:
+            - name: http
+              containerPort: 17333
+          lifecycle:
+            preStop:
+              exec:
+                command: [sleep, "5"]
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 5
+            failureThreshold: 30
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 6
+          {{- else }}
+          args: [worker]
+          {{- end }}
+          env:
+            - name: OAM_CONFIG
+              value: /etc/oam/operator.yaml
+            {{- if $isAPI }}
+            {{- include "oam.secretEnv" (dict "name" $root.Values.secrets.apiDatabase "keys" (list "OAM_API_DSN")) | nindent 12 }}
+            {{- else }}
+            {{- include "oam.secretEnv" (dict "name" $root.Values.secrets.workerDatabase "keys" (list "OAM_WORKER_QUEUE_DSN" "OAM_WORKER_CONTENT_DSN")) | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ $root.Values.secrets.models | quote }}
+          {{- with $settings.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- include "oam.volumeMounts" $root | nindent 10 }}
+      {{- include "oam.volumes" (dict "root" $root "configName" $configName) | nindent 6 }}
+{{- if ge (int $settings.replicas) 2 }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- $selector | nindent 4 }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      {{- $selector | nindent 6 }}
+{{- end }}
+{{- end }}

@@ -1,0 +1,32 @@
+{{- with .Values.migration.jobName }}
+{{- $configName := printf "%s-config" . }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $configName }}
+data:
+  operator.yaml: |
+    {{- include "oam.config" $ | nindent 4 }}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ . }}
+spec:
+  backoffLimit: 0
+  template:
+    spec:
+      restartPolicy: Never
+      {{- include "oam.podSettings" $ | nindent 6 }}
+      containers:
+        - name: migrate
+          image: {{ include "oam.image" $ }}
+          args: [migrate]
+          {{- include "oam.containerSecurity" $ | nindent 10 }}
+          env:
+            - name: OAM_CONFIG
+              value: /etc/oam/operator.yaml
+            {{- include "oam.secretEnv" (dict "name" $.Values.secrets.migration "keys" (list "OAM_MIGRATION_DSN" "OAM_ROOT_API_KEY")) | nindent 12 }}
+          {{- include "oam.volumeMounts" $ | nindent 10 }}
+      {{- include "oam.volumes" (dict "root" $ "configName" $configName) | nindent 6 }}
+{{- end }}

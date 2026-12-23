@@ -8,6 +8,8 @@
 
 首次安装可跟随[第一条有用的记忆](../docs/zh/start-here.md)完成部署、创建用户密钥、带引用召回及新 Agent 会话验证。本页说明部署与运维细节。
 
+企业 Kubernetes 部署可参阅 [Helm 指南（英文）](kubernetes.md)，使用独立的 API 和工作进程副本、托管 PostgreSQL 及外部模型服务。
+
 ## Docker 镜像类型
 
 | 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
