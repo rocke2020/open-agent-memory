@@ -1,18 +1,19 @@
 """Developer-facing retain inputs; storage identities are assigned by OAM."""
 
-from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictBool, TypeAdapter, field_validator, model_validator
+from pydantic import Field, TypeAdapter, field_validator, model_validator
 
 from oam.config import OAMConfig, PdfMarkdownMethod, ResourceIndexingMode
 from oam.contracts.evidence import (
     FrozenContract,
-    MessageRole,
     NonBlank,
+    RetainMessages,
     SourceMetadata,
     SourceText,
-    TemporalAnnotation,
+)
+from oam.contracts.evidence import (
+    RetainMessage as RetainMessage,
 )
 from oam.contracts.resources import (
     AUDIO_ALIASES,
@@ -40,27 +41,9 @@ class RetainMetadata(SourceMetadata, UserRequest):
     )
 
 
-class RetainMessage(FrozenContract):
-    role: MessageRole
-    content: SourceText
-    event_time: datetime
-    learning_eligible: StrictBool
-    temporal_annotations: list[TemporalAnnotation] = Field(default_factory=list)
-
-    @model_validator(mode="after")
-    def validate_evidence(self):
-        if not self.content.strip():
-            raise ValueError("message content must not be blank")
-        if self.event_time.utcoffset() is None:
-            raise ValueError("event_time must be timezone-aware")
-        for annotation in self.temporal_annotations:
-            annotation.validate_quote(self.content)
-        return self
-
-
 class RetainInteraction(RetainMetadata):
     input_type: Literal["interaction"]
-    messages: list[RetainMessage] = Field(min_length=1)
+    messages: RetainMessages
 
     def validate_limits(self, config: OAMConfig) -> None:
         if len(self.messages) > config.ingest.max_messages:

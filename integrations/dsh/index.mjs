@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.mjs';
 import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduledFile, scheduledDocuments } from './scheduled-file.mjs';
-import { publishScheduledResource, readImages } from './scheduled-resource.mjs';
-import { checkedRecall, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
+import { publishScheduledResource, readImages, uploadAttachment } from './scheduled-resource.mjs';
+import { checkedRecall, distinctReferences, recalledReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
@@ -43,6 +43,12 @@ function startMemory(ctx, input, observe = undefined) {
   const fileRules = scheduledFileRules(input.scheduledOutputFiles);
   const pending = new Set();
   const turns = new WeakMap();
+  const saving = new WeakMap();
+  let attachments;
+  ctx.inject(['attachments'], inner => {
+    attachments = inner.attachments;
+    return () => { attachments = undefined; };
+  });
   const interactiveCancellation = new AbortController();
   let closed = false;
   const skip = session => !session || session.header?.origin === 'subagent';
@@ -54,7 +60,7 @@ function startMemory(ctx, input, observe = undefined) {
     const signals = [AbortSignal.timeout(TIMEOUT_MS)]; if (signal) signals.push(signal);
     const multipart = body instanceof FormData;
     const response = await fetch(new URL(path, url), {method, redirect:'error', signal:AbortSignal.any(signals), headers:{...(multipart ? {} : {'content-type':'application/json'}), ...authHeaders, ...(key ? {'Idempotency-Key':key} : {})}, body:multipart ? body : JSON.stringify(body)});
-    if (!response.ok || ((key || method === 'DELETE') && response.status !== 202)) {
+    if (!response.ok || (path === '/v1/capabilities' && response.status !== 200) || ((key || method === 'DELETE') && response.status !== 202)) {
       throw Object.assign(new Error(`HTTP ${response.status}`), {status: response.status});
     }
     const data = await response.json();
@@ -79,14 +85,63 @@ function startMemory(ctx, input, observe = undefined) {
     const result = await request('/v1/recall', body, undefined, recallSignal);
     recallSignal.throwIfAborted();
     const context = checkedRecall(result, contextLimit);
-    const hasEvidence = Boolean(context) && result.items.some(item => item?.origin === 'evidence');
-    if (!context || !includeRemovalIds) return {context, hasEvidence};
+    const refs = context ? recalledReferences(result.items) : [];
+    if (!context || !includeRemovalIds) return {context, refs};
     const targets = result.items.flatMap((item, index) => {
       const field = item?.kind === 'fact' ? 'memory_id' : item?.kind === 'insight' ? 'insight_id' : undefined;
       const id = item?.[field];
       return item?.origin === 'memory' && field && typeof id === 'string' && REMOVAL_ID.test(id) ? [`[${index + 1}] ${field}=${id}`] : [];
     });
-    return {context: targets.length ? `${context}\n\nExact removal IDs for numbered context references:\n${targets.join('\n')}` : context, hasEvidence};
+    return {context: targets.length ? `${context}\n\nExact removal IDs for numbered context references:\n${targets.join('\n')}` : context, refs};
+  }
+  function track(task) {
+    pending.add(task);
+    task.finally(() => pending.delete(task));
+    return task;
+  }
+  function recordRecall(current, refs, userId) {
+    if (!current || refs?.length === 0) return;
+    if (!refs || !userId || (current.refUser && current.refUser !== userId)) {
+      current.excludeAssistant = true;
+      return;
+    }
+    current.refUser = userId;
+    current.refs.push(...refs);
+  }
+  function capabilities(current) {
+    return current.capabilities ??= request('/v1/capabilities', undefined, undefined, AbortSignal.timeout(SETTINGS_TIMEOUT_MS))
+      .catch(() => undefined);
+  }
+  async function uploadFiles(current, session, id, files) {
+    const server = await capabilities(current);
+    const seen = new Set();
+    for (const file of files) {
+      try {
+        const hash = /^(?:sha256:)?([a-f0-9]{64})$/.exec(file?.attachmentId)?.[1];
+        if (!hash || !attachments || server?.features?.resource_backed_facts !== true) throw new Error('attachment unavailable');
+        if (seen.has(hash)) continue;
+        seen.add(hash);
+        const key = 'oam-dsh-file-' + digest([conversationId(session), id, hash]);
+        const ref = await uploadAttachment({ request, capabilities: server, key, name: file.name, userId,
+          async read(limit) {
+            if (!Number.isSafeInteger(file.bytes) || file.bytes <= 0 || file.bytes > limit) throw new Error('invalid size');
+            const data = Buffer.alloc(file.bytes);
+            let size = 0;
+            for await (const chunk of attachments.readFileStream(file, AbortSignal.timeout(TIMEOUT_MS))) {
+              if (!(chunk instanceof Uint8Array) || chunk.byteLength > data.length - size) throw new Error('invalid chunk');
+              data.set(chunk, size);
+              size += chunk.byteLength;
+            }
+            if (size !== data.length || createHash('sha256').update(data).digest('hex') !== hash) throw new Error('invalid bytes');
+            return data;
+          },
+        });
+        current.documents.set(JSON.stringify(ref), ref);
+      } catch (error) {
+        current.excludeAssistant = true;
+        log('warn', `attachment delivery failed: ${safeError(error)}`);
+      }
+    }
   }
   const text = message => message?.role === 'user' && message.source?.kind === 'user' && Array.isArray(message.content) ? withoutInlineMedia(message.content.filter(p => p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')).trim() : '';
   const isScheduleDelivery = message => message?.source?.kind === 'schedule' &&
@@ -121,6 +176,7 @@ function startMemory(ctx, input, observe = undefined) {
     }
   }
   ctx.on('agent/pre-step', async ({agent, signal}, next) => {
+    const current = turns.get(agent?.session);
     const decision = await next();
     if (closed || skip(agent?.session) || signal.aborted || decision.kind !== 'enter') return decision;
     const reminders = decision.messages.filter(isScheduleDelivery);
@@ -133,20 +189,21 @@ function startMemory(ctx, input, observe = undefined) {
     }
     const query = decision.messages.map(text).filter(Boolean).join('\n\n');
     if (!query) return decision;
-    let context, hasEvidence, failure;
+    let context, refs, failure;
     try {
-      ({context, hasEvidence} = await recall(query, 'fast', signal));
+      ({context, refs} = await recall(query, 'fast', signal));
     } catch (error) {
       if (signal.aborted || closed) return decision;
       log('warn', `recall failed: ${safeError(error)}`);
       failure = RECALL_UNAVAILABLE;
     }
     if (signal.aborted || closed) return decision;
+    if (turns.get(agent.session) !== current) return decision;
     const notice = batcher?.takeDeliveryNotice(conversationId(agent.session));
     const content = [failure, notice, context && memoryContext(context)].filter(Boolean).join('\n\n');
     if (!content) return decision;
-    const current = turns.get(agent.session);
-    if (current && (hasEvidence || failure || notice)) current.excludeAssistant = true;
+    if (current && (failure || notice)) current.excludeAssistant = true;
+    if (context) recordRecall(current, refs, decision.messages.findLast(message => text(message))?.id);
     return {...decision, messages:[...decision.messages, {
       id:randomUUID(), role:'user', content:[{type:'text',text:content}],
       source:{kind:'plugin:oam-memory', form:context ? 'recall' : 'status'},
@@ -160,7 +217,7 @@ function startMemory(ctx, input, observe = undefined) {
   ctx.on('session/event', (session, event) => {
     if (closed || skip(session)) return;
     if (event.type === 'turn/start') {
-      turns.set(session, {turn:event.data?.turn,messages:[],toolCalls:[],learningEligible:true,excludeAssistant:false});
+      turns.set(session, {turn:event.data?.turn,messages:[],toolCalls:[],refs:[],documents:new Map(),learningEligible:true,excludeAssistant:false});
       return;
     }
     const current = turns.get(session);
@@ -191,8 +248,22 @@ function startMemory(ctx, input, observe = undefined) {
         current.assistant = undefined;
       }
       const content = text(event.data);
-      if (event.data?.source?.kind === 'user') {
+      if (event.data?.source?.kind === 'user' && event.data.role === 'user') {
         current.human = true;
+        const parts = Array.isArray(event.data.content) ? event.data.content : [];
+        const files = parts.filter(part => part.type === 'file').map(part => ({...part.attachment}));
+        if (parts.some(part => part.type === 'image')) current.excludeAssistant = true;
+        if (files.length) {
+          const id = event.data.id;
+          if (typeof id !== 'string' || !id.trim() || !session.header?.id || !Number.isSafeInteger(current.turn) ||
+              !current.learningEligible || event.data.command === true ||
+              event.data.learning_eligible === false || current.scheduled) current.excludeAssistant = true;
+          else {
+            if (current.fileUser && current.fileUser !== id) current.excludeAssistant = true;
+            current.fileUser = id;
+            current.upload = track(Promise.resolve(current.upload).then(() => uploadFiles(current, session, id, files)));
+          }
+        }
         current.assistant = undefined;
         current.toolCalls.length = 0;
         current.capturableUser = Boolean(content && event.data.id && Number.isFinite(event.time));
@@ -229,11 +300,28 @@ function startMemory(ctx, input, observe = undefined) {
       return;
     }
     if (event.data?.reason?.kind !== 'completed' || !current.messages.length) return;
+    // Keep completed turns in session order while a receipt is still pending.
+    const prior = saving.get(session);
+    if (!prior && !current.upload && !current.refs.length) return saveTurn(current, session, event);
+    const task = track(Promise.resolve(prior).then(async () => {
+      await current.upload;
+      if (current.refs.length && (await capabilities(current))?.features?.resource_backed_facts !== true) current.excludeAssistant = true;
+      saveTurn(current, session, event);
+    }).catch(error => log('warn', `capture failed: ${safeError(error)}`)));
+    saving.set(session, task);
+    task.finally(() => { if (saving.get(session) === task) saving.delete(session); });
+  });
+  function saveTurn(current, session, event) {
     const messages = current.messages.map(message => ({
       role: message.role, content: message.content, event_time: new Date(message.time).toISOString(),
       learning_eligible: current.learningEligible && message.learningEligible,
     }));
     if (current.assistant && current.capturableUser) {
+      const refs = [...distinctReferences(current.refs), ...current.documents.values()];
+      const id = current.messages.at(-1).id;
+      if (refs.length && (!Number.isSafeInteger(current.turn) || current.assistant.turn !== current.turn ||
+          event.data.turn !== current.turn || (current.fileUser && current.fileUser !== id) ||
+          (current.refUser && current.refUser !== id))) current.excludeAssistant = true;
       const learningEligible = current.learningEligible && current.assistant.learningEligible && !current.excludeAssistant;
       if (learningEligible && current.toolCalls.length && current.assistant.turn === current.turn && event.data.turn === current.turn) {
         messages.push({
@@ -246,6 +334,7 @@ function startMemory(ctx, input, observe = undefined) {
       messages.push({
         role: 'assistant', content: current.assistant.content, event_time: new Date(current.assistant.time).toISOString(),
         learning_eligible: learningEligible,
+        ...(learningEligible && refs.length ? {resource_refs: refs} : {}),
       });
     }
     if (batcher) {
@@ -273,18 +362,20 @@ function startMemory(ctx, input, observe = undefined) {
       log('info', `retain accepted operation=${receipt.operation_id} source=${receipt.source_id}`);
     }).catch(error => log('warn', `retain failed: ${safeError(error)}`)).finally(() => pending.delete(task));
     pending.add(task);
-  });
+  }
   ctx.inject(['tools'], inner => inner.tools.register({name:'memory_search', description:'Search the configured user memory for cited evidence.', parameters:{type:'object',properties:{query:{type:'string'},recall_level:{type:'string',enum:['fast','normal','deep']}},required:['query'],additionalProperties:false}, output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]}, async execute(args, exec) {
     if (closed || skip(exec?.agent?.session)) return 'Memory search unavailable for this session.';
     const current = turns.get(exec.agent.session);
+    const userMessageId = current?.messages.at(-1)?.id;
     const query = typeof args?.query === 'string' && withoutInlineMedia(args.query);
     if (!query || !query.trim() || !['fast','normal','deep'].includes(args.recall_level ?? 'fast')) {
       if (current) current.excludeAssistant = true;
       return 'Invalid memory search request.';
     }
     try {
-      const {context, hasEvidence} = await recall(query, args.recall_level ?? 'fast', exec.signal, true);
-      if (current && hasEvidence) current.excludeAssistant = true;
+      const {context, refs} = await recall(query, args.recall_level ?? 'fast', exec.signal, true);
+      if (turns.get(exec.agent.session) !== current) throw new Error('stale search');
+      recordRecall(current, refs, userMessageId);
       return context ? memoryContext(context) : 'No matching memory.';
     } catch {
       if (current) current.excludeAssistant = true;
@@ -316,6 +407,6 @@ function startMemory(ctx, input, observe = undefined) {
       } catch (error) { log('warn', `removal failed: ${safeError(error)}`); throw new Error('Memory removal unavailable.'); }
     },
   }, {when: ({agent}) => !closed && !skip(agent?.session)}));
-  ctx.effect(() => async () => {closed = true; interactiveCancellation.abort(); await Promise.allSettled([...pending, batcher?.close()]);});
+  ctx.effect(() => async () => {closed = true; interactiveCancellation.abort(); while (pending.size) await Promise.allSettled([...pending]); await batcher?.close();});
 }
 export default {name, inject, apply};

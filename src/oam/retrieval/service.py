@@ -48,6 +48,7 @@ from oam.retrieval.context import (
     corroboration_anchor,
     expand_resource_context,
     extend_resource_evidence,
+    has_exact_support,
     mentioned_time,
     render_context,
     report_calendar,
@@ -1829,7 +1830,7 @@ class RecallService:
             dict.fromkeys(
                 citation["source_id"]
                 for item in candidates
-                if item["kind"] == "fact"
+                if item["kind"] == "fact" and not has_exact_support(item)
                 for citation in item["citations"]
                 if isinstance(citation.get("source_id"), str)
             )
@@ -1931,6 +1932,7 @@ class RecallService:
                             citation["source_id"]
                             for facts in l2_supports.values()
                             for fact in facts
+                            if not has_exact_support(fact)
                             for citation in fact["citations"]
                             if isinstance(citation.get("source_id"), str)
                         ),
@@ -1964,8 +1966,13 @@ class RecallService:
                     continue
                 facts = l2_supports[identity]
                 direct_ids = source_window_ids(facts, locators, policy="l2_direct")
-                citations = [citation for fact in facts for citation in fact["citations"]]
-                if not direct_ids or any(
+                citations = [
+                    citation
+                    for fact in facts
+                    if not has_exact_support(fact)
+                    for citation in fact["citations"]
+                ]
+                if (citations and not direct_ids) or any(
                     (
                         citation.get("source_id"),
                         citation.get("source_version"),
@@ -2128,7 +2135,9 @@ class RecallService:
                 dict.fromkeys(
                     (citation["source_id"], citation["source_version"])
                     for item in discovery_seed_items
-                    if item["kind"] in {"fact", "passage"} and item["origin"] == "memory"
+                    if item["kind"] in {"fact", "passage"}
+                    and item["origin"] == "memory"
+                    and not has_exact_support(item)
                     for citation in item["citations"]
                     if isinstance(citation.get("source_id"), str)
                     and type(citation.get("source_version")) is int
@@ -2253,6 +2262,8 @@ class RecallService:
                         "memory_id": fact["memory_id"],
                     }
                 )
+                if has_exact_support(fact):
+                    continue
                 for citation in fact["citations"]:
                     locator = by_citation[
                         (citation["source_id"], citation["source_version"], citation["passage_id"])
@@ -2327,6 +2338,7 @@ class RecallService:
             dict.fromkeys(
                 citation["source_id"]
                 for fact in all_facts
+                if not has_exact_support(fact)
                 for citation in fact["citations"]
                 if isinstance(citation.get("source_id"), str)
                 and citation["source_id"] not in source_ids
@@ -2339,6 +2351,7 @@ class RecallService:
             dict.fromkeys(
                 locator["unit_id"]
                 for fact in all_facts
+                if not has_exact_support(fact)
                 for citation in fact["citations"]
                 if (
                     locator := by_citation.get(
@@ -2367,6 +2380,11 @@ class RecallService:
                 }
         source_omissions = []
         for fact in all_facts:
+            if has_exact_support(fact):
+                # These exact spans have already passed the joint source check
+                # in hydrate. They deliberately have no searchable chat owner.
+                evidence_groups.append([fact])
+                continue
             required = []
             for citation in fact["citations"]:
                 locator = by_citation.get(

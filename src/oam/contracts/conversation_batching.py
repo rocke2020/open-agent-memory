@@ -5,13 +5,12 @@ from typing import Literal
 
 from pydantic import Field
 
-from oam.contracts.evidence import FrozenContract, NonBlank
-from oam.contracts.retain import RetainMessage
+from oam.contracts.evidence import FrozenContract, NonBlank, RetainMessages
 
 
 class ConversationTurnAppend(FrozenContract):
     conversation_id: NonBlank = Field(max_length=256)
-    messages: list[RetainMessage] = Field(min_length=1)
+    messages: RetainMessages
 
 
 class ConversationTurnReceipt(FrozenContract):

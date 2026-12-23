@@ -16,7 +16,7 @@ from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
 from oam.contracts.memory import insight_title
 from oam.db.context import bind_user
-from oam.db.eligibility import ELIGIBLE_UNITS
+from oam.db.eligibility import ELIGIBLE_UNITS, INSPECTABLE_PASSAGE
 from oam.db.entity_eligibility import (
     ELIGIBLE_ENTITY_MEMBERSHIPS,
     ELIGIBLE_ENTITY_NAME_SUPPORT,
@@ -329,7 +329,8 @@ class ExportRepository:
                 "WHERE p.tenant_id=%s AND p.user_id=%s AND p.visible_to IS NULL "
                 "AND e.status='active' "
                 "AND s.status='active' AND v.status='active' "
-                "AND s.active_version=e.source_version ORDER BY p.passage_id",
+                f"AND s.active_version=e.source_version AND {INSPECTABLE_PASSAGE} "
+                "ORDER BY p.passage_id",
                 key,
             )
             for row in cursor.fetchall():

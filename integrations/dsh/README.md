@@ -105,7 +105,13 @@ For an explicit user removal request, call `memory_remove` with exactly one `mem
 
 Completed turns containing a native `memory_remove` tool call or an invocation of this plugin's removal tool retain the original human text and final visible assistant reply with their roles and timestamps and `learning_eligible: false`, including failed removal attempts. Explicit host `command: true` turns are also ineligible; an explicit user `learning_eligible: false` flag also excludes the whole turn, while an assistant-only flag excludes that reply. Later ordinary turns remain eligible. Tool output is excluded; if no final visible assistant text exists, only the human messages are retained. Candidate and confirmation turns without a removal invocation are not classified by this plugin. It does not infer removal intent from arbitrary natural-language text.
 
-When automatic recall or `memory_search` supplies nonempty context with a structured `origin: evidence` item, the saved assistant reply is marked `learning_eligible: false`; the ordinary human message stays eligible. This preserves document provenance without classifying arbitrary conversation text. Replies explicitly marked ineligible by the host stay ineligible. Documents obtained through other tools require the host to supply that flag.
+## Document evidence in conversations
+
+When the server advertises `features.resource_backed_facts: true`, the plugin submits the Resource versions and passage IDs used by automatic recall or `memory_search` with the eligible assistant reply. Citations on previously learned facts count too. The server checks each proposed finding against its evidence before learning it. If support is unavailable, a reference is incomplete, or the reply cannot be paired with the original user message, the plugin excludes the reply from learning. The host must flag replies based on documents retrieved through other tools.
+
+On a supporting server, a typed DSH file attachment can also go to the configured user's Library. Only attach documents you authorize that server to store and process. A scoped key needs `resource:write`. The plugin reads the original through DSH, verifies its size and SHA-256, and uploads it independently of reply generation. It accepts UTF-8 TXT, Markdown and HTML, PDF, PNG, JPEG, GIF and WebP files within 100 MiB and server limits. Inline image parts and paths in chat text do not authorize file reads.
+
+Conversation capture waits for upload acceptance, then includes the accepted Resource version. A lost receipt permits one replay with the same key and bytes. A failed upload logs a warning and leaves the reply ineligible. The upload itself can survive an interrupted conversation. Acceptance starts asynchronous indexing and does not guarantee that a fact will be learned.
 
 ## npm installation
 

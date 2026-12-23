@@ -192,10 +192,21 @@ function retainParts(turns, userId, limits) {
     if (append(turn)) continue;
     flush();
     if (append(turn)) continue;
-    for (const message of turn) {
+    // Keep the final user and referenced reply together even after steering.
+    const paired = turn.at(-1)?.resource_refs && turn.at(-2)?.role === 'user';
+    for (const message of paired ? turn.slice(0, -2) : turn) {
       if (append([message])) continue;
       flush();
       if (!append([message])) throw new Error('a queued message exceeds the OAM interaction limits');
+    }
+    if (paired) {
+      flush();
+      if (append(turn.slice(-2))) continue;
+      // A single pair cannot fit. Preserve the transcript without learning an orphan reply.
+      const {resource_refs, ...reply} = turn.at(-1);
+      if (!append([turn.at(-2)])) throw new Error('a queued message exceeds the OAM interaction limits');
+      flush();
+      if (!append([{...reply, learning_eligible: false}])) throw new Error('a queued message exceeds the OAM interaction limits');
     }
   }
   flush();

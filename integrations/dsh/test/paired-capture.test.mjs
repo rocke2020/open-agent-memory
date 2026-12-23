@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply } from '../index.mjs';
 
-async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns = 1) {
+async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns = 1, supported = false) {
   const home = await mkdtemp(join(tmpdir(), 'oam-dsh-pair-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
@@ -17,7 +17,7 @@ async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns
 
   const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
-    if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } }, conversation_batching: { supported: true } }));
+    if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ features: {resource_backed_facts: supported}, limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } }, conversation_batching: { supported: true } }));
     if (req.url === '/v1/users/u/retrieval-settings' && req.method === 'GET') {
       res.statusCode = settings ? 200 : 404;
       return res.end(JSON.stringify({ effective: settings }));
@@ -400,4 +400,42 @@ test('an explicit search rejected after media removal also excludes its reply wi
   await f.dispose();
   assert.equal(f.lookups.length, 0);
   assert.deepEqual(f.requests[0].body.messages.map(m => m.learning_eligible), [true, false]);
+});
+
+for (const mode of ['client', 'server']) test(mode + ' preserves each passage once after automatic and explicit search', async t => {
+  const f = await fixture(t, mode, undefined, 1, true);
+  const ref = { source_id: 'report', source_version: 1 };
+  f.emit('turn/start', { turn: 1 });
+  f.setRecall({ context: 'document', context_tokens: 4, items: [{
+    origin: 'evidence', kind: 'resource_passage', unit_id: 'p2',
+    citations: [ref, ref], paths: [{ arm: 'resource_window', nodes: ['p1', 'p2'] }],
+  }] });
+  await f.recall();
+  f.emit('user/message', f.user);
+  await f.search();
+  f.emit('assistant/message', { turn: 1, message: f.assistant });
+  f.emit('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  for (let i = 0; i < 100 && !f.requests.length; i++) await new Promise(resolve => setTimeout(resolve, 10));
+  const reply = f.requests[0].body.messages.at(-1);
+  assert.deepEqual(reply.resource_refs, ['p1', 'p2'].map(passage_id => ({ ...ref, passage_id })));
+  assert.equal(reply.learning_eligible, true);
+});
+
+test('search started before steering cannot promote a reply to a different user message', async t => {
+  const f = await fixture(t, 'immediate', undefined, 1, true);
+  f.emit('turn/start', {turn: 1});
+  f.emit('user/message', f.user);
+  f.setRecall({ context: 'report', context_tokens: 2, items: [{
+    origin: 'evidence', kind: 'resource_passage', unit_id: 'p',
+    citations: [{source_id: 'doc', source_version: 1}],
+  }] });
+  const lookup = f.search();
+  f.emit('user/message', {...f.user, id: 'steer', content: [{type: 'text', text: 'Another report'}]});
+  await lookup;
+  f.emit('assistant/message', {turn: 1, message: f.assistant});
+  f.emit('turn/end', {turn: 1, reason: {kind: 'completed'}});
+  await f.dispose();
+  const reply = f.requests[0].body.messages.at(-1);
+  assert.equal(reply.learning_eligible, false);
+  assert.equal(reply.resource_refs, undefined);
 });

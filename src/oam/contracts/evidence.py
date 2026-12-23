@@ -1,14 +1,18 @@
+from collections.abc import Sequence
 from datetime import datetime
 from enum import StrEnum
 from typing import Annotated, Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import (
+    AfterValidator,
     BaseModel,
     ConfigDict,
     Field,
+    StrictBool,
     StringConstraints,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -100,16 +104,44 @@ class MessageRole(StrEnum):
     TOOL = "tool"
 
 
-class EvidenceMessage(FrozenContract):
-    message_id: NonBlank
+ReferenceId = Annotated[NonBlank, Field(max_length=256, pattern=r"^[^\x00]*$")]
+
+
+class ResourceRef(FrozenContract):
+    source_id: ReferenceId
+    source_version: SourceVersion = Field(le=2_147_483_647)
+    passage_id: ReferenceId | None = None
+
+    @model_serializer(mode="wrap")
+    def omit_absent_passage(self, serialize):
+        output = serialize(self)
+        if self.passage_id is None:
+            output.pop("passage_id", None)
+        return output
+
+
+class RetainMessage(FrozenContract):
     role: MessageRole
     content: SourceText
     event_time: datetime
-    learning_eligible: bool = False
+    learning_eligible: StrictBool
     temporal_annotations: list[TemporalAnnotation] = Field(default_factory=list)
+    resource_refs: tuple[ResourceRef, ...] = Field(default_factory=tuple, min_length=1)
+
+    @model_serializer(mode="wrap")
+    def preserve_legacy_request_identity(self, serialize):
+        output = serialize(self)
+        if not self.resource_refs:
+            output.pop("resource_refs", None)
+        return output
 
     @model_validator(mode="after")
-    def validate_source_quotes(self) -> "EvidenceMessage":
+    def validate_evidence(self) -> "RetainMessage":
+        if self.resource_refs:
+            if self.role != MessageRole.ASSISTANT or not self.learning_eligible:
+                raise ValueError("only eligible assistant replies may reference Resources")
+            if len(set(self.resource_refs)) != len(self.resource_refs):
+                raise ValueError("duplicate Resource reference")
         if not self.content.strip():
             raise ValueError("message content must not be blank")
         for annotation in self.temporal_annotations:
@@ -124,10 +156,46 @@ class EvidenceMessage(FrozenContract):
         return value
 
 
+def resource_user_index(messages: Sequence[RetainMessage], assistant_index: int) -> int:
+    """A linked reply must follow its eligible user, allowing intervening tool results."""
+    for index in range(assistant_index - 1, -1, -1):
+        message = messages[index]
+        if not message.learning_eligible:
+            break
+        if message.role == MessageRole.USER:
+            return index
+        if message.role != MessageRole.TOOL:
+            break
+    raise ValueError("Resource references require an eligible user in the same turn")
+
+
+def _validate_resource_bindings(messages):
+    for index, message in enumerate(messages):
+        if message.resource_refs:
+            resource_user_index(messages, index)
+    return messages
+
+
+def resource_references(messages: Sequence[RetainMessage]) -> tuple[ResourceRef, ...]:
+    return tuple(dict.fromkeys(ref for message in messages for ref in message.resource_refs))
+
+
+RetainMessages = Annotated[
+    list[RetainMessage], Field(min_length=1), AfterValidator(_validate_resource_bindings)
+]
+
+
+class EvidenceMessage(RetainMessage):
+    message_id: NonBlank
+    learning_eligible: StrictBool = False
+
+
 class EvidenceAppendRequest(SourceInputMetadata):
     input_role: Literal["interaction"] = "interaction"
     source_id: NonBlank
-    messages: list[EvidenceMessage] = Field(min_length=1)
+    messages: Annotated[
+        list[EvidenceMessage], Field(min_length=1), AfterValidator(_validate_resource_bindings)
+    ]
 
     def validate_limits(self, config: OAMConfig) -> None:
         if len(self.messages) > config.ingest.max_messages:

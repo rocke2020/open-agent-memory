@@ -286,8 +286,24 @@ def publish_semantic_links(connection, authority, config, generation_id, seed_id
         "ids": sorted(endpoints),
     }
     eligible = connection.execute(_seeds() + "SELECT unit_id FROM seeds", parameters).fetchall()
-    if {row[0] for row in eligible} != endpoints:
-        raise StaleIndexWork("semantic proposal endpoints are no longer eligible")
+    missing = endpoints - {row[0] for row in eligible}
+    if missing:
+        # A committed seed can be physically removed before its queued batch
+        # runs. Discard it along with withdrawn attributions, retaining other
+        # seeds. Existing unrelated endpoints must still pass the full check.
+        withdrawn = connection.execute(
+            "SELECT id FROM unnest(%s::text[]) id LEFT JOIN search_units u "
+            "ON u.tenant_id=%s AND u.user_id=%s AND u.unit_id=id "
+            "WHERE (u.unit_id IS NULL AND id=ANY(%s)) OR (u.generation_id=%s AND u.kind='fact' "
+            "AND (u.locator->>'support_only'='true' OR EXISTS (SELECT 1 FROM support sp "
+            "WHERE (sp.tenant_id,sp.user_id,sp.memory_id)=(u.tenant_id,u.user_id,u.memory_id) "
+            "AND sp.support_kind='attribution')))",
+            (sorted(missing), authority.tenant_id, authority.user_id, sorted(seeds), generation_id),
+        ).fetchall()
+        if missing != {row[0] for row in withdrawn}:
+            raise StaleIndexWork("semantic proposal endpoints are no longer eligible")
+        seeds -= missing
+        pairs = {pair: weight for pair, weight in pairs.items() if missing.isdisjoint(pair)}
     existing = {seed: set() for seed in seeds}
     for seed, target in connection.execute(
         "SELECT source_id,target_id FROM unit_links WHERE tenant_id=%s AND user_id=%s "

@@ -91,6 +91,11 @@ def build_profile_document(
                     "source_version": passage["source_version"],
                     "passage_id": passage["passage_id"],
                     "event_time": passage.get("event_time"),
+                    **(
+                        {"support_kind": passage["support_kind"]}
+                        if "support_kind" in passage
+                        else {}
+                    ),
                 }
             )
         if not passages:
@@ -134,7 +139,9 @@ def build_profile_document(
                 location = "Provided profile details"
             else:
                 location = "; ".join(
-                    f"Conversation on {passage['event_time'][:10]}"
+                    f"Resource {passage['source_id']}@{passage['source_version']}"
+                    if passage.get("support_kind") == "resource"
+                    else f"Conversation on {passage['event_time'][:10]}"
                     if passage.get("event_time")
                     else f"Conversation {passage['source_id']}"
                     for passage in reference["passages"]

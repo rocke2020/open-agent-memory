@@ -6,7 +6,7 @@ import time
 
 from psycopg.types.json import Jsonb
 
-from oam.db.eligibility import ELIGIBLE_UNITS
+from oam.db.eligibility import ELIGIBLE_UNITS, repeats_resource_evidence
 from oam.indexing.extraction import (
     INSIGHT_SYSTEM,
     InsightInput,
@@ -78,7 +78,8 @@ def repair_insights(store, models) -> bool:
                 outcomes[insight_id] = "directly_removed"
                 _save_outcome(store, connection, outcomes)
                 continue
-        if len(rows) < 2:
+            repeated = repeats_resource_evidence(connection, store.key, [row[1] for row in rows])
+        if len(rows) < 2 or repeated:
             with store.transaction() as connection:
                 store.guard(connection)
                 _save_outcome_if_current(

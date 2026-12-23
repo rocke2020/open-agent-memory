@@ -630,6 +630,7 @@ def create_app(
                 "normal_recall": True,
                 "deep_recall": True,
                 "batch_recall": True,
+                "resource_backed_facts": settings_runtime is not None,
                 "planner": config.models.binding_for("planner") is not None,
                 "profiles": runtime is not None and config.profile.enabled,
                 "inspector": True,

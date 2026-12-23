@@ -151,6 +151,28 @@ class NameChange(FrozenProjection):
     quote: str = Field(min_length=1)
 
 
+class SubjectSupport(FrozenProjection):
+    message_id: NonBlank
+    quote: str = Field(min_length=1)
+
+
+class ResourceSupport(FrozenProjection):
+    source_id: NonBlank
+    source_version: StrictInt = Field(ge=1)
+    passage_id: NonBlank
+    parse_revision: StrictInt = Field(ge=1)
+    quote: str = Field(min_length=1)
+    page: StrictInt | None = None
+    locator: dict | None = None
+
+
+class SubjectDecision(FrozenProjection):
+    source_id: NonBlank
+    status: Literal["explicit", "prior", "correction", "conflict"]
+    scope: Literal["self", "other", "nonpersonal"]
+    quote: str = Field(min_length=1)
+
+
 class Fact(FrozenProjection):
     output_index: Offset
     text: NonBlank
@@ -166,6 +188,8 @@ class Fact(FrozenProjection):
     annotations: tuple[TemporalAnnotation, ...] = ()
     related_existing_ids: tuple[NonBlank, ...] = ()
     passage_id: NonBlank | None = None
+    subject_support: SubjectSupport | None = None
+    resource_support: tuple[ResourceSupport, ...] = ()
 
     @model_serializer(mode="wrap")
     def omit_absent_identifiers(self, serialize):
@@ -182,6 +206,10 @@ class Fact(FrozenProjection):
             output.pop("related_existing_ids", None)
         if self.passage_id is None:
             output.pop("passage_id", None)
+        if self.subject_support is None:
+            output.pop("subject_support", None)
+        if not self.resource_support:
+            output.pop("resource_support", None)
         return output
 
 
@@ -210,6 +238,7 @@ class FactExtraction(FrozenProjection):
     entity_omissions: tuple[ExtractionDiagnostic, ...] = ()
     usage: Usage
     entity_candidates: tuple[dict[str, str], ...] = ()
+    subjects: tuple[SubjectDecision, ...] = ()
 
     @model_serializer(mode="wrap")
     def omit_absent_candidates(self, serialize):
@@ -218,6 +247,8 @@ class FactExtraction(FrozenProjection):
             result.pop("entity_candidates", None)
         if not self.entity_omissions:
             result.pop("entity_omissions", None)
+        if not self.subjects:
+            result.pop("subjects", None)
         return result
 
 
@@ -1679,6 +1710,8 @@ def validate_fact_output(
             if not isinstance(record, dict) or "output_index" in record:
                 raise ValueError
             raw = dict(record)
+            if "resource_support" in raw or "subject_support" in raw:
+                raise ValueError("only the Resource verifier may issue typed support")
             owner = raw.get("passage_id")
             if (owner is not None and not isinstance(owner, str)) or owner not in chunks:
                 quote = raw.get("quote")

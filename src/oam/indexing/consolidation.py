@@ -12,7 +12,7 @@ from psycopg import sql
 from psycopg.rows import dict_row
 
 from oam.db.ann import ann_distance, configure_ann
-from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE
+from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE, repeats_resource_evidence
 from oam.indexing.extraction import (
     INCREMENTAL_INSIGHT_SYSTEM,
     ConsolidationResult,
@@ -676,6 +676,9 @@ def _publish_group(store, connection, *, facts, seeds, targets, prepared, digest
             support_ids.update(support["id"] for support in target["supports"])
         if len(support_ids) < 2 or not support_ids <= required_support:
             raise ValueError("Insight publication requires distinct eligible support")
+        if repeats_resource_evidence(connection, store.key, support_ids):
+            # Retain an existing target unchanged. The duplicate adds no proof.
+            continue
         if target:
             connection.execute(
                 "UPDATE insights SET visible_to=%s WHERE tenant_id=%s AND user_id=%s "

@@ -20,6 +20,7 @@ let removalResponse;
 let retainResponses = {};
 let appendStatus = 202;
 let defaultCapture = false;
+let supported = false;
 
 before(async () => {
   server = createServer(async (request, response) => {
@@ -45,6 +46,7 @@ before(async () => {
       response.end(JSON.stringify(recallResponse ?? { context: '[source: s1] Lin prefers concise answers.', context_tokens: 16, items: [{ origin: 'memory', source_id: 's1' }] }));
     } else if (request.url === '/v1/capabilities') {
       response.end(JSON.stringify({
+        features: { resource_backed_facts: supported },
         limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } },
         conversation_batching: { supported: true, enabled: false, ...(defaultCapture ? { default_capture: true } : {}) },
       }));
@@ -76,7 +78,7 @@ before(async () => {
 
 after(() => server?.close());
 
-async function installedPlugin(pluginConfig = {}, registrationMode = 'full', stateDir, uiBase = '/') {
+async function installedPlugin(pluginConfig = {}, registrationMode = 'full', stateDir, uiBase = '/', media) {
   const { default: plugin } = await import('../index.ts');
   const hooks = {};
   const services = [];
@@ -91,7 +93,7 @@ async function installedPlugin(pluginConfig = {}, registrationMode = 'full', sta
     config: { gateway: { controlUi: { basePath: uiBase } } },
     rootDir: fileURLToPath(new URL('../', import.meta.url)),
     registerHttpRoute(route) { httpRoutes.push(route); },
-    runtime: { state: { resolveStateDir() { return stateDir; } } },
+    runtime: { media, state: { resolveStateDir() { return stateDir; } } },
     pluginConfig: {
       baseUrl,
       userId: 'u1',
@@ -1964,4 +1966,199 @@ test('a failed explicit search excludes the dependent reply from learning', asyn
     ] }, route);
     assert.deepEqual(requests.at(-1).body.messages.map(m => m.learning_eligible), [true, false]);
   } finally { recallTransport = undefined; }
+});
+
+test('explicit search forwards versioned passages through dispatch and replay', async t => {
+  supported = true;
+  t.after(() => { supported = false; recallResponse = undefined; });
+  const { hooks, tool } = await installedPlugin();
+  const user = { role: 'user', content: 'Summarize', timestamp: 123, idempotencyKey: 'search' };
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  const ref = { source_id: 'doc', source_version: 2 };
+  recallResponse = { context: 'Report', context_tokens: 2, items: [
+    { origin: 'evidence', kind: 'resource_passage', unit_id: 'p1', citations: [ref] },
+  ] };
+  const returned = await directSearch(tool).execute('call', { query: 'report' });
+  const result = { role: 'toolResult', toolName: 'tool_call', details: {
+    tool: { id: 'openclaw:oam-openclaw:memory_search', name: 'memory_search' }, result: returned,
+  } };
+  for (const runId of ['run', 'replay']) {
+    await hooks.agent_end({ success: true, messages: [user, result, assistant] }, { ...route, runId });
+    assert.deepEqual(requests.at(-1).body.messages.at(-1).resource_refs, [{ ...ref, passage_id: 'p1' }]);
+  }
+});
+
+test('only an exact inbound media match can read and attach the original', async t => {
+  supported = true;
+  t.after(() => { supported = false; });
+  const directory = await mkdtemp(join(tmpdir(), 'oam-media-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const path = join(directory, 'media', 'inbound', 'report.txt');
+  const reads = [];
+  const { hooks } = await installedPlugin({}, 'full', directory, '/', {
+    async loadWebMedia(file, options) {
+      reads.push([file, options.optimizeImages, options.localRoots]);
+      return { buffer: Buffer.from('original document'), contentType: 'text/plain' };
+    },
+  });
+  const media = [{ path, kind: 'document', messageId: 'm1', contentType: 'text/plain' }];
+  await hooks.message_received({ senderId: '7', messageId: 'm1', media }, { channelId: 'telegram', conversationId: '42' });
+  const user = { role: 'user', content: 'Summarize', timestamp: 123, idempotencyKey: 'turn', __openclaw: { media } };
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  await hooks.agent_end({ success: true, messages: [{ ...user, idempotencyKey: 'other', __openclaw: {
+    media: [{ ...media[0], messageId: 'm2' }],
+  } }, assistant] }, { ...route, runId: 'other' });
+  assert.equal(reads.length, 0);
+  assert.equal(requests.at(-1).body.messages.at(-1).learning_eligible, false);
+  for (const [i, conflict] of [
+    { senderId: 'someone-else' }, { transport: { messageId: 'm2' } },
+    { requesterOrigin: { accountId: 'different' } }, { transport: { messageIds: ['m1','m2'] } },
+  ].entries()) {
+    const other = { ...user, idempotencyKey: 'conflict-' + i, __openclaw: {media, ...conflict} };
+    await hooks.agent_end({success: true, messages: [other, assistant]}, {...route, runId: 'conflict-' + i});
+    assert.equal(reads.length, 0);
+    assert.equal(requests.at(-1).body.messages.at(-1).learning_eligible, false);
+  }
+  await hooks.agent_end({ success: true, messages: [user, assistant] }, { ...route, runId: 'approved' });
+  assert.deepEqual(reads, [[path, false, [join(directory, 'media', 'inbound')]]]);
+  assert.equal(await requests.at(-2).body.get('original').text(), 'original document');
+  assert.deepEqual(requests.at(-1).body.messages.at(-1).resource_refs, [{ source_id: 's1', source_version: 1 }]);
+});
+
+test('automatic evidence cannot follow a reused run into another user message', async t => {
+  supported = true;
+  t.after(() => { supported = false; recallResponse = undefined; });
+  const { hooks } = await installedPlugin();
+  const user = { role: 'user', content: 'Summarize', timestamp: 123, idempotencyKey: 'first' };
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  const ctx = { ...route, runId: 'shared' };
+  recallResponse = { context: 'Report', context_tokens: 2, items: [
+    { origin: 'evidence', kind: 'resource_passage', unit_id: 'p1', citations: [{source_id: 'doc', source_version: 2}] },
+  ] };
+  await hooks.before_prompt_build({ prompt: user.content, messages: [user] }, ctx);
+  await hooks.agent_end({ success: true, messages: [{ ...user, idempotencyKey: 'changed' }, assistant] }, ctx);
+  assert.equal(requests.at(-1).body.messages[1].learning_eligible, false);
+  assert.equal(requests.at(-1).body.messages[1].resource_refs, undefined);
+  await hooks.agent_end({ success: true, messages: [{ ...user, idempotencyKey: 'next' }, assistant] }, ctx);
+  assert.equal(requests.at(-1).body.messages[1].learning_eligible, true);
+});
+
+test('a missing search receipt and malformed document IDs never authorize a reply', async t => {
+  supported = true;
+  t.after(() => { supported = false; });
+  const { hooks } = await installedPlugin();
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  for (const [index, details] of [undefined, {resource_refs: [
+    {source_id: 'doc', source_version: 2147483648, passage_id: 'p1'},
+  ]}].entries()) {
+    const user = { role: 'user', content: 'Summarize', timestamp: 123, idempotencyKey: 'q-' + index };
+    const tool = { role: 'toolResult', toolName: 'memory_search', details };
+    await hooks.agent_end({ success: true, messages: [user, tool, assistant] }, route);
+    assert.equal(requests.at(-1).body.messages[1].learning_eligible, false);
+    assert.equal(requests.at(-1).body.messages[1].resource_refs, undefined);
+  }
+});
+
+test('two concurrent completions of a direct turn retain the same automatic references', async t => {
+  supported = true;
+  t.after(() => { supported = false; recallResponse = undefined; });
+  const { hooks } = await installedPlugin();
+  const user = { role: 'user', content: 'Summarize', timestamp: 123, idempotencyKey: 'concurrent' };
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  const ctx = { ...route, runId: 'concurrent' };
+  recallResponse = { context: 'Report', context_tokens: 2, items: [
+    { origin: 'evidence', kind: 'resource_passage', unit_id: 'p1', citations: [{source_id: 'doc', source_version: 2}] },
+  ] };
+  await hooks.before_prompt_build({ prompt: user.content, messages: [user] }, ctx);
+  requests.length = 0;
+  const end = () => hooks.agent_end({ success: true, messages: [user, assistant] }, ctx);
+  await Promise.all([end(), end()]);
+  const accepted = requests.filter(request => request.path === '/v1/retain');
+  assert.ok(accepted.length >= 1);
+  for (const request of accepted) assert.deepEqual(request.body.messages[1].resource_refs, [
+    {source_id: 'doc', source_version: 2, passage_id: 'p1'},
+  ]);
+});
+
+test('legacy servers do not receive previously excluded direct media turns', async () => {
+  const { hooks } = await installedPlugin();
+  requests.length = 0;
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'user', content: 'Caption', timestamp: 123, idempotencyKey: 'legacy', attachments: [{kind: 'document'}] },
+    { role: 'assistant', content: 'Summary', timestamp: 234 },
+  ] }, { ...route, runId: 'legacy' });
+  assert.deepEqual(requests.map(r => r.path), ['/v1/capabilities']);
+});
+
+test('a later callback cannot discard another direct turn’s automatic evidence', async t => {
+  supported = true;
+  t.after(() => { supported = false; recallResponse = undefined; });
+  const { hooks } = await installedPlugin();
+  const user = { role: 'user', content: 'First', timestamp: 123, idempotencyKey: 'first' };
+  const second = { ...user, content: 'Next', idempotencyKey: 'second' };
+  const assistant = { role: 'assistant', content: 'Summary', timestamp: 234 };
+  const ctx = { ...route, runId: 'overlap' };
+  const ref = {source_id: 'doc', source_version: 2};
+  recallResponse = { context: 'Report', context_tokens: 2, items: [
+    { origin: 'evidence', kind: 'resource_passage', unit_id: 'p1', citations: [ref] },
+  ] };
+  await hooks.before_prompt_build({ prompt: user.content, messages: [user] }, ctx);
+  recallResponse = { context: '', context_tokens: 0, items: [] };
+  await hooks.before_prompt_build({ prompt: second.content, messages: [second] }, ctx);
+  await hooks.agent_end({ success: true, messages: [second, assistant] }, ctx);
+  await hooks.agent_end({ success: true, messages: [user, assistant] }, ctx);
+  assert.deepEqual(requests.at(-1).body.messages[1].resource_refs, [{...ref, passage_id: 'p1'}]);
+});
+
+test('steering cannot drop an explicit document search or a failure from the current run', async () => {
+  const { hooks } = await installedPlugin();
+  const initial = {role: 'user', content: 'Search', timestamp: 123, idempotencyKey: 'initial'};
+  const answer = {role: 'assistant', content: 'Summary', timestamp: 234};
+  for (const [runId, details] of [
+    ['report', {resource_refs: [{source_id: 'doc', source_version: 1, passage_id: 'p'}]}],
+    ['warning', {learning_eligible: false}],
+  ]) {
+    const result = {role: 'toolResult', toolName: 'memory_search', details};
+    const steer = {...initial, content: 'Continue', idempotencyKey: runId, __openclaw: {steerTargetRunId: runId}};
+    await hooks.agent_end({success: true, messages: [initial, result, steer, answer]}, {...route, runId});
+    assert.equal(requests.at(-1).body.messages[1].learning_eligible, false);
+    const later = {...initial, idempotencyKey: runId + '-later'};
+    await hooks.agent_end({success: true, messages: [initial, result, answer, later, answer]}, {...route, runId: 'later'});
+    assert.equal(requests.at(-1).body.messages[1].learning_eligible, true);
+  }
+});
+
+test('empty media metadata does not mask attachments on a legacy server', async () => {
+  const { hooks } = await installedPlugin();
+  requests.length = 0;
+  await hooks.agent_end({ success: true, messages: [
+    { role: 'user', content: 'Caption', timestamp: 123, idempotencyKey: 'mixed-meta',
+      attachments: [{kind: 'document'}], __openclaw: {media: []} },
+    { role: 'assistant', content: 'Summary', timestamp: 234 },
+  ] }, { ...route, runId: 'mixed-meta' });
+  assert.deepEqual(requests.map(r => r.path), ['/v1/capabilities']);
+});
+
+for (const mode of ['unkeyed', 'untracked media', 'skipped prompt']) test(mode + ' still excludes a late direct reply on a shared run', async t => {
+  supported = true;
+  t.after(() => { supported = false; recallResponse = undefined; });
+  const { hooks } = await installedPlugin();
+  const user = {role: 'user', content: 'First', timestamp: 123, idempotencyKey: 'first'};
+  const answer = {role: 'assistant', content: 'Summary', timestamp: 234};
+  const ctx = {...route, runId: 'shared'};
+  recallResponse = {context: 'Report', context_tokens: 2, items: [
+    {origin: 'evidence', kind: 'resource_passage', unit_id: 'p1', citations: [{source_id: 'doc', source_version: 1}]},
+  ]};
+  if (mode !== 'unkeyed') hooks.before_model_resolve({prompt: user.content, attachments: [{type: 'image/png'}]}, ctx);
+  const supplied = await hooks.before_prompt_build(
+    {prompt: user.content, messages: mode === 'unkeyed' ? [] : [user]},
+    mode === 'skipped prompt' ? {...ctx, toolAuthority: undefined} : ctx);
+  if (mode === 'skipped prompt') assert.equal(supplied, undefined);
+  else assert.match(supplied.prependContext, /Report/);
+  await hooks.agent_end({success: true, messages: [{...user, content: 'Other', idempotencyKey: 'other'}, answer]}, ctx);
+  await hooks.agent_end({success: true, messages: [user, answer]}, ctx);
+  const pair = requests.at(-1).body.messages;
+  assert.equal(pair[0].content, user.content);
+  assert.equal(pair[1].learning_eligible, false);
+  assert.equal(pair[1].resource_refs, undefined);
 });

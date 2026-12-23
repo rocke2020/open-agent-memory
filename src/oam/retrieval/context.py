@@ -202,7 +202,18 @@ def _render_aliases(item: dict, sources: dict | None = None) -> str:
     return rendered
 
 
+def has_exact_support(item: dict) -> bool:
+    return any(
+        c.get("support_kind") in ("resource", "request", "statement")
+        for c in item.get("citations", ())
+    )
+
+
 def _item_citations(item, sources=None):
+    if has_exact_support(item):
+        # Preserve every required quote even for a compact Insight. Keep actual
+        # document identities so the reader can distinguish repeated references.
+        return _render_citations(item["citations"])
     if item.get("citation_mode") == "references" and item["kind"] == "insight":
         count = len(item["citations"])
         positions = "1" if count == 1 else f"1–{count}"
@@ -214,6 +225,19 @@ def _render_citations(citations: list[dict], sources: dict | None = None) -> str
     chat = []
     for citation in citations:
         locator = citation.get("span", citation)
+        if citation.get("support_kind") == "resource":
+            location = {
+                key: locator[key]
+                for key in ("page", "block", "start", "end", "region")
+                if key in locator
+            }
+            chat.append(
+                f"{citation['source_id']}@{citation['source_version']} resource "
+                f"chunk:{citation['passage_id']} parse:{locator['parse_revision']} "
+                f"{json.dumps(location, ensure_ascii=False, sort_keys=True)} "
+                f"quote:{locator['quote']!r}"
+            )
+            continue
         if (
             not isinstance(locator, dict)
             or not isinstance(citation.get("source_id"), str)
@@ -705,7 +729,7 @@ def source_window_ids(
     groups = {}
     seen = set()
     for item in seed_items:
-        if item["kind"] != "fact":
+        if item["kind"] != "fact" or has_exact_support(item):
             continue
         for citation in item["citations"]:
             key = (citation.get("source_id"), citation.get("source_version"))
@@ -768,6 +792,8 @@ def source_window_excerpts(
     fact: dict, passage_locators: list[dict], originals: dict[str, dict], *, max_chars: int
 ) -> list[dict]:
     """Keep boundary-facing optional user text, with passage-relative character offsets."""
+    if has_exact_support(fact):
+        return []
     required = {
         (citation.get("source_id"), citation.get("source_version"), citation.get("passage_id"))
         for citation in fact["citations"]
@@ -866,6 +892,11 @@ def _fact_support_key(item: dict, group: list[dict]) -> str | None:
     if item["kind"] != "fact" or item.get("paths") or item.get("truncated"):
         return None
     citations = item.get("citations", [])
+    if has_exact_support(item):
+        # A second assistant's restatement adds no new support for an unchanged
+        # claim. Preserve distinct subject evidence, dates and original passages.
+        originals = [c for c in citations if c.get("support_kind") != "source"]
+        return json.dumps([item["text"], item.get("time_evidence"), originals], sort_keys=True)
     passage_ids = {citation.get("passage_id") for citation in citations}
     passages = {
         row["unit_id"]: row
@@ -1093,7 +1124,9 @@ def assemble_context(
     renderer = _ContextRenderer()
     # The renderer caches by object identity, so keep even omitted compact roots alive.
     compact_roots = {
-        key: {**group[0], "citation_mode": "references"}
+        key: group[0]
+        if has_exact_support(group[0])
+        else {**group[0], "citation_mode": "references"}
         for key, group in groups.items()
         if compact_insights and group[0]["kind"] == "insight" and group[0]["citations"]
     }
@@ -1207,7 +1240,9 @@ def assemble_context(
             if fact["kind"] != "fact":
                 continue
             required = (
-                dict.fromkeys(c["passage_id"] for c in fact["citations"]) if include_chunks else {}
+                dict.fromkeys(c["passage_id"] for c in fact["citations"])
+                if include_chunks and not has_exact_support(fact)
+                else {}
             )
             if any(key not in passages for key in required):
                 continue

@@ -1,11 +1,12 @@
 import { createHash } from 'node:crypto';
-import { join, posix, resolve } from 'node:path';
+import { basename, dirname, join, posix, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
-import { checkedRecall, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
+import { uploadAttachment } from './scheduled-resource.mjs';
+import { checkedRecall, recalledReferences, distinctReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
 import { cronFileGuidance, cronFileToolName } from './cron-files.ts';
 import { registerCronCapture } from './cron.ts';
 
@@ -143,7 +144,7 @@ async function request(config, path, body, timeoutMs, idempotencyKey, requestSig
   const reader = response.body?.getReader();
   try {
     const requiresAcceptance = path === '/v1/retain' || path.endsWith('/conversation-turns') || path.endsWith('/resources') || method === 'DELETE';
-    if (!response.ok || (requiresAcceptance && response.status !== 202)) {
+    if (!response.ok || (path === '/v1/capabilities' && response.status !== 200) || (requiresAcceptance && response.status !== 202)) {
       throw { status: response.status };
     }
     if (!response.headers.get('content-type')?.startsWith('application/json')) throw new Error('invalid content type');
@@ -183,7 +184,7 @@ async function recall(config, query, level, timeout, assertActive, signal) {
   active.throwIfAborted();
   assertActive();
   const context = checkedRecall(result, config.maxContextTokens);
-  return { context, hasEvidence: Boolean(context) && result.items.some(item => item.origin === 'evidence') };
+  return { context, refs: context ? recalledReferences(result.items) : [] };
 }
 
 function messageText(message) {
@@ -247,9 +248,9 @@ function latestUserMessage(messages, fallbackKey) {
   if (!Array.isArray(messages)) return undefined;
   const index = messages.findLastIndex((item) => item?.role === 'user');
   const message = messages[index];
-  if (!message || (message.provenance !== undefined && message.provenance?.kind !== 'external_user') ||
-      (Array.isArray(message.attachments) && message.attachments.length > 0) ||
-      (Array.isArray(message.__openclaw?.media) && message.__openclaw.media.length > 0)) return undefined;
+  if (!message || (message.provenance !== undefined && message.provenance?.kind !== 'external_user')) return undefined;
+  const metadata = message.__openclaw ?? {};
+  const media = [metadata.media, message.attachments].find(rows => Array.isArray(rows) && rows.length) ?? [];
   const key = typeof message.idempotencyKey === 'string' && message.idempotencyKey.trim()
     ? message.idempotencyKey : fallbackKey;
   if (!key) return undefined;
@@ -257,7 +258,21 @@ function latestUserMessage(messages, fallbackKey) {
   if (!content?.trim()) return undefined;
   const timestamp = new Date(message.timestamp);
   if (!Number.isFinite(timestamp.getTime())) return undefined;
-  return { content, event_time: timestamp.toISOString(), key, index, learning_eligible: !controlTurn(messages, content) };
+  return { content, event_time: timestamp.toISOString(), key, index, metadata, media, learning_eligible: !controlTurn(messages, content) };
+}
+
+function steeredPastEvidence(messages, index) {
+  // A steering message may follow a tool response in the same unfinished turn.
+  // A completed earlier answer ends that turn's evidence scope.
+  for (let i = index - 1; i >= 0; i--) {
+    const row = messages[i];
+    if (row?.role === 'assistant' && finalText(row)?.trim()) break;
+    const search = oamToolResult(row, 'memory_search');
+    if (search && (search.isError || !search.details || search.details.learning_eligible === false ||
+        search.details.resource_refs !== undefined)) return true;
+    if (row?.role === 'user' && (row.attachments?.length || row.__openclaw?.media?.length)) return true;
+  }
+  return false;
 }
 
 function assistantPhase(block) {
@@ -327,6 +342,66 @@ async function retain(config, body, key, signal) {
   return receipt;
 }
 
+function remember(map, key, value) {
+  map.set(key, value);
+  if (map.size > MAX_PENDING_LOCAL_TURNS) map.delete(map.keys().next().value);
+}
+
+function mediaKey(route, messageId) {
+  return JSON.stringify([route.channel, route.accountId, route.chatId, route.senderId, messageId]);
+}
+
+// Only the channel event may supply a file path. The final user row must
+// independently identify that same inbound message on an approved route.
+function inboundMedia(api, config) {
+  const inbound = new Map();
+  api.on('message_received', (event, ctx) => {
+    const route = { channel: ctx.channelId, accountId: ctx.accountId, chatId: ctx.conversationId, senderId: event.senderId };
+    const media = event.originalMedia?.length ? event.originalMedia : event.media;
+    if (!approved(config, route) || !Array.isArray(media) || !media.length || event.mediaStagingPending ||
+        typeof event.messageId !== 'string' || !event.messageId.trim() ||
+        (ctx.messageId && ctx.messageId !== event.messageId) || (ctx.senderId && ctx.senderId !== event.senderId)) return;
+    remember(inbound, mediaKey(route, event.messageId), {
+      media: media.map(file => ({ ...file })), sessionKey: event.sessionKey ?? ctx.sessionKey, runId: event.runId ?? ctx.runId,
+    });
+  });
+
+  return async (ctx, message, capabilities) => {
+    const roots = [resolve(api.runtime.state.resolveStateDir(), 'media', 'inbound')];
+    const id = message.media[0].messageId;
+    const match = inbound.get(mediaKey(ctx, id));
+    const {senderId, transport, requesterOrigin: origin} = message.metadata;
+    const conflicts = (value, expected) => value != null && value !== expected;
+    if (!match || conflicts(match.sessionKey, ctx.sessionKey) || conflicts(match.runId, ctx.runId) ||
+        conflicts(senderId, ctx.senderId) || conflicts(transport?.messageId, id) ||
+        conflicts(transport?.channel, ctx.channel) || transport?.messageIds?.some(value => value !== id) ||
+        conflicts(origin?.senderId, ctx.senderId) || conflicts(origin?.messageProvider, ctx.channel) ||
+        conflicts(origin?.accountId, ctx.accountId) || conflicts(origin?.conversationId, ctx.chatId) ||
+        conflicts(origin?.sessionKey, ctx.sessionKey) ||
+        match.media.length !== message.media.length || match.media.some((file, i) =>
+          file.source || message.media[i]?.source || message.media[i]?.messageId !== id ||
+          (file.messageId && file.messageId !== id) || !['document', 'image'].includes(file.kind) ||
+          typeof file.path !== 'string' || dirname(file.path) !== roots[0] || resolve(file.path) !== file.path ||
+          (message.media[i].path && message.media[i].path !== file.path))) throw new Error('unmatched inbound media');
+    inbound.delete(mediaKey(ctx, id));
+    const refs = [];
+    for (const [index, file] of match.media.entries()) {
+      const key = 'oam-oc-file-' + sha256(JSON.stringify([config.userId, mediaKey(ctx, id), index]));
+      refs.push(await uploadAttachment({
+        request: (path, body, key) => request(config, path, body, CAPTURE_TIMEOUT_MS, key),
+        capabilities, key, name: basename(file.path), userId: config.userId,
+        async read(maxBytes) {
+          const original = await api.runtime.media.loadWebMedia(file.path, {
+            maxBytes, optimizeImages: false, localRoots: roots, inboundRoots: roots,
+          });
+          return original.buffer;
+        },
+      }));
+    }
+    return [...new Map(refs.map(ref => [JSON.stringify(ref), ref])).values()];
+  };
+}
+
 const plugin = {
   id: 'oam-openclaw',
   name: 'Open Agent Memory',
@@ -335,8 +410,19 @@ const plugin = {
   register(api) {
     const config = configured(api.pluginConfig, api.registrationMode);
     const pendingLocalTurns = new Map();
-    const excludeAssistantRuns = new Set();
-    const excludedDirectTurns = new Set();
+    const runs = new Map();
+    const directReplies = new Map();
+    const unboundRun = ctx => `unbound:${ctx.runId}`;
+    function markRun(ctx, flag) {
+      const key = unboundRun(ctx);
+      remember(directReplies, key, { ...directReplies.get(key), [flag]: true });
+    }
+    const capturing = new Set();
+    const upload = inboundMedia(api, config);
+    api.on('before_model_resolve', (event, ctx) => {
+      // This marker must survive a skipped prompt hook or another completion.
+      if (hookRoute(config, ctx) && ctx.runId && event.attachments?.length) markRun(ctx, 'media');
+    });
     let batcher;
     let batcherIdentity;
     const conversationId = ctx => sha256(JSON.stringify([batcherIdentity, ctx.channel, ctx.accountId,
@@ -425,19 +511,38 @@ const plugin = {
         ctx.toolAuthority.assertActive();
         ctx.hookInvocation.assertActive();
       };
-      let context, hasEvidence, failure;
+      let context, refs, failure;
       try {
-        ({ context, hasEvidence } = await recall(config, query, 'fast', AUTO_RECALL_TIMEOUT_MS, assertActive, ctx.hookInvocation.signal));
+        ({ context, refs } = await recall(config, query, 'fast', AUTO_RECALL_TIMEOUT_MS, assertActive, ctx.hookInvocation.signal));
       } catch (error) {
         try { assertActive(); } catch { return undefined; }
         api.logger.warn(`oam-openclaw: automatic recall ${safeError(error)}`);
         failure = RECALL_UNAVAILABLE;
       }
-      // Status and document replies need a stable run to exclude them from learning.
-      const canMark = ctx.runId && (excludeAssistantRuns.has(ctx.runId) || excludeAssistantRuns.size < MAX_PENDING_LOCAL_TURNS);
-      if ((failure || hasEvidence) && !canMark) return undefined;
+      // Do not inject a warning or document if its run cannot be tracked.
+      const prior = runs.get(ctx.runId);
+      const canMark = ctx.runId && (prior || runs.size < MAX_PENDING_LOCAL_TURNS);
+      if ((failure || refs === null || refs?.length) && !canMark) return undefined;
       const notice = canMark && (ctx.sessionId || ctx.sessionKey) && batcher?.takeDeliveryNotice(conversationId(ctx));
-      if (failure || hasEvidence || notice) excludeAssistantRuns.add(ctx.runId);
+      if (failure || refs === null || refs?.length || notice) {
+        const latest = event.messages?.findLast(item => item?.role === 'user');
+        const currentKey = messageText(latest) === (event.currentUserMessage ?? event.prompt) ? latest.idempotencyKey : undefined;
+        const key = event.currentUserMessageId ?? currentKey ?? (localAgentHookRoute(config, ctx) ? `${ctx.runId}:user` : undefined);
+        const identity = key && turnKey(config, ctx, {key});
+        const run = { ...prior, identity, refs: [...(prior?.refs ?? []), ...(refs ?? [])],
+          exclude: Boolean(prior?.exclude || failure || notice || refs === null || !identity ||
+            (prior?.identity && prior.identity !== identity)) };
+        runs.set(ctx.runId, run);
+        // A different completion can consume the run ID first. Keep the
+        // original decision with the direct turn until its own callback.
+        if (identity && !localAgentHookRoute(config, ctx) && !directReplies.get(identity)?.fingerprint) {
+          remember(directReplies, identity, { pending: run });
+        } else if (!identity) {
+          // A run alone can prohibit learning, but can never authorize an
+          // attachment or bind document references to a particular reply.
+          markRun(ctx, 'exclude');
+        }
+      }
       const prependContext = [failure, notice, context && memoryContext(context)].filter(Boolean).join('\n\n');
       return prependContext ? { prependContext } : undefined;
     }, { requiresToolAuthority: true });
@@ -454,7 +559,8 @@ const plugin = {
 
     api.on('agent_end', async (event, ctx) => {
       await cronCapture?.observe(event, ctx);
-      const excludeAssistant = excludeAssistantRuns.delete(ctx?.runId);
+      const run = runs.get(ctx?.runId);
+      runs.delete(ctx?.runId);
       const state = ctx?.runId && pendingLocalTurns.get(ctx.runId);
       if (ctx?.runId) pendingLocalTurns.delete(ctx.runId);
       if (!event?.success || !hookRoute(config, ctx) || !(ctx.sessionId || ctx.sessionKey)) return;
@@ -466,24 +572,72 @@ const plugin = {
       const content = withoutInlineMedia(message.content);
       if (!content.trim()) return;
       const key = turnKey(config, ctx, message);
-      // A direct agent_end can be replayed after a lost receipt. Keep the
-      // exclusion with its idempotency key even after the run has ended.
-      if (!local && excludeAssistant) {
-        excludedDirectTurns.add(key);
-        if (excludedDirectTurns.size > MAX_PENDING_LOCAL_TURNS) {
-          excludedDirectTurns.delete(excludedDirectTurns.keys().next().value);
-        }
+      if (capturing.has(key)) return;
+      capturing.add(key);
+      try {
+        await capture(event, ctx, key, message, content, local, state, run);
+      } finally {
+        capturing.delete(key);
       }
+    });
+
+    async function capture(event, ctx, key, message, content, local, state, run) {
       const messages = [{ role: 'user', content, event_time: message.event_time,
         learning_eligible: message.learning_eligible && (!local || state.learningEligible) }];
       const turn = event.messages.slice(message.index + 1);
-      const excludeSearchReply = turn.some(item => oamToolResult(item, 'memory_search')?.details?.learning_eligible === false);
-      let assistant = await finalAssistantMessage(turn,
-        messages[0].learning_eligible && !excludeAssistant && !excludedDirectTurns.has(key) && !excludeSearchReply);
+      let assistant = await finalAssistantMessage(turn, messages[0].learning_eligible);
       if (assistant) {
         assistant.content = withoutInlineMedia(assistant.content);
         if (!assistant.content.trim()) assistant = undefined;
       }
+      // Freeze the decision across a repeated agent_end after a lost receipt.
+      const fingerprint = sha256(JSON.stringify([message.event_time, content, assistant?.content, assistant?.event_time]));
+      let decision = !local && directReplies.get(key);
+      if (decision?.pending) {
+        run = decision.pending;
+        decision = undefined;
+      }
+      const marker = directReplies.get(unboundRun(ctx));
+      const media = marker?.media || message.media.length;
+      if (media && !assistant) return;
+      if (decision && fingerprint !== decision.fingerprint) {
+        api.logger.warn('oam-openclaw: conflicting capture for an existing turn');
+        return;
+      }
+      if (!decision) {
+        let exclude = run?.exclude || marker?.exclude || (run?.identity && run.identity !== key) ||
+          steeredPastEvidence(event.messages, message.index);
+        const refs = [...(run?.refs ?? [])];
+        for (const item of turn) {
+          const result = oamToolResult(item, 'memory_search');
+          if (!result) continue;
+          const details = result.details;
+          if (result.isError || !details || details.learning_eligible === false) exclude = true;
+          if (details?.resource_refs !== undefined) {
+            if (!Array.isArray(details.resource_refs) || !details.resource_refs.length) exclude = true;
+            else refs.push(...details.resource_refs);
+          }
+        }
+        const passages = distinctReferences(refs);
+        if (!passages) exclude = true;
+        const documents = [];
+        if (media || (passages?.length && messages[0].learning_eligible)) {
+          let server;
+          try {
+            server = await request(config, '/v1/capabilities', undefined, SETTINGS_TIMEOUT_MS, undefined, undefined, 'GET');
+            if (server?.features?.resource_backed_facts !== true) throw new Error('unsupported references');
+            if (media && messages[0].learning_eligible) documents.push(...await upload(ctx, message, server));
+          } catch (error) {
+            exclude = true;
+            api.logger.warn(`oam-openclaw: document capture ${safeError(error)}`);
+            if (media && server?.features?.resource_backed_facts !== true) return;
+          }
+        }
+        decision = {fingerprint, exclude, refs: [...(passages ?? []), ...documents]};
+        if (!local && (exclude || decision.refs.length)) remember(directReplies, key, decision);
+      }
+      if (assistant && decision.exclude) assistant.learning_eligible = false;
+      if (assistant?.learning_eligible && decision.refs.length) assistant.resource_refs = decision.refs;
       if (assistant?.learning_eligible) {
         const tools = attemptedToolsMessage(turn);
         if (tools) messages.push(tools);
@@ -504,7 +658,7 @@ const plugin = {
       } catch (error) {
         api.logger.warn(`oam-openclaw: capture ${safeError(error)}`);
       }
-    });
+    }
 
     api.registerTool({
       contextVersion: 2,
@@ -526,10 +680,10 @@ const plugin = {
               if (!query || !['fast', 'normal', 'deep'].includes(params.recall_level ?? 'fast')) {
                 throw new Error('invalid search request');
               }
-              const { context, hasEvidence } = await recall(config, query, params.recall_level ?? 'fast',
+              const { context, refs } = await recall(config, query, params.recall_level ?? 'fast',
                 TOOL_RECALL_TIMEOUT_MS, () => ctx.assertInvocationCurrent(), signal);
               return { content: [{ type: 'text', text: context ? memoryContext(context) : 'No matching memory.' }],
-                ...(hasEvidence ? { details: { learning_eligible: false } } : {}) };
+                details: refs === null ? {learning_eligible: false} : refs.length ? {resource_refs: refs} : {} };
             } catch (error) {
               return { content: [{ type: 'text', text: `Memory search ${safeError(error)}.` }], isError: true,
                 details: { learning_eligible: false } };

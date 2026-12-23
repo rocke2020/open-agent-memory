@@ -26,6 +26,7 @@ from oam.db.eligibility import (
     ELIGIBLE_UNITS,
     ELIGIBLE_UNITS_CANDIDATE,
     ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS,
+    SUPPORT_CITATION_FIELDS,
 )
 from oam.db.entity_eligibility import (
     ELIGIBLE_ENTITY_MEMBERSHIPS,
@@ -49,6 +50,7 @@ from oam.retrieval.algorithms import (
     ordinary_graph_activation,
     reciprocal_rank_fusion,
 )
+from oam.retrieval.context import has_exact_support
 from oam.retrieval.fts import CJK, HAN, QueryTerms, query_terms, separate_matches
 
 
@@ -407,6 +409,16 @@ class RecallRepository:
         return settings.causal_graph
 
     def record_trace(self, trace_id: str, policy_epoch: int, decisions: dict, result: dict) -> bool:
+        # Recheck after rendering in the same statement that admits the trace.
+        linked_ids = [
+            item["unit_id"] for item in result.get("items", ()) if has_exact_support(item)
+        ]
+        linked_check = (
+            f"AND (SELECT count(*) FROM ({ELIGIBLE_UNITS_CANDIDATE}) u "
+            "WHERE u.unit_id=ANY(%s) AND u.generation_id=users.index_generation_id)=%s "
+            if linked_ids
+            else ""
+        )
         reference_ids = decisions.get("ranked_page_unit_ids", ())
         reference_check = (
             f"AND (SELECT count(*) FROM ({ELIGIBLE_PASSAGE_UNITS}) p "
@@ -423,6 +435,7 @@ class RecallRepository:
             "%s,%s,clock_timestamp()+(%s*interval '1 day') FROM users "
             "WHERE tenant_id=%s AND user_id=%s AND state='active' AND policy_epoch=%s "
             + reference_check
+            + linked_check
             + "FOR SHARE RETURNING trace_id",
             (
                 trace_id,
@@ -434,6 +447,7 @@ class RecallRepository:
                 self.authority.user_id,
                 policy_epoch,
                 *((reference_ids, len(reference_ids)) if reference_ids else ()),
+                *((linked_ids, len(linked_ids)) if linked_ids else ()),
             ),
         )
         return bool(rows)
@@ -1012,7 +1026,7 @@ class RecallRepository:
         user_fact = (
             "u.kind='fact' AND EXISTS (SELECT 1 FROM support sp WHERE "
             "(sp.tenant_id,sp.user_id,sp.memory_id)=(u.tenant_id,u.user_id,u.memory_id) "
-            "AND sp.span->>'role'='user') "
+            "AND sp.support_kind NOT IN ('subject','request') AND sp.span->>'role'='user') "
         )
         eligible = (
             "(SELECT true FROM filtered f WHERE "
@@ -1081,7 +1095,8 @@ class RecallRepository:
             "FROM insight_support isp WHERE "
             "(isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision)="
             "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision)), '[]') AS supports, "
-            "COALESCE((SELECT jsonb_agg(jsonb_build_object('source_id',sp.source_id,"
+            f"COALESCE((SELECT jsonb_agg({SUPPORT_CITATION_FIELDS} || "
+            "jsonb_build_object('source_id',sp.source_id,"
             "'source_version',sp.source_version,'evidence_id',sp.evidence_id,"
             "'passage_id',sp.passage_id,'span',sp.span) "
             "ORDER BY sp.source_id,sp.passage_id,sp.memory_id) "

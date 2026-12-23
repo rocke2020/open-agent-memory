@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from secrets import token_hex
 
 from oam.config import OAMConfig
-from oam.contracts.evidence import EvidenceAppendRequest, EvidenceMessage
+from oam.contracts.evidence import EvidenceAppendRequest, EvidenceMessage, resource_references
 from oam.contracts.retain import RetainInteraction
 from oam.db.sources import AcceptSource
 from oam.indexing.identity import index_generation
@@ -21,6 +21,7 @@ def interaction_command(
     *,
     idempotency_key: str | None = None,
     expected_active_version: int | None = None,
+    staged: bool = False,
 ) -> AcceptSource:
     body.validate_limits(config)
     identifier = token_hex(16)
@@ -66,4 +67,6 @@ def interaction_command(
         attempts_remaining=config.retry.max_attempts,
         expected_active_version=expected_active_version,
         passage_prefix=body.passage_prefix,
+        # Staging already admitted these refs. Later withdrawal must not strand a transcript.
+        refs_to_check=() if staged else resource_references(body.messages),
     )

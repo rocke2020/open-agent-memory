@@ -18,16 +18,17 @@ from oam.contracts.conversation_batching import (
     ConversationTurnReceipt,
     ConversationTurnStatus,
 )
+from oam.contracts.evidence import RetainMessages, resource_references, resource_user_index
 from oam.contracts.retain import RetainInteraction, RetainMessage
 from oam.db.context import bind_user
 from oam.db.memory_settings import read_memory_settings
 from oam.db.queue_admission import QueueAdmissionFull
-from oam.db.sources import LOCK_USER_SQL, IdempotencyConflict
+from oam.db.sources import LOCK_USER_SQL, IdempotencyConflict, require_resource_refs
 from oam.tokens import estimate_units, estimated_tokens
 
 # The operation queue limit also caps the number of untransferred turns per user.
 MAX_PENDING_TURN_BYTES = 64 * 1024 * 1024
-MESSAGES = TypeAdapter(list[RetainMessage])
+MESSAGES = TypeAdapter(RetainMessages)
 
 
 class ConversationTurnUnavailable(LookupError):
@@ -68,9 +69,24 @@ class InteractionLimits:
         )
 
 
-def message_sizes(message: RetainMessage) -> tuple[int, int]:
-    # Include one delimiter per message and remove the final delimiter in fits().
-    return len(message.content.encode()), len(message.model_dump_json().encode()) + 1
+def part_sizes(messages: list[RetainMessage]) -> list[tuple[int, int, int]]:
+    """A linked reply and its original user must fit in the same interaction."""
+    ends = {
+        resource_user_index(messages, index): index + 1
+        for index, message in enumerate(messages)
+        if message.resource_refs
+    }
+    sizes = []
+    start = 0
+    while start < len(messages):
+        end = ends.get(start, start + 1)
+        group = messages[start:end]
+        # Include one delimiter per message and remove the final delimiter in fits().
+        content = sum(len(message.content.encode()) for message in group)
+        wire = sum(len(message.model_dump_json().encode()) + 1 for message in group)
+        sizes.append((len(group), content, wire))
+        start = end
+    return sizes
 
 
 def lock_conversation_user(connection: Connection, authority: AuthorizedUser) -> bool:
@@ -110,10 +126,11 @@ def append_turn(
             raise IdempotencyConflict("turn key already has another payload")
         return ConversationTurnReceipt(turn_id=replay[0])
 
+    require_resource_refs(connection.cursor(), authority, resource_references(body.messages))
     settings = read_memory_settings(connection, for_share=True).conversation_batching(config)
     limits = InteractionLimits.for_user(config, authority.user_id)
-    if any(not limits.fits(1, *message_sizes(message)) for message in body.messages):
-        raise ConversationMessageTooLarge("a message exceeds interaction limits")
+    if any(not limits.fits(*size) for size in part_sizes(body.messages)):
+        raise ConversationMessageTooLarge("a message or linked reply exceeds interaction limits")
     payload = MESSAGES.dump_json(body.messages)
     capacity = connection.execute(
         "SELECT count(*),COALESCE(sum(pending_bytes),0) FROM conversation_turns "

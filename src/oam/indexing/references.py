@@ -22,6 +22,12 @@ from oam.indexing.entity_candidates import (
 from oam.indexing.entity_names import normalize_entity_text
 from oam.indexing.store import IndexStore, input_digest
 
+# Ordinary extraction cannot inherit the document dependencies of an earlier
+# finding. Only Resource verification receives prior document attribution.
+_EXTRACTION_REFERENCES = (
+    ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS + " AND u.locator->>'support_only' IS NULL"
+)
+
 
 def reference_candidate_ids(connection, authority, config, vectors, *, history=None):
     """Merge at most K owner-qualified ANN results per query, before existing name fusion."""
@@ -37,7 +43,7 @@ def reference_candidate_ids(connection, authority, config, vectors, *, history=N
     probes = ",".join(f"(%({key})s::vector)" for key in bindings)
     rows = connection.execute(
         f"WITH {history_cte(history)}eligible AS NOT MATERIALIZED "
-        f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}), "
+        f"({_EXTRACTION_REFERENCES}), "
         f"probes AS MATERIALIZED (SELECT * FROM (VALUES {probes}) v(embedding)) "
         "SELECT n.unit_id,min(n.distance) AS distance FROM probes p CROSS JOIN LATERAL ("
         f"SELECT u.unit_id,{distance} AS distance FROM search_units u "
@@ -74,7 +80,7 @@ def eligible_reference_ids(
         row[0]
         for row in connection.execute(
             f"WITH {history_cte(history)}eligible AS NOT MATERIALIZED "
-            f"({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) "
+            f"({_EXTRACTION_REFERENCES}) "
             "SELECT unit_id FROM eligible WHERE kind='fact' AND unit_id=ANY(%(ids)s)",
             {**(history or {}), "ids": ids},
         ).fetchall()
@@ -262,7 +268,7 @@ def freeze_extraction_references(
                 "(SELECT jsonb_agg(detail ORDER BY annotation_id) FROM unit_times times "
                 "WHERE (times.tenant_id,times.user_id,times.unit_id)="
                 "(eligible.tenant_id,eligible.user_id,eligible.unit_id)) "
-                f"FROM ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) eligible "
+                f"FROM ({_EXTRACTION_REFERENCES}) eligible "
                 "WHERE kind='fact' AND unit_id=ANY(%s) "
                 "ORDER BY array_position(%s,unit_id)",
                 (selected_ids, selected_ids),

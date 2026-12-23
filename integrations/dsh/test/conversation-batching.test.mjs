@@ -375,3 +375,25 @@ test('a locked outbox cannot hold up a prompt while checking for a pause', async
   } finally { peer.close(); }
   assert.equal(active.deliveryPaused('a'), false);
 });
+
+test('a hard batch split cannot detach an eligible document reply from its user', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'oam-split-'));
+  const parts = [];
+  const batcher = createConversationBatcher({
+    options: { mode: 'client', maxTurns: 1, idleSeconds: 1, maxEstimatedTokens: 1000 },
+    directory, identity: 'test', userId: 'test',
+    async request(path, body) {
+      if (path === '/v1/capabilities') return { limits: { ...limits, ingest: { ...limits.ingest, max_messages: 1 } } };
+      parts.push(body);
+      return receipt;
+    },
+    warn() {}, info() {},
+  });
+  t.after(async () => {
+    await batcher.close();
+    await rm(directory, { recursive: true, force: true });
+  });
+  batcher.enqueue('conversation', 'turn', [user, { ...assistant, resource_refs: [{ source_id: 'doc', source_version: 1 }] }]);
+  await waitFor(() => parts.length === 2);
+  assert.deepEqual(parts, [retain([user]), retain([{ ...assistant, learning_eligible: false }])]);
+});

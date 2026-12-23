@@ -49,6 +49,10 @@ class StaleIndexWork(RuntimeError):
     """The claim or accepted source no longer permits publication."""
 
 
+class StaleResourceSubject(StaleIndexWork):
+    """An earlier turn supplied new attribution while this reply was being verified."""
+
+
 class StaleConsolidationInputs(StaleIndexWork):
     """Consolidation must reload changed inputs before retrying publication."""
 
@@ -183,6 +187,7 @@ class IndexStore:
                 "AND m.lifecycle_state='active' AND m.visible_to IS NULL "
                 "WHERE p.tenant_id=%s AND p.user_id=%s AND e.source_id=%s "
                 "AND e.source_version=%s AND p.generation_id=%s AND p.visible_to IS NULL "
+                "AND p.locator->>'support_only' IS NULL "
                 "ORDER BY p.passage_id,m.memory_id",
                 (
                     *self.key,
@@ -1288,7 +1293,8 @@ class IndexStore:
         if retryable_http and not not_dispatched:
             known_usage = Usage(coverage="partial")
         inputs_changed = (
-            isinstance(error, StaleConsolidationInputs) and not self._unsettled_model_stages
+            isinstance(error, (StaleConsolidationInputs, StaleResourceSubject))
+            and not self._unsettled_model_stages
         )
 
         def retryable_model_error(value):
@@ -1524,7 +1530,7 @@ class IndexStore:
         )
         for stage, usage in rows:
             if stage.startswith(
-                ("extract:", "vision:", "insight:", "abstract:recipe=")
+                ("extract:", "extract_resource:", "vision:", "insight:", "abstract:recipe=")
             ) or stage in {"insight", "abstract"}:
                 generation.append(usage)
             elif stage.startswith(("passage:", "facts_embed:", "insight_embed")):

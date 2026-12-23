@@ -21,6 +21,23 @@ MAX_PASSAGES_PER_UNIT = 8
 MAX_FACT_TEXT_CHARS = 2000
 MAX_PASSAGE_TEXT_CHARS = 1000
 
+# A generated Profile is a description of the user. Exclude other subjects
+# even when the supplied unit is an Insight synthesizing several L1 facts.
+PROFILE_UNIT_FILTER = """
+u.origin='memory' AND u.kind IN ('fact','insight')
+AND NOT EXISTS (
+    SELECT 1 FROM support sp
+    WHERE (sp.tenant_id,sp.user_id)=(u.tenant_id,u.user_id)
+      AND sp.support_kind='subject'
+      AND COALESCE(sp.span->>'subject_scope','')<>'self'
+      AND (sp.memory_id=u.memory_id OR EXISTS (
+          SELECT 1 FROM insight_support isp
+          WHERE (isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision,isp.memory_id)=
+                (u.tenant_id,u.user_id,u.insight_id,u.insight_revision,sp.memory_id)
+      ))
+)
+""".strip()
+
 ELIGIBLE_PROFILE_UNITS_SQL = f"""
 /* profile:eligible */
 WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS})
@@ -30,7 +47,7 @@ FROM eligible u
 LEFT JOIN insights i ON
   (i.tenant_id,i.user_id,i.insight_id,i.revision)=
   (u.tenant_id,u.user_id,u.insight_id,u.insight_revision)
-WHERE u.origin='memory' AND u.kind IN ('fact','insight')
+WHERE {PROFILE_UNIT_FILTER}
 ORDER BY u.kind,u.unit_id
 """.strip()
 
@@ -157,7 +174,9 @@ PASSAGE_SUPPORT_SQL = f"""
 /* profile:passages */
 WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_SUPPORT})
 SELECT sp.memory_id,sp.passage_id,sp.source_id,sp.source_version,sp.event_time,
-       p.normalized_text,p.locator
+       sp.support_kind,sp.span,p.locator,
+       CASE WHEN sp.support_kind IN ('resource','statement') OR sp.span->>'support_only'='true'
+            THEN NULL ELSE p.normalized_text END AS normalized_text
 FROM eligible sp
 JOIN passages p ON
   (p.tenant_id,p.user_id,p.passage_id)=(sp.tenant_id,sp.user_id,sp.passage_id)
@@ -252,16 +271,21 @@ def _prompt_inputs(cursor, authority: AuthorizedUser, units: list[dict], *, limi
         cursor.execute(PASSAGE_SUPPORT_SQL, (sorted(memory_ids),))
         for row in cursor.fetchall():
             citations = passages[row["memory_id"]]
-            if len(citations) < MAX_PASSAGES_PER_MEMORY:
-                text = row["normalized_text"]
+            span = row.get("span", {})
+            linked = row.get("support_kind") in ("resource", "statement") or span.get(
+                "support_only"
+            )
+            if linked or len(citations) < MAX_PASSAGES_PER_MEMORY:
+                text = span["quote"] if linked else row["normalized_text"][:MAX_PASSAGE_TEXT_CHARS]
                 citations.append(
                     {
                         "passage_id": row["passage_id"],
                         "source_id": row["source_id"],
                         "source_version": row["source_version"],
                         "event_time": row["event_time"].isoformat() if row["event_time"] else None,
-                        "text": text[:MAX_PASSAGE_TEXT_CHARS],
+                        "text": text,
                         "locator": row["locator"],
+                        **({"support_kind": row["support_kind"]} if linked else {}),
                     }
                 )
     result = []
@@ -276,7 +300,14 @@ def _prompt_inputs(cursor, authority: AuthorizedUser, units: list[dict], *, limi
         if not source_passages:
             raise ValueError("Profile input lost its eligible source passages")
         full_text = row["content_text"]
-        text = full_text[:MAX_FACT_TEXT_CHARS] if row["kind"] == "fact" else full_text
+        linked_unit = any(p.get("support_kind") == "resource" for p in source_passages)
+        if linked_unit and len(source_passages) > MAX_PASSAGES_PER_UNIT:
+            continue
+        text = (
+            full_text[:MAX_FACT_TEXT_CHARS]
+            if row["kind"] == "fact" and not linked_unit
+            else full_text
+        )
         item = {
             "kind": row["kind"],
             "id": row["unit_id"],

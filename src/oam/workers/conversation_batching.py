@@ -18,7 +18,7 @@ from oam.db.conversation_batching import (
     ConversationMessageTooLarge,
     InteractionLimits,
     lock_conversation_user,
-    message_sizes,
+    part_sizes,
 )
 from oam.db.interaction_admission import interaction_command
 from oam.db.pools import worker_content_transaction
@@ -47,9 +47,9 @@ def _take_part(connection: Connection, batch: tuple[str, str, int], limits: Inte
     count = content_bytes = wire_bytes = 0
     for turn_id, principal_id, payload in rows:
         turn = MESSAGES.validate_json(payload)
-        sizes = [message_sizes(message) for message in turn]
-        turn_content = sum(size[0] for size in sizes)
-        turn_wire = sum(size[1] for size in sizes)
+        sizes = part_sizes(turn)
+        turn_content = sum(size[1] for size in sizes)
+        turn_wire = sum(size[2] for size in sizes)
         turn_fits = limits.fits(len(turn), turn_content, turn_wire)
         if turn_fits:
             if not limits.fits(
@@ -64,11 +64,13 @@ def _take_part(connection: Connection, batch: tuple[str, str, int], limits: Inte
 
         # Split a turn larger than one part, preserving its message order.
         take = 0
-        for body_bytes, encoded_bytes in sizes:
-            if not limits.fits(count + 1, content_bytes + body_bytes, wire_bytes + encoded_bytes):
+        for length, body_bytes, encoded_bytes in sizes:
+            if not limits.fits(
+                count + length, content_bytes + body_bytes, wire_bytes + encoded_bytes
+            ):
                 break
-            take += 1
-            count += 1
+            take += length
+            count += length
             content_bytes += body_bytes
             wire_bytes += encoded_bytes
         if take:
@@ -156,7 +158,7 @@ def _admit_part(
         input_type="interaction",
         messages=[message for item in part for message in item.messages],
     )
-    command = interaction_command(config, environment, body)
+    command = interaction_command(config, environment, body, staged=True)
     receipt = SourceRepository().accept(
         connection,
         owner,

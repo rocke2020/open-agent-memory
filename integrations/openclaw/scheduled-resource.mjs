@@ -113,3 +113,47 @@ export async function publishScheduledResource({ request, userId, key, text, ima
   }
   return receipt;
 }
+
+// Interactive uploads accept only original bytes supplied by a host reader.
+// Never resolve names or follow links found in user or assistant text.
+const attachmentTypes = new Map(Object.entries({
+  txt: 'text/plain', md: 'text/markdown', markdown: 'text/markdown', html: 'text/html', htm: 'text/html',
+  pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+}));
+
+function validOriginal(data, type) {
+  if (type === 'application/pdf') return data.toString('latin1', 0, 5) === '%PDF-';
+  if (type.startsWith('image/')) {
+    if (!rasterImage(data)) return false;
+    const format = { 137: 'png', 255: 'jpeg', 71: 'gif', 82: 'webp' }[data[0]];
+    return type === 'image/' + format;
+  }
+  const text = new TextDecoder('utf-8', { fatal: true }).decode(data);
+  return text.trim() && !/[\x00-\x08\x0b\x0e-\x1f\x7f]/.test(text);
+}
+
+export async function uploadAttachment({request, userId, capabilities, key, name, read}) {
+  const {resource, api} = capabilities.limits ?? {};
+  const limit = Math.min(MAX_RESOURCE_BYTES, resource?.max_bytes ?? MAX_RESOURCE_BYTES, api?.max_request_bytes ?? Infinity);
+  const type = typeof name === 'string' && attachmentTypes.get(/\.([a-z]+)$/i.exec(name)?.[1].toLowerCase());
+  if (!type || /[\\/\x00-\x1f]/.test(name) || !Number.isSafeInteger(limit) || limit < 1) throw new Error('unsupported attachment');
+  const data = await read(limit);
+  if (!Buffer.isBuffer(data) || !data.length || data.length > limit || !validOriginal(data, type)) throw new Error('invalid attachment');
+  const form = new FormData();
+  form.append('metadata', JSON.stringify({input_type: 'document'}));
+  form.append('original', new Blob([data], {type}), name);
+  const submit = () => request(`/v1/users/${encodeURIComponent(userId)}/resources`, form, key);
+  let receipt;
+  try {
+    receipt = await submit();
+  } catch (error) {
+    // Replay a lost receipt once. A server rejection is definitive.
+    if (error?.status || error?.name === 'AbortError') throw error;
+    receipt = await submit();
+  }
+  if (receipt?.readiness?.accepted !== true || !Number.isSafeInteger(receipt.revision) || receipt.revision <= 0 || receipt.revision > 2147483647 ||
+      ![receipt.operation_id, receipt.source_id].every(id => typeof id === 'string' && id.trim() && id === id.trim() && !id.includes('\0') && [...id].length <= 256)) {
+    throw new Error('invalid Resource receipt');
+  }
+  return { source_id: receipt.source_id, source_version: receipt.revision };
+}

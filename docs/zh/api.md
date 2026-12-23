@@ -99,7 +99,13 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 
 要启用插件的默认提交方式，请先[排空旧租户队列并应用全部待处理迁移](operations.md#3-初始化与凭据)，升级该 OAM 地址后的所有 API 副本，再更新插件。该地址下的每个副本都需要能接收已声明支持的会话轮次。
 
-使用直接写入时，宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。基于证据文档生成的助手回答可以保存，但须声明为不可学习。
+使用直接写入时，宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。只有服务器通过 `GET /v1/capabilities` 声明 `features.resource_backed_facts: true`，并且宿主可以追溯本轮使用的文档时，才能将文档辅助的助手回答标为可学习。否则保留原文并设置 `learning_eligible: false`。
+
+**开发版的文档引用。** 直接写入和缓冲轮次使用同一消息格式。在可学习的助手消息上添加 `"resource_refs": [{"source_id":"res_report","source_version":3}]`。上传新文件时，使用已接受的资源回执中的 `source_id` 和 `revision`，无需等待解析。召回原文段落时，在引用中增加 `"passage_id":"resource_passage_42"`，取值为实际提供给模型的段落 ID。已验证的记忆引用用 `support_kind: "resource"` 标记，请继续传递其中的资源 ID、版本和段落 ID。
+
+调用方需要 `memory:append` 和 `memory:read`。同一轮中须有一条可学习的用户消息，二者之间只允许可学习的工具消息。每个引用必须指向当前用户可读取的有效资源版本，段落必须属于这个版本。数组不能为空或含有重复项，不能提交引文、路径或自定义定位信息。重试须保留原始引用和幂等键。宿主无法确认附件、轮次或检索结果时，应禁止从该回答学习。
+
+操作的 `stage_state.resource_verification` 为 `waiting` 时，工作进程正在等待文档索引，独立的用户事实可以先供召回。状态为 `partial` 时，可在 `extraction_diagnostics` 中查看缺失依赖或未通过验证的候选项。`complete` 表示检查结束，可能没有任何可发布的事实。
 
 直接写入、创建资源或更新资源版本时，可用 `passage_prefix` 设置该来源生成文本嵌入时使用的前缀。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会清除前缀，也可传入 `"text: "` 等字符串按原样替换前缀。使用 multipart 上传时，把该字段放在 `metadata` 部分的 JSON 中。操作接收时会保存该设置，重试时继续使用。证据和引用保留原文。[嵌入格式指南（英文）](../embedding-format-tips.md)
 

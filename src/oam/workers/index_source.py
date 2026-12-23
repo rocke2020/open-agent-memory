@@ -23,11 +23,11 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from oam.config import OAMConfig
-from oam.contracts.evidence import EvidenceAppendRequest, MessageRole
+from oam.contracts.evidence import EvidenceAppendRequest, MessageRole, resource_user_index
 from oam.governance.cleanup import cleanup_claim, cleanup_removal_claim
 from oam.indexing.assistant_recaps import select_assistant_facts
 from oam.indexing.budget import GenerationBudgetRejection
-from oam.indexing.chunker import resume_chunks
+from oam.indexing.chunker import TextChunk, resume_chunks
 from oam.indexing.entity_names import normalize_entity_text
 from oam.indexing.extraction import (
     OPTIONAL_ENTITY_DIAGNOSTICS,
@@ -54,6 +54,14 @@ from oam.indexing.identity import (
 )
 from oam.indexing.language import LANGUAGE_SAMPLE_CHARS, detect_source_language
 from oam.indexing.references import eligible_reference_ids, freeze_extraction_references
+from oam.indexing.resource_facts import extract_resource_facts
+from oam.indexing.resource_support import (
+    publish_subjects,
+    published_reply,
+    resolve_documents,
+    supporting_spans,
+    wait_for_resources,
+)
 from oam.indexing.store import (
     IndexStore,
     SourceStageFailures,
@@ -303,6 +311,16 @@ def process_one(
             return True
         with store.model_pipeline():
             fact_ids, extraction_diagnostics = _index_interaction(config, store, models, request)
+        linked = any(message.resource_refs for message in request.messages)
+        if linked:
+            if wait_for_resources(store, request):
+                logging.getLogger(__name__).info(
+                    "oam.index.resource_wait operation_id=%s elapsed_ms=%.1f",
+                    claim.operation_id,
+                    (time.monotonic() - started) * 1000,
+                )
+                return True
+            _verify_replies(store, models, request, fact_ids, extraction_diagnostics)
         from oam.indexing.links import build_temporal_links
 
         with store.transaction() as connection:
@@ -327,6 +345,15 @@ def process_one(
             store.readiness(
                 connection,
                 memory_ready=True,
+                **(
+                    {
+                        "resource_verification": "partial"
+                        if any(d.get("field") == "resource_support" for d in extraction_diagnostics)
+                        else "complete"
+                    }
+                    if linked
+                    else {}
+                ),
                 extraction_coverage="partial"
                 if len(extraction_diagnostics) > omissions
                 else "complete",
@@ -432,6 +459,108 @@ def _log_quote_overlap(operation_id, group_id, singleton_id, facts, vectors):
     # A lost optional log must not interrupt indexing after fact publication.
     with suppress(OSError, ValueError):
         print(report, flush=True)
+
+
+def _embed_facts(store, models, group_id, texts, checkpoint, replay=None):
+    if not texts:
+        return ()
+    config = store.config
+    prefix = _indexing_snapshot(store).get("passage_prefix") or ""
+    single_input = (
+        config.models.embedding is not None
+        and config.models.embedding.protocol == "kinfra_multimodal"
+    )
+    batches = ((text,) for text in texts) if single_input else (texts,)
+    vectors = []
+    for ordinal, batch in enumerate(batches):
+        batch_id = stable_id("facts_batch", [group_id, ordinal] if single_input else [group_id])
+        embedding_texts = (
+            _embedding_admission(config, models).prepare_passages(batch, prefix)
+            if prefix
+            else batch
+        )
+        embedded = checkpoint(
+            "facts_embed:" + batch_id,
+            embedding_texts,
+            lambda inputs=embedding_texts: _embed_source_passages(
+                store, models, inputs, preserve_input=bool(prefix)
+            ),
+            **({"replay": replay} if replay is not None else {}),
+        )
+        vectors.extend(embedded["vectors"])
+    return vectors
+
+
+def _verify_replies(store, models, request, fact_ids, diagnostics):
+    for index, message in enumerate(request.messages):
+        if not message.resource_refs:
+            continue
+        with store.transaction() as connection:
+            store.guard(connection, require_active_generation=True)
+            completed = published_reply(connection, store, message)
+            if completed is not None:
+                fact_ids.extend(completed)
+                continue
+            snapshot = resolve_documents(connection, store, request, index)
+        user_index, offered, prior = snapshot
+        result = (
+            extract_resource_facts(
+                store,
+                models,
+                request.messages[user_index],
+                message,
+                [p for _, p in offered.values()],
+                prior,
+            )
+            if offered
+            else None
+        )
+        if result is None:
+            diagnostics.append(
+                {
+                    "message_id": message.message_id,
+                    "field": "resource_support",
+                    "code": "input_too_long" if offered else "resource_unavailable",
+                }
+            )
+            continue
+        diagnostics.extend(
+            {"message_id": message.message_id, **d.model_dump()} for d in result.diagnostics
+        )
+        group_id = stable_id(
+            "assisted_reply",
+            store.generation_id,
+            request.source_id,
+            request.source_version,
+            message.message_id,
+        )
+        texts = tuple(fact.text for fact in result.facts)
+        vectors = _embed_facts(store, models, group_id, texts, store.checkpoint)
+        fact_ids.extend(
+            _publish_facts(
+                store,
+                {
+                    group_id: (
+                        message,
+                        None,
+                        None,
+                        TextChunk(
+                            message.content,
+                            0,
+                            len(message.content),
+                            "",
+                            0,
+                        ),
+                    )
+                },
+                result,
+                vectors,
+                texts=texts,
+                metadata=request,
+                diagnostics=diagnostics,
+                linked=(index, snapshot),
+            )
+        )
 
 
 def _index_interaction(config, store, models, request):
@@ -553,26 +682,7 @@ def _index_interaction(config, store, models, request):
         if replay is not None and replay.fact_ids <= already_published:
             vectors = (None,) * len(texts)
         else:
-            batches = ((text,) for text in texts) if single_input else (texts,)
-            vectors = []
-            for ordinal, batch in enumerate(batches):
-                batch_id = stable_id(
-                    "facts_batch", [group_id, ordinal] if single_input else [group_id]
-                )
-                embedding_texts = (
-                    _embedding_admission(config, models).prepare_passages(batch, prefix)
-                    if prefix
-                    else batch
-                )
-                embedded = checkpoint(
-                    "facts_embed:" + batch_id,
-                    embedding_texts,
-                    lambda inputs=embedding_texts: _embed_source_passages(
-                        store, models, inputs, preserve_input=bool(prefix)
-                    ),
-                    **({"replay": replay} if replay is not None else {}),
-                )
-                vectors.extend(embedded["vectors"])
+            vectors = _embed_facts(store, models, group_id, texts, checkpoint, replay)
         published_ids = _publish_facts(
             store,
             owners,
@@ -681,8 +791,16 @@ def _index_interaction(config, store, models, request):
     chunking_started = time.monotonic()
     total_chunks = 0
     previous = ""
+    assisted = {
+        position
+        for index, message in enumerate(request.messages)
+        if message.resource_refs
+        for position in range(resource_user_index(request.messages, index) + 1, index + 1)
+    }
     for message_index, message in enumerate(request.messages):
-        if not message.learning_eligible:
+        # Assisted replies are immutable transcript material. Only individually verified
+        # spans may enter the index, including the preceding context of the next message.
+        if not message.learning_eligible or message_index in assisted:
             previous = ""
             continue
         evidence_id = stable_id(
@@ -1845,6 +1963,7 @@ def _publish_facts(
     diagnostics,
     replay=None,
     already_published=(),
+    linked=None,
 ):
     from oam.indexing.entities import EntityRepository
 
@@ -1877,7 +1996,12 @@ def _publish_facts(
             }
     objects = {}
     with store.transaction() as connection:
-        store.guard(connection)
+        if linked is None:
+            store.guard(connection)
+        else:
+            store.guard(connection, require_active_generation=True)
+            linked_index, snapshot = linked
+            subjects = publish_subjects(connection, store, metadata, linked_index, result, snapshot)
         if replay is not None:
             store.guard_extraction_replay(connection, replay)
         offered_ids = list(
@@ -1908,6 +2032,27 @@ def _publish_facts(
             ).fetchone()
             if excluded:
                 continue
+            extra_spans = []
+            if linked is not None:
+                verified = supporting_spans(
+                    connection,
+                    store,
+                    metadata,
+                    linked_index,
+                    fact,
+                    subjects,
+                    snapshot[1],
+                )
+                if verified is None:
+                    diagnostics.append(
+                        {
+                            "output_index": fact.output_index,
+                            "field": "resource_support",
+                            "code": "stale_dependency",
+                        }
+                    )
+                    continue
+                (evidence_id, passage_id, locator), extra_spans = verified
             published_ids.append(memory_id)
             support_locator = {**locator, "passage_id": passage_id, "quote": fact.quote}
             connection.execute(
@@ -1928,6 +2073,12 @@ def _publish_facts(
                 "support_kind,span) VALUES (%s,%s,%s,%s,%s,'source',%s) ON CONFLICT DO NOTHING",
                 (*store.key, memory_id, evidence_id, passage_id, Jsonb(support_locator)),
             )
+            for kind, dependency, support_id, span in extra_spans:
+                connection.execute(
+                    "INSERT INTO support(tenant_id,user_id,memory_id,evidence_id,passage_id,"
+                    "support_kind,span) VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                    (*store.key, memory_id, dependency, support_id, kind, Jsonb(span)),
+                )
             store.insert_unit(
                 connection,
                 unit_id=memory_id,

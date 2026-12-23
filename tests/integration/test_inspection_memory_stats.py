@@ -31,20 +31,25 @@ def stats_db():
             "source_versions": """
                 tenant_id text, user_id text, source_id text, source_version int, status text
             """,
+            "operations": """
+                tenant_id text, user_id text, source_id text, source_version int, kind text
+            """,
             "evidence": """
                 tenant_id text, user_id text, evidence_id text, source_id text,
                 source_version int, status text, learning_eligible bool, event_time timestamptz
             """,
             "passages": """
                 tenant_id text, user_id text, passage_id text, evidence_id text,
-                generation_id text, visible_to bigint
+                generation_id text, visible_to bigint, parse_revision integer DEFAULT 1,
+                normalized_text text DEFAULT 'Alice', locator jsonb DEFAULT '{}'
             """,
             "memories": """
                 tenant_id text, user_id text, memory_id text, generation_id text,
                 lifecycle_state text, visible_to bigint, category text
             """,
             "support": """
-                tenant_id text, user_id text, memory_id text, evidence_id text, passage_id text
+                tenant_id text, user_id text, memory_id text, evidence_id text, passage_id text,
+                support_kind text DEFAULT 'source', span jsonb DEFAULT '{}'
             """,
             "search_units": """
                 tenant_id text, user_id text, unit_id text, kind text, memory_id text,

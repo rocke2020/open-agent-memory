@@ -2,9 +2,36 @@
 
 _ACTIVE_SUPPORT_PREDICATE = """
 p.evidence_id=e.evidence_id AND p.visible_to IS NULL
-AND e.status='active' AND e.learning_eligible
+AND e.status='active'
 AND v.status='active' AND s.status='active' AND s.active_version=v.source_version
-AND s.input_role='interaction'
+AND (
+    (s.input_role='interaction' AND e.learning_eligible
+     AND sp.support_kind NOT IN ('resource','attribution')
+     AND (CASE WHEN sp.span->>'support_only'='true' OR sp.support_kind='subject' THEN
+         p.locator->>'support_only'='true'
+         AND p.normalized_text=sp.span->>'quote'
+         AND sp.span @> p.locator
+         AND p.locator->>'role'=CASE WHEN sp.support_kind IN ('subject','request')
+                                       THEN 'user' ELSE 'assistant' END
+         ELSE p.locator->>'support_only' IS NULL END))
+    OR (s.input_role='evidence_resource' AND sp.support_kind='resource'
+        AND COALESCE(p.locator->>'content_kind','')<>'image'
+        AND sp.span->>'source_id'=e.source_id
+        AND sp.span->>'source_version'=CAST(e.source_version AS text)
+        AND sp.span->>'passage_id'=p.passage_id AND sp.span @> p.locator
+        AND sp.span->>'parse_revision'=CAST(p.parse_revision AS text)
+        AND length(sp.span->>'quote')>0 AND strpos(p.normalized_text,sp.span->>'quote')>0)
+)
+""".strip()
+
+# Keep ordinary citations unchanged. A Resource quote must also be usable by
+# a host carrying this dependency into its next retained assistant message.
+SUPPORT_CITATION_FIELDS = """
+CASE WHEN sp.support_kind='resource' THEN
+    sp.span || jsonb_build_object('support_kind',sp.support_kind)
+WHEN sp.span->>'support_only'='true' OR sp.support_kind='statement'
+    THEN jsonb_build_object('support_kind',sp.support_kind)
+ELSE '{}'::jsonb END
 """.strip()
 
 ELIGIBLE_SUPPORT = f"""
@@ -29,7 +56,13 @@ EXISTS (
     SELECT 1 FROM support sp
     WHERE (sp.tenant_id,sp.user_id,sp.memory_id) =
           (m.tenant_id,m.user_id,m.memory_id)
-    HAVING count(*)>0 AND bool_and(COALESCE((
+    HAVING count(*)>0 AND (
+        bool_and(sp.support_kind NOT IN ('resource','subject') AND sp.span->>'support_only' IS NULL)
+        OR (bool_and(sp.span->>'independent_action'='true')
+            AND bool_or(sp.support_kind='request') AND bool_or(sp.support_kind='source'))
+        OR (bool_or(sp.support_kind='source' AND sp.span->>'support_only'='true')
+            AND bool_or(sp.support_kind='subject') AND bool_or(sp.support_kind='resource'))
+    ) AND bool_and(COALESCE((
         SELECT (
             SELECT (
                 SELECT (
@@ -61,6 +94,15 @@ _ELIGIBLE_MEMORIES = f"""
       AND m.user_id=current_setting('oam.user_id',true)
       AND m.lifecycle_state='active' AND m.visible_to IS NULL
       AND {_ALL_CURRENT_MEMORY_SUPPORT}
+""".strip()
+
+# A linked conversation span is inspectable only while a live finding cites it.
+INSPECTABLE_PASSAGE = f"""
+(p.locator->>'support_only' IS NULL OR EXISTS (
+    SELECT 1 FROM support sp JOIN ({_ELIGIBLE_MEMORIES}) m
+    USING(tenant_id,user_id,memory_id)
+    WHERE (sp.tenant_id,sp.user_id,sp.passage_id)=(p.tenant_id,p.user_id,p.passage_id)
+))
 """.strip()
 
 _FACT_UNIT_ELIGIBILITY = f"""
@@ -107,6 +149,8 @@ WHERE u.tenant_id=current_setting('oam.tenant_id',true)
         JOIN sources s USING (tenant_id,user_id,source_id)
         WHERE (p.tenant_id,p.user_id,p.passage_id)=(u.tenant_id,u.user_id,u.passage_id)
           AND p.visible_to IS NULL AND p.generation_id=u.generation_id
+          AND p.locator->>'support_only' IS NULL
+          AND p.locator->>'has_attribution' IS NULL
           AND e.status='active' AND v.status='active' AND s.status='active'
           AND s.active_version=e.source_version
           AND ((u.origin='memory' AND s.input_role='interaction' AND e.learning_eligible)
@@ -139,3 +183,17 @@ ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS = ELIGIBLE_UNITS_CANDIDATE.replace(
 ELIGIBLE_PASSAGE_UNITS = ELIGIBLE_UNITS.replace(_FACT_UNIT_ELIGIBILITY, "").replace(
     _INSIGHT_UNIT_ELIGIBILITY, ""
 )
+
+
+def repeats_resource_evidence(connection, key, memory_ids) -> bool:
+    """The same passage cannot corroborate a repeated claim or quote."""
+    return (
+        connection.execute(
+            "SELECT 1 FROM support sp JOIN memories m USING(tenant_id,user_id,memory_id) "
+            "WHERE tenant_id=%s AND user_id=%s AND memory_id=ANY(%s) AND support_kind='resource' "
+            "GROUP BY passage_id HAVING count(*)>count(DISTINCT span->>'quote') "
+            "OR count(*)>count(DISTINCT canonical_claim) LIMIT 1",
+            (*key, sorted(memory_ids)),
+        ).fetchone()
+        is not None
+    )

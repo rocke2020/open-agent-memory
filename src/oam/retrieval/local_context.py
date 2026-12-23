@@ -6,6 +6,8 @@ from oam.retrieval.repository import separate_shared_terms
 
 
 def _position(citation: dict) -> tuple[str, int, int, str] | None:
+    if citation.get("support_kind") in ("subject", "request"):
+        return None
     locator = citation.get("span", citation)
     if not isinstance(locator, dict):
         return None

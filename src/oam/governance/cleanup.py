@@ -321,6 +321,14 @@ def cleanup_claim(
                 "DELETE FROM insights WHERE tenant_id=%s AND user_id=%s AND insight_id=ANY(%s)",
                 (*key, insight_ids),
             )
+            # Resource quotes live on interaction-owned checkpoints even if the
+            # worker stopped before publishing a support row.
+            connection.execute(
+                "DELETE FROM index_stage_results WHERE tenant_id=%s AND user_id=%s "
+                "AND starts_with(stage_key,'extract_resource:') AND "
+                "output->'subjects' @> %s::jsonb",
+                (*key, Jsonb([{"source_id": source_id}])),
+            )
             connection.execute(
                 "DELETE FROM support WHERE tenant_id=%s AND user_id=%s AND memory_id=ANY(%s)",
                 (*key, memory_ids),
@@ -642,6 +650,7 @@ def _remove_projection_checkpoints(
         connection.execute(
             "DELETE FROM index_stage_results cached WHERE tenant_id=%s AND user_id=%s "
             "AND (starts_with(stage_key,'extract:') OR starts_with(stage_key,'facts_embed:') "
+            "OR starts_with(stage_key,'extract_resource:') "
             "OR starts_with(stage_key,'references:')) AND EXISTS ("
             "SELECT 1 FROM support sp JOIN evidence e USING(tenant_id,user_id,evidence_id) "
             "WHERE sp.tenant_id=cached.tenant_id AND sp.user_id=cached.user_id "

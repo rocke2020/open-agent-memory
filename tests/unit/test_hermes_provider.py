@@ -617,3 +617,221 @@ def test_late_host_nudge_does_not_hide_machine_metadata_or_borrow_from_prior_tur
     rows[0]["_turn_token"] = "earlier"
     p.sync_turn("result", "done", messages=rows)
     assert len(host.requests) == 1
+
+
+def test_turn_tokens_keep_search_dependencies_on_the_original_background_save(host, monkeypatch):
+    from contextvars import ContextVar
+
+    token = ContextVar("active", default=None)
+    monkeypatch.setitem(
+        sys.modules, "agent.message_metadata", SimpleNamespace(current_turn_token=token.get)
+    )
+    p = host.provider()
+    citation = {"source_id": "doc", "source_version": 2}
+    window = {
+        "kind": "resource_passage",
+        "origin": "evidence",
+        "unit_id": "p2",
+        "citations": [citation, citation],
+        "paths": [{"arm": "resource_window", "nodes": ["p1", "p2"]}],
+    }
+    capabilities = httpx.Response(200, json={"features": {"resource_backed_facts": True}})
+    host.replies.extend(
+        [
+            recalled(),
+            httpx.Response(
+                200, json={"items": [window, window], "context_tokens": 4, "context": "report"}
+            ),
+            recalled(),
+            capabilities,
+            accepted(),
+            capabilities,
+            accepted(),
+        ]
+    )
+    token.set("old")
+    p.on_turn_start(1, "again")
+    p.prefetch("again")
+    assert "report" in p.handle_tool_call("oam_recall", {"query": "search"})
+    token.set("new")
+    p.on_turn_start(2, "again")
+    p.prefetch("again")
+    for name in ["old", "new"]:
+        token.set(name)
+        p.sync_turn("again", "ok")
+    first, second = [
+        json.loads(r.content)["messages"][-1] for r in host.requests if r.url.path == "/v1/retain"
+    ]
+    assert first["resource_refs"] == [{**citation, "passage_id": pid} for pid in ["p1", "p2"]]
+    assert first["learning_eligible"] and second["learning_eligible"]
+    assert "resource_refs" not in second
+
+
+def test_hermes_ordinary_turn_and_host_prohibitions(host):
+    p = host.provider()
+    host.replies.extend(
+        [
+            httpx.Response(200, json={"features": {"resource_backed_facts": True}}),
+            accepted(),
+            accepted(),
+            accepted(),
+        ]
+    )
+    for number, (user, assistant) in enumerate([(True, True), (False, False), (True, False)], 1):
+        p.on_turn_start(number, "hello")
+        p.sync_turn(
+            "hello",
+            "hi",
+            messages=[
+                {"role": "user", "content": "hello", "learning_eligible": user},
+                {"role": "assistant", "content": "hi", "learning_eligible": assistant},
+            ],
+        )
+        pair = json.loads(host.requests[-1].content)["messages"]
+        assert [m["learning_eligible"] for m in pair] == [user, assistant]
+
+
+@pytest.mark.parametrize(
+    "case", ["failed search", "malformed citation", "unavailable", "attachment"]
+)
+def test_untraceable_hermes_answer_is_excluded_without_affecting_next_turn(host, case):
+    p = host.provider()
+    p.on_turn_start(1, "hello")
+    capability = httpx.Response(200, json={"features": {"resource_backed_facts": True}})
+    if case == "failed search":
+        host.replies.append(httpx.Response(503))
+        p.handle_tool_call("oam_recall", {"query": "search"})
+    elif case == "malformed citation":
+        host.replies.append(
+            httpx.Response(
+                200,
+                json={
+                    "context_tokens": 5,
+                    "context": "result",
+                    "items": [
+                        {
+                            "origin": "memory",
+                            "kind": "fact",
+                            "citations": [
+                                {
+                                    "support_kind": "resource",
+                                    "source_id": "x",
+                                    "source_version": 2**31,
+                                    "passage_id": "p",
+                                }
+                            ],
+                        }
+                    ],
+                },
+            )
+        )
+        p.prefetch("hello")
+    elif case == "unavailable":
+        host.replies.append(httpx.Response(503))
+    host.replies.extend([accepted(), capability, accepted()])
+    p.sync_turn("hello data:image/png;base64,QUJD" if case == "attachment" else "hello", "answer")
+    p.on_turn_start(2, "next")
+    p.sync_turn("next", "answer")
+    saved = [
+        json.loads(request.content)["messages"][-1]
+        for request in host.requests
+        if request.url.path == "/v1/retain"
+    ]
+    assert [m["learning_eligible"] for m in saved] == [False, True]
+    assert all("resource_refs" not in m for m in saved)
+
+
+def test_delayed_save_without_token_cannot_consume_next_turn(host):
+    p = host.provider()
+    host.replies.extend(
+        [
+            accepted(),
+            httpx.Response(200, json={"features": {"resource_backed_facts": True}}),
+            accepted(),
+        ]
+    )
+    p.on_turn_start(1, "prior")
+    p.on_turn_start(2, "new")
+    p.sync_turn("prior", "first")
+    p.sync_turn("new", "second")
+    saved = [
+        json.loads(request.content)["messages"][-1]
+        for request in host.requests
+        if request.url.path == "/v1/retain"
+    ]
+    assert [m["learning_eligible"] for m in saved] == [False, True]
+
+
+def test_tokenless_repeated_prompt_cannot_take_a_later_turns_document(host, monkeypatch):
+    p = host.provider()
+    saved = []
+
+    def send(transport, request):
+        if request.url.path == "/v1/capabilities":
+            return httpx.Response(200, json={"features": {"resource_backed_facts": True}})
+        if request.url.path == "/v1/recall":
+            return httpx.Response(
+                200,
+                json={
+                    "context": "new report",
+                    "context_tokens": 3,
+                    "items": [
+                        {
+                            "kind": "resource_passage",
+                            "origin": "evidence",
+                            "unit_id": "new",
+                            "citations": [{"source_id": "report", "source_version": 2}],
+                        }
+                    ],
+                },
+            )
+        saved.append(json.loads(request.content)["messages"][-1])
+        return accepted()
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    for number, question in enumerate(["again", "other", "again"], 1):
+        p.on_turn_start(number, question)
+    assert "new report" in p.prefetch("again")
+    p.sync_turn("again", "old reply")
+    p.sync_turn("other", "middle reply")
+    p.sync_turn("again", "latest reply")
+    assert not saved[0]["learning_eligible"] and "resource_refs" not in saved[0]
+    assert all("resource_refs" not in message for message in saved[:2])
+    p.on_turn_start(4, "again")
+    p.sync_turn("again", "unambiguous reply")
+    assert saved[-1]["learning_eligible"] and "resource_refs" not in saved[-1]
+
+
+@pytest.mark.parametrize("nudge", [True, False])
+@pytest.mark.parametrize("user_allowed", [False, True])
+def test_hermes_mismatched_typed_rows_cannot_drop_prohibitions(
+    host, monkeypatch, user_allowed, nudge
+):
+    p = host.provider()
+
+    def send(transport, request):
+        if request.url.path == "/v1/capabilities":
+            return httpx.Response(200, json={"features": {"resource_backed_facts": True}})
+        sent.append(json.loads(request.content)["messages"])
+        return accepted()
+
+    sent = []
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    p.on_turn_start(1, "caption")
+    rows = [
+        {
+            "role": "user",
+            "content": [{"type": "text", "text": "caption"}, {"type": "image_url"}],
+            "learning_eligible": user_allowed,
+        },
+        {"role": "assistant", "content": "summary", "learning_eligible": False},
+    ]
+    if nudge:
+        rows[1:1] = [
+            {"role": "assistant", "content": "waiting"},
+            {"role": "user", "content": "late check"},
+        ]
+        for row in rows:
+            row["_turn_token"] = "same"
+    p.sync_turn("caption", "summary", messages=rows)
+    assert [m["learning_eligible"] for m in sent[0]] == [user_allowed, False]

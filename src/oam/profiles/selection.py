@@ -6,6 +6,7 @@ from typing import Any
 
 from oam.db.eligibility import ELIGIBLE_UNITS
 from oam.profiles.document import profile_data_support
+from oam.profiles.inputs import PROFILE_UNIT_FILTER
 from oam.tokens import TokenCounter
 
 PROFILE_PURPOSE = (
@@ -23,7 +24,7 @@ def rank_profile_candidates(
         params = (candidate_ids, *params)
     rows = connection.execute(
         f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
-        "SELECT unit_id FROM eligible WHERE origin='memory' AND kind IN ('fact','insight') "
+        f"SELECT unit_id FROM eligible u WHERE {PROFILE_UNIT_FILTER} "
         f"{candidate_filter} ORDER BY embedding <=> %s::vector, unit_id LIMIT %s",
         params,
     ).fetchall()
@@ -75,8 +76,11 @@ def pack_profile_request(
         raise ValueError("Profile required input exceeds request budget")
     for item in candidates:
         proposed = serialize([*selected, item])
-        if not fits([*selected, item], proposed) and any(
-            "text" in passage for passage in item.get("source_passages", [])
+        passages = item.get("source_passages", [])
+        if (
+            not fits([*selected, item], proposed)
+            and any("text" in passage for passage in passages)
+            and not any(p.get("support_kind") == "resource" for p in passages)
         ):
             item = {
                 **item,

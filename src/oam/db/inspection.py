@@ -25,6 +25,8 @@ from oam.db.eligibility import (
     ELIGIBLE_SUPPORT,
     ELIGIBLE_UNITS,
     ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS,
+    INSPECTABLE_PASSAGE,
+    SUPPORT_CITATION_FIELDS,
 )
 from oam.db.inspection_relationships import list_memory_entities, memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
@@ -89,11 +91,11 @@ LEFT JOIN counts ON counts.source_id=page.source_id
 ORDER BY page.created_at DESC,page.source_id DESC
 """
 
-_MEMORY_ITEMS = """
+_MEMORY_ITEMS = f"""
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
        i.subtype,m.category,u.origin,u.content_text AS text,
        u.locator - 'related_existing_ids' - 'name_change' AS locator,u.created_at,
-       COALESCE((SELECT jsonb_agg(jsonb_build_object(
+       COALESCE((SELECT jsonb_agg({SUPPORT_CITATION_FIELDS} || jsonb_build_object(
            'source_id',e.source_id,'source_version',e.source_version,
            'evidence_id',sp.evidence_id,'passage_id',sp.passage_id,'span',sp.span)
            ORDER BY e.source_id,sp.passage_id)
@@ -112,10 +114,10 @@ SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
            AND isp.user_id=u.user_id AND isp.insight_id=u.insight_id
            AND isp.insight_revision=u.insight_revision), '[]'::jsonb) AS supports,
        ARRAY(SELECT DISTINCT isp.insight_id FROM insight_support isp
-             JOIN insights parent ON (parent.tenant_id,parent.user_id,parent.insight_id,
-                 parent.revision)=(isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision)
+             JOIN ({ELIGIBLE_UNITS}) parent ON (parent.tenant_id,parent.user_id,parent.insight_id,
+                 parent.insight_revision)=(isp.tenant_id,isp.user_id,isp.insight_id,isp.insight_revision)
              WHERE isp.tenant_id=u.tenant_id AND isp.user_id=u.user_id
-             AND isp.memory_id=u.memory_id AND parent.visible_to IS NULL
+             AND isp.memory_id=u.memory_id AND parent.kind='insight'
              ORDER BY isp.insight_id) AS affected_insight_ids
 FROM selected u LEFT JOIN memories m ON
     (m.tenant_id,m.user_id,m.memory_id)=(u.tenant_id,u.user_id,u.memory_id)
@@ -447,6 +449,7 @@ class SourceInspector:
                     "FROM passages p JOIN evidence e USING(tenant_id,user_id,evidence_id) "
                     "WHERE e.tenant_id=%s AND e.user_id=%s AND e.source_id=%s "
                     "AND e.source_version=%s AND e.status='active' "
+                    f"AND {INSPECTABLE_PASSAGE} "
                     "AND p.visible_to IS NULL ORDER BY p.passage_id LIMIT %s",
                     (
                         authority.tenant_id,

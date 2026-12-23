@@ -2480,13 +2480,14 @@
     return paragraph;
   }
 
-  function renderCitedEvidence(panel, citations, sources) {
+  function renderCitedEvidence(panel, item, sources) {
     const chunks = new Map();
-    for (const citation of citations) {
+    for (const citation of item.citations) {
       if (!citation.source_id || !citation.passage_id) continue;
-      const key = JSON.stringify([citation.source_id, citation.source_version, citation.passage_id]);
+      const quote = citation.quote ?? citation.span?.quote;
+      const key = JSON.stringify([citation.source_id, citation.source_version, citation.passage_id,
+        citation.support_kind === "resource" ? quote : null]);
       if (!chunks.has(key)) chunks.set(key, { citation, quotes: new Set() });
-      const { quote } = citation.span || {};
       if (typeof quote === "string" && quote) chunks.get(key).quotes.add(quote);
     }
     if (!chunks.size) return;
@@ -2496,10 +2497,21 @@
     panel.setAttribute("aria-labelledby", title.id);
     panel.append(title);
     for (const { citation, quotes } of chunks.values()) {
+      const row = element("div", undefined, "citation");
+      if (!sources) {
+        const resource = citation.support_kind === "resource";
+        if (resource) {
+          row.append(labelValue(msg("Resource"), citation.source_id));
+          if (citation.page != null) row.append(labelValue(msg("Page"), citation.page));
+        }
+        for (const quote of quotes) row.append(element("blockquote", quote, "source-text"));
+        if (resource) row.append(button(msg("Inspect source"), () => openMemoryResource(item, citation)));
+        panel.append(row);
+        continue;
+      }
       const source = sources.get(citation.source_id);
       const sameVersion = Number.isInteger(citation.source_version) && source?.active_version === citation.source_version;
       const passage = sameVersion ? source.passages?.find(item => item.passage_id === citation.passage_id) : null;
-      const row = element("div", undefined, "citation");
       if (passage?.text) {
         const terms = [...quotes];
         row.append(highlightedChunk(passage.text, terms, terms, { mergeOverlaps: true }));
@@ -2948,20 +2960,34 @@
       row.append(labelValue(msg("Source"), citation.source_id || msg("Unknown")));
       row.append(labelValue(msg("Version"), citation.source_version));
       row.append(labelValue(msg("Passage"), citation.passage_id));
-      if (citation.source_id) {
+      if (citation.source_id && citation.support_kind !== "resource") {
         row.append(button(msg("Inspect source"), () => inspectSource(citation.source_id, citation)));
         row.append(button(msg("Delete this source"), () => deleteSource(citation.source_id, false)));
       }
       detail.append(row);
     }
     if (!citations.length) return;
+    if (citations.some(c => ["resource", "request", "statement"].includes(c.support_kind))) {
+      // The conversation original may include rejected claims. Keep the full
+      // transcript behind explicit inspection and display only the cited spans.
+      renderCitedEvidence(citedEvidence, item);
+      sourceMessages.replaceChildren();
+      for (const citation of citations) {
+        if (citation.support_kind === "resource" || !citation.span?.quote) continue;
+        const group = element("div", undefined, "citation");
+        group.append(element("h4", citation.source_id), labelValue(msg("Role"), enumLabel(citation.span.role)),
+          element("pre", citation.span.quote, "source-text"));
+        sourceMessages.append(group);
+      }
+      return;
+    }
     const sourceIds = [...new Set(citations.map((citation) => citation.source_id).filter(Boolean))];
     const sources = await Promise.all(sourceIds.map(async (sourceId) => {
       try { return await json(route(`evidence/${encodeURIComponent(sourceId)}`)); }
       catch (_) { return null; }
     }));
     if (!current(generation) || !["memories", "insights", "retrieve"].includes(state.view) || requestId !== state.detailRequest) return;
-    renderCitedEvidence(citedEvidence, citations, new Map(sourceIds.map((id, index) => [id, sources[index]])));
+    renderCitedEvidence(citedEvidence, item, new Map(sourceIds.map((id, index) => [id, sources[index]])));
     sourceMessages.replaceChildren();
     for (const [index, source] of sources.entries()) {
       const group = element("div", undefined, "citation");
@@ -2969,6 +2995,7 @@
       if (!source) group.append(element("p", msg("Source messages unavailable.")));
       else if (!source.original?.messages?.length) group.append(element("p", msg("No source messages available.")));
       else for (const message of source.original.messages) {
+        if (message.resource_refs?.length) continue;
         group.append(labelValue(msg("Role"), enumLabel(message.role)));
         group.append(element("pre", typeof message.content === "string" ? message.content : JSON.stringify(message.content), "source-text"));
       }
@@ -3155,10 +3182,35 @@
     previews.set(slot, preview);
   }
 
+  async function openMemoryResource(memory, citation) {
+    const generation = state.generation, view = state.view, requestId = ++state.detailRequest;
+    clearSourceMessages();
+    openCollectionReader();
+    byId("detail").replaceChildren(element("p", msg("Loading details…")));
+    try {
+      // A correction can withdraw this attribution without changing the document.
+      const insight = memory.kind === "insight";
+      const currentMemory = await readMemory(insight ? memory.insight_id : memory.memory_id, insight);
+      if (!currentDetail(generation, view, requestId)) return;
+      const currentCitation = currentMemory.citations?.find(c => c.support_kind === "resource" &&
+        c.source_id === citation.source_id && c.source_version === citation.source_version &&
+        c.passage_id === citation.passage_id && c.parse_revision === citation.parse_revision &&
+        c.page === citation.page && (c.quote ?? c.span?.quote) === (citation.quote ?? citation.span?.quote));
+      const quote = currentCitation?.quote ?? currentCitation?.span?.quote;
+      if (!quote) return unavailableSource();
+      await showRetrievedResource({
+        unit_id: currentCitation.passage_id, text: quote, citations: [currentCitation],
+      }, generation, view, requestId, () => openItem(memory));
+    } catch (error) {
+      if (currentDetail(generation, view, requestId)) unavailableSource();
+    }
+  }
+
   async function showRetrievedResource(item, generation, view, requestId, back) {
     const citation = item.citations?.[0];
     if (!citation?.source_id || !Number.isInteger(citation.source_version)) throw new Error("ResourceUnavailable");
-    const resource = await readResourceDetail({ resource_id: citation.source_id });
+    const linked = citation.support_kind === "resource";
+    const resource = await readResourceDetail({ resource_id: citation.source_id }, linked ? "?include_page_count=true" : "");
     if (!currentDetail(generation, view, requestId)) return;
     if (resource.resource_id !== citation.source_id || resource.active_version !== citation.source_version) throw new Error("ResourceUnavailable");
     const pdf = isPdfResource(resource);
@@ -3169,6 +3221,8 @@
       detail.tabIndex = -1;
     } else {
       detail.replaceChildren(element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"));
+      if (linked) detail.append(button(msg("Open memory →"), back),
+        button(msg("Inspect original"), () => inspectOriginal(resource)), originalDownloadButton(resource));
     }
     const crop = hasPdfCrop(resource, citation);
     detail.append(element("h4", crop ? pdfVisualLabel(citation.visual_kind) : msg(citation.asset ? "Image" : "Paragraph")));
@@ -3183,7 +3237,8 @@
       image.alt = item.text;
       image.src = retrievedImageUrl;
       detail.append(image, button(msg("Download cited image"), () => downloadOriginal(resource, citation.asset)));
-    } else {
+    }
+    if (!citation.asset || linked) {
       detail.append(element("p", item.text, "source-text"));
       appendExcerptNotice(detail, item.excerpt);
       for (const locator of item.citations) appendAudioClip(detail, resource, locator);

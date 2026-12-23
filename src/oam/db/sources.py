@@ -12,6 +12,7 @@ from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
 from oam.config import OAMConfig
+from oam.contracts.evidence import ResourceRef
 from oam.db.context import bind_user
 from oam.db.queue_admission import require_queue_capacity
 from oam.resources.markdown_images import MarkdownImage
@@ -59,6 +60,7 @@ class AcceptSource:
     pdf_markdown_method: str | None = None
     passage_prefix: str | None = None
     markdown_images: tuple[MarkdownImage, ...] = ()
+    refs_to_check: tuple[ResourceRef, ...] = ()
 
     def __post_init__(self) -> None:
         if self.source_version is not None and self.source_version <= 0:
@@ -115,6 +117,43 @@ class Connection(Protocol):
     def transaction(self) -> object: ...
 
     def cursor(self) -> Cursor: ...
+
+
+def require_resource_refs(
+    cursor: Cursor, authority: AuthorizedUser, refs: tuple[ResourceRef, ...]
+) -> None:
+    """Check the whole request under the user lock, after matching retries."""
+    if not refs:
+        return
+    if not authority.allows("memory:read"):
+        raise PermissionError("memory:read is required")
+    cursor.execute(
+        """
+        SELECT 1 WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_to_recordset(%s::jsonb)
+                AS r(source_id text, source_version integer, passage_id text)
+            WHERE NOT EXISTS (
+                SELECT 1 FROM sources s
+                JOIN source_versions v USING (tenant_id,user_id,source_id)
+                WHERE (s.tenant_id,s.user_id,s.source_id)=(%s,%s,r.source_id)
+                  AND s.input_role='evidence_resource' AND s.status='active'
+                  AND v.status='active' AND v.source_version=s.active_version
+                  AND v.source_version=r.source_version
+                  AND (r.passage_id IS NULL OR EXISTS (
+                      SELECT 1 FROM passages p JOIN evidence e USING (tenant_id,user_id,evidence_id)
+                      JOIN users owner USING (tenant_id,user_id)
+                      WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)=
+                            (v.tenant_id,v.user_id,v.source_id,v.source_version)
+                        AND p.passage_id=r.passage_id AND p.visible_to IS NULL
+                        AND e.status='active' AND p.generation_id=owner.index_generation_id
+                  ))
+            )
+        )
+        """,
+        (Jsonb([ref.model_dump() for ref in refs]), authority.tenant_id, authority.user_id),
+    )
+    if cursor.fetchone() is None:
+        raise SourceNotFound("Resource unavailable")
 
 
 def store_markdown_images(cursor, tenant_id, user_id, source_id, version, images):
@@ -442,6 +481,7 @@ class SourceRepository:
                     reused=True,
                 )
 
+            require_resource_refs(cursor, authority, command.refs_to_check)
             stage_state = {"resource_candidate": True} if command.stage_candidate else {}
             if indexing_config is not None:
                 from oam.db.memory_settings import read_memory_settings

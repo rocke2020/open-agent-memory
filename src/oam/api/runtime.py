@@ -1392,11 +1392,22 @@ class DatabaseRuntime:
             raise RuntimeError("user listing returned no result")
         return UserListResponse.model_validate(row[0] | {"limit": limit, "offset": offset})
 
+    def _authorize_interaction(self, connection, actor, user_id, body, *, new_source=True):
+        authority = self._authorize_intake(
+            connection, actor, user_id, "memory:append", new_source=new_source
+        )
+        if any(message.resource_refs for message in body.messages):
+            reader = self._authorize(connection, actor, user_id, "memory:read")
+            authority = replace(
+                authority, capabilities=authority.capabilities | reader.capabilities
+            )
+        return authority
+
     def append_conversation_turn(
         self, actor: RequestActor, user_id: str, body: ConversationTurnAppend, idempotency_key: str
     ) -> ConversationTurnReceipt:
         with self.pool.connection() as connection:
-            authority = self._authorize_intake(connection, actor, user_id, "memory:append")
+            authority = self._authorize_interaction(connection, actor, user_id, body)
             return append_turn(connection, authority, self.config, body, idempotency_key)
 
     def conversation_turn_status(
@@ -1480,11 +1491,11 @@ class DatabaseRuntime:
                 expected_active_version=expected_active_version,
             )
             with self.pool.connection() as connection:
-                authority = self._authorize_intake(
+                authority = self._authorize_interaction(
                     connection,
                     actor,
                     body.user_id,
-                    "memory:append",
+                    body,
                     new_source=expected_active_version is None,
                 )
                 receipt = SourceRepository().accept(

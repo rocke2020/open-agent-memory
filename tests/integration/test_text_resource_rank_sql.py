@@ -46,7 +46,7 @@ def test_openings_and_neighbors_exclude_other_scopes_and_unpublished_versions():
             'evidence' AS origin FROM fixture
     ), passages AS (
         SELECT tenant_id,user_id,unit_id AS passage_id,unit_id AS evidence_id,visible_to,
-            generation_id FROM fixture
+            generation_id,'{}'::jsonb AS locator FROM fixture
     ), evidence AS (
         SELECT tenant_id,user_id,source_id,source_version,unit_id AS evidence_id,
             evidence_status AS status,false AS learning_eligible,
