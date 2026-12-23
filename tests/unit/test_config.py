@@ -364,7 +364,7 @@ def test_canonical_config_freezes_every_shared_runtime_limit() -> None:
     assert "recall" not in type(config.chunk).model_fields
     assert config.profile.max_response_tokens == 18000
     assert config.profile.max_content_bytes == 16384
-    assert config.profile.max_input_tokens == 49152
+    assert config.profile.max_input_tokens == 1000000
     assert config.profile.max_output_tokens == 4096
     assert config.profile.attempt_timeout_seconds == 180
     assert (config.planner.max_calls, config.planner.max_context_tokens) == (1, 2048)

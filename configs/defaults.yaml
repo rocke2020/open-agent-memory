@@ -284,7 +284,7 @@ profile:
   # Enable saved Profile reads and management, generation and automatic refresh.
   enabled: true
   # Complete input budget counted with the configured tokenizer.
-  max_input_tokens: 49152
+  max_input_tokens: 1000000
   # Selected memory evidence and provenance, separate from instructions and exact fields.
   max_memory_tokens: 32768
   # Omit oversized stored Profile content from read and unchanged responses, using the local estimate.

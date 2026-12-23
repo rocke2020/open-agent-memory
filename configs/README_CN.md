@@ -290,7 +290,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `profile.min_refresh_interval_seconds` | 整数 ≥ 0 | `86400` | 自动刷新之间的默认最短间隔，可由更具体的策略覆盖。显式刷新不受此间隔限制。零表示无间隔限制。 |
 | `profile.schedule_poll_seconds` | 整数 ≥ 1 ≤ 3600 | `30` | worker 检查待自动刷新 Profile 的轮询间隔。 |
 | `profile.schedule_batch_size` | 整数 ≥ 1 ≤ 1000 | `100` | 每批发现的画像数量上限，仅包括活跃用户未暂停的画像。 |
-| `profile.max_input_tokens` | 整数 > 0 | `49152` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
+| `profile.max_input_tokens` | 整数 > 0 | `1000000` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
 | `profile.max_response_tokens` | 整数 > 0 | `18000` | Profile 读取和无需更新的刷新结果中，返回正文的估算 token 上限。正文超限时省略正文，仍返回元数据。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |

@@ -290,7 +290,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `profile.min_refresh_interval_seconds` | integer ≥ 0 | `86400` | Default minimum interval between automatic refreshes. Narrower policy may override it. Explicit refresh bypasses this interval. Zero removes the interval. |
 | `profile.schedule_poll_seconds` | integer ≥ 1 ≤ 3600 | `30` | Worker polling interval for automatic Profile refresh discovery. |
 | `profile.schedule_batch_size` | integer ≥ 1 ≤ 1000 | `100` | Maximum unpaused Profiles of active users discovered per batch. |
-| `profile.max_input_tokens` | integer > 0 | `49152` | Complete input budget counted with the configured tokenizer. |
+| `profile.max_input_tokens` | integer > 0 | `1000000` | Complete input budget counted with the configured tokenizer. |
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
 | `profile.max_response_tokens` | integer > 0 | `18000` | Estimated content limit for Profile reads and unchanged refresh results. Oversized content is omitted and metadata is still returned. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |

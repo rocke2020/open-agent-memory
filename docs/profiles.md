@@ -76,7 +76,7 @@ To download the previous documents from a source checkout, set `OAM_BASE_URL` an
 
 ## 2. Custom generation without persistence
 
-`POST /v1/users/{user_id}/profile/generate` requires `memory:read` and a nonblank `instruction` of at most 4,000 characters. It returns a synchronous `200` response with `Cache-Control: no-store`.
+`POST /v1/users/{user_id}/profile/generate` requires `memory:read` and a nonblank `instruction`. It returns a synchronous `200` response with `Cache-Control: no-store`.
 
 ```json
 {"instruction":"Summarize the user's professional background, work preferences, and current projects."}

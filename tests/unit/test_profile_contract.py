@@ -18,6 +18,8 @@ def test_profile_refresh_accepts_one_optional_instruction_and_explicit_reset() -
         == "Return a JSON summary"
     )
     assert ProfileRefreshRequest(reset_instruction=True).reset_instruction
+    long_instruction = "画像" * 10000
+    assert ProfileRefreshRequest(instruction=long_instruction).instruction == long_instruction
     with pytest.raises(ValidationError):
         ProfileRefreshRequest(instruction="JSON", reset_instruction=True)
     with pytest.raises(ValidationError):

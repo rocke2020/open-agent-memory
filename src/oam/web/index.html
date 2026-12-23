@@ -246,7 +246,7 @@
             <form id="reflect-form" class="search-form" hidden>
               <p class="form-note" data-i18n="Generate a cited response from this user's eligible memory. The result is transient and is not saved as a Profile.">Generate a cited response from this user's eligible memory. The result is transient and is not saved as a Profile.</p>
               <label for="reflect-instruction" data-i18n="What would you like to reflect on?">What would you like to reflect on?</label>
-              <textarea id="reflect-instruction" rows="4" maxlength="4000" required></textarea>
+              <textarea id="reflect-instruction" rows="4" required></textarea>
               <button type="submit" data-i18n="Reflect">Reflect</button>
             </form>
             <div class="actions">
@@ -340,7 +340,7 @@
                   <div class="profile-customization-fields">
                     <p id="profile-instruction-status" class="form-note" role="status" aria-label="Saved profile instruction" data-i18n-aria-label="Saved profile instruction"></p>
                     <label for="profile-instruction" data-i18n="Custom instructions">Custom instructions</label>
-                    <textarea id="profile-instruction" rows="3" maxlength="4000" placeholder="Describe the content or format you want" data-i18n-placeholder="Describe the content or format you want"></textarea>
+                    <textarea id="profile-instruction" rows="3" placeholder="Describe the content or format you want" data-i18n-placeholder="Describe the content or format you want"></textarea>
                     <div class="actions">
                       <button type="submit" data-i18n="Apply and refresh">Apply and refresh</button>
                       <button id="profile-use-default" type="button" class="secondary" hidden data-i18n="Use default instructions">Use default instructions</button>
@@ -371,7 +371,7 @@
       <label for="new-profile-name" data-i18n="Profile name">Profile name</label>
       <input id="new-profile-name" maxlength="256" required autofocus autocomplete="off" aria-describedby="create-profile-error">
       <label for="new-profile-instruction" data-i18n="Custom instructions">Custom instructions</label>
-      <textarea id="new-profile-instruction" rows="3" maxlength="4000"></textarea>
+      <textarea id="new-profile-instruction" rows="3"></textarea>
       <p id="create-profile-error" class="form-error" role="alert"></p>
       <div class="actions">
         <button id="cancel-create-profile" type="button" class="secondary" data-i18n="Cancel">Cancel</button>

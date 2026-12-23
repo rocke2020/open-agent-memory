@@ -76,7 +76,7 @@ profile:
 
 ## 2. 临时生成自定义画像
 
-`POST /v1/users/{user_id}/profile/generate` 需要 `memory:read`，请求体须包含非空的 `instruction`，最长 4,000 字符。同步成功响应为 `200` 并带有 `Cache-Control: no-store`。
+`POST /v1/users/{user_id}/profile/generate` 需要 `memory:read`，请求体须包含非空的 `instruction`。同步成功响应为 `200` 并带有 `Cache-Control: no-store`。
 
 ```json
 {"instruction":"Summarize the user's professional background, work preferences, and current projects."}

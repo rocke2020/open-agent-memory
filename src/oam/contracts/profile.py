@@ -28,7 +28,7 @@ class ProfileCreate(FrozenContract):
         default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9_-]+$"
     )
     name: str | None = Field(default=None, min_length=1, max_length=128)
-    instruction: str | None = Field(default=None, min_length=1, max_length=4000)
+    instruction: str | None = Field(default=None, min_length=1)
 
     @field_validator("name")
     @classmethod
@@ -69,7 +69,7 @@ class ProfilePolicyPatch(FrozenContract):
 
 class ProfileRefreshRequest(FrozenContract):
     mode: Literal["full", "incremental"] = "incremental"
-    instruction: str | None = Field(default=None, min_length=1, max_length=4000)
+    instruction: str | None = Field(default=None, min_length=1)
     reset_instruction: bool = False
 
     @field_validator("instruction")
@@ -89,7 +89,7 @@ class ProfileRefreshRequest(FrozenContract):
 
 
 class ProfileGenerateRequest(FrozenContract):
-    instruction: str = Field(min_length=1, max_length=4000)
+    instruction: str = Field(min_length=1)
 
     @field_validator("instruction")
     @classmethod
