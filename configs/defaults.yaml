@@ -433,10 +433,10 @@ models:
     api_key_env: DECISION_API_KEY
   # Every generative role uses this shared VLM binding.
   vlm:
-    # Generative protocol: openai_chat, openai_responses or anthropic_messages.
+    # Generative protocol: openai_chat, openai_responses, anthropic_messages or gemini_generate_content.
     protocol: openai_chat
-    # Maximum output enforced by the endpoint, including reasoning. For strict Chat
-    # this is accounting only. Messages requires max_tokens and defaults to 128,000.
+    # Maximum output enforced by the endpoint, including reasoning. Chat and Gemini
+    # use it for strict indexing reservations. Messages sends it and defaults to 128,000.
     provider_output_token_bound: null
     # legacy_chat preserves existing requests; effort sends protocol-native effort; provider_default omits controls.
     reasoning_mode: legacy_chat
@@ -485,8 +485,9 @@ models:
     model_env: OAM_EMBEDDING_MODEL
     # The default openai_compatible protocol appends /embeddings.
     # kinfra_multimodal appends /embeddings/multimodal and returns one vector per request.
+    # gemini_embed_content appends /models/{model}:batchEmbedContents.
     endpoint_env: OAM_EMBEDDING_URL
-    # Environment variable holding the Bearer credential. Null omits authentication.
+    # Environment variable holding the API credential. Null omits authentication.
     api_key_env: OAM_EMBEDDING_KEY
     # Add image_embeddings when this endpoint accepts PNG messages in the same embedding space.
     capabilities: [embeddings]

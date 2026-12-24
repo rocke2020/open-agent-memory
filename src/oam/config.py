@@ -3,6 +3,8 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -73,6 +75,10 @@ class ResourceConfig(FrozenModel):
     pdf_markdown_method: PdfMarkdownMethod = "local"
     plain_text_embedding_opening: StrictBool = False
     passage_embedding_format: Literal["plain", "title_text"] = "plain"
+    library_modalities: tuple[Literal["text"]] | tuple[Literal["text"], Literal["image"]] = (
+        "text",
+        "image",
+    )
     enable_img_embedding: StrictBool = True
     pdf_layout_text_grouping: StrictBool = False
     page_decision_enabled: StrictBool = True
@@ -433,8 +439,10 @@ class ModelBinding(FrozenModel):
         "openai_chat",
         "openai_responses",
         "anthropic_messages",
+        "gemini_generate_content",
         "openai_compatible",
         "kinfra_multimodal",
+        "gemini_embed_content",
         "dashscope_rerank",
     ]
     reasoning_split: StrictBool | None = None
@@ -468,7 +476,9 @@ class VLMModelBinding(ModelBinding):
 
 
 class EmbeddingModelBinding(ModelBinding):
-    protocol: Literal["openai_compatible", "kinfra_multimodal"] = "openai_compatible"
+    protocol: Literal["openai_compatible", "kinfra_multimodal", "gemini_embed_content"] = (
+        "openai_compatible"
+    )
     query_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
     passage_prefix: str | None = Field(default=None, pattern=r"^[^\x00]*$")
     tokenizer: TokenizerConfig | Literal["auto", "openai", "qwen"] | None = "auto"
@@ -530,8 +540,15 @@ class ModelsConfig(FrozenModel):
             "openai_chat",
             "openai_responses",
             "anthropic_messages",
+            "gemini_generate_content",
         }:
             raise ValueError("models.vlm.protocol must be a generative protocol")
+        if (
+            self.vlm is not None
+            and self.vlm.protocol == "gemini_generate_content"
+            and self.vlm.reasoning_mode != "provider_default"
+        ):
+            raise ValueError("gemini_generate_content requires reasoning_mode: provider_default")
         if self.vlm is not None and self.vlm.protocol != "openai_chat":
             if self.vlm.reasoning_split is not None:
                 raise ValueError("reasoning_split requires openai_chat")
@@ -549,7 +566,7 @@ class ModelsConfig(FrozenModel):
             protocols = (
                 {"openai_compatible", "dashscope_rerank"}
                 if role == "reranker"
-                else {"openai_compatible", "kinfra_multimodal"}
+                else {"openai_compatible", "kinfra_multimodal", "gemini_embed_content"}
             )
             if binding is not None and binding.protocol not in protocols:
                 raise ValueError(f"models.{role}.protocol must be one of {sorted(protocols)}")
@@ -676,8 +693,10 @@ class ResolvedConfig:
     sha256: str
 
 
-def load_config(path: str | Path) -> ResolvedConfig:
-    """Apply the default operator file and the selected file over packaged defaults."""
+def load_config(
+    path: str | Path, *, environment: Mapping[str, str] | None = None
+) -> ResolvedConfig:
+    """Resolve operator files and the Library embedding modality override."""
     source_path = Path(path).expanduser().resolve()
     operator_path = paths.default_config_path()
     defaults = _read_config_mapping(paths.config_defaults_path())
@@ -689,6 +708,8 @@ def load_config(path: str | Path) -> ResolvedConfig:
             config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
+    runtime_environment = os.environ if environment is None else environment
+    config = _with_library_modalities(config, runtime_environment.get("OAM_LIBRARY_MODALITIES", ""))
     canonical = json.dumps(
         config.model_dump(mode="json"),
         ensure_ascii=False,
@@ -700,6 +721,32 @@ def load_config(path: str | Path) -> ResolvedConfig:
         source_path=source_path,
         sha256=hashlib.sha256(canonical).hexdigest(),
     )
+
+
+def _with_library_modalities(config: OAMConfig, value: str) -> OAMConfig:
+    if not value.strip():
+        return config
+    modalities = sorted(part.strip() for part in value.lower().split(","))
+    if modalities not in (["text"], ["image", "text"]):
+        raise ConfigurationError("OAM_LIBRARY_MODALITIES must be text or text,image")
+
+    images = "image" in modalities
+    embedding = config.models.embedding
+    models = config.models
+    if embedding is not None:
+        capabilities = embedding.capabilities - {ModelCapability.IMAGE_EMBEDDINGS}
+        if images:
+            capabilities |= {ModelCapability.IMAGE_EMBEDDINGS}
+        models = models.model_copy(
+            update={"embedding": embedding.model_copy(update={"capabilities": capabilities})}
+        )
+    resource = config.resource.model_copy(
+        update={
+            "library_modalities": ("text", "image") if images else ("text",),
+            "enable_img_embedding": images,
+        }
+    )
+    return config.model_copy(update={"models": models, "resource": resource})
 
 
 def _read_config_mapping(path: Path) -> dict:

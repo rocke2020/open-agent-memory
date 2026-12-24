@@ -10,6 +10,11 @@ from oam.config import (
     ModelsConfig,
 )
 from oam.models.bindings import ResolvedModelBinding
+from oam.models.gemini import (
+    gemini_generation_request,
+    gemini_generation_usage,
+    normalize_gemini_generation,
+)
 
 DEFAULT_MESSAGES_OUTPUT_BOUND = 128_000
 DEFAULT_ANTHROPIC_COMPLETION_TOKENS = 8192
@@ -22,7 +27,7 @@ def provider_output_bound(protocol: str, declared: int | None) -> int | None:
     """Upper bound for reservations, independent of the workload's prompt target."""
     if protocol == "anthropic_messages":
         return declared or DEFAULT_MESSAGES_OUTPUT_BOUND
-    return declared if protocol == "openai_chat" else None
+    return declared if protocol in {"openai_chat", "gemini_generate_content"} else None
 
 
 def _guidance_limit(
@@ -110,6 +115,8 @@ def generation_request(
         vision=image_url is not None,
     )
     system = _generation_system(system, binding.role, guidance)
+    if binding.protocol == "gemini_generate_content":
+        return gemini_generation_request(binding, system, user, image_url)
     if binding.protocol == "anthropic_messages":
         if binding._api_key is not None:
             headers["x-api-key"] = binding._api_key
@@ -203,6 +210,8 @@ def normalize_generation(binding: ResolvedModelBinding, body: dict[str, Any]) ->
     try:
         if binding.protocol == "anthropic_messages":
             normalized = {**body, "usage": _messages_usage(body.get("usage"))}
+        elif binding.protocol == "gemini_generate_content":
+            normalized = {**body, "usage": gemini_generation_usage(body.get("usageMetadata"))}
         if body.get("error") is not None:
             raise ValueError("provider reported a generation error")
         return _normalize_generation(binding, normalized)
@@ -214,6 +223,8 @@ def normalize_generation(binding: ResolvedModelBinding, body: dict[str, Any]) ->
 
 
 def _normalize_generation(binding: ResolvedModelBinding, body: dict[str, Any]) -> dict[str, Any]:
+    if binding.protocol == "gemini_generate_content":
+        return normalize_gemini_generation(body)
     if binding.protocol == "openai_chat":
         choices = body.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):

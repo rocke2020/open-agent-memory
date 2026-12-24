@@ -171,6 +171,10 @@ class PassingProbeClient:
         self.roles_probed += 1
         return EmbeddingProbeOutput(vectors=((0.1, 0.2), (0.2, 0.3)))
 
+    def probe_image_embeddings(self, binding):
+        self.roles_probed += 1
+        return EmbeddingProbeOutput(vectors=((0.1, 0.2),))
+
     def probe_vision(self, binding, *, max_output_tokens):
         self.roles_probed += 1
         return VisionProbeOutput(
@@ -182,7 +186,10 @@ class PassingProbeClient:
         raise AssertionError("the optional reranker is not configured")
 
 
-def test_preflight_resolves_vlm_and_only_probes_embedding(tmp_path, capsys) -> None:
+@pytest.mark.parametrize("images", [False, True])
+def test_preflight_resolves_vlm_and_probes_selected_embedding_modalities(
+    tmp_path, capsys, monkeypatch, images
+) -> None:
     config_path = tmp_path / "oam.yaml"
     config_path.write_text(
         """
@@ -209,11 +216,15 @@ models:
         encoding="utf-8",
     )
     client = PassingProbeClient()
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text" if images else "text,image")
 
     exit_code = _preflight(
         config_path,
         as_json=True,
-        environment={"SYNTHETIC_MODEL_URL": "https://models.example.test/v1"},
+        environment={
+            "SYNTHETIC_MODEL_URL": "https://models.example.test/v1",
+            "OAM_LIBRARY_MODALITIES": "text,image" if images else "text",
+        },
         probe_client=client,
     )
 
@@ -222,7 +233,7 @@ models:
     assert payload["ready"] is True
     assert payload["missing_required_roles"] == []
     assert {role["status"] for role in payload["roles"]} == {"passed", "disabled"}
-    assert client.roles_probed == 1
+    assert client.roles_probed == (2 if images else 1)
     extraction = next(role for role in payload["roles"] if role["role"] == "extraction")
     assert extraction["status"] == "passed"
     assert extraction["detail"] == "binding resolved"

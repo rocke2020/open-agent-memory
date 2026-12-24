@@ -24,6 +24,7 @@ from oam.config import MIN_GENERATION_OUTPUT_TOKENS, OAMConfig, ResourceConfig
 from oam.models.bindings import ResolvedModelBinding, resolve_model_binding
 from oam.models.embedding_inputs import EmbeddingInputLimitError, configured_embedding_admission
 from oam.models.embedding_text import BUNDLED_GEMMA_MODEL, GEMMA_DOCUMENT_PREFIX, query_prefix
+from oam.models.gemini_embeddings import gemini_embedding_request, normalize_gemini_embeddings
 from oam.models.protocols import generation_request, normalize_generation, rerank_request
 from oam.tokens import resolve_counter
 
@@ -145,9 +146,11 @@ class ImageEmbeddingInput:
 
     def message(self) -> dict[str, Any]:
         content: list[dict[str, Any]] = [{"type": "text", "text": self.text}] if self.text else []
-        url = "data:image/png;base64," + base64.b64encode(self.png).decode("ascii")
-        content.append({"type": "image_url", "image_url": {"url": url}})
+        content.append({"type": "image_url", "image_url": {"url": self.data_url()}})
         return {"role": "user", "content": content}
+
+    def data_url(self) -> str:
+        return "data:image/png;base64," + base64.b64encode(self.png).decode("ascii")
 
 
 class RerankResult(FrozenResult):
@@ -430,14 +433,24 @@ class RuntimeModels:
                 )
             )
         path = "/embeddings"
-        if binding.protocol == "kinfra_multimodal":
+        headers = None
+        native_gemini = binding.protocol == "gemini_embed_content"
+        if native_gemini:
+            prepared = iter(texts)
+            ordered_inputs = tuple(
+                item if isinstance(item, ImageEmbeddingInput) else next(prepared) for item in inputs
+            )
+            path, headers, payload = gemini_embedding_request(
+                binding, ordered_inputs, self.config.index.embedding_dimensions
+            )
+        elif binding.protocol == "kinfra_multimodal":
             if len(inputs) != 1:
                 raise EmbeddingInputLimitError("multimodal embedding requires one input")
             path = "/embeddings/multimodal"
             blocks = (
                 images[0].message()["content"] if images else [{"type": "text", "text": texts[0]}]
             )
-            payload: dict[str, Any] = {"input": blocks}
+            payload = {"input": blocks}
         elif not images:
             if legacy_passage_format and binding.model == BUNDLED_GEMMA_MODEL:
                 # The previous bundled encoder formatted these inputs after runtime admission.
@@ -464,7 +477,11 @@ class RuntimeModels:
                 ],
                 "image_tokens": image_tokens,
             }
-        body = self._post(binding, path, {"model": binding.model, **payload}, timeout_seconds)
+        if not native_gemini:
+            payload = {"model": binding.model, **payload}
+        body = self._post(binding, path, payload, timeout_seconds, headers=headers)
+        if native_gemini:
+            body = normalize_gemini_embeddings(body)
         raw_usage = body.get("usage")
         if binding.protocol == "kinfra_multimodal" and isinstance(raw_usage, dict):
             details = raw_usage.get("prompt_tokens_details")
@@ -472,21 +489,10 @@ class RuntimeModels:
                 raw_usage = {**raw_usage, "image_tokens": details["image_tokens"]}
         usage = _usage(raw_usage, generates=False)
         try:
-            if body.get("error") is not None:
-                raise ModelOutputError("provider rejected embedding")
-            ordered = _indexed(body.get("data"), len(inputs))
-            vectors = []
-            for item in ordered:
-                raw = item.get("embedding")
-                if not isinstance(raw, list) or len(raw) != self.config.index.embedding_dimensions:
-                    raise ModelOutputError("embedding dimension differs from configured dimension")
-                vector = tuple(_finite_number(value) for value in raw)
-                if not any(vector):
-                    raise ModelOutputError("zero embedding cannot support cosine retrieval")
-                vectors.append(vector)
+            vectors = _embedding_vectors(body, len(inputs), self.config.index.embedding_dimensions)
         except ModelOutputError as exc:
             raise ModelOutputError(str(exc), usage=usage) from exc
-        return EmbeddingResult(vectors=tuple(vectors), usage=usage)
+        return EmbeddingResult(vectors=vectors, usage=usage)
 
     def rerank(
         self,
@@ -752,6 +758,23 @@ def _indexed(raw: object, count: int) -> tuple[dict[str, Any], ...]:
             raise ModelOutputError("model response requires unique in-range integer indices")
         indexed[index] = item
     return tuple(indexed[index] for index in range(count))
+
+
+def _embedding_vectors(
+    body: dict[str, Any], count: int, dimensions: int | None
+) -> tuple[tuple[float, ...], ...]:
+    if body.get("error") is not None:
+        raise ModelOutputError("provider rejected embedding")
+    vectors = []
+    for item in _indexed(body.get("data"), count):
+        raw = item.get("embedding")
+        if not isinstance(raw, list) or (dimensions is not None and len(raw) != dimensions):
+            raise ModelOutputError("embedding dimension differs from configured dimension")
+        vector = tuple(_finite_number(value) for value in raw)
+        if not any(vector):
+            raise ModelOutputError("zero embedding cannot support cosine retrieval")
+        vectors.append(vector)
+    return tuple(vectors)
 
 
 def _usage(raw: object, *, generates: bool = True, separate_image_input: bool = False) -> Usage:

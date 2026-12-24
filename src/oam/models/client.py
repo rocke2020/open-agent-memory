@@ -31,6 +31,7 @@ from oam.models.runtime import (
     ImageEmbeddingInput,
     ModelOutputError,
     RuntimeModels,
+    _embedding_vectors,
     _rerank_scores,
     _usage,
 )
@@ -132,18 +133,26 @@ class OpenAICompatibleProbeClient:
     def probe_embeddings(
         self, binding: ResolvedModelBinding, texts: tuple[str, ...]
     ) -> EmbeddingProbeOutput:
-        if binding.protocol == "kinfra_multimodal":
+        if not texts:
+            raise ModelProtocolError("embedding probe requires at least one input")
+        if binding.protocol in {"gemini_embed_content", "kinfra_multimodal"}:
             if self._config is None:
                 raise ModelProtocolError(
                     "multimodal embedding probe requires runtime configuration"
                 )
             runtime = RuntimeModels(self._config, self._environment, self._http)
             timeout = self._config.model.attempt_timeout_seconds
-            vectors = tuple(
-                runtime.embed((text,), timeout_seconds=timeout, binding=binding).vectors[0]
-                for text in texts
+            return EmbeddingProbeOutput(
+                vectors=tuple(
+                    vector
+                    for _, batch in runtime.embedding_admission.text_batches(
+                        texts, allow_trimming=True
+                    )
+                    for vector in runtime.embed(
+                        batch, timeout_seconds=timeout, binding=binding
+                    ).vectors
+                )
             )
-            return EmbeddingProbeOutput(vectors=vectors)
         admission = self._embedding_admission or embedding_admission(
             EmbeddingModelBinding(
                 protocol="openai_compatible",
@@ -161,25 +170,28 @@ class OpenAICompatibleProbeClient:
                 self._config.tokenizer,
                 self._environment,
             )
-        texts = admission.prepare(texts)
+        return EmbeddingProbeOutput(
+            vectors=tuple(
+                vector
+                for _, batch in admission.text_batches(texts, allow_trimming=True)
+                for vector in self._probe_compatible_embedding_batch(
+                    binding, admission.prepare(batch)
+                )
+            )
+        )
+
+    def _probe_compatible_embedding_batch(
+        self, binding: ResolvedModelBinding, texts: tuple[str, ...]
+    ) -> tuple[tuple[float, ...], ...]:
         payload = {"model": binding.model, "input": list(texts)}
         body = self._post(binding, "/embeddings", payload)
+        dimensions = self._config.index.embedding_dimensions if self._config is not None else None
         try:
-            data = body["data"]
-            if not isinstance(data, list):
-                raise TypeError
-            indexed_vectors = {}
-            for item in data:
-                index = item["index"]
-                if type(index) is not int or index in indexed_vectors:
-                    raise ValueError
-                indexed_vectors[index] = tuple(float(value) for value in item["embedding"])
-            if set(indexed_vectors) != set(range(len(texts))):
-                raise ValueError
-            vectors = tuple(indexed_vectors[index] for index in range(len(texts)))
-        except (KeyError, TypeError, ValueError) as exc:
-            raise ModelProtocolError("embedding response has an invalid data shape") from exc
-        return EmbeddingProbeOutput(vectors=vectors)
+            return _embedding_vectors(body, len(texts), dimensions)
+        except ModelOutputError as exc:
+            raise ModelProtocolError(
+                f"embedding response has an invalid data shape ({exc})"
+            ) from exc
 
     def probe_image_embeddings(self, binding: ResolvedModelBinding) -> EmbeddingProbeOutput:
         if self._config is None:

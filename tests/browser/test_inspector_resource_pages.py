@@ -422,7 +422,8 @@ def test_markdown_reader_shows_retained_images_in_source_order_only(inspector_br
         playwright.expect(detail.locator("pre.original-preview")).to_have_text(original)
 
 
-def test_markdown_upload_includes_selected_images(inspector_browser):
+@pytest.fixture
+def upload_form(inspector_browser, request):
     browser, url = inspector_browser
     writes = []
 
@@ -437,20 +438,77 @@ def test_markdown_upload_includes_selected_images(inspector_browser):
         page = context.new_page()
         page.route("**/v1/**", respond)
         stub_operator_discovery(page)
+        if request.param == "unavailable":
+            page.route("**/v1/capabilities", lambda route: route.fulfill(status=503))
+        elif request.param is not None:
+            limits = {"resource": {"library_modalities": request.param}}
+            page.route("**/v1/capabilities", lambda route: route.fulfill(json={"limits": limits}))
         page.goto(url)
         page.locator("#user").fill("alice")
         page.get_by_role("button", name="Connect", exact=True).click()
         page.locator('[data-view="resources"]').click()
         page.locator("#new-resource").click()
         page.locator("#detail select").first.select_option("file")
-        page.get_by_label("Original file", exact=True).set_input_files(
-            {"name": "story.md", "mimeType": "text/markdown", "buffer": b"![story](story.png)"}
-        )
-        picker = page.get_by_label("Markdown images (optional)")
-        playwright.expect(picker).to_be_visible(timeout=2000)
-        picker.set_input_files({"name": "story.png", "mimeType": "image/png", "buffer": PNG})
-        page.get_by_role("button", name="Create Resource").click()
-        playwright.expect(page.get_by_text("Durable operation", exact=True)).to_be_visible()
-        assert len(writes) == 1
-        assert b'name="original"; filename="story.md"' in writes[0]
-        assert b'name="image"; filename="story.png"' in writes[0] and PNG in writes[0]
+        yield page, writes
+
+
+@pytest.mark.parametrize("upload_form", [["text"]], indirect=True)
+@pytest.mark.parametrize(
+    ("image_name", "image_mime", "image_bytes", "filename", "mime", "content"),
+    [
+        ("diagram", "image/png", PNG, "notes.txt", "text/plain", b"My notes"),
+        (
+            "chart.SVG",
+            "application/octet-stream",
+            b"<svg/>",
+            "report.pdf",
+            "application/pdf",
+            b"%PDF-1.4",
+        ),
+        ("unknown", "application/octet-stream", PNG, "notes.md", "text/markdown", b"# Title"),
+    ],
+    ids=["image-mime", "image-suffix", "image-signature"],
+)
+def test_text_only_library_blocks_local_images_before_upload(
+    upload_form, image_name, image_mime, image_bytes, filename, mime, content
+):
+    page, writes = upload_form
+    picker = page.get_by_label("Original file", exact=True)
+    create = page.get_by_role("button", name="Create Resource")
+    picker.set_input_files({"name": image_name, "mimeType": image_mime, "buffer": image_bytes})
+    create.click()
+    playwright.expect(page.locator("#status")).to_contain_text("Image uploads", timeout=1500)
+    assert not writes
+    picker.set_input_files({"name": filename, "mimeType": mime, "buffer": content})
+    playwright.expect(page.get_by_label("Markdown images (optional)")).to_be_hidden()
+    create.click()
+    playwright.expect(page.get_by_text("Durable operation", exact=True)).to_be_visible()
+    assert len(writes) == 1
+    assert f'name="original"; filename="{filename}"'.encode() in writes[0]
+
+
+@pytest.mark.parametrize("upload_form", ["unavailable"], indirect=True)
+def test_library_blocks_images_when_capabilities_are_unavailable(upload_form):
+    page, writes = upload_form
+    page.get_by_label("Original file", exact=True).set_input_files(
+        {"name": "diagram.png", "mimeType": "image/png", "buffer": PNG}
+    )
+    page.get_by_role("button", name="Create Resource").click()
+    playwright.expect(page.locator("#status")).to_contain_text("Image uploads", timeout=1500)
+    assert not writes
+
+
+@pytest.mark.parametrize("upload_form", [None, ["text", "image"]], indirect=True)
+def test_markdown_upload_includes_selected_images(upload_form):
+    page, writes = upload_form
+    page.get_by_label("Original file", exact=True).set_input_files(
+        {"name": "story.md", "mimeType": "text/markdown", "buffer": b"![story](story.png)"}
+    )
+    picker = page.get_by_label("Markdown images (optional)")
+    playwright.expect(picker).to_be_visible(timeout=2000)
+    picker.set_input_files({"name": "story.png", "mimeType": "image/png", "buffer": PNG})
+    page.get_by_role("button", name="Create Resource").click()
+    playwright.expect(page.get_by_text("Durable operation", exact=True)).to_be_visible()
+    assert len(writes) == 1
+    assert b'name="original"; filename="story.md"' in writes[0]
+    assert b'name="image"; filename="story.png"' in writes[0] and PNG in writes[0]

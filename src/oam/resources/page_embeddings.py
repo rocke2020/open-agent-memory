@@ -47,28 +47,6 @@ def _pdf_text_units(text: str) -> list[str]:
     return units
 
 
-def _pdf_embedding_batches(texts: tuple[str, ...], admission: EmbeddingAdmission):
-    start = 0
-    tokens = 0
-    for ordinal, text in enumerate(texts):
-        size = admission.counter.count(text) if admission.max_request_tokens is not None else 0
-        if ordinal > start and (
-            (
-                admission.max_request_items is not None
-                and ordinal - start >= admission.max_request_items
-            )
-            or (
-                admission.max_request_tokens is not None
-                and tokens + size > admission.max_request_tokens
-            )
-        ):
-            yield start, texts[start:ordinal]
-            start, tokens = ordinal, 0
-        tokens += size
-    if start < len(texts):
-        yield start, texts[start:]
-
-
 def _layout_embedding_blocks(
     block: PdfLayoutBlock, prefix: str, admission: EmbeddingAdmission
 ) -> list[PdfLayoutBlock]:
@@ -227,7 +205,7 @@ def index_resource_page_embeddings(
         vectors = [("image", 0, image)]
         if units:
             prompt = tuple(prefix + unit for unit in units)
-            for first, batch in _pdf_embedding_batches(prompt, admission):
+            for first, batch in admission.text_batches(prompt):
                 embedded = text_vectors(f"{number}:units:{first}", batch)
                 vectors.extend(
                     ("unit", ordinal, vector)

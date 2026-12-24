@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from oam.config import ConfigurationError, load_config
+from oam.config import ConfigurationError, ModelCapability, load_config
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
 
@@ -16,6 +16,49 @@ def test_standalone_embedding_config_enables_image_indexing():
 
     assert config.resource.enable_img_embedding is True
     assert config.resource_page_embeddings_enabled is True
+    assert config.resource.library_modalities == ("text", "image")
+
+
+@pytest.mark.parametrize(
+    ("modalities", "image_configured", "images_enabled"),
+    [("text", True, False), (" TEXT, image ", False, True), ("", True, True)],
+)
+def test_library_modalities_resolve_image_embedding_policy_and_capability(
+    monkeypatch, tmp_path, modalities, image_configured, images_enabled
+):
+    path = tmp_path / "operator.yaml"
+    capabilities = ["embeddings", "image_embeddings"] if image_configured else ["embeddings"]
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "resource": {"enable_img_embedding": image_configured},
+                "models": {"embedding": {"capabilities": capabilities}},
+            }
+        )
+    )
+    monkeypatch.delenv("OAM_LIBRARY_MODALITIES", raising=False)
+    original = load_config(path)
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", modalities)
+
+    resolved = load_config(path)
+
+    assert resolved.config.resource_page_embeddings_enabled is images_enabled
+    assert resolved.config.resource.enable_img_embedding is images_enabled
+    assert resolved.config.resource.library_modalities == (
+        ("text", "image") if images_enabled else ("text",)
+    )
+    embedding = resolved.config.models.embedding
+    assert embedding is not None
+    assert (ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities) is images_enabled
+    assert (resolved.sha256 != original.sha256) is (images_enabled != image_configured)
+
+
+@pytest.mark.parametrize("modalities", ["image", "text,video", "text,,image", "text,text"])
+def test_library_modalities_rejects_unsupported_values(monkeypatch, modalities):
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", modalities)
+
+    with pytest.raises(ConfigurationError, match="OAM_LIBRARY_MODALITIES"):
+        load_config(REPOSITORY_ROOT / "configs" / "oam.yaml")
 
 
 @pytest.mark.parametrize(

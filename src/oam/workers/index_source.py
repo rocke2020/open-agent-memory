@@ -466,16 +466,19 @@ def _embed_facts(store, models, group_id, texts, checkpoint, replay=None):
         return ()
     config = store.config
     prefix = _indexing_snapshot(store).get("passage_prefix") or ""
-    single_input = (
+    admission = _embedding_admission(config, models)
+    # Keep the ordinal key used by existing KinFRA checkpoints, even for a one-fact group.
+    legacy_singleton_keys = (
         config.models.embedding is not None
         and config.models.embedding.protocol == "kinfra_multimodal"
     )
-    batches = ((text,) for text in texts) if single_input else (texts,)
     vectors = []
-    for ordinal, batch in enumerate(batches):
-        batch_id = stable_id("facts_batch", [group_id, ordinal] if single_input else [group_id])
+    prefixed = (prefix + text for text in texts) if prefix else texts
+    for offset, batch in admission.text_batches(prefixed, allow_trimming=True):
+        key = [group_id, offset] if legacy_singleton_keys or len(batch) < len(texts) else [group_id]
+        batch_id = stable_id("facts_batch", key)
         embedding_texts = (
-            _embedding_admission(config, models).prepare_passages(batch, prefix)
+            admission.prepare_passages(texts[offset : offset + len(batch)], prefix)
             if prefix
             else batch
         )
@@ -565,10 +568,6 @@ def _verify_replies(store, models, request, fact_ids, diagnostics):
 
 def _index_interaction(config, store, models, request):
     prefix = _indexing_snapshot(store).get("passage_prefix") or ""
-    single_input = (
-        config.models.embedding is not None
-        and config.models.embedding.protocol == "kinfra_multimodal"
-    )
     saved_passages, saved_facts, extraction_diagnostics, unfinished = store.resume_source()
     if extraction_diagnostics:
         with store.transaction() as connection:
@@ -902,20 +901,22 @@ def _index_interaction(config, store, models, request):
     published = {}
     extraction_executor = ThreadPoolExecutor(max_workers=capacity, thread_name_prefix="oam-extract")
     try:
-        batch_size = 1 if single_input else PASSAGE_EMBED_BATCH_SIZE
-        for offset in range(0, len(prepared), batch_size):
-            batch = prepared[offset : offset + batch_size]
+        admission = _embedding_admission(config, models)
+        texts = (prefix + chunk.text for _, chunk, _, _, _, _ in prepared)
+        for offset, embedding_texts in admission.text_batches(
+            texts, max_items=PASSAGE_EMBED_BATCH_SIZE, allow_trimming=not prefix
+        ):
+            batch = prepared[offset : offset + len(embedding_texts)]
             if all(item[0] in saved_facts for item in batch):
                 for item in batch:
                     publish_replays(item[0])
                 continue
-            texts = tuple(prefix + chunk.text for _, chunk, _, _, _, _ in batch)
             batch_id = stable_id("passage_batch", [item[0] for item in batch])
             embedded = checkpoint(
                 "passage:" + batch_id,
-                texts,
-                lambda texts=texts: _embed_source_passages(
-                    store, models, texts, preserve_input=bool(prefix)
+                embedding_texts,
+                lambda inputs=embedding_texts: _embed_source_passages(
+                    store, models, inputs, preserve_input=bool(prefix)
                 ),
             )
             for (

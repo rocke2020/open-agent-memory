@@ -25,11 +25,17 @@ from oam.models.preflight import (
 
 
 @pytest.mark.parametrize(
-    ("image_embedding", "image_vector"),
-    [(False, None), (True, [0.25, 0.75]), (True, [0.25])],
+    ("image_embedding", "image_vector", "limit", "text_requests"),
+    [
+        (False, None, {}, [2]),
+        (True, [0.25, 0.75], {}, [2]),
+        (True, [0.25], {}, [2]),
+        (False, None, {"max_request_items": 1}, [1, 1]),
+        (False, None, {"max_request_tokens": 9}, [1, 1]),
+    ],
 )
 def test_preflight_checks_configured_png_embedding_over_the_same_endpoint(
-    image_embedding, image_vector
+    image_embedding, image_vector, limit, text_requests
 ):
     embedding = EmbeddingModelBinding.model_validate(
         {
@@ -40,6 +46,7 @@ def test_preflight_checks_configured_png_embedding_over_the_same_endpoint(
             "capabilities": ["embeddings", "image_embeddings"]
             if image_embedding
             else ["embeddings"],
+            **limit,
         }
     )
     models = ModelsConfig(embedding=embedding)
@@ -59,9 +66,8 @@ def test_preflight_checks_configured_png_embedding_over_the_same_endpoint(
         body = json.loads(request.content)
         assert body["model"] == "synthetic-embedder"
         if "input" in body:
-            calls.append("text")
-            assert len(body["input"]) == 2
-            vectors = [[0.1, 0.2], [0.3, 0.4]]
+            calls.append(len(body["input"]))
+            vectors = [[0.1, 0.2]] * len(body["input"])
         else:
             calls.append("image")
             assert image_embedding and body["image_tokens"] == 560
@@ -86,9 +92,41 @@ def test_preflight_checks_configured_png_embedding_over_the_same_endpoint(
             required_roles=frozenset({"embedding"}),
         )
     result = next(role for role in report.roles if role.role == "embedding")
-    assert calls == (["text", "image"] if image_embedding else ["text"])
+    assert calls == text_requests + (["image"] if image_embedding else [])
     assert ("image_embeddings:" in result.detail) is image_embedding
     assert report.runnable is (image_vector != [0.25])
+
+
+@pytest.mark.parametrize("invalid", ["wrong-width", "zero", "error-envelope"])
+def test_single_item_preflight_rejects_vectors_runtime_cannot_use(tmp_path, invalid):
+    path = tmp_path / "operator.yaml"
+    path.write_text(
+        "index:\n  embedding_dimensions: 2\nmodels:\n  embedding:\n    max_request_items: 1\n"
+    )
+    config = load_config(path, environment={}).config
+    env = {
+        "OAM_EMBEDDING_URL": "https://embedding.example/v1",
+        "OAM_EMBEDDING_KEY": "synthetic",
+        "OAM_EMBEDDING_MODEL": "single-item-embedder",
+    }
+
+    def handler(request):
+        assert len(json.loads(request.content)["input"]) == 1
+        vector = {"wrong-width": [1.0], "zero": [0.0, 0.0]}.get(invalid, [1.0, 0.0])
+        body = {"data": [{"index": 0, "embedding": vector}]}
+        if invalid == "error-envelope":
+            body["error"] = {"message": "the request was rejected"}
+        return httpx.Response(200, json=body)
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as http:
+        report = run_model_preflight(
+            config.models,
+            env,
+            OpenAICompatibleProbeClient(http=http, config=config, environment=env),
+            required_roles=frozenset({"embedding"}),
+        )
+
+    assert not report.runnable
 
 
 def _models() -> ModelsConfig:

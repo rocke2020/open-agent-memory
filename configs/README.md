@@ -14,8 +14,10 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Deployment settings can override the YAML recall mode and three context budgets. [Collection settings](../docs/api.md#collection-retrieval-settings) take priority over deployment settings. Explicit request options take precedence over both. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
 4. `resource.enable_img_embedding` defaults to true and takes effect when `models.embedding.capabilities` includes `image_embeddings`. This enables pixel indexing for image uploads and permits Resource page projections in a suitable generation. The plain-text opening recipe and PDF layout grouping have separate switches.
-5. Set `index.generation_token_budget` for bounded L1/L2 indexing. For Chat, declare the maximum output the provider enforces when no output limit is sent, including reasoning, in `models.vlm.provider_output_token_bound`. OAM uses it only for local reservations. Dispatched and uncertain calls keep their reservation. Report measured usage separately.
+5. Set `index.generation_token_budget` for bounded L1/L2 indexing. For Chat and Gemini, declare the maximum output the provider enforces when no output limit is sent, including reasoning, in `models.vlm.provider_output_token_bound`. OAM uses it only for local reservations. Dispatched and uncertain calls keep their reservation. Report measured usage separately.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
+
+Library web uploads allow text and image files by default. Set `OAM_LIBRARY_MODALITIES=text` to reject local image uploads in the Library and use a text-only embedding endpoint. Set `OAM_LIBRARY_MODALITIES=text,image` to allow image uploads and declare an endpoint that embeds text and images in the same vector space. The setting overrides `resource.library_modalities`, `resource.enable_img_embedding` and the image capability of `models.embedding`. An unset or blank value uses YAML. Text and PDF uploads keep their ordinary extraction rules. Light-mode images and PDF pages without usable text require image embeddings. Existing index-generation requirements apply to page and whole-document projections. Drain accepted work before switching both the API and workers. With Helm, supply the same value in the model Secret that both workloads consume.
 
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
 
@@ -30,16 +32,17 @@ The five generative **roles** are extraction, insights, abstract, profile and pl
 | `openai_chat` | API base, commonly ending in `/v1` | `/chat/completions` | Chat messages and JSON-object format. The request omits all output-limit fields. |
 | `openai_responses` | API base, commonly ending in `/v1` | `/responses` | Instructions plus typed input, JSON-object format, `store: false`. No output-token ceiling is sent. |
 | `anthropic_messages` | Origin/base without duplicate `/v1` | `/v1/messages` | System and Messages content, `anthropic-version: 2023-06-01`, and the required `max_tokens`. |
+| `gemini_generate_content` | Gemini Developer API base ending in `/v1beta` | `/models/{model}:generateContent` | Native text and image parts, JSON output and provider-default reasoning. |
 
-Chat/Responses use Bearer credentials. Messages uses `x-api-key`. URLs must be HTTP(S), with valid ports and no userinfo, query or fragment. Model identifiers pass through unchanged. Operators select compatible providers, protocols and effort levels.
+Chat/Responses use Bearer credentials. Messages uses `x-api-key` and native Gemini uses `x-goog-api-key`. URLs must be HTTP(S), with valid ports and no userinfo, query or fragment. Operators select compatible providers, protocols and effort levels.
 
-| `models.vlm.reasoning_mode` | Chat | Responses | Messages |
-| --- | --- | --- | --- |
-| `legacy_chat` (default) | `none` sends `thinking: {type: disabled}` and omits `reasoning_effort`. The `low`, `high` and `max` levels send `thinking: {type: enabled}` plus exact `reasoning_effort`. | Rejected. | Rejected. |
-| `effort` | Sends exact `reasoning_effort`, including `none`. Omits `thinking`. | Sends `reasoning: {effort: <level>}`. | Sends `output_config: {effort: <level>}`. `none` is rejected. |
-| `provider_default` | Omits `thinking` and `reasoning_effort`. | Omits `reasoning`. | Omits `output_config`. |
+| `models.vlm.reasoning_mode` | Chat | Responses | Messages | Gemini |
+| --- | --- | --- | --- | --- |
+| `legacy_chat` (default) | `none` sends `thinking: {type: disabled}` and omits `reasoning_effort`. The `low`, `high` and `max` levels send `thinking: {type: enabled}` plus exact `reasoning_effort`. | Rejected. | Rejected. | Rejected. |
+| `effort` | Sends exact `reasoning_effort`, including `none`. Omits `thinking`. | Sends `reasoning: {effort: <level>}`. | Sends `output_config: {effort: <level>}`. `none` is rejected. | Rejected. |
+| `provider_default` | Omits `thinking` and `reasoning_effort`. | Omits `reasoning`. | Omits `output_config`. | Omits `thinkingConfig`. |
 
-`reasoning_split: null` omits the field. Chat sends explicit `true` or `false` unchanged in every reasoning mode. Responses and Messages require `null`. A role still needs non-null effort under `provider_default`, although its level is not sent. Embedding/reranker inherit reasoning fields but require legacy_chat and null split. They send no generation controls.
+`reasoning_split: null` omits the field. Chat sends explicit `true` or `false` unchanged in every reasoning mode. Responses, Messages and Gemini require `null`. A role needs non-null effort to run under `provider_default`. Embedding and reranker bindings require `legacy_chat` and null split. They omit generation controls.
 
 Each protocol example inherits the other model settings and the role effort levels.
 
@@ -69,7 +72,18 @@ models:
 
 Embedding openai_compatible appends `/embeddings`. Compatible reranking appends `/rerank`. DashScope appends `/services/rerank/text-rerank/text-rerank` unless the URL already ends in that full path and sends native input/parameters. Resource text_image additionally sends selected page images. Decision uses separate fixed system_one protocol. It defaults inactive and also resolves inactive if its model variable is blank.
 
-Embedding tokenizer auto selects a recognized Qwen counter, OpenAI cl100k_base, or otherwise o200k_base. Scalar openai/qwen select counters and auto per-input caps of 8,192/32,768. Null uses the general tokenizer. Object form uses the general tokenizer fields. Auto input caps are 8,192 for OpenAI/unknown models and 32,768 for recognized Qwen3/Tencent KinFRA text models. Auto request bounds independently follow model ID: OpenAI gets 300,000 tokens/2,048 items. KinFRA text gets 128 items. Other request bounds remain unset. Positive integers override caps. Null removes that local cap. Passage inputs can trim while retaining passage text. Recall embeds the complete query with its prefix. When it exceeds the embedding limit, recall skips the embedding request and reports degradation. Whole batches reject before HTTP when request bounds are exceeded. Local counters do not prove serving parity.
+For Google’s native API, set `VLM_BASE_URL` and `OAM_EMBEDDING_URL` to `https://generativelanguage.googleapis.com/v1beta`. Set each binding’s model and key independently. Use a text-and-image Gemini generation model and an embedding model such as `gemini-embedding-2` for image inputs. `gemini_embed_content` sends one request entry per text passage or image to `/models/{model}:batchEmbedContents` and requests `index.embedding_dimensions` for each vector. Enable `OAM_LIBRARY_MODALITIES=text,image` for a multimodal embedding model. [Gemini generation](https://ai.google.dev/api/generate-content) · [Gemini embeddings](https://ai.google.dev/api/embeddings)
+
+```yaml
+models:
+  vlm:
+    protocol: gemini_generate_content
+    reasoning_mode: provider_default
+  embedding:
+    protocol: gemini_embed_content
+```
+
+Embedding tokenizer auto selects a recognized Qwen counter, OpenAI cl100k_base, or otherwise o200k_base. Scalar openai/qwen select counters and auto per-input caps of 8,192/32,768. Null uses the general tokenizer. Object form uses the general tokenizer fields. Auto input caps are 8,192 for OpenAI/unknown models and 32,768 for recognized Qwen3/Tencent KinFRA text models. Auto request bounds independently follow model ID: OpenAI gets 300,000 tokens/2,048 items. KinFRA text gets 128 items. Other request bounds remain unset. Positive integers override caps. Null removes that local cap. Passage inputs can trim while retaining passage text. Recall embeds the complete query with its prefix. When it exceeds the embedding limit, recall skips the embedding request and reports degradation. Indexing and CLI preflight split ordered texts at the request bounds. KinFRA multimodal returns one fused vector per request, so its effective item limit is always one. Local counters do not prove serving parity.
 
 ## Complete field reference
 
@@ -109,6 +123,7 @@ Upgrade all API and worker replicas before selecting Light. Set `resource.indexi
 | `resource.pdf_markdown_method` | `local`, `vlm`, `mineru` | `local` | Automatic Markdown method for every page of a newly accepted PDF. A PDF upload may override it with `pdf_markdown_method`. Local needs no model, VLM uses the extraction vision binding, and MinerU requires its local Basic installation on workers. Each source version retains its selection. |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` formats Resource passage input as `title: FILENAME &#124; text: PASSAGE`, using `none` when there is no filename. Use the matching query prefix. Citations still quote the original evidence. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | On a new index generation, prepend up to the first 40 words of a plain-text Resource to passage embedding input when the opening and passage text fit the embedding limits. |
+| `resource.library_modalities` | `[text]` or `[text, image]` | `[text, image]` | Controls direct image uploads in the web Library. `OAM_LIBRARY_MODALITIES` takes precedence. |
 | `resource.enable_img_embedding` | boolean | `true` | Enable pixel embeddings for uploaded images and supported figures, plus PDF page image/text vectors and eligible whole-text Resource vectors. Requires `image_embeddings` on `models.embedding`. Without pixel indexing, standalone PNG and JPEG uploads use vision-generated text in Default mode. |
 | `resource.pdf_layout_text_grouping` | boolean | `false` | Group native PDF text by detected layout, such as table rows, and embed the full-page image. Requires `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. Newly accepted PDFs use the collection's current generation. The built-in parser supplies layout, with ordinary text units as a fallback. |
 | `resource.page_decision_enabled` | boolean | `true` | Use an active decision route to rank eligible Resource pages in Normal recall. |
@@ -436,8 +451,8 @@ For [separate Inspector sign-in](../docs/authentication.md#separate-inspector-si
 | --- | --- | --- | --- |
 | `models` | object | mapping | Nested settings. Child fields follow. |
 | `models.vlm` | object or null | mapping | Every generative role uses this shared VLM binding. |
-| `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages" | `"openai_chat"` | Generative protocol: openai_chat, openai_responses or anthropic_messages. |
-| `models.vlm.provider_output_token_bound` | integer ≥ 1024 or null | `null` | Strict Chat indexing requires a provider-enforced bound for accounting only. Messages sends this as the required `max_tokens`, defaulting to 128,000. Set it to a supported value for the selected endpoint and model. |
+| `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages", "gemini_generate_content" | `"openai_chat"` | Selects the generation request and response format. |
+| `models.vlm.provider_output_token_bound` | integer ≥ 1024 or null | `null` | Strict Chat and Gemini indexing requires a provider-enforced bound for accounting only. Messages sends this as the required `max_tokens`, defaulting to 128,000. Set it to a supported value for the selected endpoint and model. |
 | `models.vlm.reasoning_split` | boolean or null | `null` | Chat-only extension: null omits it. True and false are sent exactly. |
 | `models.vlm.reasoning_mode` | "legacy_chat", "effort", "provider_default" | `"legacy_chat"` | legacy_chat preserves existing requests. Effort sends protocol-native effort. Provider_default omits controls. |
 | `models.vlm.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
@@ -451,7 +466,7 @@ For [separate Inspector sign-in](../docs/authentication.md#separate-inspector-si
 | `models.reasoning_effort.profile` | "none", "low", "high", "max" or null | `"low"` | Enable Profile generation, including explicit and automatic refresh, with a non-null effort. Wire behavior follows `models.vlm.reasoning_mode`. |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" or null | `null` | Enable planner with none/low/high/max, or disable with null. Wire behavior follows VLM reasoning_mode. |
 | `models.embedding` | object or null | mapping | Text and optional image embedding binding. |
-| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal" | `"openai_compatible"` | Appends `/embeddings` or `/embeddings/multimodal` respectively. [Kinfra setup](../docs/operations.md#vector-index-policy) |
+| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal", "gemini_embed_content" | `"openai_compatible"` | Selects `/embeddings`, `/embeddings/multimodal` or `/models/{model}:batchEmbedContents`. [Kinfra setup](../docs/operations.md#vector-index-policy) |
 | `models.embedding.model` | string length ≥ 1 or null | `null` | Literal provider model identifier. Exactly one model/model_env required. Clear inherited model_env with null. |
 | `models.embedding.model_env` | string length ≥ 1 or null | `"OAM_EMBEDDING_MODEL"` | Environment-variable name holding provider model identifier. Mutually exclusive with model. |
 | `models.embedding.endpoint_env` | string length ≥ 1 | `"OAM_EMBEDDING_URL"` | Environment-variable name holding HTTP(S) base URL. Protocol paths are appended as described above. |
@@ -488,7 +503,7 @@ For EmbeddingGemma 2, use a 768-dimensional compatible index. Its model defaults
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
-Workload `max_output_tokens` settings guide the prompt at 85% of the value, rounded down. Shorter task targets still apply. Chat and Responses omit hard output limits. Messages uses its separate provider bound. Strict indexing reserves request bytes plus the provider bound, rejects Chat without a declared bound and does not support Responses. The source operation pins its budget and preserves completed checkpoints on refusal.
+Workload `max_output_tokens` settings guide the prompt at 85% of the value, rounded down. Shorter task targets still apply. Chat, Responses and Gemini omit hard output limits. Messages uses its separate provider bound. Strict indexing reserves request bytes plus the provider bound, rejects Chat and Gemini without a declared bound and does not support Responses. The source operation pins its budget and preserves completed checkpoints on refusal.
 
 The API reports `none`, `shared_key` or `api_key` in `GET /v1/capabilities`. Keep keyless access private. Shared root credentials authorize access within their tenant. Personal keys bind a single user. See [bootstrap and authentication](../docs/operations.md#3-bootstrap-and-credentials).
 

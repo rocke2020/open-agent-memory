@@ -14,8 +14,10 @@
 2. 在 `search.fast`、`search.normal` 或 `search.deep` 下调整召回。请求省略召回模式时使用 `search.default_recall_level`。部署设置可覆盖 YAML 中的召回模式和三种模式的上下文预算。[集合设置](../docs/zh/api.md#集合检索设置)优先于部署设置。显式请求选项优先于这两层设置。仅修改召回配置可复用现有索引。[Inspector 运维设置](../docs/zh/memory-web-ui.md#4-管理召回默认设置)
 3. 通过 `models.vlm`、`models.embedding` 以及可选的 `models.reranker`、`models.decision` 选择模型路由。以 `_env` 结尾的字段填写环境变量名。VLM、向量模型和重排器必须在 `model` 与 `model_env` 中恰好设置一项。用固定模型标识替换继承的模型环境变量时，将 `model_env` 设为 `null`。
 4. `resource.enable_img_embedding` 默认为 true。当 `models.embedding.capabilities` 包含 `image_embeddings` 时生效，为上传图像建立像素索引，并允许在符合条件的代次中建立 Resource 页面投影。纯文本开头及 PDF 版面分组各有独立开关。
-5. 设置 `index.generation_token_budget` 可限制每个来源、版本与代次的 L1/L2 生成预算。Chat 必须在 `models.vlm.provider_output_token_bound` 声明省略输出限制时服务商保证的最大生成量，包含推理。该值仅用于本地预留。请求已发出或结果未知时保留预留额度，实际用量单独计量。
+5. 设置 `index.generation_token_budget` 可限制每个来源、版本与代次的 L1/L2 生成预算。Chat 和 Gemini 必须在 `models.vlm.provider_output_token_bound` 声明省略输出限制时服务商保证的最大生成量，包含推理。该值仅用于本地预留。请求已发出或结果未知时保留预留额度，实际用量单独计量。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
+
+资料库网页默认允许上传文本和图像文件。设置 `OAM_LIBRARY_MODALITIES=text` 后，网页拒绝上传本地图像文件，向量端点仅需支持文本。设置 `OAM_LIBRARY_MODALITIES=text,image` 后，允许上传图像，端点须将文本和图像嵌入同一向量空间。此设置覆盖 `resource.library_modalities`、`resource.enable_img_embedding` 和 `models.embedding` 的图像能力。未设置或留空时沿用 YAML。文本和 PDF 上传沿用原有提取规则。轻量模式下，图像和没有可用文本的 PDF 页面需要图像嵌入。页面和全文投影仍须满足现有索引代次条件。先处理完已接收的任务，再同步切换 API 和 worker。使用 Helm 时，在两个工作负载共用的模型 Secret 中配置该值。
 
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
 
@@ -30,16 +32,17 @@
 | `openai_chat` | API 基础 URL，通常以 `/v1` 结尾 | `/chat/completions` | 使用 Chat 消息与 JSON 对象格式。请求省略所有输出限制字段。 |
 | `openai_responses` | API 基础 URL，通常以 `/v1` 结尾 | `/responses` | 指令与带类型的输入、JSON 对象格式及 `store: false`。省略输出 token 上限。 |
 | `anthropic_messages` | 源站或基础 URL，避免重复 `/v1` | `/v1/messages` | 使用系统指令、Messages 内容、`anthropic-version: 2023-06-01` 和协议必需的 `max_tokens`。 |
+| `gemini_generate_content` | 以 `/v1beta` 结尾的 Gemini Developer API 基址 | `/models/{model}:generateContent` | 原生文本和图像输入、JSON 输出，并沿用服务商默认推理设置。 |
 
-Chat 和 Responses 使用 Bearer 凭据，Messages 使用 `x-api-key`。URL 必须使用 HTTP(S)，端口必须有效，且不得包含用户信息、查询参数或片段。模型标识原样传递。运维人员需选择相互兼容的供应商、协议和推理强度。
+Chat 和 Responses 使用 Bearer 凭据，Messages 使用 `x-api-key`，原生 Gemini 使用 `x-goog-api-key`。URL 必须使用 HTTP(S)，端口必须有效，且不得包含用户信息、查询参数或片段。运维人员需选择相互兼容的供应商、协议和推理强度。
 
-| `models.vlm.reasoning_mode` | Chat | Responses | Messages |
-| --- | --- | --- | --- |
-| `legacy_chat`（默认） | `none` 发送 `thinking: {type: disabled}`，省略 `reasoning_effort`。`low`、`high` 和 `max` 发送 `thinking: {type: enabled}`，并原样发送 `reasoning_effort`。 | 拒绝。 | 拒绝。 |
-| `effort` | 原样发送 `reasoning_effort`，包括 `none`，省略 `thinking`。 | 发送 `reasoning: {effort: <level>}`。 | 发送 `output_config: {effort: <level>}`，拒绝 `none`。 |
-| `provider_default` | 省略 `thinking` 和 `reasoning_effort`。 | 省略 `reasoning`。 | 省略 `output_config`。 |
+| `models.vlm.reasoning_mode` | Chat | Responses | Messages | Gemini |
+| --- | --- | --- | --- | --- |
+| `legacy_chat`（默认） | `none` 发送 `thinking: {type: disabled}`，省略 `reasoning_effort`。`low`、`high` 和 `max` 发送 `thinking: {type: enabled}`，并原样发送 `reasoning_effort`。 | 拒绝。 | 拒绝。 | 拒绝。 |
+| `effort` | 原样发送 `reasoning_effort`，包括 `none`，省略 `thinking`。 | 发送 `reasoning: {effort: <level>}`。 | 发送 `output_config: {effort: <level>}`，拒绝 `none`。 | 拒绝。 |
+| `provider_default` | 省略 `thinking` 和 `reasoning_effort`。 | 省略 `reasoning`。 | 省略 `output_config`。 | 省略 `thinkingConfig`。 |
 
-`reasoning_split: null` 会省略该字段。Chat 在所有推理模式下均原样发送显式的 `true` 或 `false`。Responses 和 Messages 要求使用 `null`。在 `provider_default` 下，角色仍需配置非 `null` 的推理强度，发送请求时省略该值。向量模型和重排器继承推理字段，要求 `legacy_chat` 和 `reasoning_split: null`，请求中省略生成控制参数。
+`reasoning_split: null` 会省略该字段。Chat 在所有推理模式下均原样发送显式的 `true` 或 `false`。Responses、Messages 和 Gemini 要求使用 `null`。在 `provider_default` 下，角色需配置非 `null` 的推理强度才会启用。向量模型和重排器要求 `legacy_chat` 和 `reasoning_split: null`，请求中省略生成控制参数。
 
 每段协议示例均继承其余模型设置和各角色的推理强度。
 
@@ -69,7 +72,18 @@ models:
 
 向量模型使用 `openai_compatible` 时追加 `/embeddings`，OpenAI 兼容重排追加 `/rerank`。DashScope 追加 `/services/rerank/text-rerank/text-rerank`，URL 已以完整路径结尾时直接使用，并发送其原生的 input 和 parameters。Resource 的 `text_image` 模式还会发送选中的页面图像。决策模型使用独立的固定协议 `system_one`，默认禁用，模型环境变量为空时也不会启用。
 
-向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。段落输入可能截断，但必须保留段落正文。召回对带前缀的完整查询生成向量。超出向量输入上限时，跳过向量请求并报告降级。整批请求超限时也在发出 HTTP 请求前拒绝。本地计数无法验证它与服务端计数一致。
+使用 Google 原生 API 时，将 `VLM_BASE_URL` 和 `OAM_EMBEDDING_URL` 设为 `https://generativelanguage.googleapis.com/v1beta`，并分别配置两个绑定的模型和密钥。生成模型应同时支持文本和图像。需要嵌入图像时，可使用 `gemini-embedding-2` 并设置 `OAM_LIBRARY_MODALITIES=text,image`。`gemini_embed_content` 向 `/models/{model}:batchEmbedContents` 提交请求，每个文本段落或图像对应一条记录，并按 `index.embedding_dimensions` 请求向量维度。[Gemini 生成](https://ai.google.dev/api/generate-content) · [Gemini 嵌入](https://ai.google.dev/api/embeddings)
+
+```yaml
+models:
+  vlm:
+    protocol: gemini_generate_content
+    reasoning_mode: provider_default
+  embedding:
+    protocol: gemini_embed_content
+```
+
+向量 tokenizer 设为 `auto` 时，识别到 Qwen 模型使用 Qwen 计数器，识别到 OpenAI 模型使用 `cl100k_base`，其余使用 `o200k_base`。标量 `openai` 和 `qwen` 分别选择对应计数器和 8,192、32,768 的单条输入自动上限。`null` 使用通用 tokenizer，对象形式使用通用 tokenizer 的字段。自动输入上限对 OpenAI 和未知模型为 8,192，对可识别的 Qwen3 和 Tencent KinFRA 文本模型为 32,768。整批请求的自动上限独立按模型标识确定。OpenAI 限 300,000 tokens、2,048 条，KinFRA 文本模型限 128 条，其余整批上限未设置。正整数覆盖对应上限，`null` 取消对应的本地上限。段落输入可能截断，但必须保留段落正文。召回对带前缀的完整查询生成向量。超出向量输入上限时，跳过向量请求并报告降级。索引和 CLI 预检按请求上限将有序文本分批。KinFRA 多模态每次只返回一个融合向量，因此条数上限固定为一。本地计数无法验证它与服务端计数一致。
 
 ## 完整字段参考
 
@@ -109,6 +123,7 @@ models:
 | `resource.pdf_markdown_method` | `local`、`vlm`、`mineru` | `local` | 自动转换新接收 PDF 全部物理页的方法。可在上传时用 `pdf_markdown_method` 覆盖。Local 不调用模型，VLM 使用视觉提取模型，MinerU 要求工作进程安装本地 Basic 引擎。原件版本保留接收时的选择。 |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` 将 Resource 段落的向量输入格式设为 `title: FILENAME &#124; text: PASSAGE`，没有文件名时使用 `none`。请设置匹配的查询前缀。引用仍使用原始证据。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 在新索引代次中，若开头和段落正文合计符合向量输入限制，则在纯文本 Resource 段落的向量输入前加上原文开头最多 40 个词。 |
+| `resource.library_modalities` | `[text]` 或 `[text, image]` | `[text, image]` | 控制网页资料库能否直接上传图像。`OAM_LIBRARY_MODALITIES` 优先生效。 |
 | `resource.enable_img_embedding` | 布尔值 | `true` | 为上传图像和受支持的内嵌图像启用像素向量，同时启用 PDF 页面图像和文本向量及符合条件的整篇 Resource 文本向量。要求 `models.embedding` 具备 `image_embeddings` 能力。未启用像素索引时，默认模式下独立上传的 PNG 和 JPEG 使用视觉模型生成的文本。 |
 | `resource.pdf_layout_text_grouping` | 布尔值 | `false` | 按检测到的版面结构（如表格行）对 PDF 原生文本分组，并为整页图像生成向量。需要开启 `resource.enable_img_embedding` 并配置具备 `image_embeddings` 能力的绑定。新接收的 PDF 使用集合当前的索引代次。内置 PDF 解析器提供版面分组，无可用版面结构时可使用普通文本单元。 |
 | `resource.page_decision_enabled` | 布尔值 | `true` | 在 Normal 召回中使用已激活的决策路由为符合条件的 Resource 页面排序。 |
@@ -436,8 +451,8 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | --- | --- | --- | --- |
 | `models` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `models.vlm` | 对象 或 null | 映射 | 所有生成式角色共用此 VLM 绑定。 |
-| `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages" | `"openai_chat"` | 生成协议支持 `openai_chat`、`openai_responses` 和 `anthropic_messages`。 |
-| `models.vlm.provider_output_token_bound` | 整数 ≥ 1024 或 null | `null` | Chat 严格预算要求声明服务商保证的输出上限，仅做本地预留。Messages 将其作为必填 `max_tokens`，默认 128,000。请根据服务商与模型支持的上限设置。 |
+| `models.vlm.protocol` | "openai_chat", "openai_responses", "anthropic_messages", "gemini_generate_content" | `"openai_chat"` | 选择生成请求和响应格式。 |
+| `models.vlm.provider_output_token_bound` | 整数 ≥ 1024 或 null | `null` | Chat 和 Gemini 的严格预算要求声明服务商保证的输出上限，仅做本地预留。Messages 将其作为必填 `max_tokens`，默认 128,000。请根据服务商与模型支持的上限设置。 |
 | `models.vlm.reasoning_split` | 布尔值 或 null | `null` | 仅 Chat 协议支持此扩展。`null` 时省略，`true` 和 `false` 原样发送。 |
 | `models.vlm.reasoning_mode` | "legacy_chat", "effort", "provider_default" | `"legacy_chat"` | `legacy_chat` 沿用现有请求方式，`effort` 发送协议原生的推理强度设置，`provider_default` 省略推理控制参数。 |
 | `models.vlm.model` | 字符串长度 ≥ 1 或 null | `null` | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |
@@ -451,7 +466,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `models.reasoning_effort.profile` | "none", "low", "high", "max" 或 null | `"low"` | 非 null 值启用 Profile 生成，包括显式和自动刷新。请求参数由 `models.vlm.reasoning_mode` 决定。 |
 | `models.reasoning_effort.planner` | "none", "low", "high", "max" 或 null | `null` | 使用 `none`、`low`、`high` 或 `max` 启用查询分解，设为 `null` 时禁用。请求中发送的参数由 VLM 的 `reasoning_mode` 决定。 |
 | `models.embedding` | 对象 或 null | 映射 | 文本向量绑定，可选启用图像向量。 |
-| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal" | `"openai_compatible"` | 分别追加 `/embeddings` 或 `/embeddings/multimodal`。[Kinfra 配置](../docs/zh/operations.md#向量索引策略) |
+| `models.embedding.protocol` | "openai_compatible", "kinfra_multimodal", "gemini_embed_content" | `"openai_compatible"` | 分别使用 `/embeddings`、`/embeddings/multimodal` 或 `/models/{model}:batchEmbedContents`。[Kinfra 配置](../docs/zh/operations.md#向量索引策略) |
 | `models.embedding.model` | 字符串长度 ≥ 1 或 null | `null` | 直接指定供应商模型标识。`model` 和 `model_env` 必须且只能配置一项。将继承的 `model_env` 设为 `null` 可清除该值。 |
 | `models.embedding.model_env` | 字符串长度 ≥ 1 或 null | `"OAM_EMBEDDING_MODEL"` | 保存供应商模型标识的环境变量名称，与 `model` 互斥。 |
 | `models.embedding.endpoint_env` | 字符串长度 ≥ 1 | `"OAM_EMBEDDING_URL"` | 保存 HTTP(S) 基础 URL 的环境变量名称。协议路径按上文说明追加。 |
@@ -488,7 +503,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 
-工作负载中的 `max_output_tokens` 只用于提示词，目标为参考值的 85%，向下取整，保留更短的任务要求。Chat 与 Responses 不发送输出长度参数。Messages 使用单独的服务端上限。严格索引预算按请求字节数和服务端上限预留，Chat 未声明上限或使用 Responses 时拒绝派发。预算不足时保留已完成的检查点。
+工作负载中的 `max_output_tokens` 只用于提示词，目标为参考值的 85%，向下取整，保留更短的任务要求。Chat、Responses 和 Gemini 省略输出长度参数。Messages 使用单独的服务端上限。严格索引预算按请求字节数和服务端上限预留，Chat 或 Gemini 未声明上限时拒绝派发。Responses 暂不支持严格索引预算。预算不足时保留已完成的检查点。
 
 从 `GET /v1/capabilities` 可查看生效模式 `none`、`shared_key` 或 `api_key`。无密钥服务仅限私有环境访问。共享根密钥可访问所属租户内的用户，个人密钥仅绑定一个用户。详见[初始化与凭据](../docs/zh/operations.md#3-初始化与凭据)。
 

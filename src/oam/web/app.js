@@ -311,6 +311,7 @@
   let pendingResourceListTitles = null;
   const state = {
     authMode: null,
+    libraryImages: false,
     webLogin: null, // Unknown until capability discovery succeeds.
     directory: null,
     credential: "",
@@ -5087,6 +5088,15 @@
     file.focus();
   }
 
+  async function isImageUpload(file) {
+    if (file.type.startsWith("image/") || /\.(png|jpe?g|gif|bmp|webp|svg|tiff?|ico|dib|icns|sgi|jp2)$/i.test(file.name)) return true;
+    if (file.type && file.type !== "application/octet-stream") return false;
+    // Match the upload API's PNG/JPEG fallback for files without a recognized type.
+    const header = await file.slice(0, 8).arrayBuffer();
+    const signature = String.fromCharCode(...new Uint8Array(header));
+    return signature === "\x89PNG\r\n\x1a\n" || signature.startsWith("\xff\xd8\xff");
+  }
+
   async function showResourceForm(existing = null) {
     const requestId = ++state.detailRequest;
     const generation = state.generation;
@@ -5147,7 +5157,7 @@
       urlField.hidden = method.value !== "url";
       mediaField.hidden = method.value !== "url";
       fileField.hidden = method.value !== "file";
-      imagesField.hidden = fileField.hidden || !/\.(md|markdown|mdown|mkd)$/i.test(file.files[0]?.name || "");
+      imagesField.hidden = !state.libraryImages || fileField.hidden || !/\.(md|markdown|mdown|mkd)$/i.test(file.files[0]?.name || "");
     };
     file.addEventListener("change", () => { images.value = ""; update(); });
     method.addEventListener("change", update);
@@ -5193,10 +5203,18 @@
         body = JSON.stringify({ profile_data_id: name.value.trim(), subtype: subtype.value, content,
           source_revision: revision.value.trim() || null, as_of: asOf.value.trim() || null });
       } else if (method.value === "file") {
-        if (!file.files.length) { status(msg("Select an original file."), true); return; }
+        const selected = file.files[0];
+        if (!selected) { status(msg("Select an original file."), true); return; }
+        if (!state.libraryImages) {
+          let image;
+          try { image = await isImageUpload(selected); }
+          catch (error) { if (form.isConnected) showError(error); return; }
+          if (!form.isConnected || state.draftKey !== headers["Idempotency-Key"]) return;
+          if (image) { status(msg("Image uploads are disabled for this Library."), true); return; }
+        }
         body = new FormData();
         body.append("metadata", JSON.stringify(metadata));
-        body.append("original", file.files[0]);
+        body.append("original", selected);
         if (!imagesField.hidden) for (const image of images.files) body.append("image", image);
       } else if (method.value === "url") {
         headers["Content-Type"] = "application/json";
@@ -5693,6 +5711,7 @@
 
   initializeLanguage();
   capabilities().then(({ features, limits, auth_mode }) => {
+    state.libraryImages = limits?.resource?.library_modalities?.includes("image") ?? true;
     const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
     causal.disabled = limits?.index?.enable_causal_graph !== true;
     causal.setAttribute("aria-pressed", String(!causal.disabled));

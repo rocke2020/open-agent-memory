@@ -270,6 +270,56 @@ def test_runtime_preflight_and_worker_resolve_same_environment_snapshot(model):
 
 
 @pytest.mark.parametrize(
+    "limits",
+    [{"max_request_items": 2}, {"max_request_tokens": 2}],
+)
+def test_fact_batches_respect_admission_and_retry_the_unfinished_batch(limits):
+    import json
+    from types import SimpleNamespace
+
+    import httpx
+
+    from oam.models.runtime import RuntimeModels
+    from oam.workers.index_source import _embed_facts
+
+    config = model_config(binding(**limits))
+    store = SimpleNamespace(config=config, source={})
+    texts = ("one", "two", "three", "four", "five")
+    calls = []
+    saved = {}
+
+    def respond(request):
+        inputs = tuple(json.loads(request.content)["input"])
+        calls.append(inputs)
+        assert len(inputs) <= 2
+        if len(calls) == 2:
+            raise httpx.ConnectTimeout("synthetic failed batch")
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {"index": i, "embedding": [float(texts.index(text) + 1), 1.0]}
+                    for i, text in enumerate(inputs)
+                ]
+            },
+        )
+
+    def checkpoint(stage, inputs, produce):
+        key = (stage, inputs)
+        if key not in saved:
+            saved[key] = produce().model_dump()
+        return saved[key]
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        models = RuntimeModels(config, {"UNSET_URL": "https://vector.test/v1"}, http)
+        with pytest.raises(httpx.ConnectTimeout, match="synthetic failed batch"):
+            _embed_facts(store, models, "group", texts, checkpoint)
+        vectors = _embed_facts(store, models, "group", texts, checkpoint)
+    assert calls == [texts[:2], texts[2:4], texts[2:4], texts[4:]]
+    assert vectors == [(float(i), 1.0) for i in range(1, 6)]
+
+
+@pytest.mark.parametrize(
     "setting,accepted,rejected",
     [
         ({"max_input_tokens": 2}, ("hello world",), ("hello world extra",)),

@@ -1,7 +1,7 @@
 """Shared final-input admission; existing caller batches remain indivisible."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 
 from oam.config import EmbeddingModelBinding, OAMConfig, TokenizerConfig
@@ -35,6 +35,36 @@ class EmbeddingAdmission:
     max_request_tokens: int | None
     max_request_items: int | None
     estimated: bool
+
+    def text_batches(
+        self,
+        texts: Iterable[str],
+        *,
+        max_items: int | None = None,
+        allow_trimming: bool = False,
+    ) -> Iterator[tuple[int, tuple[str, ...]]]:
+        """Plan ordered requests. Final preparation and validation happen per request."""
+        bounds = [bound for bound in (self.max_request_items, max_items) if bound is not None]
+        item_limit = min(bounds, default=None)
+        token_limit = self.max_request_tokens
+        batch: list[str] = []
+        start = tokens = 0
+        for ordinal, text in enumerate(texts):
+            size = self.counter.count(text) if token_limit is not None else 0
+            if allow_trimming and self.max_input_tokens is not None:
+                # Keep the original input for checkpoint lookup and per-request preparation.
+                size = min(size, self.max_input_tokens)
+            if batch and (
+                (item_limit is not None and len(batch) >= item_limit)
+                or (token_limit is not None and tokens + size > token_limit)
+            ):
+                yield start, tuple(batch)
+                batch = []
+                start, tokens = ordinal, 0
+            batch.append(text)
+            tokens += size
+        if batch:
+            yield start, tuple(batch)
 
     def prepare(self, texts: tuple[str, ...]) -> tuple[str, ...]:
         """Trim per-input payload prefixes, then admit the complete indivisible batch."""

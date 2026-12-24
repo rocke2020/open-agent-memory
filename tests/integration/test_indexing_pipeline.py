@@ -114,9 +114,16 @@ async def test_failed_pipeline_preserves_unknown_model_outcome(pipeline_store):
     assert disposition(dsn, store) == "unknown_external_outcome"
 
 
-async def test_kinfra_retries_only_the_unfinished_fact_in_a_group(accepted_source):
+@pytest.mark.parametrize(
+    ("protocol", "max_request_items"), [("kinfra_multimodal", 9), ("openai_compatible", 1)]
+)
+async def test_single_item_limit_retries_only_the_unfinished_fact_in_a_group(
+    accepted_source, protocol, max_request_items
+):
     client, dsn, _, config, operation_id = accepted_source
-    binding = config.models.embedding.model_copy(update={"protocol": "kinfra_multimodal"})
+    binding = config.models.embedding.model_copy(
+        update={"protocol": protocol, "max_request_items": max_request_items}
+    )
     config = config.model_copy(
         update={
             "models": config.models.model_copy(update={"embedding": binding}),
@@ -128,7 +135,7 @@ async def test_kinfra_retries_only_the_unfinished_fact_in_a_group(accepted_sourc
 
     class Models(SyntheticIndexModels):
         def embed(self, texts, **kwargs):
-            assert len(texts) == 1, "Kinfra fuses all inputs into a single vector"
+            assert len(texts) == 1, "embedding request exceeded the effective item limit"
             result = super().embed(texts, **kwargs)
             if len(self.embedding_batches) == 4:
                 raise httpx.ConnectTimeout("second fact failed before dispatch")

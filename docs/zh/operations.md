@@ -19,9 +19,9 @@ OAM 先加载内置默认值，再应用运维覆盖。必需的模型角色不�
 
 表中列出 `tokenizer: auto`、分词器对象及兼容 null 设置使用的模型默认值。标量 `openai` 和 `qwen` 仅按上述规则覆盖自动单条输入上限，不改变请求总量或条数上限。只有这些精确名称会被识别；其他命名空间、后缀、生成、重排及多模态模型名称均按未知处理。请求上限未知表示没有额外的本地限制，不代表服务商容量无限。OpenAI 规则依据其[向量 API 限制](https://developers.openai.com/api/reference/resources/embeddings/methods/create)。内置 Qwen 文件离线加载、验证固定哈希，并保留精确的内容计数器身份；来源记录见[第三方声明（英文）](../../THIRD_PARTY.md)。运维配置的别名只声明本地模型身份，不能证明远端服务与之相同。
 
-发起 HTTP 请求前，运行时和预检可在 Unicode 字符边界截短普通超长向量输入，以满足 `max_input_tokens`，计数包含分词器特殊 token。带前缀的段落输入必须保留部分正文。召回验证带前缀的完整查询，超出向量输入上限时跳过向量检索。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。准备完成后再检查请求总量和条数，超限仍拒绝整个批次；OAM 不会为满足请求总上限继续裁减、重组批次或仅发送部分输入。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
+发起 HTTP 请求前，运行时和预检可在 Unicode 字符边界截短普通超长向量输入，以满足 `max_input_tokens`，计数包含分词器特殊 token。带前缀的段落输入必须保留部分正文。召回验证带前缀的完整查询，超出向量输入上限时跳过向量检索。告警记录条目下标、原始和保留的 token 数、上限及分词器身份，不记录来源正文。存储的来源、事实和原始查询保持完整，仅向量表示保留的前缀。若非空前缀也无法放入，则在 HTTP 前失败。显式 `max_input_tokens: null` 关闭该裁减。索引和 CLI 预检按生效的条数与 token 总量限制分成有序请求。每次段落向量请求最多包含 16 条输入，工作进程会为每批结果保存检查点。每个请求在 HTTP 发送前均须通过限额检查。来源分段在遵守有效单条上限的同时，仍保留完整来源覆盖。
 
-托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条。当前规则不直接支持此托管配置，需要兼容的显式设置及调用方批次大小。OAM 不会重组请求。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 文本模型返回 2,560 维向量。OAM 以 FP32 保存向量，用 FP16 HNSW 召回候选。文本端点沿用默认协议。[Kinfra 多模态配置](#向量索引策略)使用单独的端点。
+托管的 `text-embedding-v4` 不属于原始 Qwen 规则，按未知模型处理。其[托管 API](https://www.alibabacloud.com/help/en/model-studio/embedding-interfaces-compatible-with-openai)记录上限为 8192 tokens 和 10 条。自动配置不识别此托管模型，需要显式设置对应上限。腾讯[模型列表](https://cloud.tencent.com/document/product/1823/130051#vec-model-list-section)为已识别的 KinFRA 文本模型标注 32K 上下文，OAM 使用 32768-token 输入上限。其[向量 API](https://cloud.tencent.com/document/product/1823/133515)建议每次最多 128 条。OAM 将 128 作为默认产品限制，不将其宣称为服务端硬上限。KinFRA 4B 文本模型返回 2,560 维向量。OAM 以 FP32 保存向量，用 FP16 HNSW 召回候选。文本端点沿用默认协议。[Kinfra 多模态配置](#向量索引策略)使用单独的端点。
 
 实时召回使用缓存的本地 `o200k_base`，统计完整候选及返回上下文，与向量绑定无关。计数包括引用、引文、别名、日期、格式和分隔符。现有渲染字节以及紧凑或完整格式选项保持与记录回放兼容。旧轨迹按其记录的 Unicode 估算器重新计数，原生轨迹按 `o200k_base` 计数；不改写历史上下文和计数。该词表下的精确计数不等于回答模型的 token 用量。
 
@@ -53,7 +53,7 @@ Fast、Normal 和 Deep 在 `search` 下共用 `lexical_ranking: whole_query`、`
 
 OAM 支持 1 至 16,000 维向量。首次迁移时按 `index.embedding_dimensions` 固定数据库维数，完整向量以 FP32 保存。更换维数时请在新数据库中重新索引，已有数据库会拒绝维数不一致的配置。2,000 维以内使用 FP32 HNSW。2,001 至 4,000 维使用 `halfvec` 表达式索引，并将查询和候选向量转换为 FP16。相似度接近时，候选及排序可能变化。4,000 维以上迁移会提示采用精确扫描，维护命令返回 `exact`，大集合检索可能变慢。
 
-腾讯 TokenHub 的 `kinfra-vl-embedding-2b` 使用以下覆盖配置。将 `OAM_EMBEDDING_URL` 设为 `https://tokenhub.tencentcloudmaas.com/v1`，将 `OAM_EMBEDDING_MODEL` 设为该模型名，用 `OAM_EMBEDDING_KEY` 提供密钥。
+接入腾讯 TokenHub 时，将 `OAM_EMBEDDING_URL` 设为与 API 密钥配套的基础 URL。腾讯文档使用 `https://tokenhub.tencentmaas.com/v1`。如果密钥配置使用 `https://tokenhub.tencentcloudmaas.com/v1`，请使用该地址。OAM 会在基础 URL 后追加 `/embeddings/multimodal`。设置 `OAM_EMBEDDING_MODEL=kinfra-vl-embedding-2b`，并通过 `OAM_EMBEDDING_KEY` 提供配套密钥。该模型固定输出 2,048 维向量，请在初始化数据库前应用以下配置。[腾讯 TokenHub 多模态向量](https://cloud.tencent.com/document/product/1823/133515#c30cbb81-601e-4937-9c9d-894fd7ecabe2)
 
 ```yaml
 index:
@@ -66,7 +66,7 @@ resource:
   enable_img_embedding: true
 ```
 
-该协议向 `/embeddings/multimodal` 发送一个文本或一张 PNG 及其可选说明，返回一个向量。服务端会融合请求中的内容。OAM 分开发送独立输入，索引时逐项保存检查点。预检与运行时均校验维数。用量中的 `image_tokens` 已计入 `input_tokens`。
+该协议发送一段文本，或一张附带可选说明的 PNG。TokenHub 将请求内容融合成一个向量。OAM 分开发送独立输入，索引时逐项保存检查点。运行 `oam preflight --config <operator.yaml>`，用配置的端点、密钥和维数验证文本与图像向量。用量中的 `image_tokens` 已计入 `input_tokens`。
 
 使用 HNSW 时，`database.vector_index_mode` 选择 `small`（默认，共享 HNSW）、`large`（每个租户和用户一份部分 HNSW），或 `growing`（达到 `database.vector_index_min_rows` 前共享，初始阈值为 10,000 个带向量的搜索单元）。这些物理策略与召回模式无关。修改策略保留事实、向量、内容生成身份及已完成模型检查点。向量发现使用近似最近邻搜索（ANN）；图或支持候选的有界集合仍可能用精确分数排序。在严格的归属者筛选下，共享图可能返回较少匹配，应按预期用户分布评估候选覆盖和延迟。
 
@@ -84,7 +84,7 @@ resource:
 
 在已完成 L1 的集合上启用洞察后，运行 `oam l2-index --config <operator.yaml> --tenant-id <tenant> --user-id <user> --limit <source-count>`。此仅供运维使用的命令，最多为指定数量的活跃当前会话来源排队任务；这些来源须具有合格的已完成 L1，并保留原始代次和已有整合身份。命令不调用模型，也不修改 L1。新任务立即到期，遵守用户暂停及普通工作进程限制，并报告 `scheduled`、`scheduled_count` 和 `queue_full`。已有整合任务会跳过，包括失败任务；失败任务应使用原有重试路径，不能另建替代任务。工作进程处理队列后可再次运行命令，接收更多来源。
 
-受预算约束的会话索引开始前，将 `index.generation_token_budget` 设为正整数。`null` 关闭新来源的预算限制。原始来源操作为每个来源、版本和代次固定预算，涵盖 L1、L2 文本生成、失败及重试调用。画像、向量和文档资源独立计量。每次可能发出生成请求前，包括抽取拆分重试，工作进程在用户锁内预留序列化文本请求的 UTF-8 字节数和完整输出 token 上限。模型运行时确认 HTTP 请求从未发出时，仍持有效租约的单来源任务释放该调用的预留额度。Chat 以 `models.vlm.provider_output_token_bound` 声明的服务端最大生成量为预留依据，不向服务商发送限制。该值须覆盖省略输出上限时服务商允许的全部推理和可见输出，未知时拒绝派发受预算限制的请求。Messages 按实际发送的上限预留。已发出的请求、结果未知的请求以及未经确认的释放继续占用额度。已有 L1 启用预算时，使用完整的历史生成用量初始化计数。历史用量无法确认时阻止新调用。当前 Responses 请求缺少输出上限，无法用于受预算约束的生成。检查 `index_generation_budget` 日志和来源操作的 `index_generation_budget` 状态，分别报告预留额度与服务商实测用量。预算拒绝保留已完成的检查点，未完成工作按来源恢复流程处理。
+受预算约束的会话索引开始前，将 `index.generation_token_budget` 设为正整数。`null` 关闭新来源的预算限制。原始来源操作为每个来源、版本和代次固定预算，涵盖 L1、L2 文本生成、失败及重试调用。画像、向量和文档资源独立计量。每次可能发出生成请求前，包括抽取拆分重试，工作进程在用户锁内预留序列化文本请求的 UTF-8 字节数和完整输出 token 上限。模型运行时确认 HTTP 请求从未发出时，仍持有效租约的单来源任务释放该调用的预留额度。Chat 和 Gemini 以 `models.vlm.provider_output_token_bound` 声明的服务端最大生成量为预留依据，不向服务商发送限制。该值须覆盖省略输出上限时服务商允许的全部推理和可见输出，未知时拒绝派发受预算限制的请求。Messages 按实际发送的上限预留。已发出的请求、结果未知的请求以及未经确认的释放继续占用额度。已有 L1 启用预算时，使用完整的历史生成用量初始化计数。历史用量无法确认时阻止新调用。当前 Responses 请求缺少输出上限，无法用于受预算约束的生成。检查 `index_generation_budget` 日志和来源操作的 `index_generation_budget` 状态，分别报告预留额度与服务商实测用量。预算拒绝保留已完成的检查点，未完成工作按来源恢复流程处理。
 
 `chunk.ingestion` 将每条消息或文档切为段落，目标为估算 2,048 tokens，硬上限 4,096，归属内容不重叠，并保留前置 128 tokens 仅供上下文使用。单段和分组抽取均遵守这些限制。空行定义段落，普通换行不会强制切分。能够容纳时保留完整段落，否则依次按多语言句子标点、分句、空白及有界字符切分。贪心组装可以为完成一个单元超过软目标，但不能超过硬上限。分段器以连续、不重叠的区间覆盖每个输入字符；纯空白片段不进入模型输入，已接收的原文不变。溢出重试使用同一标点检测器在中点附近拆分，保留两个精确来源子串。修改分段设置不影响已有合格记录的读取。会话、纯文本资源及原生 PDF 的重试保留已发布的分段边界，并处理余下来源文本。资源重试拒绝与既有发布结果冲突的解析。每个召回模式共用一份完整渲染上限，`search.fast.context_max_tokens`、`search.normal.context_max_tokens`、`search.deep.context_max_tokens` 默认分别为 8,000、12,000、16,000。默认包含 chunks，严格布尔值 `include.chunks: false` 排除所有完整来源正文，但保留合格学习条目、必需支持事实和引用。两种表示均校验来源资格及完整支持。共享 chunks 只计一次，放不下的完整组直接省略，不裁剪。只有一个合格 L1 事实时，其完整支持也受该上限约束。省略过大的组后，后续较小的组仍可入选。`search.<mode>.max_results` 分别限制学习条目池和完整原文池。召回专用设置不影响索引。应移除旧 `context` 配置及 `chunk.recall` 设置；没有独立的召回分词器选项或文本预算默认值。能力接口公布各模式上下文上限，运行时在召回响应中标识计数实现，精确模型输入计数由调用方负责。画像预览使用独立的 `profile.max_response_tokens: 18000` 默认值及上限。`profile.max_memory_tokens: 32768` 独立限制序列化后的所选记忆及来源信息，不含系统提示词、精确字段和指令。`profile.max_input_tokens: 1000000` 另用配置的分词器限制完整系统提示词及序列化用户负载。对于服务商上限更小的部署，应按实际上限配置。适用限制中更严格的一项决定候选能否放入；工作进程同时记录两种 token 数及上限。该计数未必与服务商模型相同，也不保证实际上下文一定容纳；运维方应选择适合的分词器和预算，并为输出和推理留出空间。
 
@@ -98,13 +98,13 @@ resource:
 
 ### 模型生成
 
-OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、`OAM_ROOT_API_KEY` 和 `OAM_OPERATOR_API_KEY` 等部署凭据、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。环境变量不会隐式覆盖行为默认值。[配置参考](../../configs/README_CN.md)
+OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、`OAM_ROOT_API_KEY` 和 `OAM_OPERATOR_API_KEY` 等部署凭据、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。设置 `OAM_LIBRARY_MODALITIES` 后，显式覆盖资料库的嵌入模态配置。[配置参考](../../configs/README_CN.md#常见运维任务)
 
 API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型。可选的 `oam preflight` 解析 VLM 配置，并探测已配置的向量、重排和决策模型端点。
 
-默认配置要求抽取、洞察、向量、资源摘要及画像生成。将 `resource.generate_abstract` 设为 `false` 会关闭资源摘要生成，并将该角色移出启动要求。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM `protocol` 可选 `openai_chat`、`openai_responses`、`anthropic_messages`。Chat 在基地址后加 `/chat/completions`，Responses 加 `/responses`，Messages 加 `/v1/messages`。应配置与协议匹配的基地址。Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat。`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容的响应判定为失败。Messages 响应报告的缓存和未缓存输入 token 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数。未知明细为 `null`，输入总量始终包含这些部分。OAM 不存储价格或计算费用。
+默认配置要求抽取、洞察、向量、资源摘要及画像生成。将 `resource.generate_abstract` 设为 `false` 会关闭资源摘要生成，并将该角色移出启动要求。生成角色共享 `models.vlm`，默认该端点支持文本和图像输入。向量及可选重排各有独立绑定。VLM 协议包括 `openai_chat`（`/chat/completions`）、`openai_responses`（`/responses`）、`anthropic_messages`（`/v1/messages`）和 `gemini_generate_content`（`/models/{model}:generateContent`）。应配置与协议匹配的基地址。Messages 使用 `x-api-key` 和 `anthropic-version`，OpenAI 协议使用 Bearer。原生 Gemini 使用 `x-goog-api-key`，并要求 `reasoning_mode: provider_default`。`models.reasoning_effort` 中 `null` 表示角色关闭，其他值启用角色。`reasoning_mode: legacy_chat` 保留既有 Chat thinking 和 effort 字段，`effort` 发送协议专用 effort，`provider_default` 显式省略推理控制。新的非 Chat 绑定必须显式选择非 legacy 模式。`reasoning_split` 仅支持 Chat。`null` 不发送，`false` 和 `true` 原样发送。请选择能在所设协议及参数下处理文本和图像的 VLM 端点。OAM 会记录实际请求中的服务商错误。Chat 响应开头完整的推理块会在 JSON 校验前分离，不完整或仅推理内容的响应判定为失败。Messages 响应报告的缓存和未缓存输入 token 均计入总量。服务商报告时，用量及日志提供缓存、未缓存及创建缓存的输入数。未知明细为 `null`，输入总量始终包含这些部分。OAM 不存储价格或计算费用。
 
-Chat 与 Responses 请求省略所有输出长度限制字段，覆盖文本、视觉、预检、重试和严格预算路径。提示词要求模型将推理和可见答案的总长度控制在工作负载 `max_output_tokens` 设置值的 85% 以内，向下取整。任务另有更短要求时以更短要求为准，画像目标最多 3,300 个 token。Messages 协议要求发送 `max_tokens`，默认 128,000。请按实际服务端与模型支持的值设置 `models.vlm.provider_output_token_bound`，并保留各任务的简短提示。所有协议仍受请求截止时间约束。
+Chat、Responses 和 Gemini 请求省略所有输出长度限制字段，覆盖文本、视觉、预检、重试和严格预算路径。提示词要求模型将推理和可见答案的总长度控制在工作负载 `max_output_tokens` 设置值的 85% 以内，向下取整。任务另有更短要求时以更短要求为准，画像目标最多 3,300 个 token。Messages 协议要求发送 `max_tokens`，默认 128,000。请按实际服务端与模型支持的值设置 `models.vlm.provider_output_token_bound`，并保留各任务的简短提示。所有协议仍受请求截止时间约束。
 
 用 `models.embedding` 配置向量协议、模型标识、端点和可选密钥。默认协议 `openai_compatible` 在基础 URL 后追加 `/embeddings`。`index.embedding_dimensions: 1024` 决定数据库初始化及运行校验的向量维数，端点必须返回相同维数。无认证的向量端点可在运维 YAML 中设置 `models.embedding.api_key_env: null`。`models.reranker` 配置可选 Normal 和 Deep 评分，该绑定默认为 null。通过 `models.reasoning_effort.planner` 选择 effort 可启用可选规划器，它复用同一 VLM。
 

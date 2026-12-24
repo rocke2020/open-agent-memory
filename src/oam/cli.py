@@ -111,9 +111,13 @@ def _preflight(
     environment: Mapping[str, str] | None = None,
     probe_client: CapabilityProbeClient | None = None,
 ) -> int:
-    resolved = load_config(config_path)
-    missing = sorted(resolved.config.required_unbound_roles())
     runtime_environment = os.environ if environment is None else environment
+    try:
+        resolved = load_config(config_path, environment=runtime_environment)
+    except ConfigurationError as error:
+        print(str(error), file=sys.stderr)
+        return 2
+    missing = sorted(resolved.config.required_unbound_roles())
     if probe_client is None:
         with httpx.Client(
             timeout=resolved.config.model.attempt_timeout_seconds,
