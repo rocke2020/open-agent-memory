@@ -238,7 +238,7 @@ class ExportRepository:
             ),
         ).fetchone()[0]
         registration = connection.execute(
-            "SELECT instruction,name FROM profile_refresh_policies "
+            "SELECT instruction,response_schema,name FROM profile_refresh_policies "
             "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
             (authority.tenant_id, authority.user_id, profile_id),
         ).fetchone()
@@ -262,7 +262,8 @@ class ExportRepository:
         return {
             "kind": "profile",
             **({"profile_id": profile_id} if profile_id != "user" else {}),
-            **({"name": registration[1]} if registration and registration[1] else {}),
+            **({"name": registration[2]} if registration and registration[2] else {}),
+            **({"response_schema": view["response_schema"]} if "response_schema" in view else {}),
             "profile_revision": view["profile_revision"],
             "input_identity": view["input_identity"],
             "policy_epoch": view["policy_epoch"],

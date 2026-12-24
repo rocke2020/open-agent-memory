@@ -65,7 +65,7 @@ async def test_transient_generation_failures_have_specific_http_codes(kind, stat
     }
 
     class Runtime:
-        def generate_profile(self, *args):
+        def generate_profile(self, *args, **kwargs):
             raise errors[kind]("Synthetic failure")
 
     app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
@@ -83,7 +83,7 @@ async def test_transient_generation_failures_have_specific_http_codes(kind, stat
 
 async def test_transient_profile_and_policy_routes_do_not_call_refresh() -> None:
     class Runtime:
-        def generate_profile(self, actor, user_id, instruction):
+        def generate_profile(self, actor, user_id, instruction, *, response_schema=None):
             return {"content": "Work [1]", "references": [{"support_id": "fact-work"}]}
 
         def get_profile_policy(self, actor, user_id):
@@ -287,3 +287,21 @@ async def test_profile_data_and_document_resources_have_separate_admission() -> 
         ("profile", "alice", "basic", None),
         ("evidence", "alice", "report", None),
     ]
+
+
+@pytest.mark.parametrize("field", [r'"description":"\ud800"', '"minimum":1e999'])
+async def test_unencodable_schema_values_return_client_error_without_echoing_input(field):
+    app = create_app(ROOT / "configs/oam.yaml", runtime=object())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, raise_app_exceptions=False),
+        base_url="http://test",
+        headers={"Authorization": "Bearer synthetic"},
+    ) as client:
+        body = '{"instruction":"List","response_schema":{"type":"object",' + field + "}}"
+        response = await client.post(
+            "/v1/users/alice/profile/generate",
+            content=body,
+            headers={"Content-Type": "application/json"},
+        )
+        assert response.status_code == 422
+        assert "response_schema" in response.text

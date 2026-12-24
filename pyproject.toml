@@ -39,6 +39,7 @@ dependencies = [
     "firecrawl-anydoc==0.2.4",
     "pathspec>=1.0,<2",
     "olefile>=0.47,<1",
+    "jsonschema>=4.23,<5",
 ]
 
 [project.scripts]
@@ -54,6 +55,7 @@ dev = [
     "ruff>=0.14",
     "types-croniter>=6.2.4.20261006",
     "types-defusedxml>=0.7",
+    "types-jsonschema>=4.26.0.20261223",
     "types-PyYAML>=6.0",
     "types-regex>=2026.11.25.20261127",
 ]

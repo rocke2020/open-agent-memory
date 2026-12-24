@@ -264,6 +264,20 @@ async def test_legacy_retry_stays_bound_to_its_named_profile(
         assert (await client.get(base + "/profile/policy")).json()["paused"] is True
 
 
+async def exported_profile(client, profile_id):
+    export_base = "/v1/users/alice/exports"
+    export = await client.post(export_base)
+    assert export.status_code == 202, export.text
+    export_url = f"{export_base}/{export.json()['export_id']}"
+    manifest = (await client.get(export_url)).json()
+    records = []
+    for part in manifest["parts"]:
+        downloaded = await client.get(f"{export_url}/records/{part['index']}")
+        assert downloaded.status_code == 200, downloaded.text
+        records.extend(json.loads(line) for line in downloaded.text.splitlines())
+    return next(record for record in records if record.get("profile_id") == profile_id)
+
+
 async def test_profile_names_are_display_labels_unique_per_user(core_database, tmp_path):
     _, _, admin_headers = core_database
     config_path = tmp_path / "profile-names.yaml"
@@ -299,17 +313,7 @@ async def test_profile_names_are_display_labels_unique_per_user(core_database, t
         assert {item["profile_id"] for item in items} == {"user", "work", profile_id}
         assert profile in items
 
-        export_base = "/v1/users/alice/exports"
-        export = await client.post(export_base)
-        assert export.status_code == 202, export.text
-        export_url = f"{export_base}/{export.json()['export_id']}"
-        manifest = (await client.get(export_url)).json()
-        records = []
-        for part in manifest["parts"]:
-            downloaded = await client.get(f"{export_url}/records/{part['index']}")
-            assert downloaded.status_code == 200, downloaded.text
-            records.extend(json.loads(line) for line in downloaded.text.splitlines())
-        exported = next(record for record in records if record.get("profile_id") == profile_id)
+        exported = await exported_profile(client, profile_id)
         assert exported["name"] == name and exported["instruction"] == instruction
 
         for repeated_name in ("科技新闻 · Cafe\u0301 🔬", "work"):
@@ -560,3 +564,273 @@ async def test_untouched_profile_defaults_inherit_on_incremental_and_24_hours(co
                     "SELECT count(*) FROM operations WHERE tenant_id=%s AND kind='refresh_profile'",
                     (tenant,),
                 ).fetchone() == (2,)
+
+
+async def test_structured_profile_publication_and_failed_replacement(core_database, tmp_path):
+    from oam.models.runtime import ModelResult, Usage
+    from oam.profiles.document import InvalidProfileDocument
+    from oam.tokens import resolve_counter
+
+    dsn, _, headers = core_database
+    selected = tmp_path / "schema.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n")
+    config = load_config(selected).config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    path = base + "/profiles/events"
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "topic": {"type": "string"},
+                        "year": {"type": "integer", "maximum": 1e20},
+                    },
+                    "required": ["topic", "year"],
+                },
+            },
+        },
+        "required": ["items"],
+    }
+    good = {"items": [{"topic": "Birth", "year": 1990}]}
+    request = {"instruction": "List events", "response_schema": schema}
+
+    class Models:
+        ingestion_counter = resolve_counter(config.tokenizer, {})
+        output = good
+        calls = 0
+
+        def generate(self, role, *, user, system, **kwargs):
+            self.calls += 1
+            payload = json.loads(user)
+            assert role == "profile" and "response_schema" in system
+            assert payload["response_schema"] == schema
+            assert payload["instruction"] == "List events"
+            return ModelResult(
+                content=json.dumps(
+                    {"content": self.output, "support_ids": [payload["exact_fields"][0]["id"]]}
+                ),
+                usage=Usage(input_tokens=100, output_tokens=30),
+            )
+
+    models = Models()
+
+    def process():
+        assert process_one(config, queue, content, models=models, worker_id="schema")
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        app.state.runtime.models = models
+        created = await client.post(base + "/profiles", json={"profile_id": "events", **request})
+        assert created.status_code == 201, created.text
+        assert created.json()["response_schema"] == schema
+        assert (await client.get(path)).json()["response_schema"] == schema
+        assert (await client.post(path + "/refresh", json={})).status_code == 202
+        with pytest.raises(InvalidProfileDocument, match="evidence"):
+            process()
+        assert models.calls == 0
+        assert (await client.get(path)).json()["profile_revision"] is None
+        data = await client.post(
+            base + "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "schema-input"},
+        )
+        assert data.status_code == 202, data.text
+        process()
+        accepted = await client.post(path + "/refresh", json=request)
+        assert (await client.post(path + "/refresh", json=request)).json() == accepted.json()
+        assert accepted.status_code == 202, accepted.text
+        process()
+        view = (await client.get(path)).json()
+        assert view["structured_output"] == json.loads(view["content"]) == good
+        assert view["freshness"] == "current" and view["references"]
+        exported = await exported_profile(client, "events")
+        assert exported["response_schema"] == schema
+        assert json.loads(exported["content"]) == good
+        assert "structured_output" not in (await client.get(path + "?max_tokens=0")).json()
+        unchanged = await client.post(path + "/refresh", json=request)
+        assert unchanged.status_code == 200 and unchanged.json()["structured_output"] == good
+        assert models.calls == 1
+        generated = await client.post(base + "/profile/generate", json=request)
+        assert generated.status_code == 200, generated.text
+        assert generated.json()["structured_output"] == good
+        assert generated.json()["generation_calls"] == 1
+        assert "response_schema" not in (await client.get(base + "/profile")).json()
+
+        models.output = {"items": [{"year": 1990}]}
+        assert (await client.post(base + "/profile/generate", json=request)).status_code == 502
+        failed = await client.post(path + "/refresh", json={"mode": "full"})
+        assert failed.status_code == 202
+        with pytest.raises(InvalidProfileDocument, match=r"items\[0\].*topic"):
+            process()
+        previous = (await client.get(path)).json()
+        assert previous["profile_revision"] == view["profile_revision"]
+        assert previous["structured_output"] == good
+        assert previous["refresh_operation"]["status"] == "partial_failed"
+        assert "topic" in previous["refresh_operation"]["error_detail"]
+
+        other = {
+            "type": "object",
+            "properties": {"summary": {"type": "string"}},
+            "required": ["summary"],
+        }
+        change = await client.post(path + "/refresh", json={"response_schema": other})
+        assert change.status_code == 202, change.text
+        pending = (await client.get(path)).json()
+        assert pending["response_schema"] == other and pending["freshness"] == "dirty"
+        assert "structured_output" not in pending
+        assert (await client.post(path + "/refresh", json={})).json() == change.json()
+        cleared = await client.post(path + "/refresh", json={"response_schema": None})
+        assert cleared.status_code == 202 and cleared.json() != change.json()
+        assert "response_schema" not in (await client.get(path)).json()
+        cancelled = await client.get(base + "/operations/" + change.json()["operation_id"])
+        assert cancelled.json()["status"] == "cancelled"
+        assert (await client.delete(path)).status_code == 204
+        removed = await client.get(base + "/operations/" + failed.json()["operation_id"])
+        assert removed.status_code == 200
+        assert {"response_schema", "instruction", "error_detail"}.isdisjoint(
+            removed.json()["stage_state"]
+        )
+
+
+async def test_default_profile_schema_survives_scheduling_and_requires_fresh_admission(
+    core_database, tmp_path
+):
+    dsn, _, headers = core_database
+    selected = tmp_path / "schema.yaml"
+    selected.write_text("profile: {min_refresh_interval_seconds: 0}\n")
+    config = load_config(selected).config
+    queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
+    content_dsn = make_conninfo(dsn, options="-c role=oam_content")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    schema = {"type": "object", "required": ["year"], "properties": {"year": {"type": "integer"}}}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        refresh = base + "/profile/refresh"
+        invalid = await client.post(refresh, json={"response_schema": schema})
+        assert invalid.status_code == 422
+        data = await client.post(
+            base + "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "default-input"},
+        )
+        assert data.status_code == 202
+        assert process_one(config, queue_dsn, content_dsn, models=object(), worker_id="prepare")
+        active = await client.post(
+            refresh, json={"instruction": "Birth year", "response_schema": schema}
+        )
+        assert active.status_code == 202, active.text
+        operation = base + "/operations/" + active.json()["operation_id"]
+        assert (await client.post(operation + "/cancel")).status_code == 200
+        retry = await client.post(operation + "/retry", headers={"Idempotency-Key": "reply"})
+        assert retry.status_code == 409, retry.text
+        assert retry.json()["detail"]["code"] == "RetryRequiresPlanning"
+        with ConnectionPool(queue_dsn) as queue, ConnectionPool(content_dsn) as content:
+            assert run_profile_schedule_tick(config, queue, content) == 1
+        automatic = (await client.get(base + "/profile")).json()["refresh_operation"]
+        queued = await client.get(base + "/operations/" + automatic["operation_id"])
+        assert queued.json()["stage_state"]["response_schema"] == schema
+        reset = await client.post(refresh, json={"reset_instruction": True})
+        assert reset.status_code == 202, reset.text
+        assert process_one(config, queue_dsn, content_dsn, models=object(), worker_id="reset")
+        current = (await client.get(base + "/profile")).json()
+        assert current["instruction"] is None and "response_schema" not in current
+        assert "1990-05-10" in current["content"]
+
+
+async def test_structured_refresh_replaces_different_schema_while_waiting_for_inputs(
+    core_database, tmp_path
+):
+    _, _, headers = core_database
+    selected = tmp_path / "schema.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        data = await client.post(
+            base + "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "dep-input"},
+        )
+        assert data.status_code == 202
+
+        async def submit(value):
+            schema = {"type": "object", "properties": {"flag": {"const": value}}}
+            response = await client.post(
+                base + "/profile/refresh", json={"instruction": "Flag", "response_schema": schema}
+            )
+            assert response.status_code == 202, response.text
+            return response.json()["operation_id"]
+
+        first = await submit(True)
+        second = await submit(1)
+        assert (await client.get(base + "/operations/" + first)).json()["status"] == "cancelled"
+        assert second != first and await submit(1) == second
+
+
+async def test_append_only_cancellation_cannot_read_profile_inputs(core_database, tmp_path):
+    dsn, tenant, headers = core_database
+    selected = tmp_path / "schema.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        response = await client.post(
+            base + "/profile/refresh",
+            json={
+                "instruction": "Private instruction",
+                "response_schema": {"type": "object", "description": "Private schema"},
+            },
+        )
+        assert response.status_code == 202
+        operation = base + "/operations/" + response.json()["operation_id"]
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE grants SET capabilities=ARRAY['memory:append'] "
+                "WHERE tenant_id=%s AND user_id='alice'",
+                (tenant,),
+            )
+        assert (await client.get(operation)).status_code == 404
+        receipt = await client.post(operation + "/cancel")
+        assert receipt.status_code == 200 and receipt.json()["status"] == "cancelled"
+        assert "Private" not in receipt.text

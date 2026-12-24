@@ -26,6 +26,8 @@ from fastapi import (
     Response,
     status,
 )
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -310,6 +312,22 @@ def create_app(
     app.state.auth_mode = "shared_key" if auth_mode == "standalone" else "api_key"
     app.state.worker = None
     app.add_middleware(RequestAdmissionMiddleware, runtime=runtime)
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
+        # Invalid schema strings or numbers may themselves be impossible to echo as JSON.
+        for error in exc.errors():
+            if error["type"] != "extra_forbidden" and tuple(error["loc"][:2]) == (
+                "body",
+                "response_schema",
+            ):
+                return JSONResponse(
+                    status_code=422,
+                    content={
+                        "detail": {"code": "InvalidRequest", "message": "Invalid response_schema"}
+                    },
+                )
+        return await request_validation_exception_handler(request, exc)
 
     @app.middleware("http")
     async def request_boundary(request: Request, call_next):
@@ -1799,7 +1817,12 @@ def _register_reserved_routes(
     def create_profile(request: Request, user_id: str, body: ProfileCreate) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).create_profile(
-                request.state.actor, user_id, body.profile_id, body.instruction, name=body.name
+                request.state.actor,
+                user_id,
+                body.profile_id,
+                body.instruction,
+                name=body.name,
+                response_schema=body.response_schema,
             )
         )
 
@@ -1868,6 +1891,7 @@ def _register_reserved_routes(
                 body.reset_instruction,
                 body.mode,
                 profile_id,
+                **body.model_dump(include={"response_schema"}, exclude_unset=True),
             )
         )
         if outcome["status"] == "accepted":
@@ -1882,7 +1906,10 @@ def _register_reserved_routes(
         return await run_in_threadpool(
             lambda: _content_call(
                 lambda: _require_runtime(runtime).generate_profile(
-                    request.state.actor, user_id, body.instruction
+                    request.state.actor,
+                    user_id,
+                    body.instruction,
+                    response_schema=body.response_schema,
                 )
             )
         )
@@ -1905,6 +1932,7 @@ def _register_reserved_routes(
                     body.instruction,
                     body.reset_instruction,
                     body.mode,
+                    **body.model_dump(include={"response_schema"}, exclude_unset=True),
                 )
             )
         )

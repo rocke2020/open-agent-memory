@@ -64,6 +64,38 @@ The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), dis
 
 The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Automatic generation waits for unfinished prerequisites. Terminal Insight failures still appear in coverage and allow the Profile to refresh from eligible evidence. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
 
+### Structured output (unreleased)
+
+For a machine-readable answer, pass `response_schema` with a custom instruction. Send this body to `POST /v1/users/lin/profiles/events/refresh` for an existing Profile, or to `POST /v1/users/lin/profile/generate` for a one-time answer.
+
+```json
+{
+  "instruction": "List upcoming events supported by the evidence.",
+  "response_schema": {
+    "type": "object",
+    "required": ["events"],
+    "properties": {
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["topic"],
+          "properties": {"topic": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}
+```
+
+OAM sends the schema in the generation request and checks every item locally before returning or publishing the document. Evidence selection uses the original instruction. The schema counts toward the total input budget. No second extraction call is required. A successful result includes `structured_output` as an object and the same JSON serialized as the `content` string. References stay separate.
+
+1. Register a saved schema through `POST /profiles` with a name or ID and an instruction. Both the named and default refresh routes can set or replace it. Omission keeps the saved schema across manual and scheduled refreshes, even if you change the instruction. Send `"response_schema": null` to clear just the schema. Resetting the instruction clears both. One-time generation saves neither.
+2. Follow an accepted refresh operation before reading the result. A schema change invalidates reuse. An unchanged response includes the existing structured result. A failed refresh leaves the previous eligible revision available. Check the operation outcome and any application batch ID before consuming it. If the schema changed, the old body has no `structured_output` under the new schema. Withheld and over-budget bodies also omit this field.
+3. A missing `events[0].topic` fails the whole refresh. The Profile read reports the missing field path in `refresh_operation.error_detail`. A duplicate JSON key also fails validation, with a duplicate-key message. Submit a fresh refresh to try again. Invalid one-time generation returns `502 ProfileGenerationUnavailable`. The example allows an empty events array. Required strings allow empty text unless you set `minLength`. The caller still checks business rules.
+
+The supported JSON Schema 2020-12 subset requires `"type": "object"` at the root and allows up to 32 schema levels. Supported keywords are `type`, `properties`, `required`, boolean `additionalProperties`, `items`, `minItems`, `maxItems`, `minLength`, `maxLength`, `minimum`, `maximum`, `enum`, `const`, `title` and `description`. Invalid schemas and unsupported keywords such as `$ref` and `pattern` return `422` before generation.
+
 ### Profile history
 
 With `memory:read`, use `GET /v1/users/lin/profile/history` for the default Profile or `GET /v1/users/lin/profiles/work/history` for a named Profile. Reads make no model calls. When revision 3 replaces revision 2, history starts with revision 2. Read revision 3 through the ordinary Profile route. Unchanged, failed and one-time generations add no revisions.
@@ -91,6 +123,8 @@ Custom generation does not save a Profile, custom instruction, generated body, o
 One request shares `profile.attempt_timeout_seconds` across selection, generation and validation, and uses the existing Profile input/output limits. Transactions end before remote model calls. Generation uses currently eligible evidence while other inputs are still processing or have failed. If no evidence is eligible, the request returns `409 ProfileInputsNotReady` when there are unfinished inputs and `422 InvalidRequest` when there are none. Indexing and retries are handled separately. Current evidence, generation and policy are rechecked before returning, followed by credential/grant reauthorization. Provider/output failures return `502 ProfileGenerationUnavailable`, evidence changes return `409 ProfileGenerationChanged`, and exhausted model/request deadlines return `504 ProfileGenerationDeadlineExceeded`. Failure or timeout saves no partial custom output. An already dispatched synchronous provider request can run until its bounded timeout after the caller disconnects.
 
 ## 3. Deployment
+
+Before using structured output, drain accepted work and stop all old API and worker replicas, including embedded workers. Apply migration 0070 and start the upgraded replicas together. Older workers cannot validate schema-bound refreshes.
 
 Apply all pending migrations before starting the upgraded API and workers. Migration 0045 makes scheduling state and publication clocks independent for each saved Profile. On direct upgrades from v0.2.1, migration 0046 carries configured user refresh policies into user overrides, including opt-outs and cron schedules. Users without a saved policy inherit the server defaults. Installations already using migration 0044 or later keep their effective hierarchy. Workers share database admission and the existing user lock.
 

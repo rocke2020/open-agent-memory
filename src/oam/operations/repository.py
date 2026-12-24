@@ -314,11 +314,15 @@ class OperationRepository:
             if original_row[1] == "refresh_profile":
                 cursor.execute(
                     f"SELECT {PROFILE_REFRESH_ID_SQL} FROM operations o "  # noqa: S608
-                    "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s",
+                    "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s "
+                    "AND NOT (o.stage_state ? 'response_schema') AND NOT EXISTS ("
+                    "SELECT 1 FROM profile_refresh_policies p WHERE p.tenant_id=o.tenant_id "
+                    "AND p.user_id=o.user_id AND p.profile_id='user' "
+                    "AND p.response_schema IS NOT NULL)",
                     (authority.tenant_id, authority.user_id, original_operation_id),
                 )
                 if cursor.fetchone() != ("user",):
-                    # Re-admit through the named Profile's refresh route using its current policy.
+                    # Generic retry omits the instruction and schema. Re-admit via refresh.
                     raise RetryRequiresPlanning(original_operation_id)
             if (
                 max_pending_per_user is not None

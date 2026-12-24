@@ -49,6 +49,7 @@ def pack_profile_request(
     max_input_tokens: int,
     max_memory_tokens: int,
     counter: TokenCounter,
+    response_schema: dict | None = None,
 ) -> PackedProfileRequest:
     selected: list[dict[str, Any]] = []
     model_fields = [
@@ -57,8 +58,15 @@ def pack_profile_request(
     ]
 
     def serialize(items: list[dict[str, Any]]) -> str:
+        payload: dict[str, Any] = {
+            "inputs": items,
+            "exact_fields": model_fields,
+            "instruction": instruction,
+        }
+        if response_schema is not None:
+            payload["response_schema"] = response_schema
         return json.dumps(
-            {"inputs": items, "exact_fields": model_fields, "instruction": instruction},
+            payload,
             ensure_ascii=False,
             sort_keys=True,
             default=str,

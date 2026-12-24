@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import time
@@ -22,10 +23,13 @@ from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError, RuntimeModels
 from oam.profiles.document import build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, ProfileInputs, load_profile_inputs
-from oam.profiles.prompt import REFLECT_SYSTEM
 from oam.profiles.resources import public_profile_data_support
 from oam.profiles.selection import pack_profile_request, rank_profile_candidates
-from oam.profiles.service import ProfileInputsNotReady, profile_query_prefix
+from oam.profiles.service import (
+    ProfileInputsNotReady,
+    profile_query_prefix,
+    profile_system_and_query,
+)
 
 
 class _ProfileGenerationFailure(RuntimeError):
@@ -57,6 +61,7 @@ class ProfileGenerator:
         authority: AuthorizedUser,
         instruction: str,
         *,
+        response_schema: dict | None = None,
         reauthorize: Callable[[Any], None] | None = None,
     ) -> dict[str, Any]:
         if not authority.allows("memory:read"):
@@ -206,12 +211,14 @@ class ProfileGenerator:
                 ranked = load(connection, generation, selected)
                 unchanged(inputs, ranked)
                 candidates = ranked.prompt_inputs
+        system, _ = profile_system_and_query(instruction, response_schema)
         packed = pack_profile_request(
             candidates,
             exact_fields=inputs.exact_fields,
             instruction=instruction,
+            response_schema=response_schema,
             system=system_for_generation_input(
-                self.config.models, "profile", REFLECT_SYSTEM, self.config.profile.max_output_tokens
+                self.config.models, "profile", system, self.config.profile.max_output_tokens
             ),
             max_input_tokens=self.config.profile.max_input_tokens,
             max_memory_tokens=self.config.profile.max_memory_tokens,
@@ -220,7 +227,7 @@ class ProfileGenerator:
         result = call_model(
             self.models.generate,
             "profile",
-            system=REFLECT_SYSTEM,
+            system=system,
             user=packed.user,
             max_output_tokens=self.config.profile.max_output_tokens,
         )
@@ -233,10 +240,12 @@ class ProfileGenerator:
                 instruction=instruction,
                 max_content_bytes=self.config.profile.max_content_bytes,
                 append_exact_values=False,
+                response_schema=response_schema,
             )
-            markers = {int(number) for number in re.findall(r"\[(\d+)\]", document["content"])}
-            if markers and markers != set(range(1, len(document["support_ids"]) + 1)):
-                raise ValueError("inconsistent reference markers")
+            if response_schema is None:
+                markers = {int(number) for number in re.findall(r"\[(\d+)\]", document["content"])}
+                if markers and markers != set(range(1, len(document["support_ids"]) + 1)):
+                    raise ValueError("inconsistent reference markers")
         except (ValueError, TypeError, KeyError, IndexError):
             raise failure(
                 ProfileGenerationUnavailable, "Profile generation returned an invalid document"
@@ -265,6 +274,11 @@ class ProfileGenerator:
         remaining()
         return {
             "content": document["content"],
+            **(
+                {"structured_output": json.loads(document["content"])}
+                if response_schema is not None
+                else {}
+            ),
             "references": [
                 public_profile_data_support(reference)
                 if reference.get("kind") == "profile_resource"

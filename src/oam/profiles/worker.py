@@ -32,6 +32,7 @@ from oam.profiles.delta import (
 from oam.profiles.document import InvalidProfileDocument, build_profile_document
 from oam.profiles.inputs import MAX_PROMPT_UNITS, load_profile_inputs
 from oam.profiles.preparation import prepare_profile_dependencies
+from oam.profiles.schema import schema_fingerprint
 from oam.profiles.selection import pack_profile_request, rank_profile_candidates
 from oam.profiles.service import profile_identity, profile_query_prefix, profile_system_and_query
 from oam.tokens import resolve_counter
@@ -168,13 +169,15 @@ def process_profile_claim(
                 principal_id,
                 interrupted,
                 profile_settings,
+                response_schema,
             ) = connection.execute(
                 "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
                 "o.stage_state->>'instruction',o.stage_state->>'mode',"
                 f"{PROFILE_REFRESH_ID_SQL},o.principal_id,"  # noqa: S608
                 "EXISTS (SELECT 1 FROM attempts a WHERE (a.tenant_id,a.user_id,a.work_unit_id)="
                 "(w.tenant_id,w.user_id,w.work_unit_id) AND a.disposition='failed' "
-                "AND a.usage->>'coverage'='partial'),o.stage_state->'profile_settings' "
+                "AND a.usage->>'coverage'='partial'),o.stage_state->'profile_settings',"
+                "o.stage_state->'response_schema' "
                 "FROM work_units w JOIN operations o "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
@@ -231,23 +234,23 @@ def process_profile_claim(
                     flush=True,
                 )
                 return
-            target_identity = profile_identity(
-                inputs.identity,
-                instruction,
-                config.profile.max_input_tokens,
-                profile_query_prefix(config),
-                counter.identity,
-                config.profile.max_memory_tokens,
-            )
+
+            def identity_for(identity: bytes) -> bytes:
+                return profile_identity(
+                    identity,
+                    instruction,
+                    config.profile.max_input_tokens,
+                    profile_query_prefix(config),
+                    counter.identity,
+                    config.profile.max_memory_tokens,
+                    response_schema,
+                )
+
+            target_identity = identity_for(inputs.identity)
             manifest = dict(inputs.manifest)
-            recipe = profile_identity(
-                bytes(32),
-                instruction,
-                config.profile.max_input_tokens,
-                profile_query_prefix(config),
-                counter.identity,
-                config.profile.max_memory_tokens,
-            )
+            if response_schema is not None:
+                manifest["schema_fingerprint"] = schema_fingerprint(response_schema)
+            recipe = identity_for(bytes(32))
             manifest["recipe"] = hashlib.sha256(recipe + INCREMENTAL_SYSTEM.encode()).hexdigest()
             candidate_ids = None
             candidate_keys: set[str] = set()
@@ -286,7 +289,7 @@ def process_profile_claim(
                                 if hashlib.sha256(identifier.encode()).hexdigest() in remaining
                             ]
                             actual_mode, fallback_reason = "incremental", None
-            full_system, query = profile_system_and_query(instruction)
+            full_system, query = profile_system_and_query(instruction, response_schema)
             system = incremental_system(blocks) if actual_mode == "incremental" else full_system
             if dependencies:
                 if inputs.waiting_source_ids:
@@ -309,6 +312,8 @@ def process_profile_claim(
                 if actual_mode == "incremental"
                 else bool(inputs.prompt_inputs or instruction and inputs.exact_fields)
             )
+            if response_schema is not None and not needs_model:
+                raise InvalidProfileDocument("Structured Profile requires eligible evidence")
             if needs_model:
                 _renew_profile_lease(connection, config, claim, worker_id)
                 connection.execute(
@@ -353,17 +358,7 @@ def process_profile_claim(
                         )
                         if ranked.manifest != inputs.manifest:
                             raise StaleProfileWork("Profile support changed during selection")
-                        if (
-                            profile_identity(
-                                ranked.identity,
-                                instruction,
-                                config.profile.max_input_tokens,
-                                profile_query_prefix(config),
-                                counter.identity,
-                                config.profile.max_memory_tokens,
-                            )
-                            != target_identity
-                        ):
+                        if identity_for(ranked.identity) != target_identity:
                             raise StaleProfileWork("Profile inputs changed during selection")
                         _renew_profile_lease(connection, config, claim, worker_id)
                     return ranked.prompt_inputs
@@ -377,6 +372,7 @@ def process_profile_claim(
                     candidates,
                     exact_fields=inputs.exact_fields,
                     instruction=instruction,
+                    response_schema=response_schema,
                     system=system_for_generation_input(
                         config.models, "profile", system, config.profile.max_output_tokens
                     ),
@@ -485,6 +481,7 @@ def process_profile_claim(
                 instruction=instruction if needs_model else None,
                 max_content_bytes=config.profile.max_content_bytes,
                 append_exact_values=instruction is None,
+                response_schema=response_schema,
             )
         with transaction() as connection:
             bind_user(connection.cursor(), authority)
@@ -501,17 +498,7 @@ def process_profile_claim(
                 raise StaleProfileWork("Profile baseline changed during generation")
             if current.manifest != inputs.manifest:
                 raise StaleProfileWork("Profile support changed during generation")
-            if (
-                profile_identity(
-                    current.identity,
-                    instruction,
-                    config.profile.max_input_tokens,
-                    profile_query_prefix(config),
-                    counter.identity,
-                    config.profile.max_memory_tokens,
-                )
-                != target_identity
-            ):
+            if identity_for(current.identity) != target_identity:
                 raise StaleProfileWork("Profile inputs changed during generation")
             user = connection.execute(
                 "SELECT published_seq FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE",

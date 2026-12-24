@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import secrets
+from types import EllipsisType
 from typing import Any
 
 from psycopg.rows import dict_row
@@ -22,8 +23,9 @@ from oam.operations.repository import PROFILE_REFRESH_ID_SQL, OperationRepositor
 from oam.profiles.document import render_stored_profile_fields
 from oam.profiles.inputs import ProfileInputs, load_profile_inputs
 from oam.profiles.preparation import InputsPreparationUnavailable, prepare_profile_dependencies
-from oam.profiles.prompt import PROFILE_SYSTEM, REFLECT_SYSTEM
+from oam.profiles.prompt import PROFILE_SYSTEM, REFLECT_SYSTEM, STRUCTURED_SYSTEM
 from oam.profiles.resources import public_profile_data_support
+from oam.profiles.schema import schema_fingerprint
 from oam.profiles.selection import PROFILE_PURPOSE
 from oam.tokens import estimate_units, estimated_tokens, resolve_counter
 
@@ -42,7 +44,7 @@ class ProfileNotFound(LookupError):
 
 def _profile_registration(connection, authority: AuthorizedUser, profile_id: str):
     row = connection.execute(
-        "SELECT instruction FROM profile_refresh_policies "
+        "SELECT instruction,response_schema FROM profile_refresh_policies "
         "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
         (authority.tenant_id, authority.user_id, profile_id),
     ).fetchone()
@@ -89,10 +91,14 @@ def _latest_profile_instruction(
     return row[0] if row else None
 
 
-def profile_system_and_query(instruction: str | None) -> tuple[str, str]:
+def profile_system_and_query(
+    instruction: str | None, response_schema: dict | None = None
+) -> tuple[str, str]:
     if instruction is None:
+        if response_schema is not None:
+            raise ValueError("response_schema requires an instruction")
         return PROFILE_SYSTEM, PROFILE_PURPOSE
-    return REFLECT_SYSTEM, instruction
+    return (STRUCTURED_SYSTEM if response_schema is not None else REFLECT_SYSTEM), instruction
 
 
 def _manifest_inputs_changed(previous: dict[str, Any], current: dict[str, Any]) -> bool:
@@ -125,8 +131,9 @@ def profile_identity(
     query_prefix: str,
     tokenizer_identity: str,
     memory_budget: int,
+    response_schema: dict | None = None,
 ) -> bytes:
-    system, query = profile_system_and_query(instruction)
+    system, query = profile_system_and_query(instruction, response_schema)
     recipe = json.dumps(
         [
             input_identity.hex(),
@@ -138,6 +145,7 @@ def profile_identity(
             "profile-token-packing-v1",
             tokenizer_identity,
             memory_budget,
+            *([schema_fingerprint(response_schema)] if response_schema is not None else []),
         ],
         ensure_ascii=False,
     )
@@ -161,6 +169,7 @@ def _view(
     inputs: ProfileInputs,
     snapshot: dict[str, Any] | None,
     max_tokens: int,
+    response_schema: dict | None = None,
 ) -> dict[str, Any]:
     legacy_unavailable = False
     if snapshot and snapshot["content"] is None and any(snapshot.get("sections", {}).values()):
@@ -204,6 +213,7 @@ def _view(
         profile_query_prefix(config),
         resolve_counter(config.tokenizer, os.environ).identity,
         config.profile.max_memory_tokens,
+        response_schema,
     ):
         freshness = "dirty"
     elif inputs.failed_inputs:
@@ -237,11 +247,19 @@ def _view(
 
 
 def registered_profile_view(config, inputs, snapshot, registration, max_tokens):
+    schema = registration[1] if registration else None
     if snapshot is not None and registration is not None:
         snapshot = {**snapshot, "instruction": registration[0]}
-    result = _view(config, inputs, snapshot, max_tokens)
+    result = _view(config, inputs, snapshot, max_tokens, schema)
     if snapshot is None and registration is not None:
         result["instruction"] = registration[0]
+    if schema is not None:
+        result["response_schema"] = schema
+        if result["content"] is not None and (
+            (snapshot.get("input_manifest") or {}).get("schema_fingerprint")
+            == schema_fingerprint(schema)
+        ):
+            result["structured_output"] = json.loads(result["content"])
     return result
 
 
@@ -381,6 +399,7 @@ class ProfileService:
         reset_instruction: bool = False,
         mode: str = "incremental",
         profile_id: str = "user",
+        response_schema: dict | None | EllipsisType = ...,
     ) -> dict[str, Any]:
         if not authority.allows("memory:append") or not authority.allows("memory:read"):
             raise PermissionError("Profile refresh is denied")
@@ -421,11 +440,24 @@ class ProfileService:
                         connection, (authority.tenant_id, authority.user_id), profile_id
                     )
                 )
-            if instruction is not None or reset_instruction:
+            if reset_instruction:
+                selected_schema = None
+            elif response_schema is ...:
+                selected_schema = registration[1] if registration else None
+            else:
+                selected_schema = response_schema
+            schema_param = Jsonb(selected_schema) if selected_schema is not None else None
+            if instruction is not None or reset_instruction or response_schema is not ...:
                 connection.execute(
-                    "UPDATE profile_refresh_policies SET instruction=%s "
+                    "UPDATE profile_refresh_policies SET instruction=%s,response_schema=%s "
                     "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
-                    (selected_instruction, authority.tenant_id, authority.user_id, profile_id),
+                    (
+                        selected_instruction,
+                        schema_param,
+                        authority.tenant_id,
+                        authority.user_id,
+                        profile_id,
+                    ),
                 )
             target_identity = profile_identity(
                 inputs.identity,
@@ -434,6 +466,7 @@ class ProfileService:
                 profile_query_prefix(self.config),
                 resolve_counter(self.config.tokenizer, os.environ).identity,
                 self.config.profile.max_memory_tokens,
+                selected_schema,
             )
             active_rows = connection.execute(
                 "SELECT o.operation_id,o.request_hash,o.stage_state,w.dependency_ids,"
@@ -446,28 +479,24 @@ class ProfileService:
                 "ORDER BY o.created_at DESC,o.operation_id DESC",
                 (authority.tenant_id, authority.user_id, profile_id, generation),
             ).fetchall()
+            row = None
+            selected_fingerprint = schema_fingerprint(selected_schema)
             for active in active_rows:
                 active_mode = active[2].get("mode") or "incremental"
                 if active_mode == "auto":
                     active_mode = "incremental"
-                if (active[2].get("instruction"), active_mode) != (
+                if (
+                    active[2].get("instruction"),
+                    schema_fingerprint(active[2].get("response_schema")),
+                    active_mode,
+                ) != (
                     selected_instruction,
+                    selected_fingerprint,
                     mode,
                 ):
                     OperationRepository().cancel(connection, authority, active[0])
-            row = next(
-                (
-                    active
-                    for active in active_rows
-                    if active[2].get("instruction") == selected_instruction
-                    and (
-                        active[2].get("mode") == mode
-                        or mode == "incremental"
-                        and active[2].get("mode") in {None, "auto"}
-                    )
-                ),
-                None,
-            )
+                elif row is None:
+                    row = active
             if (
                 snapshot is not None
                 and mode != "full"
@@ -501,12 +530,12 @@ class ProfileService:
                         inputs,
                         snapshot,
                         self.config.profile.max_response_tokens,
+                        (selected_instruction, selected_schema),
                     ),
                 }
             if (
                 row
                 and row[2].get("scope_identity") == inputs.scope_identity.hex()
-                and row[2].get("instruction") == selected_instruction
                 and (bytes(row[1]) == target_identity or row[3] or bytes(row[4]) == target_identity)
             ):
                 return {"status": "accepted", "operation_id": row[0]}
@@ -519,7 +548,8 @@ class ProfileService:
                 "AND (%s='user' OR o.stage_state ? 'instruction') "
                 "AND a.disposition='unknown_external_outcome' AND "
                 "((o.stage_state->>'scope_identity'=%s AND "
-                "o.stage_state->>'instruction' IS NOT DISTINCT FROM %s) OR "
+                "o.stage_state->>'instruction' IS NOT DISTINCT FROM %s AND "
+                "o.stage_state->'response_schema' IS NOT DISTINCT FROM %s::jsonb) OR "
                 "(NOT (o.stage_state ? 'scope_identity') AND o.request_hash=%s)) "
                 "LIMIT 1",
                 (
@@ -529,6 +559,7 @@ class ProfileService:
                     profile_id,
                     inputs.scope_identity.hex(),
                     selected_instruction,
+                    schema_param,
                     target_identity,
                 ),
             ).fetchone()
@@ -571,6 +602,11 @@ class ProfileService:
                             "uncovered_inputs": inputs.uncovered_inputs,
                             "scope_identity": inputs.scope_identity.hex(),
                             "instruction": selected_instruction,
+                            **(
+                                {"response_schema": selected_schema}
+                                if selected_schema is not None
+                                else {}
+                            ),
                             "mode": mode,
                         }
                     ),

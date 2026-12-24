@@ -6,9 +6,18 @@ import json
 import re
 from typing import Any
 
+from oam.profiles.schema import normalize_json_number, output_error
+
 
 class InvalidProfileDocument(ValueError):
     """Generated content violated a Profile document requirement."""
+
+
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise InvalidProfileDocument("Structured Profile contains a duplicate JSON key")
+    return obj
 
 
 def profile_data_support(field: dict[str, Any]) -> tuple[str, dict[str, Any]]:
@@ -30,17 +39,30 @@ def build_profile_document(
     instruction: str | None,
     max_content_bytes: int,
     append_exact_values: bool = True,
+    response_schema: dict | None = None,
 ) -> dict[str, Any]:
     """Build one document while keeping support identities outside generated text."""
     try:
-        parsed = (
-            json.loads(generation) if generation is not None else {"content": "", "support_ids": []}
-        )
+        if generation is None:
+            parsed = {"content": "", "support_ids": []}
+        elif response_schema is not None:
+            parsed = json.loads(
+                generation, object_pairs_hook=_unique_object, parse_float=normalize_json_number
+            )
+        else:
+            parsed = json.loads(generation)
     except json.JSONDecodeError as exc:
         raise InvalidProfileDocument("Profile generation returned invalid JSON") from exc
     if not isinstance(parsed, dict) or set(parsed) != {"content", "support_ids"}:
         raise InvalidProfileDocument("Profile generation must contain content and support_ids")
     body, selected_ids = parsed["content"], parsed["support_ids"]
+    if response_schema is not None:
+        if error := output_error(response_schema, body):
+            raise InvalidProfileDocument(error)
+        try:
+            body = json.dumps(body, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        except ValueError as exc:
+            raise InvalidProfileDocument("Profile content is invalid JSON") from exc
     if not isinstance(body, str) or not isinstance(selected_ids, list):
         raise InvalidProfileDocument("Profile content or support_ids are invalid")
     selected_ids = list(selected_ids)

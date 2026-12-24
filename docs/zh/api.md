@@ -250,6 +250,8 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 ### 画像资料与刷新
 
+开发版支持在自定义画像注册、刷新和一次性生成时提交可选的 `response_schema`。校验、继承和失败处理见[结构化输出](profiles.md#结构化输出尚未发布)。
+
 画像读响应的 `default_prompt` 是未设置自定义指令时采用的[画像提示词](../../src/oam/profiles/prompt.txt)，无画像或因预览预算省略正文时也可获取。已保存的自定义 `instruction` 全文用于检索，并指定生成内容的主题和格式。Inspector 使用完整服务预览限额直接打开已保存画像，普通刷新复用已保存指令。自定义面板提供指令输入、应用并刷新、恢复默认，以及可展开的只读默认提示词。
 
 `POST /v1/users/lin/profile-data` 接受 `{"profile_data_id":"basic","subtype":"basic-profile/v1","content":{"date_of_birth":"1990-05-10","interests":["hiking"]}}`，或已注册的 `preferences/v1` 资料及 `example_language`、`domain`。要求 `resource:write` 和 `Idempotency-Key`。修订使用带 `If-Match` 的 `PUT /profile-data/basic`。已知字段确定性地映射至画像，保持在普通召回之外。非法映射在激活前拒绝。保存完整接收的 JSON，活跃新版替代旧精确值。资料和文档通过各自路由管理，无 `resource_type` 选择器。各自集合保留可读的原件。

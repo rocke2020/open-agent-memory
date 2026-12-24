@@ -64,6 +64,38 @@ profile:
 
 自动刷新间隔以最近一次接收或成功发布为基准，显式刷新可跳过该间隔。画像终止失败会暂停自动刷新，成功显式刷新后恢复。配置修改不会清除暂停状态或未解决的服务商结果。自动生成等待未完成的前置输入。洞察终止失败仍计入覆盖状态，画像可使用合格证据继续刷新。刷新失败时，只要旧画像的支持仍然合格，即可继续读取旧内容。关闭画像功能会停止自动扫描并拒绝画像 API 操作。
 
+### 结构化输出（尚未发布）
+
+需要由程序读取结果时，可在自定义指令中配合使用 `response_schema`。对已有画像调用 `POST /v1/users/lin/profiles/events/refresh`，或对一次性请求调用 `POST /v1/users/lin/profile/generate`，均可使用以下请求体。
+
+```json
+{
+  "instruction": "List upcoming events supported by the evidence.",
+  "response_schema": {
+    "type": "object",
+    "required": ["events"],
+    "properties": {
+      "events": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": ["topic"],
+          "properties": {"topic": {"type": "string", "minLength": 1}}
+        }
+      }
+    }
+  }
+}
+```
+
+OAM 用原始指令检索证据，在生成请求中附带结构定义，并在返回或发布前逐项校验。结构定义占用总输入预算，无需第二次模型抽取。成功结果包含对象 `structured_output` 和同一份 JSON 序列化得到的 `content` 字符串，证据引用单独返回。
+
+1. 使用 `POST /profiles` 注册时可同时提供名称或 ID、指令和结构定义。具名画像和默认画像的刷新接口都能设置或替换结构定义。省略该字段会沿用已保存的定义，适用于手动刷新、自动刷新和更换指令。发送 `"response_schema": null` 只清除结构定义。重置指令会同时清除两者。一次性生成不会保存这两项。
+2. 刷新被接收后，先核对操作结果，再读取画像。结构定义变更会触发重新生成。输入未变时，响应直接包含已有结构化结果。刷新失败会保留仍符合证据要求的上一版，使用前应核对操作状态和业务批次 ID。结构定义变更后，旧正文不会以新定义的 `structured_output` 返回。正文不可见或超出读取预算时也会省略该字段。
+3. 缺少 `events[0].topic` 会导致整次刷新失败。读取画像时，`refresh_operation.error_detail` 会给出缺失字段的路径。生成的 JSON 包含重复键时，整次刷新也会失败，并提示键重复。重试请重新提交刷新请求。一次性生成结果校验失败时返回 `502 ProfileGenerationUnavailable`。示例允许空事件数组。必填字符串仍可为空，除非设置了 `minLength`。业务规则仍由调用方校验。
+
+支持 JSON Schema 2020-12 的子集，根节点必须声明 `"type": "object"`，最多嵌套 32 层。支持 `type`、`properties`、`required`、布尔型 `additionalProperties`、`items`、`minItems`、`maxItems`、`minLength`、`maxLength`、`minimum`、`maximum`、`enum`、`const`、`title` 和 `description`。非法结构定义及 `$ref`、`pattern` 等不支持的关键字在生成前返回 `422`。
+
 ### 画像历史
 
 具备 `memory:read` 权限时，可通过 `GET /v1/users/lin/profile/history` 读取默认画像历史，或通过 `GET /v1/users/lin/profiles/work/history` 读取具名画像历史。读取不调用模型。版本 3 替代版本 2 后，历史列表从版本 2 开始，版本 3 仍通过普通画像接口读取。无变化的刷新、失败的刷新和临时生成均不增加版本。
@@ -91,6 +123,8 @@ OAM 不持久化自定义画像、指令、生成正文、操作结果或内容�
 证据选择、生成和校验共用 `profile.attempt_timeout_seconds`，并使用既有画像输入与输出限制。远程调用前结束事务。即使部分输入仍在处理或处理失败，生成仍可使用当前符合条件的证据。没有符合条件的证据时，若存在未完成的输入，则返回 `409 ProfileInputsNotReady`，否则返回 `422 InvalidRequest`。索引和重试由独立流程处理。返回前再次核对当前证据、索引代次、策略与凭据授权。服务商或输出失败返回 `502 ProfileGenerationUnavailable`，证据变化返回 `409 ProfileGenerationChanged`，超过模型或请求期限返回 `504 ProfileGenerationDeadlineExceeded`。异常不保存部分正文。调用方断开连接后，已发出的同步模型请求可能运行到限定超时。
 
 ## 3. 部署
+
+启用开发版结构化输出前，先等待已接收的任务完成，并停止所有旧版 API 和工作进程（包括内嵌工作进程）。应用迁移 0070 后，统一启动新版实例。旧版工作进程无法按指定的结构定义校验刷新结果。
 
 启动升级后的 API 和工作进程前，先应用全部待处理迁移。迁移 0045 为每份持久化画像分别记录调度状态与发布时间。直接从 v0.2.1 升级时，迁移 0046 将用户已配置的策略转为用户级覆盖，包括关闭自动刷新与 cron 计划。没有保存策略的用户继承服务器默认值。已应用迁移 0044 或更高版本的实例保留现有设置。多个工作进程共用数据库接收流程和用户锁。
 

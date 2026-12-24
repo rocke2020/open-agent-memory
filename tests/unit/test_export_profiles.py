@@ -16,7 +16,7 @@ def test_export_named_snapshot_uses_named_identity_and_existing_eligibility(monk
             return self
 
         def fetchone(self):
-            return (True,) if calls[-1][0].startswith("SELECT EXISTS") else ("Work", "工作")
+            return (True,) if calls[-1][0].startswith("SELECT EXISTS") else ("Work", None, "工作")
 
     authority = AuthorizedUser("worker", "tenant", "worker", "owner", frozenset())
 

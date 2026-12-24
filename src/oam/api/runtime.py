@@ -10,6 +10,7 @@ from collections.abc import Callable
 from contextlib import closing, suppress
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from types import EllipsisType
 from typing import Protocol
 
 import httpx
@@ -309,7 +310,14 @@ class APIRuntime(Protocol):
         self, actor: RequestActor, user_id: str, profile_id: str, *, after: int | None, limit: int
     ) -> dict: ...
 
-    def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict: ...
+    def generate_profile(
+        self,
+        actor: RequestActor,
+        user_id: str,
+        instruction: str,
+        *,
+        response_schema: dict | None = None,
+    ) -> dict: ...
 
     def list_profiles(self, actor: RequestActor, user_id: str) -> dict: ...
 
@@ -321,6 +329,7 @@ class APIRuntime(Protocol):
         instruction: str | None,
         *,
         name: str | None = None,
+        response_schema: dict | None = None,
     ) -> dict: ...
 
     def remove_profile(self, actor: RequestActor, user_id: str, profile_id: str) -> None: ...
@@ -341,6 +350,8 @@ class APIRuntime(Protocol):
         reset_instruction: bool,
         mode: str,
         profile_id: str = "user",
+        *,
+        response_schema: dict | None | EllipsisType = ...,
     ) -> dict: ...
 
     def retrieval_settings(
@@ -652,7 +663,14 @@ class DatabaseRuntime:
             authority, profile_id, after=after, limit=limit
         )
 
-    def generate_profile(self, actor: RequestActor, user_id: str, instruction: str) -> dict:
+    def generate_profile(
+        self,
+        actor: RequestActor,
+        user_id: str,
+        instruction: str,
+        *,
+        response_schema: dict | None = None,
+    ) -> dict:
         from oam.profiles.generation import ProfileGenerator
 
         authority, config = self._profile_context(actor, user_id)
@@ -664,7 +682,7 @@ class DatabaseRuntime:
             self._authorize(connection, actor, user_id, "memory:read")
 
         return ProfileGenerator(config, self.pool, self.models).generate(
-            authority, instruction, reauthorize=reauthorize
+            authority, instruction, reauthorize=reauthorize, response_schema=response_schema
         )
 
     def _profile_context(
@@ -695,12 +713,13 @@ class DatabaseRuntime:
         instruction: str | None,
         *,
         name: str | None = None,
+        response_schema: dict | None = None,
     ) -> dict:
         from oam.profiles.scheduling import ProfilePolicyService
 
         authority, config = self._profile_context(actor, user_id, write=True)
         return ProfilePolicyService(config, self.pool).create(
-            authority, profile_id, instruction, name=name
+            authority, profile_id, instruction, name=name, response_schema=response_schema
         )
 
     def remove_profile(self, actor: RequestActor, user_id: str, profile_id: str) -> None:
@@ -733,6 +752,8 @@ class DatabaseRuntime:
         reset_instruction: bool,
         mode: str,
         profile_id: str = "user",
+        *,
+        response_schema: dict | None | EllipsisType = ...,
     ) -> dict:
         from oam.profiles.service import ProfileService
 
@@ -743,6 +764,7 @@ class DatabaseRuntime:
             reset_instruction=reset_instruction,
             mode=mode,
             profile_id=profile_id,
+            response_schema=response_schema,
         )
 
     def list_profile_data(self, actor: RequestActor, user_id: str, *, after: str | None) -> dict:
@@ -1952,6 +1974,12 @@ class DatabaseRuntime:
         with self.pool.connection() as connection:
             authority = self._authorize_operation_mutation(connection, actor, user_id, operation_id)
             record = self._operations.cancel(connection, authority, operation_id)
+            if record.kind == "refresh_profile":
+                # Append permits cancellation, but reading the saved request needs read access.
+                try:
+                    self._authorize(connection, actor, user_id, "memory:read")
+                except AuthorizationFailed:
+                    return replace(record, stage_state={})
             if record.kind == "import_collection":
                 from oam.resources.collection_imports import cancel_collection_children
 

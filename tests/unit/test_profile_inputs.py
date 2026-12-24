@@ -222,7 +222,7 @@ class ProfileCursor:
         elif "SELECT index_generation_id FROM users" in query:
             self.rows = [(self.connection.state["index_generation_id"],)]
         elif (
-            "SELECT instruction FROM profile_refresh_policies" in query
+            "SELECT instruction,response_schema FROM profile_refresh_policies" in query
             or "SELECT jsonb_build_object('operation_id',operation_id" in query
         ):
             self.rows = []

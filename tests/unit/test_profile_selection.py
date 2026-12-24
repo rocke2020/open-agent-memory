@@ -216,3 +216,15 @@ def test_profile_identity_changes_with_memory_budget() -> None:
     assert profile_identity(b"i" * 32, None, 16000, "", "o200k_base", 8000) != (
         profile_identity(b"i" * 32, None, 16000, "", "o200k_base", 4000)
     )
+
+
+def test_structured_output_schema_counts_towards_the_request_budget():
+    with pytest.raises(ValueError, match="required input"):
+        pack_profile_request(
+            [{"id": "one", "text": "Example"}],
+            exact_fields=[],
+            instruction="List",
+            response_schema={"type": "object", "description": "Long description " * 200},
+            system="system",
+            max_input_tokens=100,
+        )

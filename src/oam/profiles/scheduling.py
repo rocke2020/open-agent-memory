@@ -106,12 +106,15 @@ class ProfilePolicyService:
             bind_user(connection.cursor(), authority)
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
-                    "SELECT profile_id,instruction,name FROM profile_refresh_policies "
+                    "SELECT profile_id,instruction,name,response_schema "
+                    "FROM profile_refresh_policies "
                     "WHERE tenant_id=%s AND user_id=%s ORDER BY profile_id != 'user',profile_id",
                     (authority.tenant_id, authority.user_id),
                 )
                 items = cursor.fetchall()
                 for item in items:
+                    if item["response_schema"] is None:
+                        del item["response_schema"]
                     if item["name"] is None:
                         del item["name"]
                 return {"items": items}
@@ -123,6 +126,7 @@ class ProfilePolicyService:
         instruction: str | None,
         *,
         name: str | None = None,
+        response_schema: dict | None = None,
     ) -> dict:
         if not authority.allows("memory:append") or not authority.allows("memory:read"):
             raise PermissionError("Profile creation is denied")
@@ -131,13 +135,22 @@ class ProfilePolicyService:
             bind_user(connection.cursor(), authority)
             row = connection.execute(
                 "INSERT INTO profile_refresh_policies "
-                "(tenant_id,user_id,profile_id,instruction,name) "
-                "VALUES (%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING profile_id",
-                (authority.tenant_id, authority.user_id, profile_id, instruction, name),
+                "(tenant_id,user_id,profile_id,instruction,name,response_schema) "
+                "VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING RETURNING profile_id",
+                (
+                    authority.tenant_id,
+                    authority.user_id,
+                    profile_id,
+                    instruction,
+                    name,
+                    Jsonb(response_schema) if response_schema is not None else None,
+                ),
             ).fetchone()
             if not row:
                 raise ProfileAlreadyExists(profile_id)
-        result = {"profile_id": profile_id, "instruction": instruction}
+        result: dict = {"profile_id": profile_id, "instruction": instruction}
+        if response_schema is not None:
+            result["response_schema"] = response_schema
         if name is not None:
             result["name"] = name
         return result
@@ -179,7 +192,8 @@ class ProfilePolicyService:
                 (*key, profile_id),
             )
             connection.execute(
-                "UPDATE operations SET stage_state=stage_state-'instruction' "
+                "UPDATE operations SET stage_state="
+                "stage_state-'instruction'-'response_schema'-'error_detail' "
                 "WHERE tenant_id=%s AND user_id=%s AND kind='refresh_profile' "
                 "AND stage_state->>'profile_id'=%s AND stage_state ? 'instruction'",
                 (*key, profile_id),
