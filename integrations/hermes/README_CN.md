@@ -4,6 +4,8 @@
 
 Open Agent Memory（OAM）让 Hermes 在终端对话中召回带引用的历史记忆。Hermes 可根据当前问题自动查询，也可以调用 `oam_recall`，传入查询文本和可选的 `recall_level`（`fast`、`normal` 或 `deep`）。插件将符合条件的已完成对话发送给你配置的 OAM 服务，由服务异步建立索引。
 
+插件 0.2.0 配合 OAM 0.3.7 使用时，服务端可以从引用文档且符合学习条件的助手回答中提取事实。服务端不支持该能力时，只有用户文本可供学习。
+
 ## 从 GitHub 安装
 
 请使用已配置对话模型的 Hermes Agent 1.0.8 或更高版本，并先[启动 OAM 服务](https://github.com/rocke2020/open-agent-memory/blob/main/README_CN.md#2-启动-oam)。插件使用 Hermes 自带的 Python 环境和 HTTPX，不会安装服务端。请使用个人专属的 Hermes 配置。每份配置只能选择一个外部记忆提供方，`--enable` 会将其切换为 OAM。若需保留原有提供方，请使用另一份配置，并在以下每条命令的 `hermes` 后加上 `-p NAME`。

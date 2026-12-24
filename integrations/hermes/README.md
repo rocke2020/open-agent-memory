@@ -4,6 +4,8 @@ English · [简体中文](README_CN.md)
 
 Open Agent Memory (OAM) lets Hermes recall cited evidence from earlier terminal chats. Hermes can look up the current question automatically or call `oam_recall` with a query and an optional `recall_level` of `fast`, `normal` or `deep`. The plugin sends eligible completed turns to your OAM server for asynchronous indexing.
 
+With plugin 0.2.0 and OAM 0.3.7, the server can learn from eligible assistant replies that cite documents. On servers without this capability, only user text is eligible for learning.
+
 ## Install from GitHub
 
 Use Hermes Agent 1.0.8 or later with a working chat model and a [running OAM server](https://github.com/rocke2020/open-agent-memory#2-start-oam). The plugin uses Hermes's Python environment and HTTPX. It does not install the server. Use a private profile. Hermes selects one external memory provider per profile, so `--enable` replaces that selection. To keep another provider active, use a separate profile and add `-p NAME` after `hermes` in each command.

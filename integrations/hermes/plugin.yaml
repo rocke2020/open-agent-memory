@@ -1,5 +1,5 @@
 name: oam
-version: "0.1.0"
+version: "0.2.0"
 description: "Open Agent Memory for personal Hermes terminal chats, with cited recall and automatic capture of completed turns."
 author: rocke2020
 license: MIT
