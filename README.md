@@ -91,7 +91,7 @@ When `docker ps` shows `oam` as healthy, connect DSH.
 ### 3. Install the DSH plugin
 
 1. On the machine running OAM, open **Plugins → Add plugin** in DeepSeek Harness (DSH).
-2. Enter `@rocke-dong/oam-dsh@0.3.6` and choose **Official npm registry**. If your registry does not list this version yet, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path instead. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
+2. Enter `@rocke-dong/oam-dsh@0.3.7` and choose **Official npm registry**. If your registry does not list this version yet, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path instead. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
 3. Click **Install**, then **Enable now** in your private profile.
 
 Set these values in `~/.dsh/.env`, leave `OAM_DSH_API_KEY` unset, and restart DSH.
@@ -118,7 +118,7 @@ See [Authentication modes](docs/authentication.md) to choose between keyless acc
 
 ## Run the 0.3.7 registry image with authentication
 
-Use a fresh volume and the settings below for an authenticated setup with the 0.3.7 registry image and DSH plugin 0.3.6. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.7` in the startup command.
+Use a fresh volume and the settings below for an authenticated setup with the 0.3.7 registry image and DSH plugin 0.3.7. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.7` in the startup command.
 
 Pull the image from GitHub Container Registry.
 
@@ -155,7 +155,7 @@ Choose the npm registry for the DSH plugin in the same shell.
 
 ```bash
 OAM_NPM_REGISTRY=https://registry.npmjs.org
-# Once the mirror has synced 0.3.6: OAM_NPM_REGISTRY=https://registry.npmmirror.com
+# Once the mirror has synced 0.3.7: OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
 From the private directory containing `oam.env`, start the keyed instance.
@@ -192,7 +192,7 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 Add the plugin to your private DeepSeek Harness (DSH) Web profile. If you need `pnpm`, run `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` first. Stop any running instance of this profile before relaunching it from this shell.
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.6 --registry="$OAM_NPM_REGISTRY"
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.7 --registry="$OAM_NPM_REGISTRY"
 . ./dsh-037.env
 dsh web
 ```

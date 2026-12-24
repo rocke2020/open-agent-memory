@@ -2,14 +2,14 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.6 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.7 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
 
 ## 1. Install and select the owner route
 
-For a first installation, review the requested capabilities. If ClawHub lists plugin 0.3.6, use the command below. Otherwise, [install from source](../../integrations/openclaw/README.md#source-installation). For npm or an existing installation, see [installation and upgrades](../../integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin).
+For a first installation, review the requested capabilities. If ClawHub lists plugin 0.3.7, use the command below. Otherwise, [install from source](../../integrations/openclaw/README.md#source-installation). For npm or an existing installation, see [installation and upgrades](../../integrations/openclaw/README.md#install-or-upgrade-the-openclaw-plugin).
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.7 --force --accept-capabilities
 ```
 
 Replace the installed-directory and user-ID placeholders below with the directory reported by the installer and your existing OAM user. `main` is the OpenClaw agent ID, not the OAM user ID.
@@ -33,7 +33,7 @@ The slot should be `oam-openclaw`; also inspect the running Gateway's plugin sta
 
 ## 2. Choose batching and recall
 
-If you omit `conversationBatching` on OAM 0.3.6, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
+If you omit `conversationBatching` on OAM 0.3.7, the first accepted turn opens a fixed 180-second server window, then the worker indexes the batch. Later turns do not move that deadline. A service administrator can change the policy. Capture saves completed keyed human turns and any available final visible assistant reply.
 
 To opt into client thresholds instead, run:
 
@@ -44,7 +44,7 @@ openclaw gateway restart --safe
 
 The first threshold sends the batch; each new completed turn resets the idle timer. The private outbox survives restart. Keep the same destination, user, key and agent until pending delivery completes. Use `mode: server` to require the server endpoint or `mode: immediate` for direct retain. See [batching and recovery](../../docs/conversation-batch-indexing.md).
 
-Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). This example allows up to 16,000 tokens, the default Deep limit in OAM 0.3.6. Check that the host has enough room. The plugin defaults to 1,024 tokens when unconfigured.
+Automatic recall and explicit `memory_search` with no `recall_level` use Fast. The tool accepts `query` and optional `recall_level` (`fast`, `normal`, `deep`). This example allows up to 16,000 tokens, the default Deep limit in OAM 0.3.7. Check that the host has enough room. The plugin defaults to 1,024 tokens when unconfigured.
 
 When the plugin can read the OAM retrieval settings, it requests a smaller context if the configured budget exceeds the host limit. If the result is still too large, explicit search returns an error and automatic recall gives the assistant an unavailability notice when OpenClaw supplies a run ID. The plugin never truncates the context.
 

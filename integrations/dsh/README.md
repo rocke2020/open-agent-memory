@@ -12,15 +12,15 @@ For a completed human turn with an eligible final reply, OAM retains one tool-ro
 
 Before changing the API key or removing a legacy tenant setting (`OAM_DSH_TENANT_ID` or `tenantId`), pause new conversations. Keep the plugin and server running with the old settings until all queued turns reach the original collection. The new settings use a different queue. Verify the destination collection before switching.
 
-If npm does not list 0.3.6 yet, use the local source instructions below. Desktop and Web use separate profiles. Install the npm package in each private profile that should use OAM.
+If npm does not list 0.3.7 yet, use the local source instructions below. Desktop and Web use separate profiles. Install the npm package in each private profile that should use OAM.
 
 1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
-2. Enter `@rocke-dong/oam-dsh@0.3.6` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
+2. Enter `@rocke-dong/oam-dsh@0.3.7` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
 3. Click **Install** (安装), then **Enable now** (立即启用).
 
-**Upgrade from npm.** Open **Plugins**, refresh the list and select the installed OAM plugin. If DSH offers **Update to 0.3.6**, confirm the target version and restart if prompted. Check **Current version** and the enablement switch.
+**Upgrade from npm.** Open **Plugins**, refresh the list and select the installed OAM plugin. If DSH offers **Update to 0.3.7**, confirm the target version and restart if prompted. Check **Current version** and the enablement switch.
 
-To install an exact version by CLI, stop the Web profile, run `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.6`, then restart the profile. For Desktop, install or repair the bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, use that CLI with `--profile desktop`, then reopen the app.
+To install an exact version by CLI, stop the Web profile, run `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.7`, then restart the profile. For Desktop, install or repair the bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, use that CLI with `--profile desktop`, then reopen the app.
 
 **Local source.** Run `realpath integrations/dsh` from the OAM repository root on the DSH host. Enter the resulting path in **Add plugin** for a first installation. To upgrade from source, replace the package name and version in the CLI command with `"file:$(realpath integrations/dsh)"`.
 
@@ -87,7 +87,7 @@ Set `mode: server` to require the server conversation endpoint, or `mode: immedi
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.6 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.7 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
 The default `maxContextTokens` is 18,000. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
 
@@ -115,10 +115,10 @@ Conversation capture waits for upload acceptance, then includes the accepted Res
 
 ## npm installation
 
-To install 0.3.6 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
+To install 0.3.7 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.6
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.7
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

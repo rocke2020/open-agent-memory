@@ -10,23 +10,23 @@
 
 更换 API 密钥或移除旧版租户设置（`plugins.entries.oam-openclaw.config.tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-若安装源尚未提供 0.3.6，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
+若安装源尚未提供 0.3.7，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.7 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.6 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.7 --force --accept-capabilities
 ```
 
 **升级已锁定版本的 ClawHub 插件时**，`openclaw plugins update oam-openclaw` 会保留原有版本。运行以下命令可明确替换为新版本，并保留原有启用设置。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.6 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.7 --force --no-enable --accept-capabilities
 ```
 
-已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.6，然后使用 `memory_search` 查询一条已知事实并核对引用。
+已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.7，然后使用 `memory_search` 查询一条已知事实并核对引用。
 
 也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
 
@@ -41,7 +41,7 @@ openclaw gateway restart --safe
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装本地 0.3.6 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
+先启动 OAM。在当前目录安装本地 0.3.7 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -82,7 +82,7 @@ openclaw gateway restart
 
 安装配置命令会为插件开启会话访问权限。插件将同一次隔离周期任务的 `agent_end` 完整最终回复与 `cron_changed` 结束状态配对。即使必需的渠道投递失败，已完成的回复仍可采集。
 
-使用 0.3.6 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
+使用 0.3.7 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
 
 1. 使用 `memory_present_file` 明确标记的文件。
 2. 最终回复中通过 Markdown 本地链接指向、且已确认写入的文档。
@@ -100,7 +100,7 @@ openclaw gateway restart
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.6 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.7 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
 
 宿主的 `maxContextTokens` 默认为 1,024，最大为 32,768。若宿主有足够空间，可运行 `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`。自动召回和显式搜索会在原有超时内最多用一秒读取当前用户的检索设置。只有宿主上限较小时，插件才请求 OAM 缩小上下文。读取设置失败时，OAM 使用自身设置。插件始终检查完整的 `context_tokens`，不会截断引用。
 

@@ -12,15 +12,15 @@
 
 更换 API 密钥或移除旧版租户设置（`OAM_DSH_TENANT_ID` 或 `tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-若 npm 尚未提供 0.3.6，请按下方的本地源码安装步骤操作。桌面版与网页版使用不同的配置档。请在需要使用 OAM 的每个私有配置档中分别安装 npm 包。
+若 npm 尚未提供 0.3.7，请按下方的本地源码安装步骤操作。桌面版与网页版使用不同的配置档。请在需要使用 OAM 的每个私有配置档中分别安装 npm 包。
 
 1. 在桌面版或网页版的主侧栏，打开 **插件** → **添加插件**。
-2. 输入 `@rocke-dong/oam-dsh@0.3.6`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
+2. 输入 `@rocke-dong/oam-dsh@0.3.7`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
 3. 点击 **安装**，然后点击 **立即启用**。
 
-**从 npm 升级**。打开**插件**，刷新列表并选择已安装的 OAM 插件。如果出现**升级到 0.3.6**，请确认目标版本并按提示重启。核对**当前版本**和启用开关。
+**从 npm 升级**。打开**插件**，刷新列表并选择已安装的 OAM 插件。如果出现**升级到 0.3.7**，请确认目标版本并按提示重启。核对**当前版本**和启用开关。
 
-如需用命令行安装指定版本，请先停止 Web 配置档，运行 `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.6` 后重启该配置档。桌面版请先在应用菜单的**管理 dsh 命令…**中安装或修复应用自带的 CLI。退出桌面版后，用这个 CLI 执行同一条命令，将配置档指定为 `--profile desktop`，然后重新打开应用。
+如需用命令行安装指定版本，请先停止 Web 配置档，运行 `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.7` 后重启该配置档。桌面版请先在应用菜单的**管理 dsh 命令…**中安装或修复应用自带的 CLI。退出桌面版后，用这个 CLI 执行同一条命令，将配置档指定为 `--profile desktop`，然后重新打开应用。
 
 **本地源码安装**。在运行 DSH 的机器上进入 OAM 仓库根目录，运行 `realpath integrations/dsh`。首次安装时，在**添加插件**中填入输出的路径。若要从源码升级，请将上述命令中的包名和版本替换为 `"file:$(realpath integrations/dsh)"`。
 
@@ -87,7 +87,7 @@ DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。O
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.6 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.7 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
 
 插件的 `maxContextTokens` 默认为 18,000。自动召回和显式搜索会在原有超时内最多用一秒读取当前用户的检索设置。只有宿主上限较小时，插件才请求 OAM 缩小上下文。读取设置失败时，OAM 使用自身设置。插件始终检查完整的 `context_tokens`，不会截断引用。
 
@@ -115,10 +115,10 @@ DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。O
 
 ## 通过 npm 安装
 
-通过命令行从 npm 安装 0.3.6 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
+通过命令行从 npm 安装 0.3.7 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.6
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.7
 ```
 
 安装公开包无需登录 npm。设置上述 OAM 环境变量，然后重启或重新加载该配置档。如果已经安装过本地的旧版 `@rocke2020/oam-dsh`，请先通过同一配置档的插件管理器将其移除，再安装更名后的包。

@@ -1,6 +1,6 @@
 {
   "name": "@rocke-dong/oam-dsh",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "type": "module",
   "exports": {
     ".": "./index.mjs",

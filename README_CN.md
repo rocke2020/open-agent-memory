@@ -91,7 +91,7 @@ fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
 ### 3. 安装 DSH 插件
 
 1. 在运行 OAM 的机器上打开 DeepSeek Harness（DSH），点击 **插件 → 添加插件**。
-2. 输入 `@rocke-dong/oam-dsh@0.3.6`，在 **安装源** 中选择 **npm 官方源**。若安装源尚未提供该版本，可在运行 DSH 的机器上从仓库根目录运行 `realpath integrations/dsh`，将输出的路径填入输入框。已有安装请参见 [DSH 升级步骤](integrations/dsh/README_CN.md#在-dsh-中安装插件)。
+2. 输入 `@rocke-dong/oam-dsh@0.3.7`，在 **安装源** 中选择 **npm 官方源**。若安装源尚未提供该版本，可在运行 DSH 的机器上从仓库根目录运行 `realpath integrations/dsh`，将输出的路径填入输入框。已有安装请参见 [DSH 升级步骤](integrations/dsh/README_CN.md#在-dsh-中安装插件)。
 3. 点击 **安装**，然后在私有配置档中点击 **立即启用**。
 
 在 `~/.dsh/.env` 中设置以下两项，保持 `OAM_DSH_API_KEY` 未设置，然后重启 DSH。
@@ -118,7 +118,7 @@ OAM_DSH_USER_ID=dsh-personal
 
 ## 使用 0.3.7 仓库镜像并启用认证
 
-以下步骤使用新数据卷，为 0.3.7 仓库镜像和 0.3.6 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.7`。
+以下步骤使用新数据卷，为 0.3.7 仓库镜像和 0.3.7 版 DSH 插件配置认证。若镜像标签尚不可用，请[从源码构建独立镜像](deploy/README_CN.md#5-运行独立镜像)，并在启动命令中使用 `open-agent-memory-standalone:0.3.7`。
 
 从 GitHub Container Registry 拉取镜像。
 
@@ -155,7 +155,7 @@ OAM_EMBEDDING_KEY=your-tokenhub-key
 
 ```bash
 OAM_NPM_REGISTRY=https://registry.npmjs.org
-# 镜像同步 0.3.6 后可用：OAM_NPM_REGISTRY=https://registry.npmmirror.com
+# 镜像同步 0.3.7 后可用：OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
 在保存 `oam.env` 的私有目录中启动启用密钥认证的实例。
@@ -192,7 +192,7 @@ OAM 就绪后，在同一目录中用 Bash、`curl` 和 Node.js 运行一次以�
 将插件添加到你的私有 DeepSeek Harness（DSH）Web 配置中。如果需要安装 `pnpm`，先运行 `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"`。如果该配置已在运行，请先停止，再从当前 Shell 重新启动。
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.6 --registry="$OAM_NPM_REGISTRY"
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.7 --registry="$OAM_NPM_REGISTRY"
 . ./dsh-037.env
 dsh web
 ```
