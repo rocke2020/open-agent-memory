@@ -115,13 +115,16 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
 
     page.get_by_role("heading", name="Memory collections", exact=True).wait_for()
     page.get_by_role("button", name="alice", exact=True).click()
-    page.get_by_text("Evidence owned by alice", exact=True).wait_for()
+    page.get_by_role("heading", name="Home", exact=True).wait_for()
+    page.locator('[data-view="memories"]').click()
+    items = page.locator("#item-list")
+    items.get_by_text("Evidence owned by alice", exact=True).wait_for()
     assert page.locator("#scope-label").inner_text() == "alice"
     detail_path = "/v1/users/alice/memories/shared-id"
     with page.expect_request(lambda request: urlparse(request.url).path == detail_path):
-        page.get_by_role("button", name="Evidence owned by alice", exact=True).click()
+        items.get_by_role("button", name="Evidence owned by alice", exact=True).click()
     page.get_by_role("button", name="Switch collection", exact=True).click()
-    assert page.get_by_text("Evidence owned by alice", exact=True).is_visible()
+    assert items.get_by_text("Evidence owned by alice", exact=True).is_visible()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     search = page.get_by_role("searchbox", name="Search collections", exact=True)
@@ -133,7 +136,8 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     page.get_by_text("No matching collections.", exact=True).wait_for()
     search.fill("bo")
     page.get_by_role("button", name="bob", exact=True).click()
-    page.get_by_text("Evidence owned by bob", exact=True).wait_for()
+    items.get_by_text("Evidence owned by bob", exact=True).wait_for()
+    assert urlparse(page.url).path == "/ui/bob"
     with page.expect_response(
         lambda response: urlparse(response.url).path == detail_path
     ) as late_response:
@@ -154,6 +158,15 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     assert not asserted_identities
 
     if mode == "web":
+        page.route(
+            "**/ui/bob?**",
+            lambda route: route.fulfill(
+                content_type="text/html", body=(WEB / "index.html").read_text(encoding="utf-8")
+            ),
+        )
+        page.reload()
+        items.get_by_text("Evidence owned by bob", exact=True).wait_for()
+        assert page.locator("#connection").is_hidden()
         with page.expect_response("**/ui/session") as logout:
             page.get_by_role("button", name="Sign out", exact=True).click()
         assert logout.value.request.method == "DELETE"
@@ -554,6 +567,7 @@ def test_operator_can_sign_out_after_leaving_a_collection(inspector, mode):
     assert not account.get_by_role("button", name="Switch collection", exact=True).is_visible()
     account.get_by_role("button", name="Sign out", exact=True).click()
     assert not page.locator("#operator-workspace").is_visible()
+    assert page.url == url
 
     if mode == "none":
         page.get_by_role("button", name="alice", exact=True).wait_for()

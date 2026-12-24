@@ -1113,12 +1113,12 @@
       closeCollectionSwitcher();
       if (item.user_id === state.user && !byId("workspace").hidden) return;
       openCollection(item.user_id, directory.credential).then(opened => {
-        if (!opened || !openingFromRoot || state.user !== item.user_id) return;
+        if (!opened || state.user !== item.user_id) return;
         const url = new URL(window.location.href);
         url.pathname = `/ui/${encodeURIComponent(item.user_id)}`;
-        url.search = "?view=home";
+        if (openingFromRoot) url.search = "?view=home";
         window.history.replaceState(window.history.state, "", url);
-        setView("home", "replace");
+        if (openingFromRoot) setView("home", "replace");
       });
     }));
     if (item.last_write_at) {
@@ -1585,7 +1585,7 @@
       if (key === undefined && error.status === 401) status("");
       else showError(error);
     } finally {
-      byId("connection").hidden = false;
+      byId("connection").hidden = !byId("workspace").hidden;
       if (!state.directory) byId("shared-credential").focus();
     }
   }
@@ -1593,6 +1593,7 @@
   async function signOut(operator = false) {
     // A failed capabilities request can leave a prior cookie behind the personal form.
     const endSession = state.webLogin !== false;
+    if (userFromURLPath()) window.history.replaceState(window.history.state, "", "/ui/");
     showConnection(operator);
     if (endSession) {
       const panel = byId(operator ? "operator-connection" : "connection");
