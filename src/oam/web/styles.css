@@ -1005,8 +1005,11 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
 #profile-policy-scope { width: auto; max-width: 100%; }
 #profile-policy-fields, #operator-profile-fields { margin-block: 0.75rem; }
 #profile-policy-fields .config-input, #operator-profile-fields .config-input { min-width: 0; }
-#profile-defaults .detail-row { margin: 0; }
-#profile-defaults .detail-row span { overflow-wrap: anywhere; }
+#profile-defaults .detail-row, #system-settings .detail-row { margin: 0; }
+#profile-defaults .detail-row span, #system-settings .detail-row span { overflow-wrap: anywhere; }
+#system-settings .system-model { margin-top: 0.9rem; }
+#system-settings .system-model h4 { margin: 0 0 0.4rem; font-size: 1.05rem; font-weight: 650; }
+#system-settings .detail-row strong { font-size: 0.9rem; font-weight: 600; color: var(--muted); }
 
 .profile-form input[type="checkbox"] {
   width: auto;
@@ -1903,11 +1906,11 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
   text-wrap: pretty;
 }
 
-.retrieval-settings details, #profile-defaults, #library-settings {
+.retrieval-settings details, #profile-defaults, #library-settings, #system-settings {
   border-top: 1px solid var(--border);
 }
 
-.retrieval-settings summary, #profile-defaults summary, #library-settings > summary {
+.retrieval-settings summary, #profile-defaults summary, #library-settings > summary, #system-settings > summary {
   padding-block: 0.8rem;
   font-weight: 650;
   cursor: pointer;

@@ -12,7 +12,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 - `GET /health/live` 报告 API 进程存活。
 - `GET /health/ready` 执行有界的数据库和模式检查、已启用角色的模型配置检查、模型容量接收检查以及适用的内嵌工作进程检查。通过返回 `200`，失败返回 `503` 及脱敏原因。该检查不调用模型。
-- `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看部署默认值。集合的覆盖值由集合检索设置接口提供。`features.deep_recall` 标明支持 Deep。实际访问能力通过授权的数据操作验证。
+- `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看部署默认值。集合的覆盖值由集合检索设置接口提供。`features.deep_recall` 标明支持 Deep。`models.vlm` 和 `models.embedding` 返回此部署解析后的模型标识和协议，绑定无法解析时为 `null`；响应不包含端点、环境变量名或凭据。`models.embedding.modalities` 按生效的向量能力返回 `["text"]` 或 `["text", "image"]`。实际访问能力通过授权的数据操作验证。
 - `GET /ui/` 提供同源 Inspector 客户端，网页资源不内嵌用户内容或 API 密钥。可通过 `GET /v1/capabilities` 返回的 `features.inspector_web_login` 查看是否启用[独立的 Inspector 登录密钥](authentication.md#单独设置-inspector-登录密钥)。网页会话使用 HttpOnly Cookie，无权管理用户、凭据或部署设置。
 
 ## 2. 管理

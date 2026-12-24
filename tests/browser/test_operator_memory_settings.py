@@ -892,3 +892,106 @@ def test_user_settings_localize_field_names_except_short_identifiers(inspector_b
         assert not form.get_by_text("Max results", exact=True).count()
     finally:
         page.close()
+
+
+def test_configs_place_read_only_system_settings_after_profile_defaults(inspector_browser):
+    browser, url = inspector_browser
+    baseline = {"default_recall_level": "fast"}
+    library = {
+        "indexing_mode": "light",
+        "generate_abstract": True,
+        "pdf_markdown_method": "local",
+    }
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            route.fulfill(
+                json={
+                    "auth_mode": "api_key",
+                    "features": {},
+                    "limits": {
+                        "profile": {"enabled": True, "max_input_tokens": 1000000},
+                        "index": {"embedding_dimensions": 1024},
+                        "resource": {},
+                    },
+                    "models": {
+                        "vlm": {"model": "gpt-5.6-luna", "protocol": "openai_chat"},
+                        "embedding": {
+                            "model": "google/embeddinggemma-2",
+                            "protocol": "openai_compatible",
+                            "modalities": ["text", "image"],
+                        },
+                    },
+                }
+            )
+        elif path == "/v1/users/alice/retrieval-settings":
+            route.fulfill(
+                json={"revision": 0, "baseline": baseline, "overrides": {}, "effective": baseline}
+            )
+        elif path == "/v1/users/alice/library-settings":
+            route.fulfill(
+                json={
+                    "revision": 0,
+                    "can_write": True,
+                    "baseline": library,
+                    "effective": library,
+                    "overrides": {},
+                }
+            )
+        elif path == "/v1/users/alice/memory-stats":
+            route.fulfill(json={"resource_count": 0})
+        else:
+            route.fulfill(json={"items": [], "next_after": None})
+
+    page = browser.new_page(locale="en-US")
+    try:
+        page.set_default_timeout(4000)
+        page.route("**/v1/**", respond)
+        page.goto(url + "?view=configs")
+        page.locator("#user").fill("alice")
+        page.get_by_role("button", name="Connect", exact=True).click()
+        panels = (
+            page.locator("#detail > div:first-child form.retrieval-settings"),
+            page.locator("#library-settings"),
+            page.locator("#profile-defaults"),
+            page.locator("#system-settings"),
+        )
+        playwright.expect(panels[-1]).to_be_visible()
+        boxes = [panel.bounding_box() for panel in panels]
+        assert all(boxes)
+        assert [box["y"] for box in boxes] == sorted(box["y"] for box in boxes)
+        for panel in panels[2:]:
+            panel.locator("summary").click()
+            assert not panel.locator("input, textarea, select, button").count()
+        system = panels[-1]
+        text = system.inner_text()
+        for expected in (
+            "VLM model",
+            "Embedding model",
+            "gpt-5.6-luna",
+            "openai_chat",
+            "google/embeddinggemma-2",
+            "openai_compatible",
+            "1024",
+            "Modalities",
+            "Text, Image",
+        ):
+            assert expected in text
+        assert system.get_by_text("Configured", exact=True).count() == 2
+        assert not system.get_by_text("Not configured", exact=True).count()
+        vlm_group = system.get_by_role("heading", name="VLM model", exact=True).locator("xpath=..")
+        embedding_group = system.get_by_role("heading", name="Embedding model", exact=True).locator(
+            "xpath=.."
+        )
+        for group in (vlm_group, embedding_group):
+            for label in ("Model", "Protocol", "Status"):
+                assert group.get_by_text(label, exact=True).count() == 1
+        assert embedding_group.get_by_text("Modalities", exact=True).count() == 1
+        assert embedding_group.get_by_text("Embedding dimension", exact=True).count() == 1
+        assert embedding_group.get_by_text("Text, Image", exact=True).count() == 1
+        assert embedding_group.get_by_text("1024", exact=True).count() == 1
+        assert vlm_group.get_by_text("Modalities", exact=True).count() == 0
+        assert vlm_group.get_by_text("Embedding dimension", exact=True).count() == 0
+    finally:
+        page.close()

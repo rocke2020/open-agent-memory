@@ -55,7 +55,7 @@ from oam.auth.administration import (
 from oam.auth.credentials import digest_secret
 from oam.auth.modes import InspectorAccess, RequestActor, StandaloneAccess
 from oam.capacity import CapacityUnavailable
-from oam.config import ConfigurationError, OAMConfig, load_config
+from oam.config import ConfigurationError, ModelCapability, OAMConfig, load_config
 from oam.contracts.conversation_batching import (
     ConversationTurnAppend,
     ConversationTurnReceipt,
@@ -134,6 +134,7 @@ from oam.debug.traces import TraceNotFound
 from oam.exports.repository import ExportNotFound, ExportPolicyChanged
 from oam.governance.removal import RemovalNotFound
 from oam.indexing.identity import index_generation
+from oam.models.bindings import ModelBindingResolutionError, resolve_model_binding
 from oam.operations.repository import (
     AttemptOwnershipMismatch,
     OperationIdempotencyConflict,
@@ -203,6 +204,34 @@ PUBLIC_LIMIT_SECTIONS = (
 
 
 JSONBody = TypeVar("JSONBody", bound=BaseModel)
+
+VLM_PUBLIC_ROLES = ("extraction", "insights", "abstract", "profile", "planner")
+
+
+def _public_model_summary(
+    config: OAMConfig, roles: tuple[str, ...], *, include_modalities: bool = False
+) -> dict[str, Any] | None:
+    for role in roles:
+        if config.models.binding_for(role) is None:
+            continue
+        try:
+            binding = resolve_model_binding(config.models, role, os.environ)
+        except ModelBindingResolutionError:
+            return None
+        if binding is not None:
+            summary: dict[str, Any] = {"model": binding.model, "protocol": binding.protocol}
+            if include_modalities:
+                summary["modalities"] = [
+                    "text",
+                    *(
+                        ["image"]
+                        if ModelCapability.IMAGE_EMBEDDINGS in binding.capabilities
+                        else []
+                    ),
+                ]
+            return summary
+    return None
+
 
 OPERATOR_MEMORY_SETTINGS = "/v1/operator/memory-settings"
 OPERATOR_MONITORING = "/v1/operator/monitoring"
@@ -644,6 +673,10 @@ def create_app(
             "auth_mode": app.state.auth_mode,
             "index_generation_id": index_generation(resolved.config, os.environ),
             "limits": limits,
+            "models": {
+                "vlm": _public_model_summary(config, VLM_PUBLIC_ROLES),
+                "embedding": _public_model_summary(config, ("embedding",), include_modalities=True),
+            },
             "export_format_versions": [1],
             "conversation_batching": {
                 "supported": settings_runtime is not None,

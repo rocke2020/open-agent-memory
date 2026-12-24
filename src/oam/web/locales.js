@@ -792,7 +792,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "已记录的实体提及在原始来源片段中高亮显示。",
     "Source {source} · chunk {passage}": "来源 {source} · 片段 {passage}",
     "Open learned memory": "打开已学习记忆",
-    "No original chunks are currently available.": "当前没有可用的原始片段。"
+    "No original chunks are currently available.": "当前没有可用的原始片段。",
+    "System settings": "系统设置",
+    "Read-only. These values come from server configuration.": "只读。这些值来自服务器配置。",
+    "VLM model": "VLM 模型",
+    "Embedding model": "向量模型",
+    "Model": "模型",
+    "Protocol": "协议",
+    "Configured": "已配置",
+    "Not configured": "未配置",
+    "Embedding dimension": "向量维度",
+    "Modalities": "模态"
   },
   "es": {
     "Library settings": "Ajustes de la biblioteca",
@@ -1522,7 +1532,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "Las menciones registradas de entidades se resaltan en sus fragmentos originales.",
     "Source {source} · chunk {passage}": "Fuente {source} · fragmento {passage}",
     "Open learned memory": "Abrir recuerdo aprendido",
-    "No original chunks are currently available.": "Actualmente no hay fragmentos originales disponibles."
+    "No original chunks are currently available.": "Actualmente no hay fragmentos originales disponibles.",
+    "System settings": "Configuración del sistema",
+    "Read-only. These values come from server configuration.": "Solo lectura. Estos valores provienen de la configuración del servidor.",
+    "VLM model": "Modelo VLM",
+    "Embedding model": "Modelo de embeddings",
+    "Model": "Modelo",
+    "Protocol": "Protocolo",
+    "Configured": "Configurado",
+    "Not configured": "No configurado",
+    "Embedding dimension": "Dimensión de embedding",
+    "Modalities": "Modalidades"
   },
   "fr": {
     "Library settings": "Paramètres de la bibliothèque",
@@ -2251,7 +2271,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "Les mentions enregistrées des entités sont surlignées dans leurs fragments sources originaux.",
     "Source {source} · chunk {passage}": "Source {source} · fragment {passage}",
     "Open learned memory": "Ouvrir le souvenir appris",
-    "No original chunks are currently available.": "Aucun fragment original n’est actuellement disponible."
+    "No original chunks are currently available.": "Aucun fragment original n’est actuellement disponible.",
+    "System settings": "Paramètres système",
+    "Read-only. These values come from server configuration.": "Lecture seule. Ces valeurs proviennent de la configuration du serveur.",
+    "VLM model": "Modèle VLM",
+    "Embedding model": "Modèle d'embedding",
+    "Model": "Modèle",
+    "Protocol": "Protocole",
+    "Configured": "Configuré",
+    "Not configured": "Non configuré",
+    "Embedding dimension": "Dimension d'embedding",
+    "Modalities": "Modalités"
   },
   "de": {
     "Library settings": "Bibliothekseinstellungen",
@@ -2980,7 +3010,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "Erfasste Entitätserwähnungen werden in ihren ursprünglichen Quellabschnitten hervorgehoben.",
     "Source {source} · chunk {passage}": "Quelle {source} · Abschnitt {passage}",
     "Open learned memory": "Gelernte Erinnerung öffnen",
-    "No original chunks are currently available.": "Derzeit sind keine Originalabschnitte verfügbar."
+    "No original chunks are currently available.": "Derzeit sind keine Originalabschnitte verfügbar.",
+    "System settings": "Systemeinstellungen",
+    "Read-only. These values come from server configuration.": "Schreibgeschützt. Diese Werte stammen aus der Serverkonfiguration.",
+    "VLM model": "VLM-Modell",
+    "Embedding model": "Embedding-Modell",
+    "Model": "Modell",
+    "Protocol": "Protokoll",
+    "Configured": "Konfiguriert",
+    "Not configured": "Nicht konfiguriert",
+    "Embedding dimension": "Embedding-Dimension",
+    "Modalities": "Modalitäten"
   },
   "pt": {
     "Library settings": "Configurações da biblioteca",
@@ -3709,7 +3749,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "As menções registradas de entidades são destacadas nos trechos originais.",
     "Source {source} · chunk {passage}": "Fonte {source} · trecho {passage}",
     "Open learned memory": "Abrir memória aprendida",
-    "No original chunks are currently available.": "Nenhum trecho original está disponível no momento."
+    "No original chunks are currently available.": "Nenhum trecho original está disponível no momento.",
+    "System settings": "Configurações do sistema",
+    "Read-only. These values come from server configuration.": "Somente leitura. Esses valores vêm da configuração do servidor.",
+    "VLM model": "Modelo VLM",
+    "Embedding model": "Modelo de embedding",
+    "Model": "Modelo",
+    "Protocol": "Protocolo",
+    "Configured": "Configurado",
+    "Not configured": "Não configurado",
+    "Embedding dimension": "Dimensão do embedding",
+    "Modalities": "Modalidades"
   },
   "ja": {
     "Library settings": "ライブラリ設定",
@@ -4438,7 +4488,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "記録されたエンティティへの言及を元のソースチャンク内で強調表示します。",
     "Source {source} · chunk {passage}": "ソース {source} · チャンク {passage}",
     "Open learned memory": "学習済みの記憶を開く",
-    "No original chunks are currently available.": "現在、元のチャンクは利用できません。"
+    "No original chunks are currently available.": "現在、元のチャンクは利用できません。",
+    "System settings": "システム設定",
+    "Read-only. These values come from server configuration.": "読み取り専用です。これらの値はサーバー設定に基づきます。",
+    "VLM model": "VLM モデル",
+    "Embedding model": "エンベディングモデル",
+    "Model": "モデル",
+    "Protocol": "プロトコル",
+    "Configured": "設定済み",
+    "Not configured": "未設定",
+    "Embedding dimension": "エンベディング次元",
+    "Modalities": "モダリティ"
   },
   "ko": {
     "Library settings": "라이브러리 설정",
@@ -5167,7 +5227,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "기록된 엔터티 언급은 원본 소스 청크에서 강조 표시됩니다.",
     "Source {source} · chunk {passage}": "소스 {source} · 청크 {passage}",
     "Open learned memory": "학습된 기억 열기",
-    "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다."
+    "No original chunks are currently available.": "현재 사용 가능한 원본 청크가 없습니다.",
+    "System settings": "시스템 설정",
+    "Read-only. These values come from server configuration.": "읽기 전용입니다. 이 값은 서버 구성에서 제공됩니다.",
+    "VLM model": "VLM 모델",
+    "Embedding model": "임베딩 모델",
+    "Model": "모델",
+    "Protocol": "프로토콜",
+    "Configured": "구성됨",
+    "Not configured": "구성되지 않음",
+    "Embedding dimension": "임베딩 차원",
+    "Modalities": "모달리티"
   },
   "zh-TW": {
     "Library settings": "資料庫設定",
@@ -5959,7 +6029,17 @@ const INSPECTOR_LOCALES = {
     "Recorded entity mentions are highlighted in their original source chunks.": "已記錄的實體提及在原始來源片段中醒目顯示。",
     "Source {source} · chunk {passage}": "來源 {source} · 片段 {passage}",
     "Open learned memory": "開啟已學習記憶",
-    "No original chunks are currently available.": "目前沒有可用的原始片段。"
+    "No original chunks are currently available.": "目前沒有可用的原始片段。",
+    "System settings": "系統設定",
+    "Read-only. These values come from server configuration.": "唯讀。這些值來自伺服器設定。",
+    "VLM model": "VLM 模型",
+    "Embedding model": "向量模型",
+    "Model": "模型",
+    "Protocol": "協定",
+    "Configured": "已設定",
+    "Not configured": "未設定",
+    "Embedding dimension": "向量維度",
+    "Modalities": "模態"
   },
   "ru": {
     "Library settings": "Настройки библиотеки",
@@ -6761,7 +6841,17 @@ const INSPECTOR_LOCALES = {
     "Delete {target}? All versions and dependent User Profile fields become unavailable immediately. Cleanup is tracked separately.": "Удалить «{target}»? Все версии и связанные с ними поля профиля пользователя сразу станут недоступны. Ход очистки отслеживается отдельно.",
     "Delete {target}? All versions and dependent Evidence become unavailable immediately. Cleanup is tracked separately.": "Удалить «{target}»? Все версии и связанные с ними материалы сразу станут недоступны. Ход очистки отслеживается отдельно.",
     "Optional As of uses a timezone-aware ISO timestamp. Profile Data changes require an explicit User Profile refresh.": "В необязательном поле «По состоянию на» укажите дату и время в формате ISO с часовым поясом. После изменения данных профиля обновите профиль пользователя вручную.",
-    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Примеры: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}."
+    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Примеры: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.",
+    "System settings": "Системные настройки",
+    "Read-only. These values come from server configuration.": "Только чтение. Эти значения берутся из конфигурации сервера.",
+    "VLM model": "Модель VLM",
+    "Embedding model": "Модель эмбеддингов",
+    "Model": "Модель",
+    "Protocol": "Протокол",
+    "Configured": "Настроено",
+    "Not configured": "Не настроено",
+    "Embedding dimension": "Размерность эмбеддинга",
+    "Modalities": "Модальности"
   },
   "uk": {
     "Library settings": "Налаштування бібліотеки",
@@ -7563,7 +7653,17 @@ const INSPECTOR_LOCALES = {
     "Delete {target}? All versions and dependent User Profile fields become unavailable immediately. Cleanup is tracked separately.": "Видалити «{target}»? Усі версії та пов’язані з ними поля профілю користувача одразу стануть недоступними. Перебіг очищення можна відстежувати окремо.",
     "Delete {target}? All versions and dependent Evidence become unavailable immediately. Cleanup is tracked separately.": "Видалити «{target}»? Усі версії та пов’язані з ними свідчення одразу стануть недоступними. Перебіг очищення можна відстежувати окремо.",
     "Optional As of uses a timezone-aware ISO timestamp. Profile Data changes require an explicit User Profile refresh.": "У необов’язковому полі «Станом на» вкажіть дату й час у форматі ISO з часовим поясом. Після зміни даних профілю оновіть профіль користувача вручну.",
-    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Приклади: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}."
+    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Приклади: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.",
+    "System settings": "Системні налаштування",
+    "Read-only. These values come from server configuration.": "Лише читання. Ці значення надходять із конфігурації сервера.",
+    "VLM model": "Модель VLM",
+    "Embedding model": "Модель ембедингів",
+    "Model": "Модель",
+    "Protocol": "Протокол",
+    "Configured": "Налаштовано",
+    "Not configured": "Не налаштовано",
+    "Embedding dimension": "Розмірність ембедингу",
+    "Modalities": "Модальності"
   },
   "cs": {
     "Library settings": "Nastavení knihovny",
@@ -8365,6 +8465,16 @@ const INSPECTOR_LOCALES = {
     "Delete {target}? All versions and dependent User Profile fields become unavailable immediately. Cleanup is tracked separately.": "Smazat položku „{target}“? Všechny verze a navázaná pole uživatelského profilu budou okamžitě nedostupné. Průběh čištění se sleduje samostatně.",
     "Delete {target}? All versions and dependent Evidence become unavailable immediately. Cleanup is tracked separately.": "Smazat položku „{target}“? Všechny verze a navázané podklady budou okamžitě nedostupné. Průběh čištění se sleduje samostatně.",
     "Optional As of uses a timezone-aware ISO timestamp. Profile Data changes require an explicit User Profile refresh.": "Do nepovinného pole „Stav k datu“ zadejte datum a čas ve formátu ISO včetně časového pásma. Po změně profilových údajů ručně aktualizujte uživatelský profil.",
-    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Příklady: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}."
+    "Examples: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.": "Příklady: basic-profile/v1 {\"date_of_birth\":\"1990-05-10\"}; preferences/v1 {\"example_language\":\"English\",\"domain\":\"coding\"}.",
+    "System settings": "Systémová nastavení",
+    "Read-only. These values come from server configuration.": "Jen pro čtení. Tyto hodnoty pocházejí z konfigurace serveru.",
+    "VLM model": "Model VLM",
+    "Embedding model": "Model embeddingů",
+    "Model": "Model",
+    "Protocol": "Protokol",
+    "Configured": "Nakonfigurováno",
+    "Not configured": "Nenakonfigurováno",
+    "Embedding dimension": "Dimenze embeddingu",
+    "Modalities": "Modalita"
   }
 };

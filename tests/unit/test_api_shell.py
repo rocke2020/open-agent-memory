@@ -451,7 +451,69 @@ async def test_capabilities_publish_limits_without_secrets(client) -> None:
     assert payload["features"]["batch_recall"] is True
     assert payload["features"]["planner"] is False
     assert payload.pop("auth_mode") == "api_key"
+    assert payload["models"] == {"vlm": None, "embedding": None}
     assert "api_key" not in json.dumps(payload).lower()
+
+
+async def test_capabilities_publish_configured_model_names_without_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("VLM_MODEL", "gpt-5.6-luna")
+    monkeypatch.setenv("VLM_BASE_URL", "https://vlm.example/v1")
+    monkeypatch.setenv("VLM_API_KEY", "vlm-secret")
+    monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
+    monkeypatch.setenv("OAM_EMBEDDING_URL", "https://embed.example/v1")
+    monkeypatch.setenv("OAM_EMBEDDING_KEY", "embedding-secret")
+    config = tmp_path / "oam.yaml"
+    config.write_text("{}\n")
+    app = create_app(config)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/v1/capabilities")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["models"] == {
+        "vlm": {"model": "gpt-5.6-luna", "protocol": "openai_chat"},
+        "embedding": {
+            "model": "google/embeddinggemma-2",
+            "protocol": "openai_compatible",
+            "modalities": ["text"],
+        },
+    }
+    body = json.dumps(payload)
+    for private in (
+        "vlm-secret",
+        "embedding-secret",
+        "vlm.example",
+        "embed.example",
+        "VLM_MODEL",
+        "OAM_EMBEDDING_MODEL",
+    ):
+        assert private not in body
+
+
+async def test_capabilities_publish_embedding_modalities(tmp_path, monkeypatch):
+    monkeypatch.setenv("VLM_MODEL", "gpt-5.6-luna")
+    monkeypatch.setenv("VLM_BASE_URL", "https://vlm.example/v1")
+    monkeypatch.setenv("VLM_API_KEY", "vlm-secret")
+    monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
+    monkeypatch.setenv("OAM_EMBEDDING_URL", "https://embed.example/v1")
+    monkeypatch.setenv("OAM_EMBEDDING_KEY", "embedding-secret")
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text,image")
+    config = tmp_path / "oam.yaml"
+    config.write_text("{}\n")
+    app = create_app(config)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get("/v1/capabilities")
+
+    assert response.status_code == 200
+    assert response.json()["models"]["embedding"] == {
+        "model": "google/embeddinggemma-2",
+        "protocol": "openai_compatible",
+        "modalities": ["text", "image"],
+    }
 
 
 @pytest.mark.parametrize(

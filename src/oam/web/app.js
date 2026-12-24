@@ -624,9 +624,64 @@
     const retrieval = element("div");
     const library = element("details");
     library.id = "library-settings";
-    detail.replaceChildren(retrieval, library);
+    const deployment = element("div");
+    detail.replaceChildren(retrieval, library, deployment);
     loadLibrarySettings(library, active);
+    loadDeploymentSettings(deployment, active);
     await loadUserRetrievalSettings(retrieval, active);
+  }
+
+  async function loadDeploymentSettings(container, active) {
+    try {
+      const { limits, features, models } = await capabilities();
+      if (!active() || !container.isConnected) return;
+      if (limits?.profile) container.append(profileDefaultsSection(limits.profile, features));
+      if (models) container.append(systemSettingsSection(models, limits?.index));
+    } catch (error) {
+      if (active() && container.isConnected) showError(error);
+    }
+  }
+
+  function profileDefaultsSection(limits, features) {
+    const section = element("details");
+    section.id = "profile-defaults";
+    section.append(element("summary", msg("Profile defaults")),
+      element("p", msg("Applies to all users. Only administrators can edit these defaults."), "form-note"));
+    const grid = element("div", undefined, "retrieval-fields");
+    for (const [key, name] of Object.entries(profileFields)) {
+      if (Object.hasOwn(limits, key)) grid.append(labelValue(msg(name), profileValue(key, limits[key])));
+    }
+    section.append(grid);
+    if (features?.operator_memory_settings) {
+      section.append(button(msg(features.administrator_memory_settings ? "Administrator sign-in" : "Operator sign-in"), () => signOut(true)));
+    }
+    return section;
+  }
+
+  function systemSettingsSection(models, indexLimits) {
+    const section = element("details");
+    section.id = "system-settings";
+    section.append(element("summary", msg("System settings")),
+      element("p", msg("Read-only. These values come from server configuration."), "form-note"));
+    for (const [role, title] of [["vlm", "VLM model"], ["embedding", "Embedding model"]]) {
+      const binding = models[role];
+      const group = element("div", undefined, "system-model");
+      group.append(
+        element("h4", msg(title)),
+        labelValue(msg("Model"), binding?.model ?? msg("Unavailable")),
+        labelValue(msg("Protocol"), binding?.protocol ?? "—"),
+        labelValue(msg("Status"), msg(binding ? "Configured" : "Not configured")),
+      );
+      if (role === "embedding" && Array.isArray(binding?.modalities) && binding.modalities.length) {
+        const modalities = binding.modalities.map(item => translate(msg(item === "image" ? "Image" : "Text")));
+        group.append(labelValue(msg("Modalities"), modalities.join(", ")));
+      }
+      if (role === "embedding" && indexLimits?.embedding_dimensions != null) {
+        group.append(labelValue(msg("Embedding dimension"), indexLimits.embedding_dimensions));
+      }
+      section.append(group);
+    }
+    return section;
   }
 
   async function loadUserRetrievalSettings(panel, active) {
@@ -813,22 +868,6 @@
       }
     });
     panel.replaceChildren(form);
-    capabilities().then(({ limits, features }) => {
-      if (!active() || !form.isConnected || !limits?.profile) return;
-      const section = element("details");
-      section.id = "profile-defaults";
-      section.append(element("summary", msg("Profile defaults")),
-        element("p", msg("Applies to all users. Only administrators can edit these defaults."), "form-note"));
-      const grid = element("div", undefined, "retrieval-fields");
-      for (const [key, name] of Object.entries(profileFields)) {
-        if (Object.hasOwn(limits.profile, key)) grid.append(labelValue(msg(name), profileValue(key, limits.profile[key])));
-      }
-      section.append(grid);
-      if (features?.operator_memory_settings) {
-        section.append(button(msg(features.administrator_memory_settings ? "Administrator sign-in" : "Operator sign-in"), () => signOut(true)));
-      }
-      form.after(section);
-    }).catch(error => { if (active() && form.isConnected) showError(error); });
   }
 
   function setCredentialVisibility(toggle, visible) {
