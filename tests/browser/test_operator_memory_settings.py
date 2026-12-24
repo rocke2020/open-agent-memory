@@ -9,7 +9,7 @@ from test_inspector_ui import playwright
 def test_collection_saves_and_resets_its_library_defaults(inspector_browser):
     browser, url = inspector_browser
     baseline = {
-        "indexing_mode": "default",
+        "indexing_mode": "generative",
         "generate_abstract": True,
         "pdf_markdown_method": "local",
     }
@@ -59,11 +59,18 @@ def test_collection_saves_and_resets_its_library_defaults(inspector_browser):
         library = page.locator("#library-settings")
         library.get_by_text("Library settings", exact=True).click()
         mode = library.get_by_role("combobox", name="Indexing mode", exact=True)
-        playwright.expect(mode).to_have_value("default")
+        playwright.expect(mode).to_have_value("generative")
         recall = page.get_by_role("combobox", name="Default recall mode", exact=True)
         recall.select_option("deep")
+        abstracts = library.get_by_role("checkbox", name="Generate abstracts", exact=True)
+        playwright.expect(abstracts).to_be_checked()
+        enabled_color = abstracts.locator("..").evaluate("label => getComputedStyle(label).color")
         mode.select_option("light")
-        library.get_by_role("checkbox", name="Generate abstracts", exact=True).uncheck()
+        playwright.expect(abstracts).to_be_disabled(timeout=1500)
+        playwright.expect(abstracts).not_to_be_checked()
+        assert abstracts.locator("..").evaluate("label => getComputedStyle(label).color") != (
+            enabled_color
+        )
         library.get_by_role("combobox", name="PDF reading method", exact=True).select_option(
             "mineru"
         )
@@ -71,19 +78,21 @@ def test_collection_saves_and_resets_its_library_defaults(inspector_browser):
         with page.expect_response("**/v1/users/alice/library-settings"):
             save.click()
         playwright.expect(mode).to_have_value("light")
+        playwright.expect(abstracts).to_be_disabled()
         playwright.expect(recall).to_have_value("deep")
         assert patches == [
             {
                 "expected_revision": 0,
                 "indexing_mode": "light",
-                "generate_abstract": False,
                 "pdf_markdown_method": "mineru",
             }
         ]
         library.get_by_role("button", name="Reset Indexing mode to server default").click()
+        playwright.expect(abstracts).to_be_enabled()
+        playwright.expect(abstracts).to_be_checked()
         with page.expect_response("**/v1/users/alice/library-settings"):
             save.click()
-        playwright.expect(mode).to_have_value("default")
+        playwright.expect(mode).to_have_value("generative")
         assert patches[-1] == {"expected_revision": 1, "indexing_mode": None}
 
 

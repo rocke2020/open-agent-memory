@@ -11,6 +11,14 @@ from oam.config import ConfigurationError, ModelCapability, load_config
 REPOSITORY_ROOT = Path(__file__).parents[2]
 
 
+def test_retired_resource_indexing_mode_is_rejected_in_operator_yaml(tmp_path):
+    override = tmp_path / "operator.yaml"
+    override.write_text("resource: {indexing_mode: default}\n", encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match=r"resource\.indexing_mode"):
+        load_config(override)
+
+
 def test_standalone_embedding_config_enables_image_indexing():
     config = load_config(REPOSITORY_ROOT / "deploy" / "standalone" / "embedding.yaml").config
 

@@ -108,13 +108,13 @@ Fields by group
 
 Existing YAML can still use `resource.index_page_embeddings` for `resource.enable_img_embedding` and `resource.pdf_layout_embeddings` for `resource.pdf_layout_text_grouping`. The new name wins when both appear in one file. Resource page vectors require an image-capable embedding binding. PDF layout grouping can add page vectors for newly accepted PDFs in an existing collection.
 
-Upgrade all API and worker replicas before selecting Light. Set `resource.indexing_mode: light` to skip generated titles, abstracts and visual transcription. An inherited `vlm` PDF reading method becomes `local`. Image originals and PDF pages without usable text require pixel embeddings. Embeddings and audio transcription can still use external services. Other OAM features retain their startup model requirements. [Document overrides](../docs/api.md#3-retain-and-recall)
+Light is the packaged default and skips generated titles, abstracts and visual transcription. In Light mode, an inherited `vlm` PDF reading method becomes `local`, and image originals and PDF pages without usable text require pixel embeddings. Set `resource.indexing_mode: generative` to allow generation by default for new versions. Embeddings and audio transcription can still use external services. Other OAM features retain their startup model requirements. Stop older API and worker replicas during an upgrade. Replace an explicit `resource.indexing_mode: default` override with `generative` to retain generation, or remove the override to inherit Light before starting the new replicas. [Document overrides](../docs/api.md#3-retain-and-recall)
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `resource` | object | mapping | Nested settings. Child fields follow. |
-| `resource.indexing_mode` | `default`, `light` | `default` | Library policy for new versions. Light skips abstracts and all generative indexing calls. Document and import requests can override this setting. |
-| `resource.generate_abstract` | boolean | `true` | Generate abstract metadata from eligible extracted Resource text in Default mode. |
+| `resource.indexing_mode` | `light`, `generative` | `light` | Library policy for new versions. Light skips abstracts and all generative indexing calls. Document and import requests can override this setting. |
+| `resource.generate_abstract` | boolean | `true` | Generate abstract metadata from eligible extracted Resource text in Generative mode. |
 | `resource.asr_endpoint_env` | environment variable name | `VLM_BASE_URL` | DeepSeek ASR base URL, for example `https://api.deepseek.com`. A trailing `/v1` is accepted. |
 | `resource.asr_api_key_env` | environment variable name | `VLM_API_KEY` | Worker credential for the ASR endpoint. For a separate transcription provider, set both ASR variable names. In Compose, pass the corresponding values through the service environment of each worker, including an API with an embedded worker. |
 | `resource.max_audio_seconds` | integer > 0 | `3600` | Maximum decoded duration per recording. ASR receives clips of up to 120 seconds. |
@@ -689,7 +689,7 @@ The additional experimental value `ranked_deduplicated` uses the same ranked adm
 
 Normal and Deep can use `models.reranker` to score fused candidate texts before context assembly. Normal recall uses the page-ranking path below when eligible page search returns Resource candidates, even when both page-ranking model switches are off. `rerank_candidates` defaults to 48 for each preset. For ordinary reranking, null sends the full bounded fused list. Fast skips model reranking.
 
-Whole-text and PDF page projections require `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. A page-enabled generation supports both kinds of projections. Setting `resource.pdf_layout_text_grouping: true` also enables projections for new PDFs in existing collections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Default mode uses vision-generated text for standalone PNG and JPEG uploads when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
+Whole-text and PDF page projections require `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. A page-enabled generation supports both kinds of projections. Setting `resource.pdf_layout_text_grouping: true` also enables projections for new PDFs in existing collections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Generative mode uses vision-generated text for standalone PNG and JPEG uploads when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
 
 Recall embeds the complete query with its effective prefix. When the formatted query exceeds the embedding limit, lexical recall continues and diagnostics report embedding degradation.
 

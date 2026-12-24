@@ -115,6 +115,7 @@ def provider_configuration(path: Path, *, embedded=True):
         yaml.safe_dump(
             {
                 "worker": {"embedded_enabled": embedded},
+                "resource": {"indexing_mode": "generative"},
                 "models": {
                     "reasoning_effort": {
                         role: "none" for role in ("extraction", "insights", "abstract", "profile")

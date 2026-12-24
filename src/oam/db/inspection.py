@@ -30,6 +30,7 @@ from oam.db.eligibility import (
 )
 from oam.db.inspection_relationships import list_memory_entities, memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
+from oam.resources.originals import stored_resource_indexing_mode
 
 INSPECTION_PAGE_SIZE = 50
 RESOURCE_PASSAGE_LIMIT = 200
@@ -375,7 +376,12 @@ class SourceInspector:
             ).fetchone()
             if metadata is not None and metadata[0] is not None:
                 try:
-                    details["metadata"] = json.loads(metadata[0])
+                    stored = json.loads(metadata[0])
+                    if isinstance(stored, dict) and "indexing_mode" in stored:
+                        stored["indexing_mode"] = stored_resource_indexing_mode(
+                            stored["indexing_mode"]
+                        )
+                    details["metadata"] = stored
                 except (TypeError, ValueError):
                     details["metadata"] = None
             self._check_policy(connection, authority, epoch)

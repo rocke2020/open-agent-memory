@@ -16,6 +16,7 @@ from oam.contracts.memory_settings import (
     RetrievalSettingsPatch,
 )
 from oam.db.context import bind_user
+from oam.resources.originals import stored_resource_indexing_mode
 
 RECALL_MODES = ("fast", "normal", "deep")
 INDEXING_FIELDS = (
@@ -207,6 +208,15 @@ def patch_memory_settings(
 class LibrarySettings:
     revision: int
     overrides: dict[str, Any]
+
+    def __post_init__(self) -> None:
+        mode = self.overrides.get("indexing_mode")
+        if mode == "default":
+            object.__setattr__(
+                self,
+                "overrides",
+                self.overrides | {"indexing_mode": stored_resource_indexing_mode(mode)},
+            )
 
     def apply(self, config: OAMConfig) -> OAMConfig:
         if not self.overrides:

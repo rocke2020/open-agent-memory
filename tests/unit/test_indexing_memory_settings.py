@@ -88,4 +88,6 @@ def test_library_retains_saved_abstract_preference_when_model_is_unavailable():
     assert settings.apply(config).resource.generate_abstract is False
     response = settings.response(config, can_write=True)
     assert response["overrides"]["generate_abstract"] is True
+    assert response["overrides"]["indexing_mode"] == "generative"
+    assert response["effective"]["indexing_mode"] == "generative"
     assert response["effective"]["generate_abstract"] is False

@@ -467,10 +467,10 @@ def collection_status(connection, authority, operation_id):
 def process_collection(store):
     """Schedule a bounded batch, then relinquish the parent slot while children run."""
     from oam.contracts.resources import ResourceMediaType
-    from oam.resources.originals import AcceptedEvidenceResource
+    from oam.resources.originals import AcceptedEvidenceResource, stored_resource_indexing_mode
 
     manifest = json.loads(bytes(store.source["original_bytes"]))
-    indexing_mode = manifest.get("indexing_mode", "default")
+    indexing_mode = stored_resource_indexing_mode(manifest.get("indexing_mode"))
     pdf_markdown_method = manifest.get("pdf_markdown_method")
     with store.transaction() as connection:
         store.guard(connection)
@@ -555,7 +555,7 @@ def process_collection(store):
                 and current[2] is not None
                 and bytes(current[2]).hex() == digest
                 and current[3]
-                and (current[4] or "default") == indexing_mode
+                and stored_resource_indexing_mode(current[4]) == indexing_mode
             ):
                 connection.execute(
                     "UPDATE resource_collection_members SET outcome='skipped',"

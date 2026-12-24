@@ -126,9 +126,9 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 
 ### 文本或文件文档
 
-使用 `POST /v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。未提供的标题与摘要在同一次调用中生成。在等待摘要生成、已关闭生成或生成失败时，标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
+使用 `POST /v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。生成摘要时，同一次调用会补充缺失的标题。在等待生成、跳过生成或生成失败时，未提供的标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
 
-每个新版本都可在文档 JSON 或 multipart 的 `metadata` 中设置 `"indexing_mode":"light"` 或 `"indexing_mode":"default"`。省略时沿用[集合资料库设置](#集合资料库设置)，未保存覆盖值时使用 `resource.indexing_mode`（初始值为 `default`）。新写入的资源详情通过 `metadata.indexing_mode` 返回生效模式。重试沿用接收时的选择。切换模式时使用新的幂等键。要为轻量文档补充生成内容，可在默认模式下替换原件。
+每个新版本都可在文档 JSON 或 multipart 的 `metadata` 中设置 `"indexing_mode":"light"` 或 `"indexing_mode":"generative"`。省略时沿用[集合资料库设置](#集合资料库设置)，未保存覆盖值时使用 `resource.indexing_mode`（内置默认值为 `light`）。新写入的资源详情通过 `metadata.indexing_mode` 返回生效模式。重试沿用接收时的选择。将客户端发送的 `default` 改为 `generative`。如果旧请求可能已经被接收，请先检查其操作状态再提交新请求。切换模式时使用新的幂等键。要为轻量文档补充生成内容，可使用 `indexing_mode: generative` 替换原件。
 
 轻量模式跳过自动生成标题、摘要及生成式视觉调用。仍会按需生成文本和图像向量并转写音频。图片和没有可用文本的 PDF 页面需要图像向量。对于带有 `content_kind: image` 的 PDF 扫描页段落，使用引用中的页码和版本请求 `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` 查看原图。段落标签仅标明页面，不含转录文本。
 
@@ -176,7 +176,7 @@ PDF 段落可以使用 `page`、`figure` 和 `source_version` 引用原页裁剪
 
 单个公开 HTTPS 文件可通过 JSON 提交，例如 `{"input_type":"document_url","title":"Report","update_mode":"replace","media_type":"application/pdf","url":"https://reports.example.org/report.pdf"}`。声明的媒体类型必须与受支持的格式匹配。抓取会校验目标、字节上限与返回内容。单文件请求拒绝重定向，已提交的相同请求复用回执。
 
-将文件夹打包为 ZIP，携带 `Content-Type: application/zip` 和 `Idempotency-Key`，将字节发送到 `POST /v1/users/{user_id}/resource-collections/{collection_id}/imports`。同一路由支持含 `source_url`、`mode` 与可选 `options` 的 JSON。单页使用 `web`，递归抓取使用 `crawl`，站点地图或 RSS/Atom 使用 `site`，固定 GitHub、GitLab 或 Bitbucket 快照使用 `git`。例如 `{"source_url":"https://github.com/example/project","mode":"git","options":{"ref":"main"}}` 会一次性解析引用。其他托管平台可由客户端打包后上传。轮询 `GET /v1/users/{user_id}/resource-collection-imports/{operation_id}` 查看各成员结果。可在导入地址后添加 `?indexing_mode=light` 或 `?indexing_mode=default`，为整批文件覆盖集合默认值。该参数与发现方式 `mode` 相互独立。原件字节和索引模式都未变更的成员可复用，已变更的成员在候选版本就绪后替换旧的可检索版本。
+将文件夹打包为 ZIP，携带 `Content-Type: application/zip` 和 `Idempotency-Key`，将字节发送到 `POST /v1/users/{user_id}/resource-collections/{collection_id}/imports`。同一路由支持含 `source_url`、`mode` 与可选 `options` 的 JSON。单页使用 `web`，递归抓取使用 `crawl`，站点地图或 RSS/Atom 使用 `site`，固定 GitHub、GitLab 或 Bitbucket 快照使用 `git`。例如 `{"source_url":"https://github.com/example/project","mode":"git","options":{"ref":"main"}}` 会一次性解析引用。其他托管平台可由客户端打包后上传。轮询 `GET /v1/users/{user_id}/resource-collection-imports/{operation_id}` 查看各成员结果。可在导入地址后添加 `?indexing_mode=light` 或 `?indexing_mode=generative`，为整批文件覆盖集合默认值。该参数与发现方式 `mode` 相互独立。原件字节和索引模式都未变更的成员可复用，已变更的成员在候选版本就绪后替换旧的可检索版本。
 
 云文档使用提交者的提供方身份导入。导出文件可在 multipart 元数据中携带 `cloud_source`，包含 `provider`、无凭证的 HTTPS `source_url`、`object_id`、带时区的 `fetched_at` 和可选的 `revision`。引文包含这些快照信息及摘要。授权获取方式、导出格式和集合选项见[云文档导入客户端](../../integrations/resource-import/README.md)。
 
@@ -186,7 +186,7 @@ PDF 段落可以使用 `page`、`figure` 和 `source_version` 引用原页裁剪
 
 `GET /v1/users/{user_id}/library-settings` 返回该用户的修订号 `revision`、YAML 基准值 `baseline`、已保存的覆盖值 `overrides` 和生效值 `effective`。读取需要 `memory:read`。响应中的 `can_write` 表示当前凭据是否也拥有 `resource:write`。
 
-`PATCH /v1/users/{user_id}/library-settings` 需要以上两项权限。将最近读取的修订号作为 `expected_revision` 提交，并携带需要更新的字段。可更新 `indexing_mode`（`default` 或 `light`）、`generate_abstract`（布尔值）和 `pdf_markdown_method`（`local`、`vlm` 或 `mineru`）。省略字段保留原值，传入 `null` 恢复 YAML 默认值。过期修订返回 `409 MemorySettingsConflict`。服务器移除摘要模型时会保留已保存的偏好，新任务的生效值变为关闭。
+`PATCH /v1/users/{user_id}/library-settings` 需要以上两项权限。将最近读取的修订号作为 `expected_revision` 提交，并携带需要更新的字段。可更新 `indexing_mode`（`light` 或 `generative`）、`generate_abstract`（布尔值）和 `pdf_markdown_method`（`local`、`vlm` 或 `mineru`）。省略字段保留原值，传入 `null` 恢复 YAML 默认值。过期修订返回 `409 MemorySettingsConflict`。服务器移除摘要模型时会保留已保存的偏好，新任务的生效值变为关闭。
 
 上传、修订和导入时，由服务器决定的选项沿用当前集合设置。客户端仍可显式指定索引模式，并为 PDF 原件指定读取方式。轻量模式跳过摘要，继承到 VLM 读取方式时改用本地读取。已接收的任务及其重试使用接收时记录的设置。使用此接口前，请应用迁移并升级 API 和工作进程副本。
 

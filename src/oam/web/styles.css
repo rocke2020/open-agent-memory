@@ -512,6 +512,10 @@ label {
   min-height: auto;
 }
 
+#library-settings .credential-visibility:has(input:disabled) {
+  color: var(--muted);
+}
+
 .form-note {
   margin: 0;
   font-size: 0.9rem;

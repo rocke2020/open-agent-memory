@@ -53,7 +53,12 @@ def test_browser_renames_and_clears_resource_title(core_database):
                 client.headers["Authorization"] = f"Bearer {secret}"
                 admitted = client.post(
                     resources,
-                    json={"input_type": "document", "title": original_title, "text": original},
+                    json={
+                        "input_type": "document",
+                        "title": original_title,
+                        "text": original,
+                        "indexing_mode": "generative",
+                    },
                     headers={"Idempotency-Key": "title-edit-browser"},
                 )
                 assert admitted.status_code == 202, admitted.text
@@ -366,13 +371,18 @@ def test_browser_reads_insights_connections_and_retrieval_from_public_api(
                     page.get_by_role("button", name="Configs", exact=True).click()
                     library = settings.locator("#library-settings")
                     library.locator("summary").click()
-                    library.get_by_role("combobox", name="Indexing mode", exact=True).select_option(
-                        "light"
+                    mode = library.get_by_role("combobox", name="Indexing mode", exact=True)
+                    abstracts = library.get_by_role(
+                        "checkbox", name="Generate abstracts", exact=True
                     )
+                    playwright.expect(mode).to_have_value("light")
+                    playwright.expect(abstracts).to_be_disabled()
+                    mode.select_option(label="Generative")
+                    playwright.expect(abstracts).to_be_enabled()
                     with page.expect_response("**/library-settings") as library_saved:
                         library.get_by_role("button", name="Save changes", exact=True).click()
                     assert library_saved.value.status == 200
-                    assert library_saved.value.json()["effective"]["indexing_mode"] == "light"
+                    assert library_saved.value.json()["effective"]["indexing_mode"] == "generative"
                     library.locator("summary").click()
                     settings.get_by_text("Normal retrieval settings", exact=True).click()
                     normal = settings.get_by_label("Normal context budget (tokens)", exact=True)

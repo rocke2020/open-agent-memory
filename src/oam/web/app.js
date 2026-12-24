@@ -69,7 +69,7 @@
   };
   const configChoices = {
     default_recall_level: recallLabels,
-    indexing_mode: { default: "Default (with generation)", light: "Light (no generation)" },
+    indexing_mode: { light: "Light (no generation)", generative: "Generative" },
     pdf_markdown_method: { local: "Local", vlm: "VLM", mineru: "MinerU" },
   };
   const batchingEnabled = "conversation_batching_enabled";
@@ -863,6 +863,8 @@
     const save = element("button", msg("Save changes"));
     save.type = "submit";
     const changes = new Map();
+    let modeControl;
+    let syncAbstractControl;
     fields.append(element("p", msg("Light skips generative AI during indexing. Embeddings and speech recognition may still incur fees."), "form-note"));
     for (const [key, title] of Object.entries(libraryFields)) {
       const baseline = settings.baseline[key];
@@ -886,6 +888,7 @@
         else changes.set(key, value);
         reset.disabled = value === null || (!saved && value === baseline);
         save.disabled = !changes.size;
+        if (key === "indexing_mode") syncAbstractControl();
       }
       const reset = button(msg("Reset"), () => {
         if (choices) control.value = baseline;
@@ -903,6 +906,18 @@
       if (!choices) {
         input.classList.add("credential-visibility");
         input.prepend(control);
+      }
+      if (key === "indexing_mode") modeControl = control;
+      if (key === "generate_abstract") {
+        syncAbstractControl = () => {
+          const light = modeControl.value === "light";
+          const pending = changes.get(key);
+          const preferred = pending === null ? baseline : pending ?? original;
+          control.checked = !light && preferred;
+          control.disabled = light;
+          reset.disabled = light || pending === null || (!saved && pending === undefined);
+        };
+        syncAbstractControl();
       }
       row.append(input);
       if (settings.can_write) row.append(reset);
@@ -4987,7 +5002,7 @@
 
   function appendIndexingMode(form, noteId, currentMode = "") {
     const mode = element("select");
-    for (const [value, label] of [["", msg("Use collection default")], ["default", msg("Default")], ["light", msg("Light")]]) {
+    for (const [value, label] of [["", msg("Use collection default")], ["light", msg("Light")], ["generative", msg("Generative")]]) {
       const option = element("option", label);
       option.value = value;
       option.selected = value === currentMode;

@@ -3101,7 +3101,7 @@ def test_collection_candidate_defers_generated_title_until_activation():
 
 
 @pytest.mark.parametrize("transcript", ["The blue folder is on shelf seven.", ""])
-@pytest.mark.parametrize("indexing_mode", ["default", "light"])
+@pytest.mark.parametrize("indexing_mode", ["generative", "light"])
 def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(
     monkeypatch, transcript, indexing_mode
 ):
@@ -3126,7 +3126,7 @@ def test_audio_resource_worker_keeps_a_cited_clip_or_completes_silence(
     assert store.stages["source_searchable"] == bool(transcript)
     assert models.embedded == ([transcript] if transcript else [])
     assert models.generated_roles == (
-        ["abstract"] if transcript and indexing_mode == "default" else []
+        ["abstract"] if transcript and indexing_mode == "generative" else []
     )
     if transcript:
         unit = store.units[0]

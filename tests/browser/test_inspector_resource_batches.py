@@ -167,7 +167,7 @@ def choose_zip(page, files):
 
 
 @pytest.mark.parametrize(
-    ("kind", "choice"), [("text", "light"), ("url", "default"), ("file", "light"), ("file", "")]
+    ("kind", "choice"), [("text", "light"), ("url", "generative"), ("file", "light"), ("file", "")]
 )
 def test_library_indexing_mode_reaches_document_admission(resources_page, kind, choice):
     page, runtime = resources_page
@@ -175,6 +175,8 @@ def test_library_indexing_mode_reaches_document_admission(resources_page, kind, 
     mode = page.get_by_role("combobox", name="Indexing mode", exact=True)
     assert mode.is_visible()
     assert mode.input_value() == ""
+    choices = mode.locator("option").evaluate_all("options => options.map(option => option.value)")
+    assert choices == ["", "light", "generative"]
     if choice:
         mode.select_option(choice)
     page.get_by_role("combobox", name="Input", exact=True).select_option(kind)
@@ -233,8 +235,8 @@ def test_changing_zip_indexing_mode_after_failure_uses_a_fresh_key(resources_pag
         submit.click()
     playwright.expect(mode).to_be_enabled()
     assert mode.input_value() == "light"
-    mode.select_option("default")
-    with page.expect_request("**/resource-collections/*/imports?indexing_mode=default") as retry:
+    mode.select_option("generative")
+    with page.expect_request("**/resource-collections/*/imports?indexing_mode=generative") as retry:
         submit.click()
     assert retry.value.headers["idempotency-key"] != first.value.headers["idempotency-key"]
     page.get_by_text("notes.txt", exact=False).wait_for()

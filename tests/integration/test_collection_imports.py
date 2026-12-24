@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 
 async def test_archive_refresh_skips_only_matching_indexing_modes(core_database):
-    dsn, _, headers = core_database
+    dsn, tenant, headers = core_database
     config = load_config(ROOT / "configs/oam.yaml").config
     app = create_app(ROOT / "configs/oam.yaml")
     output = io.BytesIO()
@@ -36,24 +36,29 @@ async def test_archive_refresh_skips_only_matching_indexing_modes(core_database)
         async def submit(mode, key):
             return await client.post(
                 "/v1/users/modes/resource-collections/ferry/imports",
-                params={"indexing_mode": mode},
+                params={"indexing_mode": mode} if mode else {},
                 content=output.getvalue(),
                 headers={"Content-Type": "application/zip", "Idempotency-Key": key},
             )
 
-        assert (await submit("invalid", "invalid")).status_code == 422
-        for key, mode, expected, version in [
-            ("first", "default", "indexed", 1),
-            ("switch", "light", "indexed", 2),
-            ("same", "light", "skipped", 2),
-            ("enrich", "default", "indexed", 3),
+        assert (await submit("default", "invalid")).status_code == 422
+        for key, mode, expected_mode, expected, version in [
+            ("first", None, "light", "indexed", 1),
+            ("same", "light", "light", "skipped", 1),
+            ("enrich", "generative", "generative", "indexed", 2),
+            ("existing", "generative", "generative", "skipped", 2),
+            ("simplify", "light", "light", "indexed", 3),
         ]:
             uploaded = await submit(mode, key)
             assert uploaded.status_code == 202, uploaded.text
             operation = uploaded.json()["operation_id"]
-            for _ in range(6):
+            for _ in range(8):
                 with psycopg.connect(dsn) as connection:
-                    connection.execute("UPDATE work_units SET available_at=clock_timestamp()")
+                    connection.execute(
+                        "UPDATE work_units SET available_at=clock_timestamp() "
+                        "WHERE operation_id=%s AND stage='schedule_collection'",
+                        (operation,),
+                    )
                 process_one(
                     config,
                     make_conninfo(dsn, options="-c role=oam_queue"),
@@ -71,7 +76,18 @@ async def test_archive_refresh_skips_only_matching_indexing_modes(core_database)
             assert member["outcome"] == expected
             detail = await client.get("/v1/users/modes/resources/" + member["source_id"])
             assert detail.json()["active_version"] == version, detail.text
-            assert detail.json()["metadata"]["indexing_mode"] == mode
+            assert detail.json()["metadata"]["indexing_mode"] == expected_mode
+            if key == "enrich":
+                # Model an archived revision accepted before the mode was renamed.
+                with psycopg.connect(dsn) as connection:
+                    updated = connection.execute(
+                        "UPDATE evidence SET content_text=jsonb_set("
+                        "content_text::jsonb, '{indexing_mode}', '\"default\"')::text "
+                        "WHERE tenant_id=%s AND source_id=%s AND source_version=%s "
+                        "AND evidence_id LIKE 'envelope_%%'",
+                        (tenant, member["source_id"], version),
+                    )
+                    assert updated.rowcount == 1
         assert (await submit("light", "first")).status_code == 409
 
 

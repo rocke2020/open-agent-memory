@@ -55,7 +55,7 @@ async def test_worker_publishes_resource_title_and_abstract(
         ) as client,
     ):
         await use_created_user_key(client, "scope")
-        body = {"input_type": "document", "text": source_text}
+        body = {"input_type": "document", "text": source_text, "indexing_mode": "generative"}
         if supplied:
             body["title"] = supplied
         response = await client.post(
@@ -88,12 +88,15 @@ async def test_worker_publishes_resource_title_and_abstract(
     assert models.generation_calls == ([] if reuse_text else ["abstract"])
 
 
-async def test_resource_operation_retry_preserves_a_published_generated_abstract(
-    core_database, monkeypatch
+@pytest.mark.parametrize("mode", [None, "light", "generative"])
+async def test_resource_operation_retry_preserves_the_accepted_abstract_policy(
+    core_database, monkeypatch, tmp_path, mode
 ):
     dsn, _, headers = core_database
-    config = load_config(ROOT / "configs/oam.yaml").config
-    app = create_api_only_app(ROOT / "configs/oam.yaml")
+    worker_path = tmp_path / "worker.yaml"
+    worker_path.write_text("resource: {indexing_mode: generative, generate_abstract: true}\n")
+    config = load_config(worker_path).config
+    app = create_api_only_app(worker_path if mode else ROOT / "configs/oam.yaml")
     models = SyntheticIndexModels()
     queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
     content_dsn = make_conninfo(dsn, options="-c role=oam_content")
@@ -106,9 +109,12 @@ async def test_resource_operation_retry_preserves_a_published_generated_abstract
         ) as client,
     ):
         await use_created_user_key(client, "scope")
+        body = {"input_type": "document", "text": source_text}
+        if mode is not None:
+            body["indexing_mode"] = mode
         response = await client.post(
             "/v1/users/scope/resources",
-            json={"input_type": "document", "text": source_text},
+            json=body,
             headers={"Idempotency-Key": "resource"},
         )
         assert response.status_code == 202, response.text
@@ -116,13 +122,18 @@ async def test_resource_operation_retry_preserves_a_published_generated_abstract
         resource = f"/v1/users/scope/resources/{receipt['source_id']}"
         operation = f"/v1/users/scope/operations/{receipt['operation_id']}"
 
-        # Leave the work claimed after publishing the abstract, before terminal completion.
+        # Leave the work claimed after resolving the abstract, before terminal completion.
         with monkeypatch.context() as patch:
             patch.setattr(IndexStore, "finish", lambda self: None)
             assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="first")
         before = (await client.get(resource)).json()
-        assert before["abstract_status"] == "current"
-        assert before["abstract"] and before["abstract"] != source_text and before["title"]
+        assert before["metadata"]["indexing_mode"] == (mode or "light")
+        if mode == "generative":
+            assert before["abstract_status"] == "current"
+            assert before["abstract"] and before["abstract"] != source_text and before["title"]
+        else:
+            assert before["abstract_status"] == "skipped"
+            assert before["abstract"] is None and before["title"] is None
 
         cancelled = await client.post(operation + "/cancel")
         assert cancelled.status_code == 200, cancelled.text
@@ -135,5 +146,7 @@ async def test_resource_operation_retry_preserves_a_published_generated_abstract
         after = (await client.get(resource)).json()
         assert after["operation_id"] == retried.json()["operation_id"]
         assert after["operation_status"] == "succeeded"
+        assert after["source_searchable"] is True
+        assert after["abstract_status"] == before["abstract_status"]
         assert (after["abstract"], after["title"]) == (before["abstract"], before["title"])
-        assert models.generation_calls == ["abstract"]
+        assert models.generation_calls == (["abstract"] if mode == "generative" else [])

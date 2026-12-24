@@ -61,11 +61,11 @@ class TokenizerConfig(FrozenModel):
 
 PdfParser = Literal["builtin", "mineru"]
 PdfMarkdownMethod = Literal["local", "vlm", "mineru"]
-ResourceIndexingMode = Literal["default", "light"]
+ResourceIndexingMode = Literal["light", "generative"]
 
 
 class ResourceConfig(FrozenModel):
-    indexing_mode: ResourceIndexingMode = "default"
+    indexing_mode: ResourceIndexingMode = "light"
     generate_abstract: StrictBool = True
     asr_endpoint_env: str = Field(default="VLM_BASE_URL", min_length=1)
     asr_api_key_env: str = Field(default="VLM_API_KEY", min_length=1)

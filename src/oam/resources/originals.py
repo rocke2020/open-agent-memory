@@ -29,11 +29,25 @@ class CollectionSource(FrozenContract):
         return value
 
 
+def stored_resource_indexing_mode(value: str | None) -> ResourceIndexingMode:
+    """Preserve the processing choice of previously accepted work."""
+    if value == "light":
+        return "light"
+    if value in (None, "default", "generative"):
+        return "generative"
+    raise ValueError("invalid stored Resource indexing mode")
+
+
 class AcceptedEvidenceResource(EvidenceResourceCreate):
     """Stored upload metadata with the resolved indexing choices for this revision."""
 
-    indexing_mode: ResourceIndexingMode = "default"
+    indexing_mode: ResourceIndexingMode = "generative"
     pdf_parser: PdfParser = "builtin"
+
+    @field_validator("indexing_mode", mode="before")
+    @classmethod
+    def read_indexing_mode(cls, value: str | None) -> ResourceIndexingMode:
+        return stored_resource_indexing_mode(value)
 
     @model_validator(mode="after")
     def require_next_version(self):

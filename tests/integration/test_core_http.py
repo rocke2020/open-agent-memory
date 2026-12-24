@@ -507,6 +507,7 @@ async def test_html_upload_is_searchable_evidence_without_learned_facts(core_dat
         "input_type": "document",
         "title": "report",
         "update_mode": "replace",
+        "indexing_mode": "generative",
     }
     async with (
         app.router.lifespan_context(app),
@@ -608,6 +609,7 @@ async def test_public_pdf_and_image_retain_to_cited_recall(
         "input_type": "document",
         "title": "report",
         "update_mode": "replace",
+        "indexing_mode": "generative",
     }
     async with (
         app.router.lifespan_context(app),
@@ -952,6 +954,7 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
                         "input_type": "document",
                         "title": "structured-native",
                         "update_mode": "replace",
+                        "indexing_mode": "generative",
                     }
                 )
             },
@@ -1275,6 +1278,7 @@ async def test_mixed_native_and_image_pdf_keeps_both_cited_details(core_database
                         "input_type": "document",
                         "title": "mixed-report",
                         "update_mode": "replace",
+                        "indexing_mode": "generative",
                     }
                 )
             },
@@ -1405,6 +1409,7 @@ async def test_bilingual_report_public_retain_to_cited_recall(core_database, lan
         "input_type": "document",
         "title": "report",
         "update_mode": "replace",
+        "indexing_mode": "generative",
     }
     async with (
         app.router.lifespan_context(app),
@@ -1482,6 +1487,7 @@ async def test_public_url_evidence_fetches_once_and_reuses_the_stored_original(
         "input_type": "document_url",
         "title": "url-report",
         "update_mode": "replace",
+        "indexing_mode": "generative",
         "media_type": media_type,
         "url": url,
     }
@@ -1584,6 +1590,7 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
         "input_type": "document",
         "title": "partial-report",
         "update_mode": "replace",
+        "indexing_mode": "generative",
     }
     async with (
         app.router.lifespan_context(app),
@@ -1689,6 +1696,7 @@ async def test_resource_without_abstract_binding_completes_and_is_recalled(
             json={
                 "input_type": "document",
                 "update_mode": "replace",
+                "indexing_mode": "generative",
                 "text": original,
             },
         )

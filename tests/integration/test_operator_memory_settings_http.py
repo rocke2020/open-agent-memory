@@ -177,6 +177,8 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
 
     dsn, tenant, administrator = core_database
     _, config_path = operator_settings
+    with config_path.open("a", encoding="utf-8") as settings:
+        settings.write("resource: {indexing_mode: generative}\n")
     config = load_config(config_path).config
     models = SyntheticIndexModels()
     fetching, fetched = Event(), Event()
@@ -201,7 +203,7 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
         ).status_code == 404
         assert (
             _ok(await client.get(preferences, headers=headers))["effective"]["indexing_mode"]
-            == "default"
+            == "generative"
         )
 
         async def retain(key, **settings):
@@ -255,7 +257,7 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
         other_settings = _ok(
             await client.get("/v1/users/other/library-settings", headers=other_headers)
         )
-        assert other_settings["effective"]["indexing_mode"] == "default"
+        assert other_settings["effective"]["indexing_mode"] == "generative"
         assert saved["can_write"] is True and other_settings["can_write"] is True
         with psycopg.connect(dsn) as connection:
             connection.execute(
@@ -278,12 +280,12 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
             await client.patch(
                 preferences,
                 headers=headers,
-                json={"expected_revision": 0, "indexing_mode": "default"},
+                json={"expected_revision": 0, "indexing_mode": "generative"},
             )
         ).status_code == 409
         assert (await retain("old-default"))["operation_id"] == old["operation_id"]
         inherited = await retain("new-default")
-        explicit = await retain("explicit", indexing_mode="default")
+        explicit = await retain("explicit", indexing_mode="generative")
         _ok(
             await client.patch(
                 preferences,
@@ -297,10 +299,10 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
             )
         )
         for receipt, mode, abstract in (
-            (old, "default", "current"),
+            (old, "generative", "current"),
             (downloaded.json(), "light", "skipped"),
             (inherited, "light", "skipped"),
-            (explicit, "default", "skipped"),
+            (explicit, "generative", "skipped"),
         ):
             assert process_one(
                 config,

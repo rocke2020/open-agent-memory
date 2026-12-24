@@ -1,10 +1,14 @@
 # Size comments use 1024-based KB and MB; numeric *_bytes values are in bytes.
 
 resource:
-  # New Resource versions inherit default or light. Light skips generative indexing calls.
-  indexing_mode: default
-  # Generate abstract metadata for Resources with eligible extracted text.
+  # Library defaults for new uploads, revisions, and collection imports.
+  # light skips generative indexing calls. generative enables them when applicable.
+  indexing_mode: light
+  # Generate abstracts for eligible extracted text in generative mode. Light always skips them.
   generate_abstract: true
+  # PDF reading-copy method: local, vlm, or mineru. Light falls back to local when it inherits vlm.
+  pdf_markdown_method: local
+
   # DeepSeek speech recognition for audio Resources. Set the URL and key on the worker.
   asr_endpoint_env: VLM_BASE_URL
   asr_api_key_env: VLM_API_KEY
@@ -14,8 +18,6 @@ resource:
   audio_decode_timeout_seconds: 60
   # Parser for newly accepted PDFs: builtin or local MinerU.
   pdf_parser: builtin
-  # Default reading-copy method for newly uploaded PDFs: local, vlm, or mineru.
-  pdf_markdown_method: local
   # On a new generation, prepend up to 40 opening words to plain-text Resource embeddings when they fit.
   plain_text_embedding_opening: false
   # title_text formats Resource passage text with the stored filename and a text prefix.

@@ -123,13 +123,13 @@ def _file(content, *, filename="document.pdf", media_type="application/pdf", **f
     ("config_yaml", "fields", "expected"),
     [
         ("{}", {}, "local"),
-        ("resource: {pdf_markdown_method: vlm}", {}, "vlm"),
+        ("resource: {pdf_markdown_method: vlm}", {}, "local"),
         ("resource: {pdf_markdown_method: mineru}", {"pdf_markdown_method": "local"}, "local"),
         ("{}", {"pdf_markdown_method": "mineru"}, "mineru"),
         ("resource: {pdf_markdown_method: vlm}", {"indexing_mode": "light"}, "local"),
         (
             "resource: {indexing_mode: light, pdf_markdown_method: vlm}",
-            {"indexing_mode": "default"},
+            {"indexing_mode": "generative"},
             "vlm",
         ),
     ],
@@ -144,9 +144,7 @@ async def test_multipart_pdf_upload_accepts_one_method_and_unchanged_original(
 
     assert response.status_code == 202, response.text
     upload = admission["upload"]
-    assert json.loads(upload.content_text)["indexing_mode"] == fields.get(
-        "indexing_mode", "default"
-    )
+    assert json.loads(upload.content_text)["indexing_mode"] == fields.get("indexing_mode", "light")
     assert upload.pdf_markdown_method == expected
     assert upload.original_bytes == pdf
     assert upload.source_version == 1
@@ -174,7 +172,9 @@ async def test_multipart_pdf_replay_preserves_the_old_request_hash(tmp_path, adm
     assert upload.request_hash == hashlib.sha256(old_request).digest()
     legacy = json.loads(upload.content_text)
     del legacy["indexing_mode"]
-    assert AcceptedEvidenceResource.model_validate(legacy).indexing_mode == "default"
+    assert AcceptedEvidenceResource.model_validate(legacy).indexing_mode == "generative"
+    legacy["indexing_mode"] = "default"
+    assert AcceptedEvidenceResource.model_validate(legacy).indexing_mode == "generative"
 
 
 @pytest.mark.parametrize("via_url", [True, False])
@@ -198,7 +198,9 @@ async def test_light_rejects_explicit_vlm_only_after_checking_replay(
         pytest.fail("replay or incompatible conversion fetched the URL")
 
     headers = {"Idempotency-Key": "accepted"}
-    async with _client(tmp_path, fetch=lambda *args, **kw: pdf) as client:
+    async with _client(
+        tmp_path, "resource: {indexing_mode: generative}", fetch=lambda *args, **kw: pdf
+    ) as client:
         first = await client.post(RESOURCE_PATH, headers=headers, **request())
         assert first.status_code == 202, first.text
     async with _client(
@@ -207,7 +209,7 @@ async def test_light_rejects_explicit_vlm_only_after_checking_replay(
         replay = await client.post(RESOURCE_PATH, headers=headers, **request())
         assert replay.json() == {"operation_id": first.json()["operation_id"], "reused": True}
         changed = await client.post(
-            RESOURCE_PATH, headers=headers, **request(indexing_mode="default")
+            RESOURCE_PATH, headers=headers, **request(indexing_mode="generative")
         )
         assert changed.status_code == 409, changed.text
         for fields in ({}, {"indexing_mode": "light"}):
@@ -223,7 +225,7 @@ async def test_text_inherits_indexing_mode_and_explicit_choice_changes_request_i
 ):
     body = {"input_type": "document", "text": "A text resource."}
     headers = {"Idempotency-Key": "text"}
-    async with _client(tmp_path, "resource: {indexing_mode: light}") as client:
+    async with _client(tmp_path) as client:
         created = await client.post(RESOURCE_PATH, json=body, headers=headers)
         assert created.status_code == 202, created.text
         assert json.loads(admission["text"].content_text)["indexing_mode"] == "light"
@@ -232,7 +234,7 @@ async def test_text_inherits_indexing_mode_and_explicit_choice_changes_request_i
         )
         assert changed.status_code == 409, changed.text
         invalid = await client.post(
-            RESOURCE_PATH, json={**body, "indexing_mode": "invalid"}, headers=headers
+            RESOURCE_PATH, json={**body, "indexing_mode": "default"}, headers=headers
         )
         assert invalid.status_code == 422, invalid.text
 
@@ -289,7 +291,7 @@ async def test_multipart_pdf_revision_selects_the_method_for_the_new_original(
         response = await client.put(
             f"{RESOURCE_PATH}/reference",
             headers={"Idempotency-Key": "revision", "If-Match": "4"},
-            **_file(pdf, user_id="lin", pdf_markdown_method="vlm"),
+            **_file(pdf, user_id="lin", indexing_mode="generative", pdf_markdown_method="vlm"),
         )
 
     assert response.status_code == 202, response.text
@@ -343,9 +345,7 @@ def test_pdf_archive_uses_the_default_at_collection_acceptance(
     tmp_path, admission, pdf, method, expected
 ):
     config_path = tmp_path / "archive.yaml"
-    config_path.write_text(
-        f"resource: {{pdf_markdown_method: {method}, indexing_mode: light}}", encoding="utf-8"
-    )
+    config_path.write_text(f"resource: {{pdf_markdown_method: {method}}}", encoding="utf-8")
     config = load_config(config_path).config
     authority = AuthorizedUser("key", "tenant", "writer", "lin", frozenset({"resource:write"}))
     archive = BytesIO()
@@ -356,7 +356,7 @@ def test_pdf_archive_uses_the_default_at_collection_acceptance(
     parent = admission["collection"]
     assert parent.request_hash == hashlib.sha256(b"documents\0" + archive.getvalue()).digest()
     # Resume the accepted collection after the operator changes the default.
-    config_path.write_text("resource: {pdf_markdown_method: local}", encoding="utf-8")
+    config_path.write_text("resource: {indexing_mode: generative}", encoding="utf-8")
     store = SimpleNamespace(
         config=load_config(config_path).config,
         source={"original_bytes": parent.original_bytes},

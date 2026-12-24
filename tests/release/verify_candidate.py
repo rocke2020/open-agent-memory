@@ -206,6 +206,7 @@ def main() -> None:
                                 "input_type": "document",
                                 "title": "Candidate report " + kind,
                                 "update_mode": "replace",
+                                "indexing_mode": "generative",
                             }
                         )
                     },
