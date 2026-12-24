@@ -4,7 +4,7 @@
 
 默认情况下，每个持久化索引工作项**总共最多尝试四次**（`retry.max_attempts: 4`），包括首次尝试和最多三次自动重试。工作进程会复用已保存且仍然适用的结果。一次尝试可能包含多次模型调用。
 
-这套规则适用于[索引工作进程](../../src/oam/indexing/store.py)处理的生成、向量化和音频转写等模型调用失败。[画像工作进程](../../src/oam/profiles/worker.py)遇到模型失败时会终止本次刷新。单独的 [PDF 转换任务](../../src/oam/workers/pdf_conversion.py)失败即停止。搜索、重排和预检不使用索引的尝试次数。
+这套规则适用于[索引工作进程](../../src/oam/indexing/store.py)处理的生成、向量化和音频转写等模型调用失败。带结构定义的画像刷新也会在同样的 `retry.max_attempts` 预算（默认总共四次尝试）内自动重试未通过结构化输出校验的生成文档，不增加第二次抽取调用。[画像工作进程](../../src/oam/profiles/worker.py)遇到其他模型失败时仍终止本次刷新；确定性的文档失败、取消、陈旧工作和一次性 `/profile/generate` 不会重试。单独的 [PDF 转换任务](../../src/oam/workers/pdf_conversion.py)失败即停止。搜索、重排和预检不使用索引的尝试次数。
 
 ## 1. 工作进程会自动重试吗？
 
@@ -48,6 +48,8 @@
 ## 3. 如何查看操作状态
 
 来源索引工作项重新入队时，操作接口显示 `processing`，并记录 `stage_state.last_retry_error`。最终失败时显示 `partial`。对应的内部操作状态为 `running` 和 `partial_failed`。
+
+带结构定义的画像刷新重新入队无效结构化文档时也显示 `processing`。其 `stage_state` 记录 `retry_count` 和 `last_retry_error`，其中包含失败尝试报告的用量。尝试次数用尽后，操作显示 `partial`，并在 `error_detail` 中给出最后一次失败。每次失败尝试的用量都保留在对应的尝试记录中，操作的 `usage` 报告成功或最后一次尝试，上一版合格画像继续可读。操作的 `stage_state.usage` 仅描述一次尝试；可用 `retry_count` 确定额外生成次数，内部尝试记录保留每次尝试的用量。
 
 诊断字段 `model_failure.retryable` 表示是否符合重放条件。工作进程单独判断是否自动重试。读取超时时，该字段可能为 `false`，工作进程仍会自动重试。普通 `ModelOutputError` 有用量记录时，该字段可能为 `true`，工作进程也不会因此自动重试。
 

@@ -141,6 +141,9 @@ def process_profile_claim(
     embedding_usage = {}
     model_stage = None
     profile_id = "user"
+    scope_identity: str | None = None
+    response_schema: dict | None = None
+    generation_calls = 0
     interrupted = False
 
     def transaction():
@@ -610,18 +613,31 @@ def process_profile_claim(
         attempt_usage: dict[str, object] = dict(usage)
         if embedding_usage:
             attempt_usage["embedding_usage"] = embedding_usage
+        retryable = (
+            response_schema is not None
+            and generation_calls > 0
+            and isinstance(error, InvalidProfileDocument)
+        )
         with transaction() as connection:
             bind_user(connection.cursor(), authority)
             connection.execute(
                 "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE", key
             )
             owned = connection.execute(
-                "UPDATE work_units SET status='failed_terminal',updated_at=clock_timestamp() "
+                "UPDATE work_units SET status=CASE WHEN %s AND attempts_remaining>0 "
+                "THEN 'queued' ELSE 'failed_terminal' END,updated_at=clock_timestamp() "
                 "WHERE tenant_id=%s AND user_id=%s AND work_unit_id=%s AND owner_id=%s "
                 "AND fence=%s AND status='running' AND lease_expires_at>clock_timestamp() "
-                "RETURNING work_unit_id",
-                (*key, claim.work_unit_id, worker_id, claim.fence),
+                "RETURNING status",
+                (
+                    retryable,
+                    *key,
+                    claim.work_unit_id,
+                    worker_id,
+                    claim.fence,
+                ),
             ).fetchone()
+            retrying = owned is not None and owned[0] == "queued"
             # Direct cancellation fences publication but still owes the caller known usage.
             # An expired or replaced owner must leave settlement to the queue.
             if (
@@ -666,7 +682,7 @@ def process_profile_claim(
                         claim.fence,
                     ),
                 )
-            if owned and (profile_id == "user" or scope_identity is not None):
+            if owned and not retrying and (profile_id == "user" or scope_identity is not None):
                 connection.execute(
                     "UPDATE profile_refresh_policies SET paused=true FROM operations failed "
                     "WHERE profile_refresh_policies.tenant_id=failed.tenant_id "
@@ -682,17 +698,36 @@ def process_profile_claim(
                     (*key, claim.operation_id),
                 )
             if owned:
-                failure_state: dict[str, object] = {"error": type(error).__name__}
-                if isinstance(error, InvalidProfileDocument):
-                    failure_state["error_detail"] = str(error)
-                if usage or interrupted:
-                    failure_state["usage"] = receipt_usage(usage)
-                if embedding_usage or interrupted:
-                    failure_state["embedding_usage"] = receipt_usage(embedding_usage)
-                connection.execute(
-                    "UPDATE operations SET status='partial_failed',stage_state=stage_state||%s,"
-                    "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
-                    "AND operation_id=%s",
-                    (Jsonb(failure_state), *key, claim.operation_id),
-                )
+                if retrying:
+                    retry_state: dict[str, object] = {
+                        "error": type(error).__name__,
+                        "error_detail": str(error),
+                    }
+                    if usage or interrupted:
+                        retry_state["usage"] = receipt_usage(usage)
+                    if embedding_usage or interrupted:
+                        retry_state["embedding_usage"] = receipt_usage(embedding_usage)
+                    connection.execute(
+                        "UPDATE operations SET status='running',updated_at=clock_timestamp(),"
+                        "stage_state=(stage_state||%s::jsonb)||jsonb_build_object("
+                        "'retry_count',COALESCE((stage_state->>'retry_count')::int,0)+1) "
+                        "WHERE tenant_id=%s AND user_id=%s AND operation_id=%s "
+                        "AND status IN ('accepted','running')",
+                        (Jsonb({"last_retry_error": retry_state}), *key, claim.operation_id),
+                    )
+                else:
+                    failure_state: dict[str, object] = {"error": type(error).__name__}
+                    if isinstance(error, InvalidProfileDocument):
+                        failure_state["error_detail"] = str(error)
+                    if usage or interrupted:
+                        failure_state["usage"] = receipt_usage(usage)
+                    if embedding_usage or interrupted:
+                        failure_state["embedding_usage"] = receipt_usage(embedding_usage)
+                    connection.execute(
+                        "UPDATE operations SET status='partial_failed',"
+                        "stage_state=stage_state||%s,"
+                        "updated_at=clock_timestamp() WHERE tenant_id=%s AND user_id=%s "
+                        "AND operation_id=%s",
+                        (Jsonb(failure_state), *key, claim.operation_id),
+                    )
         raise

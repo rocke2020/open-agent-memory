@@ -571,7 +571,7 @@ async def test_structured_profile_publication_and_failed_replacement(core_databa
     from oam.profiles.document import InvalidProfileDocument
     from oam.tokens import resolve_counter
 
-    dsn, _, headers = core_database
+    dsn, tenant, headers = core_database
     selected = tmp_path / "schema.yaml"
     selected.write_text("profile: {refresh_after_consolidation: false}\n")
     config = load_config(selected).config
@@ -635,11 +635,15 @@ async def test_structured_profile_publication_and_failed_replacement(core_databa
         assert created.status_code == 201, created.text
         assert created.json()["response_schema"] == schema
         assert (await client.get(path)).json()["response_schema"] == schema
-        assert (await client.post(path + "/refresh", json={})).status_code == 202
+        no_evidence = await client.post(path + "/refresh", json={})
+        assert no_evidence.status_code == 202
         with pytest.raises(InvalidProfileDocument, match="evidence"):
             process()
         assert models.calls == 0
-        assert (await client.get(path)).json()["profile_revision"] is None
+        empty = (await client.get(path)).json()
+        assert empty["profile_revision"] is None
+        assert empty["refresh_operation"]["status"] == "partial_failed"
+        assert process_one(config, queue, content, models=models, worker_id="schema") is False
         data = await client.post(
             base + "/profile-data",
             json={
@@ -675,13 +679,35 @@ async def test_structured_profile_publication_and_failed_replacement(core_databa
         assert (await client.post(base + "/profile/generate", json=request)).status_code == 502
         failed = await client.post(path + "/refresh", json={"mode": "full"})
         assert failed.status_code == 202
-        with pytest.raises(InvalidProfileDocument, match=r"items\[0\].*topic"):
-            process()
-        previous = (await client.get(path)).json()
-        assert previous["profile_revision"] == view["profile_revision"]
-        assert previous["structured_output"] == good
-        assert previous["refresh_operation"]["status"] == "partial_failed"
-        assert "topic" in previous["refresh_operation"]["error_detail"]
+        failed_operation = base + "/operations/" + failed.json()["operation_id"]
+        calls_before_failure = models.calls
+        for attempt in range(config.retry.max_attempts):
+            with pytest.raises(InvalidProfileDocument, match=r"items\[0\].*topic"):
+                process()
+            previous = (await client.get(path)).json()
+            assert previous["profile_revision"] == view["profile_revision"]
+            assert previous["structured_output"] == good
+            operation = (await client.get(failed_operation)).json()
+            if attempt + 1 < config.retry.max_attempts:
+                assert operation["status"] == "processing"
+                assert "topic" in operation["stage_state"]["last_retry_error"]["error_detail"]
+                assert operation["stage_state"]["retry_count"] == attempt + 1
+                assert "error_detail" not in operation["stage_state"]
+            else:
+                assert operation["status"] == "partial"
+                assert operation["stage_state"]["retry_count"] == attempt
+                assert "topic" in operation["stage_state"]["error_detail"]
+        assert models.calls == calls_before_failure + config.retry.max_attempts
+        with psycopg.connect(dsn) as connection:
+            attempts = connection.execute(
+                "SELECT disposition,usage FROM attempts WHERE tenant_id=%s "
+                "AND work_unit_id=(SELECT work_unit_id FROM work_units WHERE operation_id=%s) "
+                "ORDER BY ordinal",
+                (tenant, failed.json()["operation_id"]),
+            ).fetchall()
+        assert len(attempts) == config.retry.max_attempts
+        assert {disposition for disposition, _ in attempts} == {"failed"}
+        assert all(usage["output_tokens"] == 30 for _, usage in attempts)
 
         other = {
             "type": "object",
@@ -702,9 +728,140 @@ async def test_structured_profile_publication_and_failed_replacement(core_databa
         assert (await client.delete(path)).status_code == 204
         removed = await client.get(base + "/operations/" + failed.json()["operation_id"])
         assert removed.status_code == 200
-        assert {"response_schema", "instruction", "error_detail"}.isdisjoint(
-            removed.json()["stage_state"]
+        assert {
+            "response_schema",
+            "instruction",
+            "error_detail",
+            "last_retry_error",
+            "retry_count",
+        }.isdisjoint(removed.json()["stage_state"])
+
+
+async def test_structured_profile_retry_recovers_and_stops_on_cancellation(core_database, tmp_path):
+    from oam.models.runtime import ModelResult, Usage
+    from oam.profiles.document import InvalidProfileDocument
+    from oam.tokens import resolve_counter
+
+    dsn, tenant, headers = core_database
+    selected = tmp_path / "schema-retry.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n")
+    config = load_config(selected).config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    app = create_api_only_app(selected)
+    base = "/v1/users/alice"
+    path = base + "/profiles/events"
+    schema = {
+        "type": "object",
+        "properties": {
+            "items": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {"topic": {"type": "string"}},
+                    "required": ["topic"],
+                },
+            }
+        },
+        "required": ["items"],
+    }
+    good = {"items": [{"topic": "Birth"}]}
+    request = {"instruction": "List events", "response_schema": schema}
+
+    class Models:
+        ingestion_counter = resolve_counter(config.tokenizer, {})
+        output = good
+        calls = 0
+
+        def generate(self, role, *, user, system, **kwargs):
+            self.calls += 1
+            payload = json.loads(user)
+            assert role == "profile" and "response_schema" in system
+            assert payload["response_schema"] == schema
+            return ModelResult(
+                content=json.dumps(
+                    {"content": self.output, "support_ids": [payload["exact_fields"][0]["id"]]}
+                ),
+                usage=Usage(input_tokens=100, output_tokens=30),
+            )
+
+    models = Models()
+
+    def process():
+        assert process_one(config, queue, content, models=models, worker_id="schema-retry")
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        app.state.runtime.models = models
+        created = await client.post(base + "/profiles", json={"profile_id": "events", **request})
+        assert created.status_code == 201, created.text
+        data = await client.post(
+            base + "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "schema-retry-input"},
         )
+        assert data.status_code == 202, data.text
+        process()
+        accepted = await client.post(path + "/refresh", json={})
+        assert accepted.status_code == 202, accepted.text
+        operation_path = base + "/operations/" + accepted.json()["operation_id"]
+
+        models.output = {"items": [{}]}
+        with pytest.raises(InvalidProfileDocument, match=r"items\[0\].*topic"):
+            process()
+        retrying = (await client.get(operation_path)).json()
+        assert retrying["status"] == "processing"
+        assert retrying["stage_state"]["retry_count"] == 1
+        assert "items[0].topic" in retrying["stage_state"]["last_retry_error"]["error_detail"]
+        assert (await client.get(path + "/policy")).json()["paused"] is False
+        assert (await client.get(path)).json()["profile_revision"] is None
+        with psycopg.connect(dsn) as connection:
+            assert connection.execute(
+                "SELECT status FROM work_units WHERE tenant_id=%s AND operation_id=%s",
+                (tenant, accepted.json()["operation_id"]),
+            ).fetchone() == ("queued",)
+
+        models.output = good
+        process()
+        view = (await client.get(path)).json()
+        assert view["structured_output"] == good
+        finished = (await client.get(operation_path)).json()
+        assert finished["status"] == "succeeded"
+        assert finished["stage_state"]["retry_count"] == 1
+        with psycopg.connect(dsn) as connection:
+            attempts = connection.execute(
+                "SELECT ordinal,disposition,usage FROM attempts WHERE tenant_id=%s "
+                "AND work_unit_id=(SELECT work_unit_id FROM work_units WHERE operation_id=%s) "
+                "ORDER BY ordinal",
+                (tenant, accepted.json()["operation_id"]),
+            ).fetchall()
+        assert [(ordinal, disposition) for ordinal, disposition, _ in attempts] == [
+            (1, "failed"),
+            (2, "succeeded"),
+        ]
+        assert all(usage["output_tokens"] == 30 for _, _, usage in attempts)
+        assert models.calls == 2
+
+        models.output = {"items": [{}]}
+        next_refresh = await client.post(path + "/refresh", json={"mode": "full"})
+        assert next_refresh.status_code == 202, next_refresh.text
+        with pytest.raises(InvalidProfileDocument, match=r"items\[0\].*topic"):
+            process()
+        next_operation = base + "/operations/" + next_refresh.json()["operation_id"]
+        cancelled = await client.post(next_operation + "/cancel")
+        assert cancelled.status_code == 200, cancelled.text
+        assert cancelled.json()["status"] == "cancelled"
+        assert process_one(config, queue, content, models=models, worker_id="schema-retry") is False
+        assert (await client.get(path)).json()["profile_revision"] == view["profile_revision"]
 
 
 async def test_default_profile_schema_survives_scheduling_and_requires_fresh_admission(

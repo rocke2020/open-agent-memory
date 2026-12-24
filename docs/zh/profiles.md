@@ -92,7 +92,7 @@ OAM 用原始指令检索证据，在生成请求中附带结构定义，并在�
 
 1. 使用 `POST /profiles` 注册时可同时提供名称或 ID、指令和结构定义。具名画像和默认画像的刷新接口都能设置或替换结构定义。省略该字段会沿用已保存的定义，适用于手动刷新、自动刷新和更换指令。发送 `"response_schema": null` 只清除结构定义。重置指令会同时清除两者。一次性生成不会保存这两项。
 2. 刷新被接收后，先核对操作结果，再读取画像。结构定义变更会触发重新生成。输入未变时，响应直接包含已有结构化结果。刷新失败会保留仍符合证据要求的上一版，使用前应核对操作状态和业务批次 ID。结构定义变更后，旧正文不会以新定义的 `structured_output` 返回。正文不可见或超出读取预算时也会省略该字段。
-3. 缺少 `events[0].topic` 会导致整次刷新失败。读取画像时，`refresh_operation.error_detail` 会给出缺失字段的路径。生成的 JSON 包含重复键时，整次刷新也会失败，并提示键重复。重试请重新提交刷新请求。一次性生成结果校验失败时返回 `502 ProfileGenerationUnavailable`。示例允许空事件数组。必填字符串仍可为空，除非设置了 `minLength`。业务规则仍由调用方校验。
+3. 缺少 `events[0].topic` 会导致生成文档校验失败。带结构定义的刷新会在 `retry.max_attempts` 范围内自动重试格式错误或不符合结构定义的生成文档（默认总共四次尝试：首次及最多三次重试）。每次重试都是同一操作下的独立持久化尝试，并会重新核对当前输入、租约和策略；每次尝试都使用既有的 `profile.attempt_timeout_seconds` 调用超时。重试期间操作保持处理中，并在 `stage_state.retry_count` 和 `stage_state.last_retry_error` 中记录重试次数与最近失败；符合证据要求的上一版及其结构化结果继续可读。尝试次数用尽后刷新失败，读取画像时 `refresh_operation.error_detail` 给出最后一次失败的缺失字段路径。生成的 JSON 包含重复键时同样会校验失败，并提示键重复。重试请重新提交刷新请求。没有合格证据、取消或租约过期等确定性失败不会重试。一次性生成只调用一次模型，结果校验失败时返回 `502 ProfileGenerationUnavailable`。示例允许空事件数组。必填字符串仍可为空，除非设置了 `minLength`。业务规则仍由调用方校验。
 
 支持 JSON Schema 2020-12 的子集，根节点必须声明 `"type": "object"`，最多嵌套 32 层。支持 `type`、`properties`、`required`、布尔型 `additionalProperties`、`items`、`minItems`、`maxItems`、`minLength`、`maxLength`、`minimum`、`maximum`、`enum`、`const`、`title` 和 `description`。非法结构定义及 `$ref`、`pattern` 等不支持的关键字在生成前返回 `422`。
 

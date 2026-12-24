@@ -250,7 +250,7 @@ Normal and Deep can use the operator's `models.reranker` binding to score hydrat
 
 ### Profile Data and Refresh
 
-The development build accepts an optional `response_schema` for custom Profile registration, refresh and one-time generation. See [structured output](profiles.md#structured-output-unreleased) for validation, inheritance and failure behavior.
+The development build accepts an optional `response_schema` for custom Profile registration, refresh and one-time generation. See [structured output](profiles.md#structured-output-unreleased) for validation, inheritance, automatic retry and failure behavior.
 
 The Profile read response includes `default_prompt`, the current prompt for a Profile without a custom instruction, loaded from the packaged [Profile prompt](../src/oam/profiles/prompt.txt). It is available even without a stored Profile or when the API preview budget omits its content. A saved custom `instruction` supplies the retrieval query and sets the focus and format of the cited response. The Inspector opens the stored Profile directly and uses the server's full preview allowance. Ordinary refresh reuses saved instructions. The optional Customize profile panel contains the instruction editor, an explicit Apply and refresh action, a Use default instructions action when customization is saved, and the read-only expandable default prompt.
 

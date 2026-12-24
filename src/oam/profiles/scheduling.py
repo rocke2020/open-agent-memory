@@ -193,7 +193,8 @@ class ProfilePolicyService:
             )
             connection.execute(
                 "UPDATE operations SET stage_state="
-                "stage_state-'instruction'-'response_schema'-'error_detail' "
+                "stage_state-'instruction'-'response_schema'-'error_detail'"
+                "-'last_retry_error'-'retry_count' "
                 "WHERE tenant_id=%s AND user_id=%s AND kind='refresh_profile' "
                 "AND stage_state->>'profile_id'=%s AND stage_state ? 'instruction'",
                 (*key, profile_id),

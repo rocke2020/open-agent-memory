@@ -13,6 +13,7 @@ import pytest
 from oam.config import load_config
 from oam.models.runtime import ModelOutputTooLongError, Usage
 from oam.profiles import worker
+from oam.profiles.document import InvalidProfileDocument
 from oam.profiles.inputs import ProfileInputs
 from oam.profiles.service import profile_identity
 from oam.tokens import resolve_counter
@@ -41,11 +42,31 @@ from oam.workers.claims import ClaimedWork
         "prepare_inputs",
         "failed_insight",
         "initial_guard_failure",
+        "structured_retry",
+        "structured_exhausted",
     ],
 )
 @pytest.mark.parametrize("profile_id", [None, "work"])
 def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, profile_id) -> None:
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
+    schema = (
+        {
+            "type": "object",
+            "properties": {
+                "events": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {"topic": {"type": "string"}},
+                        "required": ["topic"],
+                    },
+                }
+            },
+            "required": ["events"],
+        }
+        if mode.startswith("structured_")
+        else None
+    )
     if mode == "oversized_baseline":
         config = config.model_copy(
             update={"profile": config.profile.model_copy(update={"max_input_tokens": 1500})}
@@ -57,7 +78,13 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         "text": "Prefers English",
         "source_passages": [{"source_id": "s", "source_version": 1, "passage_id": "p"}],
     }
-    instruction = "Summarize only the user's language preferences." if mode == "custom" else None
+    instruction = (
+        "List events"
+        if schema is not None
+        else "Summarize only the user's language preferences."
+        if mode == "custom"
+        else None
+    )
     inputs = ProfileInputs(b"i" * 32, b"s" * 32, {"f": item}, (), 0, 0, 0, (), 1, [item], {"f"}, 0)
     if instruction:
         exact_field = {
@@ -169,6 +196,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         ((config.models.embedding.query_prefix or "") if config.models.embedding else ""),
         "o200k_base",
         config.profile.max_memory_tokens,
+        schema,
     )
 
     class Connection:
@@ -181,6 +209,10 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         policy_clock_mode = None
         policy_paused = False
         profile_queries: list = []
+        work_unit_status: str | None = None
+        operation_status: str | None = None
+        retry_state: Any = None
+        attempts_remaining = 0 if mode == "structured_exhausted" else 3
 
         def transaction(self):
             return nullcontext()
@@ -211,7 +243,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     admitted_principal,
                     False,
                     None,
-                    None,
+                    schema,
                 )
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params
@@ -232,15 +264,28 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 self.inserted = params
             elif query.startswith("UPDATE operations SET status='succeeded'"):
                 self.stage = params[0].obj
-            elif query.startswith("UPDATE work_units SET status='failed_terminal'"):
-                self.row = None if clock["cancelled"] else ("w",)
+                self.operation_status = "succeeded"
+            elif query.startswith("UPDATE work_units SET status=CASE"):
+                retryable = params[0]
+                status = (
+                    "queued" if retryable and self.attempts_remaining > 0 else "failed_terminal"
+                )
+                self.work_unit_status = None if clock["cancelled"] else status
+                self.row = None if clock["cancelled"] else (status,)
             elif query.startswith("SELECT 1 FROM work_units") and "status='cancelled'" in query:
                 self.row = (1,) if clock["cancelled"] else None
             elif query.startswith("UPDATE attempts SET disposition='failed'"):
                 self.attempt_failed = True
                 self.attempt_usage = params[0].obj if params[0] is not None else None
+            elif (
+                query.startswith("UPDATE operations SET status='running'")
+                and "retry_count" in query
+            ):
+                self.retry_state = params[0].obj
+                self.operation_status = "running"
             elif query.startswith("UPDATE operations SET status='partial_failed'"):
                 self.stage = params[0].obj
+                self.operation_status = "partial_failed"
             return self
 
         def fetchone(self):
@@ -317,6 +362,11 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
             content = json.dumps({"content": "English [1]", "support_ids": ["f"]})
             if mode == "invalid_document":
                 content = json.dumps({"content": "Private draft", "support_ids": ["unknown"]})
+            if schema is not None:
+                assert self.request["response_schema"] == schema
+                content = json.dumps(
+                    {"content": {"events": [{"year": 2000}]}, "support_ids": ["f"]}
+                )
             if baseline is not None and mode != "oversized_baseline":
                 assert "Existing blocks" in kwargs["system"]
                 assert [value["id"] for value in json.loads(kwargs["user"])["inputs"]] == ["f"]
@@ -393,8 +443,20 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.attempt_usage["embedding_usage"] == {"input_tokens": 2}
         return
 
-    if mode in {"generation_fails", "invalid_document", "invalid_incremental_document"}:
-        error_type = ModelOutputTooLongError if mode == "generation_fails" else ValueError
+    if mode in {
+        "generation_fails",
+        "invalid_document",
+        "invalid_incremental_document",
+        "structured_retry",
+        "structured_exhausted",
+    }:
+        error_type = (
+            ModelOutputTooLongError
+            if mode == "generation_fails"
+            else InvalidProfileDocument
+            if mode.startswith("structured_")
+            else ValueError
+        )
         with pytest.raises(error_type):
             worker.process_profile_claim(
                 config,
@@ -405,12 +467,35 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 worker_id="worker",
             )
         assert connection.inserted is None
-        assert connection.policy_paused
+        assert connection.attempt_failed
+        assert connection.attempt_usage["embedding_usage"] == {"input_tokens": 2}
+        if mode == "structured_retry":
+            assert not connection.policy_paused
+            assert connection.work_unit_status == "queued"
+            assert connection.operation_status == "running"
+            assert connection.retry_state["last_retry_error"]["error"] == "InvalidProfileDocument"
+            assert "events[0].topic" in connection.retry_state["last_retry_error"]["error_detail"]
+            assert connection.retry_state["last_retry_error"]["usage"] == {
+                "input_tokens": 10,
+                "output_tokens": 4,
+            }
+            assert connection.stage is None
+            assert "Private" not in json.dumps(connection.retry_state)
+            return
         assert connection.profile_queries[-1][1] == ("t", "u", "op")
         assert connection.stage["embedding_usage"] == {"input_tokens": 2}
         assert connection.stage["usage"]["input_tokens"] == 10
         assert connection.stage["usage"]["output_tokens"] == 4
+        if mode == "structured_exhausted":
+            assert connection.policy_paused
+            assert connection.work_unit_status == "failed_terminal"
+            assert connection.operation_status == "partial_failed"
+            assert connection.stage["error"] == "InvalidProfileDocument"
+            assert "events[0].topic" in connection.stage["error_detail"]
+            return
         if mode == "invalid_document":
+            assert connection.policy_paused
+            assert connection.work_unit_status == "failed_terminal"
             assert connection.stage["error"] == "InvalidProfileDocument"
             assert connection.stage["error_detail"] == "Profile generation cited unsupported input"
             assert "Private draft" not in json.dumps(connection.stage)

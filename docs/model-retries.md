@@ -4,7 +4,7 @@
 
 By default, OAM gives each durable indexing work item **four attempts in total** (`retry.max_attempts: 4`). The first attempt leaves up to three automatic retries. The worker reuses compatible saved results. One attempt can make several model calls.
 
-This policy covers failures handled by the [indexing worker](../src/oam/indexing/store.py), including generation, embedding and audio transcription. The [Profile worker](../src/oam/profiles/worker.py) marks a model failure terminal for that refresh. A separate [PDF conversion job](../src/oam/workers/pdf_conversion.py) stops on failure. Search, reranking and preflight checks have no indexing attempt budget.
+This policy covers failures handled by the [indexing worker](../src/oam/indexing/store.py), including generation, embedding and audio transcription. A schema-bound Profile refresh also retries a generated document that fails structured-output validation within the same `retry.max_attempts` budget (four total attempts by default) without adding a second extraction call. The [Profile worker](../src/oam/profiles/worker.py) marks other model failures terminal for that refresh; deterministic document failures, cancellation, stale work and one-time `/profile/generate` are not retried. A separate [PDF conversion job](../src/oam/workers/pdf_conversion.py) stops on failure. Search, reranking and preflight checks have no indexing attempt budget.
 
 ## 1. Will the worker retry?
 
@@ -48,6 +48,8 @@ For a Chat Completions request, the **provider envelope** is the whole HTTP resp
 ## 3. How to read the operation
 
 For source indexing, the operation API shows `processing` while the worker requeues work and records `stage_state.last_retry_error`. After terminal failure it shows `partial`. The corresponding internal operation states are `running` and `partial_failed`.
+
+A schema-bound Profile refresh shows `processing` while it requeues an invalid structured document. Its `stage_state` records `retry_count` and `last_retry_error`, including the failed attempt's reported usage. After the attempt budget is exhausted, the operation shows `partial` with the final failure in `error_detail`. Each failed attempt retains its usage on its attempt record, the operation `usage` reports the successful or final attempt, and the previous eligible Profile revision remains readable. The operation's `stage_state.usage` describes one attempt; add `retry_count` to find additional generation calls, and internal attempt records retain each attempt's usage.
 
 The diagnostic `model_failure.retryable` describes replay eligibility separately from automatic scheduling. A read timeout can trigger an automatic retry with this flag set to `false`. A generic `ModelOutputError` with recorded usage can set it to `true` without triggering an automatic retry.
 
