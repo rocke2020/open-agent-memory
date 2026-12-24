@@ -364,9 +364,26 @@ def test_upgrade_preserves_old_unknown_attempts_and_accepts_queued_work(tmp_path
     for path in migrations.glob("*.sql"):
         if int(path.name[:4]) < 65:
             shutil.copy2(path, tmp_path / path.name)
-    dsn, authority = create_queue_database(tmp_path)
-    accept(dsn, authority, "old", stage="index_source")
+    dsn, _ = create_queue_database(tmp_path)
+
+    # Seed the 0064 queue directly. Current source admission reads newer user columns.
+    def enqueue_legacy(db, identifier):
+        db.execute(
+            "INSERT INTO operations(tenant_id,user_id,operation_id,principal_id,kind,"
+            "schema_version,status,plan_sealed) "
+            "VALUES ('t','u',%s,'user:u','retain_resource',1,'accepted',true)",
+            (identifier,),
+        )
+        db.execute(
+            "INSERT INTO work_units(tenant_id,user_id,work_unit_id,operation_id,stage,"
+            "input_digest,generation_id,status,attempts_remaining) "
+            "VALUES ('t','u',%s,%s,'index_source',decode(repeat('00',32),'hex'),"
+            "'generation','queued',3)",
+            (identifier, identifier),
+        )
+
     with psycopg.connect(dsn) as db:
+        enqueue_legacy(db, "old")
         assert db.execute(
             "SELECT work_unit_id FROM oam_claim_work('old','old-attempt',90,2,true,true)"
         ).fetchone() == ("old",)
@@ -374,7 +391,7 @@ def test_upgrade_preserves_old_unknown_attempts_and_accepts_queued_work(tmp_path
         db.execute(
             "UPDATE attempts SET disposition='unknown_external_outcome',request_ref='extract:old'"
         )
-    accept(dsn, authority, "queued", stage="index_source")
+        enqueue_legacy(db, "queued")
     assert apply_migrations(dsn, migrations) >= 1
     assert apply_migrations(dsn, migrations) == 0
     replacement = claim(dsn, "new")
