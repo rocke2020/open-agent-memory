@@ -253,9 +253,10 @@ def test_selecting_collection_navigates_to_user_home_url(inspector):
                     "offset": 0,
                 }
             )
-        elif parsed.path == "/v1/users/ac-probe-1797934816/memories":
-            route.fulfill(json={"items": [], "next_after": None})
-        elif parsed.path == "/v1/users/ac-probe-1797934816/resources":
+        elif parsed.path in (
+            "/v1/users/ac-probe-1797934816/memories",
+            "/v1/users/ac-probe-1797934816/resources",
+        ):
             route.fulfill(json={"items": [], "next_after": None})
         elif parsed.path == "/v1/users/ac-probe-1797934816/profile":
             route.fulfill(json={"profile_revision": None, "updated_at": None})
