@@ -4,6 +4,8 @@
 
 Deploy the standard OAM image as two API pods and two worker pods. The API serves requests and Memory Inspector. Workers process durable indexing jobs. All pods share one managed PostgreSQL database with pgvector, including original evidence, indexes and the work queue. The pods use external embedding and generation endpoints over HTTPS.
 
+For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
+
 The chart at `deploy/helm/oam` follows Hindsight’s separate API and worker workloads and support for existing Kubernetes Secrets. OAM workers use a Deployment because they can reclaim work through PostgreSQL under a new worker identity. OAM uses a separate migration Job and database credentials for each runtime role. [Hindsight Helm chart](https://github.com/vectorize-io/hindsight/tree/605f5a9b51ca84a01efe8785b1323ee8170b7ba4/helm/hindsight)
 
 ## 1. Prepare PostgreSQL and the namespace
@@ -94,7 +96,7 @@ kubectl -n oam get deployments,pods,svc -l app.kubernetes.io/instance=oam
 
 For an initial operator-only check, run `kubectl -n oam port-forward svc/oam-api 17333:17333` and use `http://127.0.0.1:17333` in a separate shell. Repeat the checks against your actual company HTTPS URL before onboarding users.
 
-The chart uses `api_key` mode. An administrator creates each collection and issues its personal key by sending `POST /v1/users` with `Authorization: Bearer <root-key>` and JSON such as `{"user_id":"oam-smoke"}`. Store the returned `secret` securely. Users open `/ui/` and enter their user ID and personal key. Agents use that same user ID and key for API calls. Company SSO at the gateway can control who reaches the service. OAM still checks collection access with its own credentials. The tenant-wide `OAM_WEB_ACCESS_KEY` sign-in is available with keyed standalone and is outside this deployment’s `api_key` mode. [Authentication](../docs/authentication.md) · [User administration API](../docs/api.md#2-administration)
+The chart defaults to `api_key` mode. An administrator creates each collection and issues its personal key by sending `POST /v1/users` with `Authorization: Bearer <root-key>` and JSON such as `{"user_id":"oam-smoke"}`. Store the returned `secret` securely. Users open `/ui/` and enter their user ID and personal key. Agents use that same user ID and key for API calls. Company SSO at the gateway can control who reaches the service. OAM still checks collection access with its own credentials. [Authentication](../docs/authentication.md) · [User administration API](../docs/api.md#2-administration)
 
 ## 5. Verify before opening access
 

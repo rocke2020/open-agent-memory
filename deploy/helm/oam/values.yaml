@@ -9,13 +9,15 @@ secrets:
   workerDatabase: oam-worker-db
   models: oam-models
   migration: oam-migration
+  # Selects shared-key auth and web sign-in using OAM_ROOT_API_KEY and OAM_WEB_ACCESS_KEY.
+  inspector: ""
 
 database:
   # Optional ConfigMap containing ca.crt, mounted at /etc/oam/db-ca/ca.crt.
   caConfigMap: ""
 
 # OAM operator YAML shared by the API, workers and migration. The chart sets
-# auth.mode=api_key and worker.embedded_enabled=false for this topology.
+# auth.mode based on secrets.inspector and sets worker.embedded_enabled=false.
 oamConfig: {}
 
 api:

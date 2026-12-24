@@ -9,7 +9,11 @@ app.kubernetes.io/component: {{ .role }}
 {{- end -}}
 
 {{- define "oam.config" -}}
-{{- $topology := dict "auth" (dict "mode" "api_key") "worker" (dict "embedded_enabled" false) -}}
+{{- $mode := "api_key" -}}
+{{- if .Values.secrets.inspector -}}
+{{- $mode = "standalone" -}}
+{{- end -}}
+{{- $topology := dict "auth" (dict "mode" $mode) "worker" (dict "embedded_enabled" false) -}}
 {{- mergeOverwrite (deepCopy .Values.oamConfig) $topology | toYaml -}}
 {{- end -}}
 
@@ -43,6 +47,12 @@ securityContext:
     secretKeyRef:
       name: {{ $name | quote }}
       key: {{ . }}
+{{- end -}}
+{{- end -}}
+
+{{- define "oam.inspectorEnv" -}}
+{{- with .Values.secrets.inspector -}}
+{{- include "oam.secretEnv" (dict "name" . "keys" (list "OAM_ROOT_API_KEY" "OAM_WEB_ACCESS_KEY")) -}}
 {{- end -}}
 {{- end -}}
 
