@@ -21,14 +21,14 @@
 
 ## 1. 准备配置
 
-使用镜像仓库安装时，在仓库根目录拉取 v0.3.6 多架构镜像。若该标签尚不可用，请使用下文的源码构建方式。
+使用镜像仓库安装时，在仓库根目录拉取 v0.3.7 多架构镜像。若该标签尚不可用，请使用下文的源码构建方式。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.6
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.7
 cp deploy/.env.example deploy/.env
 ```
 
-示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.6-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.6-candidate`。
+示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.7-candidate .`，并在 `deploy/.env` 中设置 `OAM_IMAGE=oam:0.3.7-candidate`。
 
 编辑 `deploy/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
@@ -53,11 +53,11 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml up -d --wait api wo
 
 ### 升级现有部署
 
-保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.6`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
+保留原有 PostgreSQL 卷和私有 `deploy/.env`。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.7`。重启前将自定义 YAML 与[当前配置](../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
 升级前请备份数据库。外部数据库需使用 PostgreSQL 16 或更新版本及 pgvector。若曾使用身份请求头、`dev` 或 `trusted` 模式，请先按[认证升级说明](../docs/zh/operations.md#3-初始化与凭据)确认集合归属。在旧插件和服务中发送完队列中按租户保存的对话，再移除租户配置。
 
-安排写入维护窗口，等待已接收的任务完成，再停止旧版 API 和工作进程。从 v0.3.5 升级时，保持嵌入模型和维度不变，执行迁移 0067。如需更改维度，请在新数据库中重新索引。从 v0.3.4 升级时还会执行迁移 0063–0066，增加集合检索设置、Markdown 图片存储、中断推理恢复和姓名变更索引。原有向量仍可使用。从 v0.3.2 或 v0.3.3 升级还会执行迁移 0061 和 0062，刷新正文和实体名称的中日韩词法索引。请在仓库根目录运行以下命令。迁移失败时先解决报错并重新执行迁移，成功后再启动新版本。[迁移详情](../docs/zh/operations.md#升级运维-yaml)
+安排写入维护窗口，等待已接收的任务完成，再停止旧版 API 和工作进程。从 v0.3.6 升级时，执行迁移 0068–0070，支持文档引用、资料库设置和画像输出结构。从 v0.3.5 升级时，保持嵌入模型和维度不变，另需执行迁移 0067。如需更改维度，请在新数据库中重新索引。从 v0.3.4 升级时还会执行迁移 0063–0066，增加集合检索设置、Markdown 图片存储、中断推理恢复和姓名变更索引。原有向量仍可使用。从 v0.3.2 或 v0.3.3 升级还会执行迁移 0061 和 0062，刷新正文和实体名称的中日韩词法索引。请在仓库根目录运行以下命令。迁移失败时先解决报错并重新执行迁移，成功后再启动新版本。[迁移详情](../docs/zh/operations.md#升级运维-yaml)
 
 ```bash
 docker compose --env-file deploy/.env -f deploy/compose.yaml pull migrate api worker
@@ -85,8 +85,8 @@ docker compose --env-file deploy/.env -f deploy/compose.yaml -f deploy/compose.r
 Dockerfile 通过摘要固定多架构 Python 基础镜像。更新摘要后要重新检查两个架构。Mac 启用 Docker 模拟时可运行以下命令。
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.6-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.6-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.7-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.7-amd64 .
 ```
 
 记录每项检查运行于原生架构还是模拟环境。手动候选版本工作流导出 OCI 归档，发布是之后的独立操作。记录实际测试的产物标识，区分本地镜像 ID、OCI 清单摘要和已发布的仓库摘要。[候选版本验证记录（英文）](../docs/release-evidence.md)介绍证据和可选的公开 HTTP 探测。源码可见性变更、发布文件上传、镜像发布和触发发布的推送都在审查后手动执行。
@@ -98,8 +98,8 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.6-amd64 .
 本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.6 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.6 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.6 .
+docker build --target runtime -t open-agent-memory:0.3.7 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.7 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.7 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
@@ -113,7 +113,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.6
+  open-agent-memory-standalone:0.3.7
 ```
 
 容器通过健康检查后，给 Agent 配置 `http://127.0.0.1:17333` 和用户 ID。首次保存会话或资源后，在 `http://127.0.0.1:17333/ui/` 查看对应集合。替换容器时继续使用同一个卷，并妥善保管已配置的密钥。

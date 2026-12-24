@@ -64,7 +64,7 @@ The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), dis
 
 The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Automatic generation waits for unfinished prerequisites. Terminal Insight failures still appear in coverage and allow the Profile to refresh from eligible evidence. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
 
-### Structured output (unreleased)
+### Structured output
 
 For a machine-readable answer, pass `response_schema` with a custom instruction. Send this body to `POST /v1/users/lin/profiles/events/refresh` for an existing Profile, or to `POST /v1/users/lin/profile/generate` for a one-time answer.
 

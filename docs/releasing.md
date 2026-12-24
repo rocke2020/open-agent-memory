@@ -49,6 +49,8 @@ For v0.3.3, keep the populated v0.3.2 database at schema 0060 and use the [chang
 
 For v0.3.5, review authentication and drain the old plugin queues. Stop old writers and apply migrations 0063–0066 to an isolated populated v0.3.4 database. Follow the [changed-surface checks](acceptance.md#18-v035-changed-surface-checks) for existing citations, collection settings and scheduled reports.
 
+For v0.3.7, apply migrations 0068–0070 to an isolated populated v0.3.6 database. Follow the [changed-surface checks](acceptance.md#20-v037-changed-surface-checks) for document references, Library defaults, Profile output and the Inspector. Publish the server before the companion plugins.
+
 For v0.3.6, apply migration 0067 to an isolated populated v0.3.5 database with its original embedding dimensions. Follow the [changed-surface checks](acceptance.md#19-v036-changed-surface-checks) for citations, Light indexing, vector search, Inspector access and plugin delivery.
 
 For v0.3.4, stop old writers and run the candidate’s `oam migrate` on an isolated populated v0.3.3 database. Follow the [changed-surface checks](acceptance.md#17-v034-changed-surface-checks) for migrations 0061 and 0062, multilingual recall and the Inspector.

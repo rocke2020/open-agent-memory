@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.6 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.6.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.7 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.7.md)。
 
 ## 1. 全局路由
 
@@ -103,7 +103,7 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 
 使用直接写入时，宿主向 `/v1/retain` 提交每条消息的角色、原始正文、有时区的 `event_time` 和显式的 `learning_eligible`。OAM 分配会话来源标识，并以消息顺序定位。只有服务器通过 `GET /v1/capabilities` 声明 `features.resource_backed_facts: true`，并且宿主可以追溯本轮使用的文档时，才能将文档辅助的助手回答标为可学习。否则保留原文并设置 `learning_eligible: false`。
 
-**开发版的文档引用。** 直接写入和缓冲轮次使用同一消息格式。在可学习的助手消息上添加 `"resource_refs": [{"source_id":"res_report","source_version":3}]`。上传新文件时，使用已接受的资源回执中的 `source_id` 和 `revision`，无需等待解析。召回原文段落时，在引用中增加 `"passage_id":"resource_passage_42"`，取值为实际提供给模型的段落 ID。已验证的记忆引用用 `support_kind: "resource"` 标记，请继续传递其中的资源 ID、版本和段落 ID。
+**文档引用。** 直接写入和缓冲轮次使用同一消息格式。在可学习的助手消息上添加 `"resource_refs": [{"source_id":"res_report","source_version":3}]`。上传新文件时，使用已接受的资源回执中的 `source_id` 和 `revision`，无需等待解析。召回原文段落时，在引用中增加 `"passage_id":"resource_passage_42"`，取值为实际提供给模型的段落 ID。已验证的记忆引用用 `support_kind: "resource"` 标记，请继续传递其中的资源 ID、版本和段落 ID。
 
 调用方需要 `memory:append` 和 `memory:read`。同一轮中须有一条可学习的用户消息，二者之间只允许可学习的工具消息。每个引用必须指向当前用户可读取的有效资源版本，段落必须属于这个版本。数组不能为空或含有重复项，不能提交引文、路径或自定义定位信息。重试须保留原始引用和幂等键。宿主无法确认附件、轮次或检索结果时，应禁止从该回答学习。
 
@@ -250,7 +250,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 ### 画像资料与刷新
 
-开发版支持在自定义画像注册、刷新和一次性生成时提交可选的 `response_schema`。校验、继承、自动重试和失败处理见[结构化输出](profiles.md#结构化输出尚未发布)。
+OAM 支持在自定义画像注册、刷新和一次性生成时提交可选的 `response_schema`。校验、继承、自动重试和失败处理见[结构化输出](profiles.md#结构化输出)。
 
 画像读响应的 `default_prompt` 是未设置自定义指令时采用的[画像提示词](../../src/oam/profiles/prompt.txt)，无画像或因预览预算省略正文时也可获取。已保存的自定义 `instruction` 全文用于检索，并指定生成内容的主题和格式。Inspector 使用完整服务预览限额直接打开已保存画像，普通刷新复用已保存指令。自定义面板提供指令输入、应用并刷新、恢复默认，以及可展开的只读默认提示词。
 

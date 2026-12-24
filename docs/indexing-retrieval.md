@@ -6,7 +6,7 @@
 
 OAM preserves eligible interaction originals, learns individually supported records, consolidates supported Insights, and returns cited context to a caller that owns the final answer. Documents remain a separate Evidence pool. PostgreSQL stores originals, projections, policy, operations and worker ownership; stateless APIs and durable workers share that authority.
 
-This document describes indexing and recall in v0.3.6. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
+This document describes indexing and recall in v0.3.7. Runtime contracts remain in [API](api.md), operator settings in [configuration](../configs/README.md), and verification boundaries in [acceptance](acceptance.md).
 
 OAM includes an optional [decision-model client](../src/oam/models/decision.py) for typed Jev/System One judgments through the shared [runtime](../src/oam/models/runtime.py), [binding resolver](../src/oam/models/bindings.py) and [preflight](../src/oam/models/preflight.py). Its activation, routing and failure behavior are documented in [operations](operations.md#optional-decision-model). Generation still owns semantic decisions and prose in the source → L1 → L2 and explicit Profile-refresh flows. L2 support-only shortcuts and Profile impact gates remain proposed consumers subject to existing publication and budget rules.
 
@@ -39,7 +39,7 @@ Source: [admission/runtime](../src/oam/api/runtime.py), [workers](../src/oam/wor
 
 ## 3. Interaction indexing
 
-**Document-assisted replies in the development build.** Uploading a file alone creates a searchable Resource. A host can attach [versioned Resource references](api.md#3-retain-and-recall) to a completed turn. OAM preserves the transcript for authorized inspection and excludes the raw reply and intervening tool arguments from automatic recall and subsequent chunk context. If indexing is still pending, the worker publishes independent user facts and releases its claim until the documents settle, without spending a retry.
+**Document-assisted replies.** Uploading a file alone creates a searchable Resource. A host can attach [versioned Resource references](api.md#3-retain-and-recall) to a completed turn. OAM preserves the transcript for authorized inspection and excludes the raw reply and intervening tool arguments from automatic recall and subsequent chunk context. If indexing is still pending, the worker publishes independent user facts and releases its claim until the documents settle, without spending a retry.
 
 The worker uses identified passages first. If the selected passages omit an entire referenced document, the worker withholds new subject assignments and reports partial verification. For an upload reference it searches within that version and fits passages to the extraction budget. The model assesses subject, polarity, dates, values and units in context. A sender may be different from the person described. The server checks each selected quote against the user attribution, assistant reply and original passage, then attaches the stored locations. Semantic interpretation can be wrong. The citations let the caller check each finding.
 

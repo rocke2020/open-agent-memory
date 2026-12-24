@@ -87,7 +87,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. `secrets.inspector` te
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.6
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.7
 secrets:
   inspector: oam-inspector
 database:
@@ -116,7 +116,7 @@ Run one migration Job and wait for completion before granting the runtime roles.
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-036-1
+  migration_job=oam-single-migrate-037-1
   helm lint --strict deploy/helm/oam -f "$values"
   helm template oam deploy/helm/oam --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \

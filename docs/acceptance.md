@@ -172,3 +172,12 @@ Save a searchable Resource in an isolated v0.3.5 database. Keep the original key
 2. On fresh databases, exercise approximate and exact searches with wide embeddings. Confirm an existing database rejects a changed width.
 3. Check keyless local access, a personal key and optional Inspector web sign-in separately. Confirm the web session can open existing collections in its tenant and cannot administer users. Switch to Russian, Ukrainian and Czech.
 4. Test the DSH and OpenClaw recall limit, inline media filtering and paused delivery notices. Check Hermes capture and citations for a personal terminal chat. Record automated and live host results separately.
+
+## 20. v0.3.7 changed-surface checks
+
+Upgrade an isolated populated v0.3.6 database through migrations 0068–0070. Repeat the migration and use the same key to verify an existing Resource, its original bytes and a recall citation.
+
+1. Check supported and unsupported document-assisted findings, including a subject other than the user. Verify that replacing the cited version withdraws dependent findings.
+2. Check Light defaults, explicit generative mode and collection overrides. Verify text-only admission and the native Gemini request formats with fixtures. Report live provider runs separately.
+3. Exercise valid and invalid structured Profile outputs, including retries and retention of a previously published Profile.
+4. In an isolated browser, search original conversations, revisit a cached page, switch collections by bookmark and check read-only model settings. Check the host plugins with and without document support.
