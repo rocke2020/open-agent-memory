@@ -10,23 +10,23 @@
 
 更换 API 密钥或移除旧版租户设置（`plugins.entries.oam-openclaw.config.tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-若安装源尚未提供 0.3.7，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
+若安装源尚未提供 0.3.8，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.7 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.8 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.7 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.8 --force --accept-capabilities
 ```
 
 **升级已锁定版本的 ClawHub 插件时**，`openclaw plugins update oam-openclaw` 会保留原有版本。运行以下命令可明确替换为新版本，并保留原有启用设置。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.7 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.8 --force --no-enable --accept-capabilities
 ```
 
-已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.7，然后使用 `memory_search` 查询一条已知事实并核对引用。
+已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.8，然后使用 `memory_search` 查询一条已知事实并核对引用。
 
 也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
 
@@ -41,7 +41,7 @@ openclaw gateway restart --safe
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装本地 0.3.7 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
+先启动 OAM。在当前目录安装本地 0.3.8 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -82,7 +82,7 @@ openclaw gateway restart
 
 安装配置命令会为插件开启会话访问权限。插件将同一次隔离周期任务的 `agent_end` 完整最终回复与 `cron_changed` 结束状态配对。即使必需的渠道投递失败，已完成的回复仍可采集。
 
-使用 0.3.7 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
+使用 0.3.8 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
 
 1. 使用 `memory_present_file` 明确标记的文件。
 2. 最终回复中通过 Markdown 本地链接指向、且已确认写入的文档。
@@ -114,7 +114,7 @@ openclaw gateway restart
 
 ## 移除记忆
 
-用户明确要求移除时，调用 `memory_remove`，仅指定一个非空白的 `memory_id` 或 `insight_id`。通过对话或普通搜索确认确切 ID，目标不明确时先与用户核对。用户身份始终由插件配置决定。移除操作针对所配置的用户调用 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`。使用用户级密钥时，需要 OAM 的 `source:delete` 权限。召回和采集继续使用 POST。通过校验的 `202` 回执确认该条目已从服务结果中排除。回执中的清理状态与操作 ID 用于追踪独立的存储清理操作。
+用户明确要求移除时，调用 `memory_remove`，仅指定一个非空白的 `memory_id` 或 `insight_id`。通过对话或普通搜索确认确切 ID，目标不明确时先与用户核对。用户身份始终由插件配置决定。移除操作针对所配置的用户调用 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`。使用用户级密钥时，需要 OAM 的 `source:delete` 权限。召回和采集继续使用 POST。通过校验的 `202` 回执确认该条目已从服务结果中排除。工具仅确认已移除条目的类型和 ID。存储清理单独执行，工具结果不包含服务端返回的清理状态和操作 ID。
 
 当最终回复可用于学习时，插件按调用 ID 和工具名称匹配调用与宿主结果，在回复前插入一条工具角色消息，按顺序记录前 20 次匹配的尝试，包括重复调用。例如，`Tool called: shipment_lookup {"tracking_id":"P42"}` 说明查询了哪个包裹。通过分派器调用工具时，从宿主结果中确认目标，从嵌套的调用参数中读取输入。每行最多保留 8 个普通字段，每个值最多 120 个字符，每行最多 2 KiB。插件按字段名省略已识别的凭据字段，包括嵌套的 `api_key` 和 `password`。写在自由文本或 URL 中的秘密仍可能被保存。工具输出和执行状态保留在 OpenClaw 中。如果增加工具记录会超出接入限制，优先保留原始对话消息。
 

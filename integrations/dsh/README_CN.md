@@ -12,15 +12,15 @@
 
 更换 API 密钥或移除旧版租户设置（`OAM_DSH_TENANT_ID` 或 `tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-若 npm 尚未提供 0.3.7，请按下方的本地源码安装步骤操作。桌面版与网页版使用不同的配置档。请在需要使用 OAM 的每个私有配置档中分别安装 npm 包。
+若 npm 尚未提供 0.3.8，请按下方的本地源码安装步骤操作。桌面版与网页版使用不同的配置档。请在需要使用 OAM 的每个私有配置档中分别安装 npm 包。
 
 1. 在桌面版或网页版的主侧栏，打开 **插件** → **添加插件**。
-2. 输入 `@rocke-dong/oam-dsh@0.3.7`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
+2. 输入 `@rocke-dong/oam-dsh@0.3.8`，在 **安装源** 中选择 **npm 官方源** 或 **中国大陆镜像源**（`registry.npmmirror.com`）。
 3. 点击 **安装**，然后点击 **立即启用**。
 
-**从 npm 升级**。打开**插件**，刷新列表并选择已安装的 OAM 插件。如果出现**升级到 0.3.7**，请确认目标版本并按提示重启。核对**当前版本**和启用开关。
+**从 npm 升级**。打开**插件**，刷新列表并选择已安装的 OAM 插件。如果出现**升级到 0.3.8**，请确认目标版本并按提示重启。核对**当前版本**和启用开关。
 
-如需用命令行安装指定版本，请先停止 Web 配置档，运行 `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.7` 后重启该配置档。桌面版请先在应用菜单的**管理 dsh 命令…**中安装或修复应用自带的 CLI。退出桌面版后，用这个 CLI 执行同一条命令，将配置档指定为 `--profile desktop`，然后重新打开应用。
+如需用命令行安装指定版本，请先停止 Web 配置档，运行 `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.8` 后重启该配置档。桌面版请先在应用菜单的**管理 dsh 命令…**中安装或修复应用自带的 CLI。退出桌面版后，用这个 CLI 执行同一条命令，将配置档指定为 `--profile desktop`，然后重新打开应用。
 
 **本地源码安装**。在运行 DSH 的机器上进入 OAM 仓库根目录，运行 `realpath integrations/dsh`。首次安装时，在**添加插件**中填入输出的路径。若要从源码升级，请将上述命令中的包名和版本替换为 `"file:$(realpath integrations/dsh)"`。
 
@@ -101,7 +101,7 @@ DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。O
 
 ## 移除记忆
 
-用户明确要求移除时，调用 `memory_remove` 并仅指定 `memory_id` 或 `insight_id` 之一，例如 `{"memory_id":"mem_42"}` 或 `{"insight_id":"ins_7"}`。从对话或 `memory_search` 中确认确切 ID。搜索会把可移除条目的确切 ID 附在其上下文引用编号旁。请求移除时必须使用条目 ID，引用编号只能用来定位条目。目标不明确时先与用户核对。工具使用配置中的 OAM 用户，且不向子 Agent 开放。使用用户级密钥时，需要 OAM 的 `source:delete` 权限。工具发送 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`。通过校验的 `202` 回执确认该条目已从服务结果中排除。回执中的清理状态与操作 ID 用于追踪独立的存储清理操作。无效请求、请求失败及无效回执都会以工具错误返回。
+用户明确要求移除时，调用 `memory_remove` 并仅指定 `memory_id` 或 `insight_id` 之一，例如 `{"memory_id":"mem_42"}` 或 `{"insight_id":"ins_7"}`。从对话或 `memory_search` 中确认确切 ID。搜索会把可移除条目的确切 ID 附在其上下文引用编号旁。请求移除时必须使用条目 ID，引用编号只能用来定位条目。目标不明确时先与用户核对。工具使用配置中的 OAM 用户，且不向子 Agent 开放。使用用户级密钥时，需要 OAM 的 `source:delete` 权限。工具发送 `DELETE /v1/users/{user_id}/memories/{memory_id}` 或 `DELETE /v1/users/{user_id}/insights/{insight_id}`。通过校验的 `202` 回执确认该条目已从服务结果中排除。工具仅确认已移除条目的类型和 ID。存储清理单独执行，工具结果不包含服务端返回的清理状态和操作 ID。无效请求、请求失败及无效回执都会以工具错误返回。
 
 在已完成的轮次中，如果存在宿主原生的 `memory_remove` 工具调用，或调用了本插件的移除工具，即使移除失败，插件也会保存原始用户文本和时间戳，并标记 `learning_eligible: false`。原始用户文本和最终可见助手回复会一起保存，保留各自角色和时间戳，两者都标记为不可学习；后续普通轮次默认可用于学习。工具输出、推理内容、中断前缀以及失败轮次不采集；没有最终可见助手文本时，仅保存用户消息。宿主明确标记 `command: true` 的轮次也不可学习，用户的 `learning_eligible: false` 标记使整个轮次不可学习；仅助手带此标记时，只排除该助手回复。对于没有调用移除工具的候选项讨论和确认轮次，插件不做分类，也不会根据任意自然语言文本推断移除意图。
 
@@ -115,10 +115,10 @@ DSH 插件自 0.3.2 起默认向兼容的 OAM 服务端提交已完成轮次。O
 
 ## 通过 npm 安装
 
-通过命令行从 npm 安装 0.3.7 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
+通过命令行从 npm 安装 0.3.8 时，请选择仅所有者可访问的 DSH 配置档。下面的示例使用 `headless`。
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.7
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.8
 ```
 
 安装公开包无需登录 npm。设置上述 OAM 环境变量，然后重启或重新加载该配置档。如果已经安装过本地的旧版 `@rocke2020/oam-dsh`，请先通过同一配置档的插件管理器将其移除，再安装更名后的包。

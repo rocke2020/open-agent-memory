@@ -729,7 +729,7 @@ const plugin = {
                   typeof receipt.cleanup_status !== 'string' || !receipt.cleanup_status.trim()) {
                 throw new Error('invalid removal receipt');
               }
-              return { content: [{ type: 'text', text: `Removed ${kind} ${id} from serving. Cleanup ${receipt.cleanup_status}; operation ${receipt.operation_id}.` }] };
+              return { content: [{ type: 'text', text: `Removed ${kind} ${id} from serving.` }] };
             } catch (error) {
               return { content: [{ type: 'text', text: `Memory removal ${safeError(error)}.` }], isError: true };
             }

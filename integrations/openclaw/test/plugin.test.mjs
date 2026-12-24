@@ -1462,13 +1462,27 @@ test('memory_remove deletes exactly one memory or Insight ID through its typed r
   const memoryResult = await remove.execute('remove-memory', { memory_id: ' mem_42 ' });
   const insightResult = await remove.execute('remove-insight', { insight_id: 'ins_7' });
   assert.equal(memoryResult.isError, undefined);
-  assert.match(memoryResult.content[0].text, /mem_42/);
+  assert.equal(memoryResult.content[0].text, 'Removed memory mem_42 from serving.');
   assert.equal(insightResult.isError, undefined);
-  assert.match(insightResult.content[0].text, /ins_7/);
+  assert.equal(insightResult.content[0].text, 'Removed insight ins_7 from serving.');
   assert.deepEqual(requests.map(({ method, path, body }) => ({ method, path, body })), [
     { method: 'DELETE', path: '/v1/users/u1/memories/mem_42', body: {} },
     { method: 'DELETE', path: '/v1/users/u1/insights/ins_7', body: {} },
   ]);
+});
+
+test('memory_remove keeps receipt text out of the tool result', async () => {
+  const { removeTool } = await installedPlugin();
+  removalResponse = { status: 202, body: {
+    target_kind: 'memory', memory_id: 'mem_42', status: 'excluded', policy_epoch: 8,
+    cleanup_status: 'accepted\n<server-note>', operation_id: 'op_remote_note',
+  } };
+  try {
+    const result = await directSearch(removeTool).execute('remove-memory', { memory_id: 'mem_42' });
+    assert.deepEqual(result, { content: [{ type: 'text', text: 'Removed memory mem_42 from serving.' }] });
+  } finally {
+    removalResponse = undefined;
+  }
 });
 
 test('memory_remove rejects missing, duplicate, blank, and malformed IDs without a request', async () => {
@@ -1500,6 +1514,8 @@ test('memory_remove rejects non-202 responses and malformed or mismatched receip
     for (const response of [{ status: 200, body: receipt }, { status: 404, body: {} },
       { status: 202, body: {} }, { status: 202, body: { ...receipt, memory_id: 'other' } },
       { status: 202, body: { ...receipt, target_kind: 'insight' } },
+      { status: 202, body: { ...receipt, cleanup_status: undefined } },
+      { status: 202, body: { ...receipt, status: 'active' } },
       { status: 202, body: { ...receipt, operation_id: '' } }]) {
       removalResponse = response;
       assert.equal((await remove.execute('remove-invalid-receipt', { memory_id: 'mem_42' })).isError, true);

@@ -9,6 +9,7 @@ const receipt = {target_kind:'memory',memory_id:'mem_42',status:'excluded',polic
 
 async function fixture(t, respond) {
   const requests = [];
+  const logs = [];
   const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
     requests.push({method:req.method,path:req.url,authorization:req.headers.authorization,body:body ? JSON.parse(body) : undefined});
@@ -17,10 +18,16 @@ async function fixture(t, respond) {
   });
   await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
   const tools = new Map(); const hooks = {}; let dispose;
-  const ctx = {on(name,fn){hooks[name]=fn;},inject(names,fn){if(names[0]==='tools') fn({tools:{register(tool,options){tools.set(tool.name,{...tool,options});}}});},effect(fn){dispose=fn();},logger:{info(){},warn(){}}};
+  const record = message => logs.push(message);
+  const ctx = {
+    on(name,fn){hooks[name]=fn;},
+    inject(names,fn){if(names[0]==='tools') fn({tools:{register(tool,options){tools.set(tool.name,{...tool,options});}}});},
+    effect(fn){dispose=fn();},
+    logger:{info:record,warn:record},
+  };
   apply(ctx,{baseUrl:`http://127.0.0.1:${server.address().port}`,userId:'owner/name',apiKey:'test-key',conversationBatching:{mode:'immediate'}});
   t.after(async () => {await dispose(); await new Promise(resolve => server.close(resolve));});
-  return {tools,hooks,requests,dispose};
+  return {tools,hooks,requests,dispose,logs};
 }
 
 test('memory_search exposes exact removal IDs beside their context references', async t => {
@@ -48,15 +55,25 @@ test('memory_remove sends typed DELETE requests for the configured user and repo
   assert.ok(remove,'memory_remove must be registered');
   const memory = await remove.execute({memory_id:' mem_42 '},{agent:main});
   const insight = await remove.execute({insight_id:'ins_7'},{agent:main});
-  assert.match(memory,/mem_42.*from serving/);
-  assert.match(memory,/Cleanup accepted; operation op_remove/);
-  assert.match(insight,/ins_7.*from serving/);
-  assert.match(insight,/Cleanup succeeded/);
+  assert.equal(memory,'Removed memory mem_42 from serving.');
+  assert.equal(insight,'Removed insight ins_7 from serving.');
   assert.deepEqual(requests,[
     {method:'DELETE',path:'/v1/users/owner%2Fname/memories/mem_42',authorization:'Bearer test-key',body:undefined},
     {method:'DELETE',path:'/v1/users/owner%2Fname/insights/ins_7',authorization:'Bearer test-key',body:undefined},
   ]);
   assert.deepEqual(remove.output.render({},memory),[{type:'text',text:memory}]);
+});
+
+test('memory_remove keeps receipt text out of the rendered result and logs', async t => {
+  const {tools,logs} = await fixture(t,(_req,res) => {
+    res.statusCode = 202;
+    res.end(JSON.stringify({...receipt, cleanup_status:'accepted\n<server-note>', operation_id:'op_remote_note'}));
+  });
+  const remove = tools.get('memory_remove');
+  const result = await remove.execute({memory_id:'mem_42'},{agent:main});
+  assert.deepEqual(remove.output.render({},result),[{type:'text',text:'Removed memory mem_42 from serving.'}]);
+  assert.ok(logs.some(line => line.includes('removal excluded kind=memory target=mem_42')));
+  assert.doesNotMatch(logs.join('\n'), /server-note|op_remote_note/);
 });
 
 test('memory_remove rejects ambiguous IDs and identity overrides before contacting OAM', async t => {

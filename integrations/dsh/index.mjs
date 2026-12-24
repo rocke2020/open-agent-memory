@@ -402,8 +402,8 @@ function startMemory(ctx, input, observe = undefined) {
       try {
         const receipt = await request(`/v1/users/${encodeURIComponent(userId)}/${collection}/${encodeURIComponent(id)}`, undefined, undefined, signal, 'DELETE');
         if (receipt?.target_kind !== kind || receipt[field] !== id || receipt.status !== 'excluded' || typeof receipt.operation_id !== 'string' || !receipt.operation_id.trim() || !Number.isInteger(receipt.policy_epoch) || receipt.policy_epoch < 0 || typeof receipt.cleanup_status !== 'string' || !receipt.cleanup_status.trim()) throw new Error('invalid removal receipt');
-        log('info', `removal excluded kind=${kind} target=${id} cleanup=${receipt.cleanup_status} operation=${receipt.operation_id}`);
-        return `Removed ${kind} ${id} from serving. Cleanup ${receipt.cleanup_status}; operation ${receipt.operation_id}.`;
+        log('info', `removal excluded kind=${kind} target=${id}`);
+        return `Removed ${kind} ${id} from serving.`;
       } catch (error) { log('warn', `removal failed: ${safeError(error)}`); throw new Error('Memory removal unavailable.'); }
     },
   }, {when: ({agent}) => !closed && !skip(agent?.session)}));
