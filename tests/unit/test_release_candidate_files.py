@@ -1,10 +1,12 @@
-"""Candidate credentials stay private even when permission changes fail."""
+"""Check the release deployment files and private candidate output."""
 
 import os
 import runpy
 import stat
 from contextlib import suppress
 from pathlib import Path
+
+import yaml
 
 
 def test_private_candidate_save_never_relies_on_post_write_chmod(tmp_path, monkeypatch):
@@ -23,3 +25,9 @@ def test_private_candidate_save_never_relies_on_post_write_chmod(tmp_path, monke
         assert all(stat.S_IMODE(path.stat().st_mode) == 0o600 for path in written)
     finally:
         os.umask(previous)
+
+
+def test_compose_disables_postgres_jit_by_default():
+    compose = Path(__file__).parents[2] / "deploy/compose.yaml"
+    postgres = yaml.safe_load(compose.read_text())["services"]["postgres"]
+    assert postgres.get("command") == ["postgres", "-c", "jit=off"]

@@ -14,8 +14,10 @@
 
 | 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector） | 单独配置向量服务 | 自行管理配套服务的部署 | [拉取镜像并用 Docker Compose 运行](#1-准备配置) |
+| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector，Compose 使用 PostgreSQL 18） | 单独配置向量服务 | 自行管理配套服务的部署 | [拉取镜像并用 Docker Compose 运行](#1-准备配置) |
 | `open-agent-memory-standalone` | 内置 PostgreSQL 18（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](#5-运行独立镜像) |
+
+本仓库的 Compose 数据库和从当前源码构建的独立镜像均以 `-c jit=off` 启动 PostgreSQL，避免 Memory Inspector 首次打开集合等短查询产生即时编译（JIT）开销。已有部署需保留原数据卷，重新创建 Compose 的 PostgreSQL 容器，或用重新构建的独立镜像替换原容器。可在新数据库会话中执行 `SHOW jit;` 核对设置。外部数据库由运维人员管理此选项。
 
 两种镜像都使用你配置的生成模型端点，该端点需支持文本和图片输入。
 

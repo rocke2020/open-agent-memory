@@ -26,6 +26,7 @@ x-application: &application
 services:
   postgres:
     image: pgvector/pgvector:pg18
+    command: ["postgres", "-c", "jit=off"]
     shm_size: 256mb
     environment:
       POSTGRES_DB: oam

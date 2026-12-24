@@ -14,8 +14,10 @@ For a company Kubernetes deployment, use the [Helm guide](kubernetes.md) for sep
 
 | Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Deployments where you manage the supporting services | [Pull and run with Docker Compose](#1-prepare-configuration) |
+| `open-agent-memory` | Separate PostgreSQL with pgvector (PostgreSQL 18 in Compose) | Separately configured embedding service | Deployments where you manage the supporting services | [Pull and run with Docker Compose](#1-prepare-configuration) |
 | `open-agent-memory-standalone` | Bundled PostgreSQL 18 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](#5-run-the-standalone-image) |
+
+The Compose database and standalone images built from this checkout start PostgreSQL with `-c jit=off`. This avoids just-in-time (JIT) compilation overhead on short queries such as the initial Inspector collection reads. To apply the default to an existing deployment, recreate the Compose PostgreSQL container or replace the standalone container with a rebuilt image, keeping the same data volume. Check `SHOW jit;` in a new database session. For an external database, the operator controls this setting.
 
 For either image, configure a generation endpoint that accepts text and image inputs.
 

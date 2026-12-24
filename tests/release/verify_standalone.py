@@ -251,7 +251,7 @@ def verify(image: str, *, no_auth: bool = False) -> None:
             with running(image, env_file, volume) as (url, container):
                 with HTTP.open(f"{url}/v1/capabilities", timeout=5) as response:
                     assert json.load(response)["auth_mode"] == expected_mode
-                version, vector_version = docker(
+                version, vector_version, jit = docker(
                     "exec",
                     "--user",
                     "postgres",
@@ -261,11 +261,12 @@ def verify(image: str, *, no_auth: bool = False) -> None:
                     "-d",
                     "oam",
                     "-c",
-                    "SELECT current_setting('server_version_num'), extversion "
-                    "FROM pg_extension WHERE extname = 'vector'",
+                    "SELECT current_setting('server_version_num'), extversion, "
+                    "current_setting('jit') FROM pg_extension WHERE extname = 'vector'",
                 ).split("|")
                 major, minor = divmod(int(version), 10000)
                 assert major == 18 and vector_version
+                assert jit == "off", jit
                 print(f"PostgreSQL {major}.{minor} / pgvector {vector_version}")
                 verify_bundled_embeddings(container)
                 auth: dict[str, str] = {}

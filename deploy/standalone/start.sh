@@ -124,7 +124,7 @@ fi
 install -d -o postgres -g postgres -m 0755 "$socket"
 
 env -i "PATH=$PATH" "LANG=$LANG" "${as_postgres[@]}" postgres -D "$data" \
-    -c listen_addresses= -c "unix_socket_directories=$socket" \
+    -c jit=off -c listen_addresses= -c "unix_socket_directories=$socket" \
     -c "hba_file=$config/pg_hba.conf" -c "ident_file=$config/pg_ident.conf" 9>&- &
 postgres_pid=$!
 
