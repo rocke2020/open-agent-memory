@@ -51,6 +51,8 @@ The **Library** lists the most recently added documents first. A revision keeps 
 
 When creating or revising a Resource or uploading a ZIP, choose **Indexing mode**. The first option shows the effective mode, for example **Light · Use collection default**. It follows the saved Library preference or falls back to the deployment default, which ships as Light. **Generative** allows automatic summaries and visual transcription. **Light** skips generative calls during indexing. Embedding and speech recognition services can still incur charges. For a scanned page in Light mode, open the cited page image to read it.
 
+**Add Resource** defaults to **Upload file**. Choose **Text** to paste content or **HTTPS URL** to import a remote document. **Revise** still opens with **Text** selected.
+
 For an illustrated Markdown file, choose **Add Resource → Upload file**, select the Markdown original, then select its referenced files under **Markdown images (optional)**. Browsers can only upload files you select. The Library shows the saved pictures in the document where they appear in the Markdown. Expand **Extracted passages** to see the indexed text or select **Inspect original** to see the raw Markdown.
 
 To import several files, choose **Batch upload**, select a `.zip`, and choose **Upload ZIP**. The ZIP can be at most 64 MiB and contain up to 1,000 entries, with at most 16 MiB per file and 64 MiB in total after decompression. The server's configured Resource byte limit can lower the ZIP upload limit. Choose **Refresh import status** to see each file's outcome as the background import runs. Supported files appear as separate Resources.

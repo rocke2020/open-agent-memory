@@ -100,7 +100,7 @@ The host must expose both hooks and matching isolated session identities. Automa
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.7 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.8 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
 The host limit defaults to 1,024 and has a maximum of 32,768. If the host has room for full Deep results, run `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
 

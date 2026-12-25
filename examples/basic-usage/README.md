@@ -13,7 +13,7 @@ Use **retrieval** when your agent will write the answer. Use **Reflect** when yo
 
 ## 1. Connect
 
-The example uses the Python 3.11+ standard library and a running OAM v0.3.7 service in `api_key` mode. [Create a personal collection and user key](../../docs/api.md#2-administration). Run from the repository root and use HTTPS for a remote service.
+The example uses the Python 3.11+ standard library and a running OAM v0.3.8 service in `api_key` mode. [Create a personal collection and user key](../../docs/api.md#2-administration). Run from the repository root and use HTTPS for a remote service.
 
 ```bash
 export OAM_BASE_URL=http://127.0.0.1:17333

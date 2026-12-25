@@ -181,3 +181,11 @@ Upgrade an isolated populated v0.3.6 database through migrations 0068–0070. Re
 2. Check Light defaults, explicit generative mode and collection overrides. Verify text-only admission and the native Gemini request formats with fixtures. Report live provider runs separately.
 3. Exercise valid and invalid structured Profile outputs, including retries and retention of a previously published Profile.
 4. In an isolated browser, search original conversations, revisit a cached page, switch collections by bookmark and check read-only model settings. Check the host plugins with and without document support.
+
+## 21. v0.3.8 changed-surface checks
+
+Upgrade a populated 0.3.7 volume at schema 0070. Confirm that the original bytes and cited recall survive the upgrade and PostgreSQL reports `jit=off`.
+
+1. In the Library, open Add Resource and upload a file without selecting an input type. Check title fallbacks, the effective indexing mode, Text and HTTPS URL inputs, and revision behavior.
+2. Check the shared-key and web unlock forms, collection bookmarks and personal sign-in in API key mode.
+3. Check DSH and OpenClaw removal confirmations with valid and malformed receipts. Server-provided receipt text must stay out of successful tool results.

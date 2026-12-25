@@ -6,6 +6,7 @@
 
 Each product version lists user-visible changes and any required upgrade steps. Agent integrations have separate package versions.
 
+- [v0.3.8](0.3.8.md)
 - [v0.3.7](0.3.7.md)
 - [v0.3.6](0.3.6.md)
 - [v0.3.5](0.3.5.md)

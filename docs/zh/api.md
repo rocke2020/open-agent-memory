@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.7 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.7.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.8 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.8.md)。
 
 ## 1. 全局路由
 

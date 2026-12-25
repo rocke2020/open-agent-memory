@@ -100,7 +100,7 @@ openclaw gateway restart
 
 ## 召回与上下文上限
 
-自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.7 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
+自动召回和省略 `recall_level` 的 `memory_search` 都使用 `fast`。插件接受 `fast`、`normal` 和 `deep`。OAM 0.3.8 中，Fast、Normal 和 Deep 的默认上下文上限分别为 8,000、12,000 和 16,000 token。
 
 宿主的 `maxContextTokens` 默认为 1,024，最大为 32,768。若宿主有足够空间，可运行 `openclaw config set plugins.entries.oam-openclaw.config.maxContextTokens 16000 --strict-json`。自动召回和显式搜索会在原有超时内最多用一秒读取当前用户的检索设置。只有宿主上限较小时，插件才请求 OAM 缩小上下文。读取设置失败时，OAM 使用自身设置。插件始终检查完整的 `context_tokens`，不会截断引用。
 

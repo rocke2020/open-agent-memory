@@ -63,7 +63,7 @@ Run the migration separately so an operator can inspect its result before any wo
 
 ```bash
 set -o pipefail
-migration_job=oam-migrate-037-1
+migration_job=oam-migrate-038-1
 helm template oam deploy/helm/oam --namespace oam -f oam-values.yaml \
   --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
   | kubectl -n oam create -f -

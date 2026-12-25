@@ -87,7 +87,7 @@ Set `mode: server` to require the server conversation endpoint, or `mode: immedi
 
 ## Recall and context limits
 
-Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.7 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
+Automatic recall and `memory_search` calls that omit `recall_level` use `fast`. The plugin supports `fast`, `normal`, and `deep`. OAM 0.3.8 defaults to 8,000 tokens for Fast, 12,000 for Normal and 16,000 for Deep.
 
 The default `maxContextTokens` is 18,000. Automatic recall and explicit search spend up to one second of their existing deadline reading the user’s retrieval settings. When the host limit is smaller, the plugin asks OAM to fit the context to that limit. If settings are unavailable, OAM chooses its usual budget. The plugin always checks the complete `context_tokens` and never cuts a citation.
 
