@@ -83,7 +83,7 @@ from oam.db.memory_settings import (
     read_retrieval_settings,
 )
 from oam.db.migrations import load_migrations
-from oam.db.readiness import DATABASE_READINESS_TIMEOUT_SECONDS
+from oam.db.readiness import DATABASE_READINESS_TIMEOUT_SECONDS, check_content_rls
 from oam.db.sources import AcceptanceReceipt, AcceptSource, SourceNotFound, SourceRepository
 from oam.debug.traces import TraceRepository
 from oam.exports.repository import ExportRepository
@@ -463,6 +463,7 @@ class DatabaseRuntime:
 
     def open(self) -> None:
         self.pool.open(wait=True, timeout=self.config.database.pool_acquire_timeout_seconds)
+        check_content_rls(self.pool, required=self.config.database.require_rls, component="api")
         if self.capacity is not None:
             self.capacity.configure()
 

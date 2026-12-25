@@ -46,6 +46,12 @@ For either keyed mode, supply `OAM_ROOT_API_KEY` to `oam migrate` and restart th
 
 Removing the environment variable leaves a keyed database protected. Replacing its value does not rotate the stored key. A mismatched key, interrupted setup or a keyed database without an active root prevents startup. See [bootstrap and recovery](operations.md#3-bootstrap-and-credentials).
 
+### Runtime row-level security
+
+`database.require_rls` defaults to `false` in all three authentication modes. This allows application-only isolation, including a dedicated deployment that uses the same PostgreSQL administrator login for migration, API, worker queue and worker content. The runtime role determines whether PostgreSQL applies its installed row-level security (RLS) policies. OAM scopes API requests and worker jobs by their authorized tenant and user in either case.
+
+Set `database.require_rls: true` to require forced RLS on API and worker-content connections. Use a separate migration login and a non-owner, `NOSUPERUSER NOBYPASSRLS` runtime login. The API and worker report effective RLS coverage at startup and refuse to start if the requirement is unmet.
+
 ### Separate Inspector sign-in
 
 In `shared_key` mode, a separate web key lets trusted people use Memory Inspector across **all existing collections in one tenant**. They can list collections, recall memories and edit or delete content within each user's grants. They cannot create users, even by writing to an unknown user ID, manage credentials or grants, or administer the deployment. For API access limited to one user, issue a personal key.

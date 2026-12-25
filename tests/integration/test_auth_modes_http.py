@@ -1,17 +1,23 @@
+import asyncio
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
+from unittest.mock import patch
 from uuid import uuid4
 
 import httpx
 import psycopg
 import pytest
+import yaml
 from api_test_app import create_api_only_app as create_app
 from psycopg import sql
-from psycopg.conninfo import make_conninfo
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from test_core_http import SyntheticIndexModels
 
 from oam.auth.credentials import digest_secret
-from oam.config import ConfigurationError
+from oam.config import ConfigurationError, load_config
 from oam.db.migrations import apply_migrations, migrate_from_environment
+from oam.workers.runner import WorkerRunner, run_worker_from_environment
 
 ROOT = Path(__file__).parents[2]
 pytestmark = pytest.mark.integration
@@ -90,6 +96,198 @@ async def test_shared_keys_isolate_same_user_across_tenants_despite_identity_hea
             )
             assert response.status_code == 200
             assert [item["title"] for item in response.json()["items"]] == [title]
+
+
+@pytest.mark.parametrize("component", ["api", "worker"])
+async def test_required_rls_rejects_bypassing_runtime_connection(
+    isolated_auth_database, monkeypatch, tmp_path, capsys, component
+):
+    path = tmp_path / "oam.yaml"
+    path.write_text("database:\n  require_rls: true\n", encoding="utf-8")
+    for name in ("OAM_API_DSN", "OAM_WORKER_QUEUE_DSN", "OAM_WORKER_CONTENT_DSN"):
+        monkeypatch.setenv(name, isolated_auth_database)
+    if component == "api":
+        app = create_app(path)
+        with pytest.raises(ConfigurationError, match="requires PostgreSQL RLS"):
+            async with app.router.lifespan_context(app):
+                pass
+    else:
+        assert run_worker_from_environment(path, once=True) == 2
+        assert "requires PostgreSQL RLS" in capsys.readouterr().err
+
+
+def _runtime_login(dsn):
+    name = f"oam_test_runtime_{uuid4().hex}"
+    password = uuid4().hex
+    role = sql.Identifier(name)
+    with psycopg.connect(dsn) as connection:
+        connection.execute(
+            sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(role, sql.Literal(password))
+        )
+        connection.execute(sql.SQL("GRANT oam_api, oam_queue, oam_content TO {}").format(role))
+    return make_conninfo(dsn, user=name, password=password)
+
+
+@pytest.mark.parametrize("change", ["disabled", "not-forced", "policy-removed", "direct-grant"])
+def test_required_rls_rejects_one_unprotected_table(
+    isolated_auth_database, monkeypatch, tmp_path, change
+):
+    dsn = _runtime_login(isolated_auth_database)
+    monkeypatch.setenv("OAM_WORKER_QUEUE_DSN", dsn)
+    monkeypatch.setenv("OAM_WORKER_CONTENT_DSN", dsn)
+    with psycopg.connect(isolated_auth_database) as connection:
+        if change != "not-forced":
+            connection.execute("ALTER TABLE bm25_postings DISABLE ROW LEVEL SECURITY")
+        if change in {"not-forced", "policy-removed"}:
+            connection.execute("ALTER TABLE bm25_postings NO FORCE ROW LEVEL SECURITY")
+        if change == "policy-removed":
+            connection.execute("DROP POLICY bm25_postings_user_policy ON bm25_postings")
+        if change == "direct-grant":
+            login = sql.Identifier(conninfo_to_dict(dsn)["user"])
+            connection.execute("REVOKE ALL ON bm25_postings FROM oam_content")
+            connection.execute(sql.SQL("GRANT SELECT ON bm25_postings TO {}").format(login))
+    path = tmp_path / "oam.yaml"
+    path.write_text("database:\n  require_rls: true\n", encoding="utf-8")
+    with pytest.raises(ConfigurationError, match="requires PostgreSQL RLS"):
+        worker = WorkerRunner.from_environment(load_config(path).config)
+        worker.shutdown()
+
+
+@asynccontextmanager
+async def _indexing_worker(config, models):
+    with patch("oam.workers.runner.RuntimeModels", return_value=models):
+        worker = WorkerRunner.from_environment(config)
+    worker.start()
+    try:
+        yield
+    finally:
+        assert await asyncio.to_thread(worker.shutdown)
+
+
+@pytest.mark.parametrize("mode", ["none", "shared_key", "api_key"])
+@pytest.mark.parametrize("require_rls", [False, True], ids=["root-dsn", "restricted-dsn"])
+async def test_runtime_isolation_with_and_without_rls(
+    isolated_auth_database, monkeypatch, tmp_path, mode, require_rls
+):
+    dsn = isolated_auth_database
+    path = tmp_path / "oam.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "auth": {"mode": "api_key" if mode == "api_key" else "standalone"},
+                "database": {"require_rls": require_rls, "api_pool_max": 1, "worker_pool_max": 1},
+                "worker": {"embedded_enabled": False, "max_tasks": 1},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("OAM_BOOTSTRAP_OUTPUT", raising=False)
+    monkeypatch.delenv("OAM_ROOT_API_KEY", raising=False)
+    roots: list[str | None] = [None]
+    if mode != "none":
+        root = f"test-root-{uuid4().hex}"
+        roots = [root]
+        monkeypatch.setenv("OAM_ROOT_API_KEY", root)
+    monkeypatch.setenv("OAM_MIGRATION_DSN", dsn)
+    assert migrate_from_environment(path) == 0
+    if mode != "none":
+        roots.append(_create_tenant(dsn)[1])
+    runtime_dsn = _runtime_login(dsn) if require_rls else dsn
+    for name in ("OAM_API_DSN", "OAM_WORKER_QUEUE_DSN", "OAM_WORKER_CONTENT_DSN"):
+        monkeypatch.setenv(name, runtime_dsn)
+    with psycopg.connect(runtime_dsn) as connection:
+        assert connection.execute("SELECT row_security_active('public.memories')").fetchone() == (
+            require_rls,
+        )
+
+    app = create_app(path)
+    models = SyntheticIndexModels()
+    app.state.runtime.models = models
+    pending = []
+    personal = []
+    marks = iter(("cobalt", "amber", "emerald", "violet"))
+    async with (
+        app.router.lifespan_context(app),
+        _indexing_worker(load_config(path).config, models),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        assert (await client.get("/v1/capabilities")).json()["auth_mode"] == mode
+        for root in roots:
+            admin = {"Authorization": f"Bearer {root}"} if root else {}
+            for user in ("alice", "bob"):
+                headers = admin.copy()
+                if root:
+                    created = await client.post("/v1/users", headers=admin, json={"user_id": user})
+                    assert created.status_code == 201, created.text
+                    key = {"Authorization": f"Bearer {created.json()['secret']}"}
+                    personal.append((user, key))
+                    if mode == "api_key":
+                        headers = key
+                marker = next(marks)
+                sentence = f"I prefer {marker} notebooks for work."
+                receipt = await client.post(
+                    "/v1/retain",
+                    headers={**headers, "Idempotency-Key": "same-id"},
+                    json={
+                        "user_id": user,
+                        "input_type": "interaction",
+                        "messages": [
+                            {
+                                "role": "user",
+                                "content": sentence,
+                                "learning_eligible": True,
+                                "event_time": "2026-09-01T09:00:00Z",
+                            }
+                        ],
+                    },
+                )
+                assert receipt.status_code == 202, receipt.text
+                pending.append((user, headers, marker, sentence, receipt.json()))
+        for user, headers, _, _, receipt in pending:
+            async with asyncio.timeout(15):
+                while True:
+                    status = await client.get(
+                        f"/v1/users/{user}/operations/{receipt['operation_id']}", headers=headers
+                    )
+                    assert status.status_code == 200, status.text
+                    operation = status.json()
+                    assert operation["status"] not in {"failed", "partial"}, operation
+                    if operation["status"] == "succeeded":
+                        break
+                    await asyncio.sleep(0.05)
+        for user, headers, marker, sentence, receipt in pending:
+            recalled = await client.post(
+                "/v1/recall",
+                headers={**headers, "X-OAM-Tenant": "ignored-tenant"},
+                json={
+                    "user_id": user,
+                    "query": "I prefer notebooks for work",
+                    "recall_level": "fast",
+                },
+            )
+            assert recalled.status_code == 200, recalled.text
+            facts = [item for item in recalled.json()["items"] if item["kind"] == "fact"]
+            assert {fact["text"] for fact in facts} == {sentence}
+            assert {fact["citations"][0]["source_id"] for fact in facts} == {receipt["source_id"]}
+            for _, _, other_marker, _, other_receipt in pending:
+                if other_marker != marker:
+                    assert other_marker not in recalled.text
+                    assert other_receipt["source_id"] not in recalled.text
+        for user, headers in personal:
+            other = "bob" if user == "alice" else "alice"
+            denied = await client.post(
+                "/v1/recall", headers=headers, json={"user_id": other, "query": "notebooks"}
+            )
+            assert denied.status_code == 404, denied.text
+        if len(roots) == 2:
+            for own, foreign in ((pending[0], pending[2]), (pending[2], pending[0])):
+                user, headers, _, _, _ = own
+                foreign_receipt = foreign[-1]
+                denied = await client.get(
+                    f"/v1/users/{user}/operations/{foreign_receipt['operation_id']}",
+                    headers=headers,
+                )
+                assert denied.status_code == 404, denied.text
 
 
 async def test_standalone_user_can_manage_profile_resource(fresh_rootless_database, tmp_path):

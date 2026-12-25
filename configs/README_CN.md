@@ -365,12 +365,13 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `database` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
+| `database.require_rls` | 布尔值 | `false` | 为 `true` 时，在启动时要求 API 和 worker 内容连接强制执行 PostgreSQL 行级安全（RLS）。`false` 允许运行期只依赖应用层隔离。两种设置下，PostgreSQL 都按运行期角色决定是否执行 RLS 策略。 |
 | `database.migration_dsn_env` | 字符串长度 ≥ 1 | `"OAM_MIGRATION_DSN"` | 保存数据库模式迁移及特权向量索引维护所用 DSN 的环境变量名。 |
 | `database.api_dsn_env` | 字符串长度 ≥ 1 | `"OAM_API_DSN"` | API 内容访问 DSN 的环境变量名。 |
-| `database.worker_queue_dsn_env` | 字符串长度 ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | worker 队列准入 DSN 的环境变量名，和内容角色分离。 |
+| `database.worker_queue_dsn_env` | 字符串长度 ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | worker 队列准入 DSN 的环境变量名。 |
 | `database.worker_content_dsn_env` | 字符串长度 ≥ 1 | `"OAM_WORKER_CONTENT_DSN"` | 保存 worker 内容访问角色 DSN 的环境变量名称。 |
 | `database.api_pool_max` | 整数 > 0 | `10` | 每个 API 进程的连接池可用的 PostgreSQL 连接数上限，按进程计算。 |
-| `database.worker_pool_max` | 整数 > 0 | `10` | 每个 worker 队列/内容池的容量上限，两者角色独立。 |
+| `database.worker_pool_max` | 整数 > 0 | `10` | 每个 worker 队列池或内容池的连接数上限。 |
 | `database.pool_min_size` | 整数 > 0 | `1` | 每个进程内的连接池保留的最小连接数。 |
 | `database.pool_acquire_timeout_seconds` | 数值 > 0 | `5.0` | 常驻进程等待从连接池获取 PostgreSQL 连接的最长时间。 |
 | `database.indexing_concurrency` | 整数 > 0 | `4` | 跨副本索引数据库事务并发上限。 |

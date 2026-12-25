@@ -10,6 +10,13 @@ For a first installation, [Your first useful memory](../docs/start-here.md) conn
 
 For a company Kubernetes deployment, use the [Helm guide](kubernetes.md) for separate API and worker replicas, managed PostgreSQL and external model services.
 
+## API and worker roles
+
+- **API** (`oam api`) serves HTTP requests and Memory Inspector. It saves incoming data, queues background work in PostgreSQL and searches existing indexes.
+- **Worker** (`oam worker`) claims jobs from PostgreSQL to build indexes, generate Insights and refresh Profiles.
+
+The standard image starts `oam api` by default. With the packaged setting `worker.embedded_enabled: true`, the API starts a worker in the same process. The standalone image also uses an embedded worker by default. The Compose example sets `worker.embedded_enabled: false` in `deploy/oam.yaml` and runs the two commands in separate containers using the same image.
+
 ## Docker Image Variants
 
 | Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
@@ -39,6 +46,8 @@ Fill `deploy/.env` with independent random hexadecimal database passwords, a ran
 On a source-built image with Jev support, opt in with `models.decision.enabled: true` in operator YAML and set `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY` in `deploy/.env`. Compose passes these settings to the API and worker. [Decision model setup](../docs/operations.md#optional-decision-model)
 
 ## 2. Initialize and start
+
+**The API and worker can start in either order or in parallel.** First bring PostgreSQL online, apply migrations and configure the runtime roles. If the API starts first, queued jobs wait for a worker. If the worker starts first, it can process existing jobs before the API accepts requests.
 
 Run these commands from the repository root:
 

@@ -294,6 +294,7 @@ class LeaseConfig(FrozenModel):
 
 
 class DatabaseConfig(FrozenModel):
+    require_rls: bool
     migration_dsn_env: str = Field(min_length=1)
     api_dsn_env: str = Field(min_length=1)
     worker_queue_dsn_env: str = Field(min_length=1)

@@ -38,6 +38,7 @@ def local_worker_capacity(monkeypatch):
 
     monkeypatch.setattr(runner, "PostgresCapacity", Capacity)
     monkeypatch.setattr(runner, "create_worker_pools", lambda *args: Pools())
+    monkeypatch.setattr(runner, "check_content_rls", lambda *_args, **_kwargs: None)
     monkeypatch.setattr(startup, "validate_startup_environment", lambda *args, **kwargs: None)
 
 

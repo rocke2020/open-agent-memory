@@ -17,7 +17,7 @@ import httpx
 from oam.capacity import PostgresCapacity
 from oam.config import ConfigurationError, OAMConfig, load_config
 from oam.db.pools import create_worker_pools
-from oam.db.readiness import postgres_connection_ready
+from oam.db.readiness import check_content_rls, postgres_connection_ready
 from oam.models.runtime import RuntimeModels
 from oam.profiles.scheduling import run_profile_schedule_tick
 from oam.workers.conversation_batching import run_conversation_batching_tick
@@ -53,6 +53,9 @@ class WorkerRunner:
         self._capacity = None
         try:
             self._pools = create_worker_pools(config, queue_dsn, content_dsn)
+            check_content_rls(
+                self._pools.content, required=config.database.require_rls, component="worker"
+            )
             self._capacity = PostgresCapacity(config, queue_dsn, pool=self._pools.queue)
             self._capacity.configure()
             self.models = RuntimeModels(

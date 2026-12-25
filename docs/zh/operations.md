@@ -68,7 +68,7 @@ models:
 
 使用 HNSW 时，`database.vector_index_mode` 选择 `small`（默认，共享 HNSW）、`large`（每个租户和用户一份部分 HNSW），或 `growing`（达到 `database.vector_index_min_rows` 前共享，初始阈值为 10,000 个带向量的搜索单元）。这些物理策略与召回模式无关。修改策略保留事实、向量、内容生成身份及已完成模型检查点。向量发现使用近似最近邻搜索（ANN）；图或支持候选的有界集合仍可能用精确分数排序。在严格的归属者筛选下，共享图可能返回较少匹配，应按预期用户分布评估候选覆盖和延迟。
 
-运行 `oam vector-indexes --config <operator.yaml> --once --tenant-id <tenant> --user-id <user>` 为一个归属者创建或验证索引。省略 `--user-id` 选择该租户，两个都省略则选择数据库中的活跃用户。命令使用配置的迁移 DSN，需要不受行级筛选的运维权限；内容角色仍不能创建索引。维护通过数据库会话锁串行执行，因此需要直连或会话池运维连接。系统目录检查验证精确的表、归属谓词、余弦运算符类和 ready/valid 状态；名称冲突时安全失败，中断留下的无效索引可在不重新抽取的情况下修复。
+运行 `oam vector-indexes --config <operator.yaml> --once --tenant-id <tenant> --user-id <user>` 为一个归属者创建或验证索引。省略 `--user-id` 选择该租户，两个都省略则选择数据库中的活跃用户。命令使用配置的迁移 DSN，需要不受行级筛选的运维权限。标准部署中的非所有者运行期角色没有建索引权限。维护通过数据库会话锁串行执行，因此需要直连或会话池运维连接。系统目录检查验证精确的表、归属谓词、余弦运算符类和 ready/valid 状态。遇到名称冲突时，命令会退出。中断留下的无效索引可以直接修复，无需重新抽取。
 
 自动创建时，将 `oam vector-indexes --config <operator.yaml>` 作为独立特权维护进程监管。它每隔 `database.vector_index_poll_seconds` 检查一次，默认 900 秒，用 `CREATE INDEX CONCURRENTLY` 创建索引，集合缩小时保留有效专用索引。计数到所需阈值即停止，不在召回路径中执行。SIGINT/SIGTERM 阻止下一个归属者的创建，并等待当前操作结束；维护 SQL 有 15 分钟语句超时。创建后须验证实际使用了共享或归属者索引；系统目录中存在索引不能证明查询计划选择了它。自动切换和运维失败不会解除内容任务暂停或重置模型尝试次数。
 
@@ -78,7 +78,7 @@ models:
 
 默认关闭的用户级整合认领暂停仅供受控评测使用，普通 L2 索引无需运维操作。显式开启后，暂停跨工作进程重启保留，阻止排队的 L2 任务开始。它不停止正在运行的任务，不改变到期时间或消耗尝试次数；应在任务开始前设置，或先等待现有任务结束。解除后，已到期任务可以被普通工作进程接收。暂停是数据库状态，不是索引或召回配置项。
 
-用 `oam l2-hold --config <operator.yaml> hold --tenant-id <tenant> --user-id <user>` 暂停，将 `hold` 替换为 `status` 或 `release` 可查看或解除。命令只使用运维配置选择的迁移 DSN，要求其有效 PostgreSQL 角色具有 `BYPASSRLS` 或超级用户权限，以免运行中的任务被行级安全隐藏。应用凭据不具备此权限。状态报告持久暂停及正在运行的整合任务数。只要存在运行中的整合，包括仍需恢复的过期认领，就拒绝设置暂停。命令不会取消任务或让未来到期的任务立即到期。
+用 `oam l2-hold --config <operator.yaml> hold --tenant-id <tenant> --user-id <user>` 暂停，将 `hold` 替换为 `status` 或 `release` 可查看或解除。命令只使用运维配置选择的迁移 DSN，要求其有效 PostgreSQL 角色具有 `BYPASSRLS` 或超级用户权限，以免运行中的任务被行级安全隐藏。状态报告持久暂停及正在运行的整合任务数。只要存在运行中的整合，包括仍需恢复的过期认领，就拒绝设置暂停。命令不会取消任务或让未来到期的任务立即到期。
 
 在已完成 L1 的集合上启用洞察后，运行 `oam l2-index --config <operator.yaml> --tenant-id <tenant> --user-id <user> --limit <source-count>`。此仅供运维使用的命令，最多为指定数量的活跃当前会话来源排队任务；这些来源须具有合格的已完成 L1，并保留原始代次和已有整合身份。命令不调用模型，也不修改 L1。新任务立即到期，遵守用户暂停及普通工作进程限制，并报告 `scheduled`、`scheduled_count` 和 `queue_full`。已有整合任务会跳过，包括失败任务；失败任务应使用原有重试路径，不能另建替代任务。工作进程处理队列后可再次运行命令，接收更多来源。
 
@@ -123,10 +123,10 @@ Chat、Responses 和 Gemini 请求省略所有输出长度限制字段，覆盖�
 ## 2. 命令
 
 - `oam preflight` 解析 VLM 配置、隐藏密钥，并探测已配置的向量、重排和决策模型。
-- `oam migrate` 使用独立迁移凭据应用版本化 PostgreSQL 迁移。
+- `oam migrate` 使用配置的迁移 DSN 应用版本化 PostgreSQL 迁移。
 - `oam api` 运行 FastAPI、内置 Inspector，以及默认启用的嵌入式后台执行器。嵌入模式除 API DSN 外，还需要队列和工作内容 DSN。纯 API 进程应设置 `worker.embedded_enabled: false`。
-- `oam worker` 使用独立队列和内容数据库角色运行同一组后台处理器。`--once` 最多处理一个队列工作单元后退出。每个执行器最多有 `worker.max_tasks` 个并发任务，用户级认领、生成、向量和索引数据库事务各有独立上限。嵌入开关不会关闭显式启动的工作进程。
-- `oam model-permits --config <operator.yaml> list` 使用迁移 DSN 的运维权限检查结果未确认的模型调用元数据。API 和工作凭据不能直接修改许可记录。
+- `oam worker` 使用配置的队列和内容 DSN 运行同一组后台处理器。`--once` 最多处理一个队列工作单元后退出。每个执行器最多有 `worker.max_tasks` 个并发任务，用户级认领、生成、向量和索引数据库事务各有独立上限。嵌入开关不会关闭显式启动的工作进程。
+- `oam model-permits --config <operator.yaml> list` 使用迁移 DSN 的运维权限检查结果未确认的模型调用元数据。标准运行期角色无权直接修改许可记录。
 - `oam model-permits --config <operator.yaml> reconcile <permit-id> --reason <text> --known-completed` 在独立确认远端已完成后释放许可。`--force-unknown` 则明确接受远端结果未确认，实际物理并发仍未验证。
 - `oam model-permits --config <operator.yaml> configure` 在停止 API 和工作进程后应用 YAML 容量变更。活跃 HTTP 请求及运行中或结果不明的模型许可会阻止更改。
 - `oam recover-bootstrap` 使用独立数据库管理权限，替换已经提交但一次性交付失败的初始化密钥。
@@ -142,7 +142,7 @@ Chat、Responses 和 Gemini 请求省略所有输出长度限制字段，覆盖�
 
 当 `auth.mode` 的最终配置值为 `null`，且未设置 `OAM_ROOT_API_KEY` 和 `OAM_BOOTSTRAP_OUTPUT` 时，迁移会在全新数据库中创建活跃的 `default` 租户。API 选择 `none`，且必须监听环回地址。已有活跃根密钥的数据库选择 `api_key`。初始化未完成时拒绝启动。镜像默认值与访问验证步骤见[认证模式](authentication.md)。
 
-`OAM_ROOT_API_KEY` 将运维提供的密钥以摘要存入数据库，不写交付文件。另一方式是通过 `OAM_BOOTSTRAP_OUTPUT` 指定新的仅运维可读文件，接收生成的管理员密钥。OAM 先提交身份，再以严格的文件权限写入一次密钥。普通日志中不会记录该密钥。仅一个初始化进程获胜，生成密钥交付中断后需要显式恢复。空密钥或同时配置给定密钥和交付路径均失败。为各个应用副本提供对应运行角色的 DSN。启用 [Inspector 网页登录](authentication.md#单独设置-inspector-登录密钥)时，还需向每个 API 副本提供根密钥和网页访问密钥。管理员通过 `POST /v1/users` 创建用户，一次性收到首个用户密钥，再使用该密钥访问个人数据。`api_key` 模式下，管理员凭据本身不能访问个人路由。
+`OAM_ROOT_API_KEY` 将运维提供的密钥以摘要存入数据库，不写交付文件。另一方式是通过 `OAM_BOOTSTRAP_OUTPUT` 指定新的仅运维可读文件，接收生成的管理员密钥。OAM 先提交身份，再以严格的文件权限写入一次密钥。普通日志中不会记录该密钥。仅一个初始化进程获胜，生成密钥交付中断后需要显式恢复。空密钥或同时配置给定密钥和交付路径均失败。应用连接的角色要求见[运行期行级安全](authentication.md#运行期行级安全)。启用 [Inspector 网页登录](authentication.md#单独设置-inspector-登录密钥)时，还需向每个 API 副本提供根密钥和网页访问密钥。管理员通过 `POST /v1/users` 创建用户，一次性收到首个用户密钥，再使用该密钥访问个人数据。`api_key` 模式下，管理员凭据本身不能访问个人路由。
 
 **从请求头身份认证升级。** 服务会拒绝 `auth.mode: dev`、`auth.mode: trusted` 和 `auth.dev_inspector_collections`。切换前备份数据库并核对每个集合的归属。对于已有密钥的租户，可以在 `api_key` 下使用个人密钥，或在 `standalone` 下由应用保管根密钥并核验每位用户的访问权限。确认目标集合后再移除身份请求头和旧插件租户设置。检查[生效模式](api.md#2-管理)，并打开每个租户的一份已知文档。
 

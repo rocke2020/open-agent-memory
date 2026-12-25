@@ -63,6 +63,7 @@ def worker_dependencies(monkeypatch):
     monkeypatch.setattr(runner, "PostgresCapacity", Capacity, raising=False)
     monkeypatch.setattr(runner, "RuntimeModels", models)
     monkeypatch.setattr(runner, "create_worker_pools", lambda *args: Pools())
+    monkeypatch.setattr(runner, "check_content_rls", lambda *_args, **_kwargs: None)
     return capacities, clients, pools
 
 

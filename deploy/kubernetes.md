@@ -2,7 +2,9 @@
 
 ## Overview
 
-Deploy the standard OAM image as two API pods and two worker pods. The API serves requests and Memory Inspector. Workers process durable indexing jobs. All pods share one managed PostgreSQL database with pgvector, including original evidence, indexes and the work queue. The pods use external embedding and generation endpoints over HTTPS.
+Deploy the standard OAM image as two API pods and two worker pods. The API serves Memory Inspector, saves incoming data, queues jobs and searches existing indexes. Workers claim jobs to build indexes, generate Insights and refresh Profiles. All pods share one managed PostgreSQL database with pgvector, including original evidence, indexes and the work queue. The pods use external embedding and generation endpoints over HTTPS.
+
+**API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 

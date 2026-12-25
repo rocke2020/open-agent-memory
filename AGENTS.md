@@ -33,7 +33,7 @@ The release must preserve L0 source evidence, derive source-backed L1 memory, ge
 ## Engineering Rules
 
 - Use test-driven development for behavior changes: add one failing test, confirm the expected failure, implement the minimum, then run the full suite.
-- Keep tenant and scope in every content identity and foreign key. API and worker content roles must be non-owner, non-superuser, and non-`BYPASSRLS` with forced RLS.
+- Keep tenant and scope in every content identity, foreign key, and personal-data query. With `database.require_rls: true`, require forced RLS on API and worker-content connections and a non-owner, non-superuser, non-`BYPASSRLS` runtime login.
 - Commit accepted source/original bytes and the operation receipt before external model work. Never hold a database transaction open during remote I/O.
 - Validate authorization, size, schema, deadlines, and enabled model capabilities before dispatch. Visible LLM smoke responses require at least 1,024 output tokens and must reject length termination, empty/malformed content, and reasoning-only output.
 - Preserve prior eligible content on failed refresh; never publish from an expired lease, stale fence, superseded source, deleted source, changed generation, or cancelled operation.

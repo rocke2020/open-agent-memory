@@ -10,6 +10,13 @@
 
 企业 Kubernetes 部署可参阅 [Helm 指南（英文）](kubernetes.md)，使用独立的 API 和工作进程副本、托管 PostgreSQL 及外部模型服务。
 
+## API 和工作进程的分工
+
+- **API**（`oam api`）处理 HTTP 请求，提供 Memory Inspector 界面，保存提交的数据，将后台任务写入 PostgreSQL 队列，并查询已有索引。
+- **工作进程**（`oam worker`）从 PostgreSQL 领取任务，构建索引、生成洞察（Insights）和刷新用户画像（Profiles）。
+
+标准镜像默认运行 `oam api`。内置配置为 `worker.embedded_enabled: true`，API 启动时会在同一进程内启动 worker。独立镜像（standalone）默认也使用内嵌 worker。Compose 示例在 `deploy/oam.yaml` 中设置 `worker.embedded_enabled: false`，用同一镜像在两个容器中分别运行 `oam api` 和 `oam worker`。
+
 ## Docker 镜像类型
 
 | 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
@@ -39,6 +46,8 @@ cp deploy/.env.example deploy/.env
 使用支持 Jev 的源码构建镜像时，可在运维 YAML 中设置 `models.decision.enabled: true`，并在 `deploy/.env` 中填入 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`。Compose 会将这些变量传给 API 和工作进程。 [决策模型配置（英文）](../docs/operations.md#optional-decision-model)
 
 ## 2. 初始化和启动
+
+**API 和工作进程没有启动顺序依赖，可以任意先后启动，也可以并行启动。** 两者都需要先启动 PostgreSQL、完成数据库迁移并配置运行期角色。API 先启动时，已入队的任务会等待工作进程领取。工作进程先启动时，即使 API 尚未接收请求，也能处理队列中已有的任务。
 
 在仓库根目录运行以下命令。
 

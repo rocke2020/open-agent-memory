@@ -365,12 +365,13 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `database` | object | mapping | Nested settings. Child fields follow. |
+| `database.require_rls` | boolean | `false` | Require forced PostgreSQL row-level security on API and worker-content connections at startup. `false` allows application-only isolation. PostgreSQL applies its policies according to the runtime role in both modes. |
 | `database.migration_dsn_env` | string length ≥ 1 | `"OAM_MIGRATION_DSN"` | Environment variable holding the DSN for schema migrations and privileged vector-index maintenance. |
 | `database.api_dsn_env` | string length ≥ 1 | `"OAM_API_DSN"` | Environment-variable name holding API database DSN. |
-| `database.worker_queue_dsn_env` | string length ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | Worker queue admission and content access use separate database roles. |
+| `database.worker_queue_dsn_env` | string length ≥ 1 | `"OAM_WORKER_QUEUE_DSN"` | Environment-variable name holding the worker queue DSN. |
 | `database.worker_content_dsn_env` | string length ≥ 1 | `"OAM_WORKER_CONTENT_DSN"` | Environment-variable name holding worker content-role DSN. |
 | `database.api_pool_max` | integer > 0 | `10` | Maximum PostgreSQL connections in each API process's pool, not across the deployment. |
-| `database.worker_pool_max` | integer > 0 | `10` | Per-worker queue/content pool capacity. Worker pools use separate database roles. |
+| `database.worker_pool_max` | integer > 0 | `10` | Maximum connections in each worker queue or content pool. |
 | `database.pool_min_size` | integer > 0 | `1` | Minimum connections kept by each process-local pool. |
 | `database.pool_acquire_timeout_seconds` | number > 0 | `5.0` | Maximum time a long-lived process waits for a pooled PostgreSQL connection. |
 | `database.indexing_concurrency` | integer > 0 | `4` | Limit indexing database transactions across replicas. |
