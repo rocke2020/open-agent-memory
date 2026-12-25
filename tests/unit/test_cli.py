@@ -192,7 +192,7 @@ def test_preflight_resolves_vlm_and_probes_selected_embedding_modalities(
 ) -> None:
     config_path = tmp_path / "oam.yaml"
     config_path.write_text(
-        """
+        f"""
 models:
   reasoning_effort:
     extraction: none
@@ -211,19 +211,19 @@ models:
     model_env: null
     endpoint_env: SYNTHETIC_MODEL_URL
     api_key_env: null
-    capabilities: [embeddings]
+    capabilities: [embeddings{", image_embeddings" if images else ""}]
 """,
         encoding="utf-8",
     )
     client = PassingProbeClient()
-    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text" if images else "text,image")
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text,image" if images else "text")
 
     exit_code = _preflight(
         config_path,
         as_json=True,
         environment={
             "SYNTHETIC_MODEL_URL": "https://models.example.test/v1",
-            "OAM_LIBRARY_MODALITIES": "text,image" if images else "text",
+            "OAM_LIBRARY_MODALITIES": "text" if images else "text,image",
         },
         probe_client=client,
     )

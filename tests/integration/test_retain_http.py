@@ -202,7 +202,7 @@ async def test_gemma_text_embedding_formats_reach_worker_and_recall(
     dsn, _, headers = core_database
     monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
     path = tmp_path / "resource.yaml"
-    path.write_text("resource:\n  generate_abstract: false\n  enable_img_embedding: false\n")
+    path.write_text("resource:\n  generate_abstract: false\n")
     config = load_config(path).config
     binding = config.models.embedding
     assert binding is not None

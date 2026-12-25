@@ -615,9 +615,7 @@ def test_page_index_embeds_qualified_rows_and_publishes_their_source_regions(mon
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config.model_copy(
         update={"models": ModelsConfig(embedding=embedding)}
     )
-    indexed = config.model_copy(
-        update={"resource": LIMITS.model_copy(update={"enable_img_embedding": True})}
-    )
+    indexed = config.model_copy(update={"resource": LIMITS})
     layout = indexed.model_copy(
         update={"resource": indexed.resource.model_copy(update={"pdf_layout_text_grouping": True})}
     )

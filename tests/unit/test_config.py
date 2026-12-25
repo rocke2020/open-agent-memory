@@ -22,7 +22,6 @@ def test_retired_resource_indexing_mode_is_rejected_in_operator_yaml(tmp_path):
 def test_standalone_embedding_config_enables_image_indexing():
     config = load_config(REPOSITORY_ROOT / "deploy" / "standalone" / "embedding.yaml").config
 
-    assert config.resource.enable_img_embedding is True
     assert config.resource_page_embeddings_enabled is True
     assert config.resource.library_modalities == ("text", "image")
 
@@ -31,7 +30,7 @@ def test_standalone_embedding_config_enables_image_indexing():
     ("modalities", "image_configured", "images_enabled"),
     [("text", True, False), (" TEXT, image ", False, True), ("", True, True)],
 )
-def test_library_modalities_resolve_image_embedding_policy_and_capability(
+def test_library_modalities_override_only_upload_policy(
     monkeypatch, tmp_path, modalities, image_configured, images_enabled
 ):
     path = tmp_path / "operator.yaml"
@@ -39,7 +38,9 @@ def test_library_modalities_resolve_image_embedding_policy_and_capability(
     path.write_text(
         yaml.safe_dump(
             {
-                "resource": {"enable_img_embedding": image_configured},
+                "resource": {
+                    "library_modalities": ["text", "image"] if image_configured else ["text"]
+                },
                 "models": {"embedding": {"capabilities": capabilities}},
             }
         )
@@ -50,14 +51,13 @@ def test_library_modalities_resolve_image_embedding_policy_and_capability(
 
     resolved = load_config(path)
 
-    assert resolved.config.resource_page_embeddings_enabled is images_enabled
-    assert resolved.config.resource.enable_img_embedding is images_enabled
+    assert resolved.config.resource_page_embeddings_enabled is image_configured
     assert resolved.config.resource.library_modalities == (
         ("text", "image") if images_enabled else ("text",)
     )
     embedding = resolved.config.models.embedding
     assert embedding is not None
-    assert (ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities) is images_enabled
+    assert (ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities) is image_configured
     assert (resolved.sha256 != original.sha256) is (images_enabled != image_configured)
 
 
@@ -69,27 +69,49 @@ def test_library_modalities_rejects_unsupported_values(monkeypatch, modalities):
         load_config(REPOSITORY_ROOT / "configs" / "oam.yaml")
 
 
-@pytest.mark.parametrize(
-    ("operator", "selected", "expected"),
-    [
-        ({"index_page_embeddings": False, "pdf_layout_embeddings": True}, {}, (False, True)),
-        ({"enable_img_embedding": True}, {"index_page_embeddings": False}, (False, False)),
-        ({"index_page_embeddings": False}, {"enable_img_embedding": True}, (True, False)),
-        ({"index_page_embeddings": False, "enable_img_embedding": True}, {}, (True, False)),
-    ],
-)
-def test_legacy_resource_switches_preserve_operator_config_precedence(
-    monkeypatch, tmp_path, operator, selected, expected
-):
-    operator_path = tmp_path / "operator.yaml"
-    operator_path.write_text(yaml.safe_dump({"resource": operator}))
-    monkeypatch.setattr("oam.config.paths.default_config_path", lambda: operator_path)
-    selected_path = tmp_path / "override.yaml"
-    selected_path.write_text(yaml.safe_dump({"resource": selected}))
+def test_legacy_text_only_helm_values_keep_upload_policy_independent(tmp_path, monkeypatch):
+    operator = tmp_path / "operator.yaml"
+    operator.write_text("resource: {enable_img_embedding: false}")
+    monkeypatch.setattr("oam.config.paths.default_config_path", lambda: operator)
+    config = load_config(operator, environment={}).config
+    assert not config.resource_page_embeddings_enabled
+    assert config.resource.library_modalities == ("text", "image")
 
-    resource = load_config(selected_path).config.resource
+    selected = tmp_path / "selected.yaml"
+    binding = "models: {embedding: {capabilities: [embeddings, image_embeddings]}}"
+    selected.write_text(binding)
+    with pytest.raises(ConfigurationError, match="image_embeddings"):
+        load_config(selected)
 
-    assert (resource.enable_img_embedding, resource.pdf_layout_text_grouping) == expected
+    selected.write_text(binding + "\nresource: {index_page_embeddings: true}")
+    resolved = load_config(selected)
+    assert resolved.config.resource_page_embeddings_enabled
+    operator.write_text("{}")
+    selected.write_text(binding)
+    assert load_config(selected).sha256 == resolved.sha256
+
+
+@pytest.mark.parametrize("value", ["null", "0", "'false'"])
+def test_legacy_image_switch_requires_a_boolean(tmp_path, value):
+    path = tmp_path / "operator.yaml"
+    path.write_text(f"resource: {{enable_img_embedding: {value}}}")
+    with pytest.raises(ConfigurationError, match="enable_img_embedding"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("key", ["index_page_embeddings", "enable_img_embedding"])
+def test_retired_image_switch_cannot_silently_enable_pixels(tmp_path, key):
+    path = tmp_path / "config.yaml"
+    binding = "models: {embedding: {capabilities: [embeddings, image_embeddings]}}"
+    path.write_text(f"resource: {{{key}: false}}\n{binding}")
+    with pytest.raises(ConfigurationError, match="image_embeddings"):
+        load_config(path)
+
+    path.write_text(f"resource: {{{key}: true, pdf_layout_embeddings: true}}\n{binding}")
+    config = load_config(path).config
+    assert config.resource_page_embeddings_enabled
+    assert config.resource.pdf_layout_text_grouping
+    assert key not in config.resource.model_dump()
 
 
 @pytest.mark.parametrize("invalid", ["mid", "unknown", None])
@@ -709,18 +731,12 @@ def test_default_resource_page_index_requires_image_embeddings(tmp_path, capabil
     config_file = tmp_path / "page-index.yaml"
     config_file.write_text(yaml.safe_dump(values))
     default = load_config(config_file).config
-    assert default.resource.enable_img_embedding is True
-
-    values["resource"] = {"enable_img_embedding": False}
-    config_file.write_text(yaml.safe_dump(values))
-    disabled = load_config(config_file).config
-    disabled_generation = index_generation(disabled, environment)
-    assert not disabled_generation.endswith("_resource_pages_v1")
     generation = index_generation(default, environment)
-    if capabilities is not None and "image_embeddings" in capabilities:
-        assert generation.endswith("_resource_pages_v1")
-    else:
-        assert generation == disabled_generation
+    assert generation.endswith("_resource_pages_v1") is (
+        capabilities is not None and "image_embeddings" in capabilities
+    )
+    restricted = load_config(config_file, environment={"OAM_LIBRARY_MODALITIES": "text"}).config
+    assert index_generation(restricted, environment) == generation
 
 
 def test_removed_inspector_shortcuts_fail_configuration(tmp_path):

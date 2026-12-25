@@ -211,7 +211,7 @@ Fast、Normal 和 Deep 的默认总预算分别为 8,000、12,000 和 16,000 tok
 
 上下文预算适用于每个完整证据组，包括单条 L1 事实及其支持。放不下的整组跳过，之后较小的组仍有资格入选。每个返回项保留带类型的来源、规范标识、引用及适用的时间或图路径。调用方使用证据推理并生成答案。
 
-Normal 直接召回请求 `include.ranked_pages` 时，会在组装证据前对合格且已加载的候选项执行 Resource 排序阶段，并按相关性返回不同的原始来源版本及 PDF 物理页引用。默认 8,000-token 限额适用于证据正文；同一召回请求最多可设置 16,000 tokens。扩展会追加按序排列的原始 Resource 段落，并保留基础证据项。发布检查与已记录跟踪的资格校验也会涵盖 Resource 引用。开启 `resource.enable_img_embedding`、向量绑定具备 `image_embeddings` 能力并且当前索引代次包含页面投影时，Resource 排序可纳入页面候选。通过 `resource.page_decision_enabled` 选择决策模型打分，通过 `resource.page_reranker_enabled` 选择将配置的重排器用作主排序器或辅助排序器。`resource.pdf_visual_rerank_gate` 控制 DashScope 原生 PDF 辅助请求的延迟执行。开关组合和索引代次前置条件见配置指南。Listwise VLM Resource 排序仍不属于当前打分接口。
+Normal 直接召回请求 `include.ranked_pages` 时，会在组装证据前对合格且已加载的候选项执行 Resource 排序阶段，并按相关性返回不同的原始来源版本及 PDF 物理页引用。默认 8,000-token 限额适用于证据正文；同一召回请求最多可设置 16,000 tokens。扩展会追加按序排列的原始 Resource 段落，并保留基础证据项。发布检查与已记录跟踪的资格校验也会涵盖 Resource 引用。向量绑定具备 `image_embeddings` 能力且当前索引代次包含页面投影时，Resource 排序可纳入页面候选。0.3.8 版本还需要开启 `resource.enable_img_embedding`。当前源码中的资料库上传策略不影响页面排序。通过 `resource.page_decision_enabled` 选择决策模型打分，通过 `resource.page_reranker_enabled` 选择将配置的重排器用作主排序器或辅助排序器。`resource.pdf_visual_rerank_gate` 控制 DashScope 原生 PDF 辅助请求的延迟执行。开关组合和索引代次前置条件见配置指南。Listwise VLM Resource 排序仍不属于当前打分接口。
 
 [上下文组装](../../src/oam/retrieval/context.py) · [召回接口](api.md)
 

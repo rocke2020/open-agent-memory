@@ -69,7 +69,7 @@ OAM_EMBEDDING_MODEL=YOUR_EMBEDDING_MODEL
 OAM_EMBEDDING_KEY=YOUR_EMBEDDING_API_KEY
 ```
 
-With an image built from a checkout that supports `OAM_LIBRARY_MODALITIES`, add `OAM_LIBRARY_MODALITIES=text` to `models.env` for the example's text-only embedder. For an embedder that supports both modalities, use `text,image`. The API and worker both read this Secret. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `models.env`. [Gemini protocol settings](../configs/README.md#model-protocols-and-reasoning)
+In the 0.3.8 image, `oamConfig.resource.library_modalities: [text]` restricts local image uploads only in the Inspector. An image built from this checkout also enforces the policy in the API. For multimodal indexing, set `oamConfig.models.embedding.capabilities: [embeddings, image_embeddings]`. To allow image uploads too, use `[text, image]` for the upload policy. Leave `OAM_LIBRARY_MODALITIES` unset to inherit YAML. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `models.env`. [Gemini protocol settings](../configs/README.md#model-protocols-and-reasoning)
 
 For Tencent TokenHub's `kinfra-vl-embedding-2b`, use the base URL and key for your TokenHub host in `models.env`. Set `oamConfig.models.embedding.protocol` to `kinfra_multimodal`, set `oamConfig.index.embedding_dimensions` to `2048` for a fresh database, and enable image embeddings using the linked settings. [TokenHub configuration](../docs/operations.md#vector-index-policy)
 
@@ -103,7 +103,7 @@ oamConfig:
     vlm:
       reasoning_mode: provider_default
   resource:
-    enable_img_embedding: false
+    library_modalities: [text]
   retry:
     max_attempts: 4
 ```

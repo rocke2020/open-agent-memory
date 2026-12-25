@@ -62,8 +62,6 @@ models:
   embedding:
     protocol: kinfra_multimodal
     capabilities: [embeddings, image_embeddings]
-resource:
-  enable_img_embedding: true
 ```
 
 该协议发送一段文本，或一张附带可选说明的 PNG。TokenHub 将请求内容融合成一个向量。OAM 分开发送独立输入，索引时逐项保存检查点。运行 `oam preflight --config <operator.yaml>`，用配置的端点、密钥和维数验证文本与图像向量。用量中的 `image_tokens` 已计入 `input_tokens`。
@@ -98,7 +96,7 @@ resource:
 
 ### 模型生成
 
-OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、`OAM_ROOT_API_KEY` 和 `OAM_OPERATOR_API_KEY` 等部署凭据、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。设置 `OAM_LIBRARY_MODALITIES` 后，显式覆盖资料库的嵌入模态配置。[配置参考](../../configs/README_CN.md#常见运维任务)
+OAM 先加载[内置默认值](../../configs/defaults.yaml)，再应用默认运维文件和另行指定的 YAML。默认运维文件依次从工作目录下的 `configs/oam.yaml`、源码目录和已安装的包中查找。可通过 `--config` 或 `OAM_CONFIG` 另选 YAML。后加载的文件逐键覆盖，省略的键继承此前的值。CLI 启动时，继承的进程变量优先，`./.env` 只补充缺失变量。环境变量提供 PostgreSQL DSN、`OAM_ROOT_API_KEY` 和 `OAM_OPERATOR_API_KEY` 等部署凭据、通过 `model_env` 选择的模型名、选定绑定引用的端点及密钥、运维密钥交付目的地和可选配置路径。当前源码中的 `OAM_LIBRARY_MODALITIES` 只覆盖资料库上传策略，0.3.8 版本还会修改嵌入能力。[配置参考](../../configs/README_CN.md#常见运维任务)
 
 API 和工作进程启动服务前，拒绝缺失或无效的必需 PostgreSQL 连接串，以及无法解析的已启用模型绑定。迁移只检查迁移连接，不要求模型凭据。启动检查不调用模型。可选的 `oam preflight` 解析 VLM 配置，并探测已配置的向量、重排和决策模型端点。
 

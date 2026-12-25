@@ -159,8 +159,10 @@ Resource detail lists attached paths in `markdown_images`. Read each image’s o
 | HTML, PDF, Word (DOC/DOCX/DOCM), RTF, EPUB, ODT and ODG | HTML block, physical PDF page, document block, book chapter or drawing page. |
 | CSV, XLS, XLSX, XLSM, XLSB and ODS | CSV record or sheet and cell range. Cached spreadsheet values and available formula expressions can be indexed without executing formulas. |
 | PPT, PPTX, PPTM, PPS, PPSX, PPSM, POT and ODP | Physical slide with a text span or placed figure. |
-| PNG, JPEG, GIF, BMP, WebP, SVG, TIFF, ICO, DIB, ICNS, SGI and JP2 | Original image, representative frame or icon, or physical TIFF page. The visual index requires an image-capable embedding binding and `resource.enable_img_embedding: true`. External SVG resources and active content are rejected. |
+| PNG, JPEG, GIF, BMP, WebP, SVG, TIFF, ICO, DIB, ICNS, SGI and JP2 | Original image, representative frame or icon, or physical TIFF page. Pixel indexing requires `image_embeddings` on the embedding binding. External SVG resources and active content are rejected. |
 | MP3, WAV, Ogg, FLAC, AAC, M4A, Opus and AC-3 | Speech transcript with `start_ms` (inclusive) and `end_ms` (exclusive) on the original recording. Text chunks from the same clip share its time interval. |
+
+In this checkout, a `[text]` Library upload policy returns HTTP 422 on new or revised image originals, image URLs and Markdown with separate image files. Collection imports mark image files `denied`. Embedded figures and PDF pages remain eligible for indexing. In 0.3.8, only the Inspector restricts local image uploads.
 
 PDF conversion starts on upload. To choose an engine for a specific file, include `"pdf_markdown_method":"vlm"` (or `"local"` or `"mineru"`) in the multipart `metadata` JSON or PDF URL request. The selection covers every physical page. Omitting it uses the collection's PDF reading preference or falls back to `resource.pdf_markdown_method`, whose packaged default is `local`. Light uses `local` for an inherited `vlm` and rejects an explicit `vlm` upload option. Later manual conversions are separate requests. OAM records the selection per source version, returns the normal acceptance receipt and processes the pages in the background. Read `pdf_markdown` in Resource details for page-count discovery, progress and failures.
 

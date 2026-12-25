@@ -512,9 +512,9 @@ async def test_capabilities_publish_embedding_modalities(tmp_path, monkeypatch):
     monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
     monkeypatch.setenv("OAM_EMBEDDING_URL", "https://embed.example/v1")
     monkeypatch.setenv("OAM_EMBEDDING_KEY", "embedding-secret")
-    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text,image")
+    monkeypatch.setenv("OAM_LIBRARY_MODALITIES", "text")
     config = tmp_path / "oam.yaml"
-    config.write_text("{}\n")
+    config.write_text("models: {embedding: {capabilities: [embeddings, image_embeddings]}}")
     app = create_app(config)
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
@@ -522,6 +522,7 @@ async def test_capabilities_publish_embedding_modalities(tmp_path, monkeypatch):
         response = await client.get("/v1/capabilities")
 
     assert response.status_code == 200
+    assert response.json()["limits"]["resource"]["library_modalities"] == ["text"]
     assert response.json()["models"]["embedding"] == {
         "model": "google/embeddinggemma-2",
         "protocol": "openai_compatible",

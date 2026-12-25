@@ -13,11 +13,11 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 1. Select your file with `oam api --config /path/to/operator.yaml` or `OAM_CONFIG=/path/to/operator.yaml oam api`. Explicit `--config` wins. Select the same file for API, standalone workers and maintenance. The CLI loads the current directory's `.env` without replacing inherited process variables.
 2. Tune recall under `search.fast`, `search.normal` or `search.deep`. Use `search.default_recall_level` for omitted request modes. Deployment settings can override the YAML recall mode and three context budgets. [Collection settings](../docs/api.md#collection-retrieval-settings) take priority over deployment settings. Explicit request options take precedence over both. Recall-only changes reuse existing indexes. [Inspector operator settings](../docs/memory-web-ui.md#4-manage-retrieval-defaults)
 3. Select model routes with `models.vlm`, `models.embedding` and optional `models.reranker`/`models.decision`. Fields ending in `_env` name environment variables. VLM, embedding and reranker require exactly one `model` or `model_env`. Set `model_env: null` when replacing an inherited variable with a literal model.
-4. `resource.enable_img_embedding` defaults to true and takes effect when `models.embedding.capabilities` includes `image_embeddings`. This enables pixel indexing for image uploads and permits Resource page projections in a suitable generation. The plain-text opening recipe and PDF layout grouping have separate switches.
+4. Add `image_embeddings` to `models.embedding.capabilities` for pixel indexing of uploaded images, supported figures and eligible PDF pages.
 5. Set `index.generation_token_budget` for bounded L1/L2 indexing. For Chat and Gemini, declare the maximum output the provider enforces when no output limit is sent, including reasoning, in `models.vlm.provider_output_token_bound`. OAM uses it only for local reservations. Dispatched and uncertain calls keep their reservation. Report measured usage separately.
 6. Restart affected API and worker processes after YAML or environment changes. The optional `oam preflight --config /path/to/operator.yaml --json` resolves VLM bindings locally and probes configured embedding, reranking and decision endpoints.
 
-Library web uploads allow text and image files by default. Set `OAM_LIBRARY_MODALITIES=text` to reject local image uploads in the Library and use a text-only embedding endpoint. Set `OAM_LIBRARY_MODALITIES=text,image` to allow image uploads and declare an endpoint that embeds text and images in the same vector space. The setting overrides `resource.library_modalities`, `resource.enable_img_embedding` and the image capability of `models.embedding`. An unset or blank value uses YAML. Text and PDF uploads keep their ordinary extraction rules. Light-mode images and PDF pages without usable text require image embeddings. Existing index-generation requirements apply to page and whole-document projections. Drain accepted work before switching both the API and workers. With Helm, supply the same value in the model Secret that both workloads consume.
+**Upload policy in this checkout.** `resource.library_modalities` defaults to `[text, image]`. With `[text]`, the Inspector and API reject standalone images, image URLs and separately uploaded Markdown images. Collection imports mark image members `denied` and continue with other members. PDF pages and embedded figures remain eligible for pixel indexing. Set `OAM_LIBRARY_MODALITIES` to `text` or `text,image` to override only this policy. Unset or blank uses YAML. In Light mode, images and PDF pages without usable text require image embeddings.
 
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
 
@@ -72,7 +72,7 @@ models:
 
 Embedding openai_compatible appends `/embeddings`. Compatible reranking appends `/rerank`. DashScope appends `/services/rerank/text-rerank/text-rerank` unless the URL already ends in that full path and sends native input/parameters. Resource text_image additionally sends selected page images. Decision uses separate fixed system_one protocol. It defaults inactive and also resolves inactive if its model variable is blank.
 
-For Google’s native API, set `VLM_BASE_URL` and `OAM_EMBEDDING_URL` to `https://generativelanguage.googleapis.com/v1beta`. Set each binding’s model and key independently. Use a text-and-image Gemini generation model and an embedding model such as `gemini-embedding-2` for image inputs. `gemini_embed_content` sends one request entry per text passage or image to `/models/{model}:batchEmbedContents` and requests `index.embedding_dimensions` for each vector. Enable `OAM_LIBRARY_MODALITIES=text,image` for a multimodal embedding model. [Gemini generation](https://ai.google.dev/api/generate-content) · [Gemini embeddings](https://ai.google.dev/api/embeddings)
+For Google’s native API, set `VLM_BASE_URL` and `OAM_EMBEDDING_URL` to `https://generativelanguage.googleapis.com/v1beta`. Set each binding’s model and key independently. Use a text-and-image Gemini generation model and an embedding model such as `gemini-embedding-2` for image inputs. `gemini_embed_content` sends one request entry per text passage or image to `/models/{model}:batchEmbedContents` and requests `index.embedding_dimensions` for each vector. Declare `image_embeddings` on the embedding binding for a multimodal model. [Gemini generation](https://ai.google.dev/api/generate-content) · [Gemini embeddings](https://ai.google.dev/api/embeddings)
 
 ```yaml
 models:
@@ -106,7 +106,7 @@ Fields by group
 
 ### `resource` fields
 
-Existing YAML can still use `resource.index_page_embeddings` for `resource.enable_img_embedding` and `resource.pdf_layout_embeddings` for `resource.pdf_layout_text_grouping`. The new name wins when both appear in one file. Resource page vectors require an image-capable embedding binding. PDF layout grouping can add page vectors for newly accepted PDFs in an existing collection.
+**Upgrading from 0.3.8 to this checkout.** In 0.3.8, `OAM_LIBRARY_MODALITIES` also changed model capabilities. Preserve the effective configuration on API and workers by setting `models.embedding.capabilities` explicitly to `[embeddings]` for text only or `[embeddings, image_embeddings]` for both. Remove `resource.enable_img_embedding` and its alias `resource.index_page_embeddings`. Legacy `true` is redundant. Legacy `false` is compatible with text-only bindings. If the effective binding declares `image_embeddings`, a legacy `false` stops startup to prevent unintended pixel indexing. The alias `resource.pdf_layout_embeddings` still maps to `resource.pdf_layout_text_grouping`.
 
 Light is the packaged default and skips generated titles, abstracts and visual transcription. In Light mode, an inherited `vlm` PDF reading method becomes `local`, and image originals and PDF pages without usable text require pixel embeddings. Set `resource.indexing_mode: generative` to allow generation by default for new versions. Embeddings and audio transcription can still use external services. Other OAM features retain their startup model requirements. Stop older API and worker replicas during an upgrade. Replace an explicit `resource.indexing_mode: default` override with `generative` to retain generation, or remove the override to inherit Light before starting the new replicas. [Document overrides](../docs/api.md#3-retain-and-recall)
 
@@ -123,9 +123,8 @@ Light is the packaged default and skips generated titles, abstracts and visual t
 | `resource.pdf_markdown_method` | `local`, `vlm`, `mineru` | `local` | Automatic Markdown method for every page of a newly accepted PDF. A PDF upload may override it with `pdf_markdown_method`. Local needs no model, VLM uses the extraction vision binding, and MinerU requires its local Basic installation on workers. Each source version retains its selection. |
 | `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` formats Resource passage input as `title: FILENAME &#124; text: PASSAGE`, using `none` when there is no filename. Use the matching query prefix. Citations still quote the original evidence. |
 | `resource.plain_text_embedding_opening` | boolean | `false` | On a new index generation, prepend up to the first 40 words of a plain-text Resource to passage embedding input when the opening and passage text fit the embedding limits. |
-| `resource.library_modalities` | `[text]` or `[text, image]` | `[text, image]` | Controls direct image uploads in the web Library. `OAM_LIBRARY_MODALITIES` takes precedence. |
-| `resource.enable_img_embedding` | boolean | `true` | Enable pixel embeddings for uploaded images and supported figures, plus PDF page image/text vectors and eligible whole-text Resource vectors. Requires `image_embeddings` on `models.embedding`. Without pixel indexing, standalone PNG and JPEG uploads use vision-generated text in Default mode. |
-| `resource.pdf_layout_text_grouping` | boolean | `false` | Group native PDF text by detected layout, such as table rows, and embed the full-page image. Requires `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. Newly accepted PDFs use the collection's current generation. The built-in parser supplies layout, with ordinary text units as a fallback. |
+| `resource.library_modalities` | `[text]` or `[text, image]` | `[text, image]` | Image upload policy for the Inspector and API. `OAM_LIBRARY_MODALITIES` takes precedence. |
+| `resource.pdf_layout_text_grouping` | boolean | `false` | Group native PDF text by detected layout, such as table rows, and embed the full-page image. Requires an embedding binding with `image_embeddings`. Newly accepted PDFs use the collection's current generation. The built-in parser supplies layout, with ordinary text units as a fallback. |
 | `resource.page_decision_enabled` | boolean | `true` | Use an active decision route to rank eligible Resource pages in Normal recall. |
 | `resource.page_reranker_enabled` | boolean | `false` | Use `models.reranker` to rank eligible Resource pages in Normal recall. It supplies the primary order when page decision scoring is inactive and may refine the decision order when it is active. |
 | `resource.page_reranker_mode` | "text", "text_image" | `"text"` | Resource reranker input: text only, or text plus selected PDF page images with DashScope. |
@@ -499,7 +498,7 @@ Write capacity must be below request capacity. Writes consume request slots. Emb
 
 Chunk target must not exceed maximum. Per preset, max_results and non-null rerank_candidates must not exceed fused_candidates. All four FTS weights must be finite in [0,1], ordered D/C/B/A. Arm weights must be positive. Disable graph paths through switches.
 
-For EmbeddingGemma 2, use a 768-dimensional compatible index. Its model defaults use `"task: search result | query: "` for queries and `"title: none | text: "` for text. Select `resource.passage_embedding_format: title_text` to include filenames in Resource passage formatting. For image indexing, enable both embedding capabilities and set `resource.enable_img_embedding: true`. Configure the tokenizer and input limit for the served checkpoint. [Embedding format tips](../docs/embedding-format-tips.md)
+For EmbeddingGemma 2, use a 768-dimensional compatible index. Its model defaults use `"task: search result | query: "` for queries and `"title: none | text: "` for text. Select `resource.passage_embedding_format: title_text` to include filenames in Resource passage formatting. For image indexing, enable both embedding capabilities. Configure the tokenizer and input limit for the served checkpoint. [Embedding format tips](../docs/embedding-format-tips.md)
 
 Configure `models.embedding.capabilities` for the embedding formats your provider supports. Resource `text_image` requires a DashScope reranker even when the page switch is false. PDF page/layout vectors require image-capable embeddings. Ordinary PDF passage search also works with text-only embeddings.
 
@@ -689,7 +688,7 @@ The additional experimental value `ranked_deduplicated` uses the same ranked adm
 
 Normal and Deep can use `models.reranker` to score fused candidate texts before context assembly. Normal recall uses the page-ranking path below when eligible page search returns Resource candidates, even when both page-ranking model switches are off. `rerank_candidates` defaults to 48 for each preset. For ordinary reranking, null sends the full bounded fused list. Fast skips model reranking.
 
-Whole-text and PDF page projections require `resource.enable_img_embedding` and an embedding binding with `image_embeddings`. A page-enabled generation supports both kinds of projections. Setting `resource.pdf_layout_text_grouping: true` also enables projections for new PDFs in existing collections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Generative mode uses vision-generated text for standalone PNG and JPEG uploads when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
+Whole-text and PDF page projections require an embedding binding with `image_embeddings`. A page-enabled generation supports both kinds of projections. Setting `resource.pdf_layout_text_grouping: true` also enables projections for new PDFs in existing collections. A whole-text vector also requires the formatted document to fit the embedding limits. Ordinary passage search remains available. Generative mode uses vision-generated text for standalone PNG and JPEG uploads when pixel indexing is inactive. Other image-only formats need pixel indexing to produce searchable evidence.
 
 Recall embeds the complete query with its effective prefix. When the formatted query exceeds the embedding limit, lexical recall continues and diagnostics report embedding degradation.
 
@@ -699,7 +698,7 @@ PDF passage and page text-unit embeddings are batched within the configured requ
 
 ### Resource ranking pipeline choices
 
-These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Page ranking requires `resource.enable_img_embedding`, a binding with `image_embeddings`, and eligible page embeddings. A suitable generation can be reused when either ranking switch changes.
+These settings apply when Normal recall finds eligible Resource pages and the request sets `include.chunks: true` or `include.ranked_pages: true`. Page ranking requires a binding with `image_embeddings` and eligible page embeddings. A suitable generation can be reused when either ranking switch changes.
 
 All configurations start by fusing the available retrieval results, including lexical and vector matches. A stage participates when its switch is on and its model route is active.
 
@@ -718,7 +717,6 @@ This example configures the reranker as the primary page ranker with PDF image i
 
 ```yaml
 resource:
-  enable_img_embedding: true
   page_decision_enabled: false
   page_reranker_enabled: true
   page_reranker_mode: text_image

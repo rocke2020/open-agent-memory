@@ -52,10 +52,10 @@ oamConfig:
   index:
     embedding_dimensions: 1024
   resource:
-    enable_img_embedding: false
+    library_modalities: [text]
 ```
 
-For an embedding endpoint with no authentication, set `oamConfig.models.embedding.api_key_env: null` and omit `OAM_EMBEDDING_KEY`. For multimodal providers, configure the relevant binding and capabilities, then validate image/PDF indexing against that endpoint. Use the same values and image for migration, API and workers. Keep the embedding model, prefixes and dimensions consistent for an existing database. To change dimensions, create a new database and reindex the originals there. A model change can also require re-embedding when the dimensions match.
+In the 0.3.8 image, `oamConfig.resource.library_modalities: [text]` restricts local image uploads only in the Inspector. An image built from this checkout also enforces the policy in the API. For an embedding endpoint with no authentication, set `oamConfig.models.embedding.api_key_env: null` and omit `OAM_EMBEDDING_KEY`. For multimodal providers, configure the binding with `capabilities: [embeddings, image_embeddings]` and set `oamConfig.resource.library_modalities: [text, image]` to allow image uploads. Validate image/PDF indexing against that endpoint. Use the same values and image for migration, API and workers. Keep the embedding model, prefixes and dimensions consistent for an existing database. To change dimensions, create a new database and reindex the originals there. A model change can also require re-embedding when the dimensions match.
 
 ## 3. Migrate, then grant runtime roles
 

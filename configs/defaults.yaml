@@ -22,9 +22,8 @@ resource:
   plain_text_embedding_opening: false
   # title_text formats Resource passage text with the stored filename and a text prefix.
   passage_embedding_format: plain
-  # Requires image_embeddings. Embed uploaded images and supported figures as pixels.
-  # Also indexes PDF page image/text vectors and eligible whole-text Resource vectors.
-  enable_img_embedding: true
+  # Upload policy only. PDF pages and embedded figures follow models.embedding.capabilities.
+  library_modalities: [text, image]
   # Group usable native PDF text by detected layout with the built-in parser and PDF page indexing.
   pdf_layout_text_grouping: false
   # Use an active decision route to rank eligible Resource pages in Normal recall.

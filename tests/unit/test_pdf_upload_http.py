@@ -395,3 +395,94 @@ def test_pdf_archive_uses_the_default_at_collection_acceptance(
     assert child.pdf_markdown_method == expected
     assert json.loads(child.content_text)["indexing_mode"] == "light"
     assert child.original_bytes == pdf
+
+
+@pytest.fixture
+def image_png():
+    from PIL import Image
+
+    data = BytesIO()
+    Image.new("RGB", (2, 2)).save(data, "PNG")
+    return data.getvalue()
+
+
+@pytest.mark.parametrize("kind", ["file", "url", "markdown"])
+async def test_text_upload_policy_blocks_new_images_but_keeps_receipts_and_pdf_vectors(
+    tmp_path, admission, pdf, image_png, kind
+):
+    binding = "models: {embedding: {capabilities: [embeddings, image_embeddings]}}"
+    if kind == "url":
+        request = {
+            "json": {
+                "input_type": "document_url",
+                "media_type": "image/png",
+                "url": "https://example.test/p.png",
+            }
+        }
+    elif kind == "markdown":
+        request = _file(b"![picture](p.png)", filename="doc.md", media_type="text/markdown")
+        request["files"]["image"] = ("p.png", image_png, "image/png")
+    else:
+        request = _file(image_png, filename="unknown", media_type="application/octet-stream")
+
+    headers = {"Idempotency-Key": "old"}
+    async with _client(tmp_path, binding, fetch=lambda *args, **kw: image_png) as client:
+        first = await client.post(RESOURCE_PATH, headers=headers, **request)
+        assert first.status_code == 202, first.text
+
+    def unexpected_fetch(*args, **kwargs):
+        pytest.fail("image URL was fetched after uploads were disabled")
+
+    async with _client(
+        tmp_path, binding + "\nresource: {library_modalities: [text]}", fetch=unexpected_fetch
+    ) as client:
+        replay = await client.post(RESOURCE_PATH, headers=headers, **request)
+        assert replay.json() == {"operation_id": first.json()["operation_id"], "reused": True}
+        denied = await client.post(RESOURCE_PATH, headers={"Idempotency-Key": "new"}, **request)
+        assert denied.status_code == 422, denied.text
+        assert "Image uploads" in denied.text
+        allowed = await client.post(RESOURCE_PATH, headers={"Idempotency-Key": "pdf"}, **_file(pdf))
+        assert allowed.status_code == 202, allowed.text
+    assert set(admission) == {"old", "pdf"}
+    assert admission["pdf"].generation_id == admission["old"].generation_id
+    assert admission["pdf"].generation_id.endswith("_resource_pages_v1")
+
+
+@pytest.mark.parametrize("cloud", [False, True])
+def test_text_upload_policy_denies_collection_images_and_keeps_pdf(
+    tmp_path, admission, pdf, image_png, cloud
+):
+    from oam.resources.collection_imports import accept_cloud_package
+
+    path = tmp_path / "config.yaml"
+    path.write_text("resource: {library_modalities: [text]}")
+    config = load_config(path).config
+    authority = AuthorizedUser("key", "tenant", "writer", "lin", frozenset({"resource:write"}))
+    archive = BytesIO()
+    with ZipFile(archive, "w") as zipped:
+        zipped.writestr("doc.pdf", pdf)
+        zipped.writestr("pic.png", image_png)
+        if cloud:
+            children = [
+                {
+                    "key": name,
+                    "file": name,
+                    "cloud_source": {
+                        "object_id": name,
+                        "provider": "lark",
+                        "source_url": "https://example.org/doc",
+                        "fetched_at": "2026-10-12T00:00:00Z",
+                    },
+                }
+                for name in ("pic.png", "doc.pdf")
+            ]
+            zipped.writestr("oam-collection.json", json.dumps({"version": 1, "children": children}))
+    connection = Mock(transaction=nullcontext)
+    accept = accept_cloud_package if cloud else accept_archive
+    accept(connection, authority, config, "library", archive.getvalue(), "import")
+    rows = {
+        args[3]: (args[5], args[9])
+        for (sql, args), _ in connection.execute.call_args_list
+        if "INSERT INTO resource_collection_members" in sql and "VALUES" in sql
+    }
+    assert rows == {"doc.pdf": (pdf, "pending"), "pic.png": (b"", "denied")}

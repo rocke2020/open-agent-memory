@@ -159,8 +159,10 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 | HTML、PDF、Word（DOC/DOCX/DOCM）、RTF、EPUB、ODT、ODG | HTML 文本块、PDF 物理页、文档块、电子书章节或绘图页面。 |
 | CSV、XLS、XLSX、XLSM、XLSB、ODS | CSV 记录或工作表单元格范围。可索引缓存值和可用的公式表达式，无需执行公式。 |
 | PPT、PPTX、PPTM、PPS、PPSX、PPSM、POT、ODP | 物理幻灯片及其中的文本范围或插图。 |
-| PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。视觉索引需要支持图像的嵌入模型，并启用 `resource.enable_img_embedding: true`。系统拒绝 SVG 外部资源与活动内容。 |
+| PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。像素索引需要嵌入绑定声明 `image_embeddings`。系统拒绝 SVG 外部资源与活动内容。 |
 | MP3、WAV、Ogg、FLAC、AAC、M4A、Opus、AC-3 | 语音转写段落携带原录音上的毫秒范围，包含 `start_ms`，不含 `end_ms`。同一音频片段拆出的文本块共享此范围。 |
+
+当前源码中，资料库上传策略为 `[text]` 时，新建或修订独立图像、图像 URL 或附带配图文件的 Markdown 会返回 HTTP 422。集合中的图像文件标记为 `denied`。文档内嵌图像和 PDF 页面仍可建立索引。0.3.8 仅在网页限制本地图像上传。
 
 PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 请求中添加 `"pdf_markdown_method":"vlm"`（也可选 `"local"` 或 `"mineru"`）。所选方法应用于全部物理页。未指定时采用当前集合的 PDF 读取设置，未保存覆盖值时使用 `resource.pdf_markdown_method`，内置默认值为 `local`。轻量模式将继承的 `vlm` 改为 `local`，并拒绝上传时显式指定的 `vlm`。日后的手动转换是独立请求。OAM 按原件版本记录方法，返回接收回执，并在后台处理各页。资源详情中的 `pdf_markdown` 用于查看页数发现、进度和失败状态。
 

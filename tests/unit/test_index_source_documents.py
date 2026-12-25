@@ -836,9 +836,6 @@ def test_pdf_opt_in_indexes_whole_page_and_layout_in_existing_generation():
 def test_page_index_with_text_only_embedding_keeps_native_pdf_searchable(add_image_capability):
     original = (MEDICAL_FIXTURES / "bilingual/en-native.pdf").read_bytes()
     store = MemoryStore(content=original, media_type="application/pdf")
-    store.config = store.config.model_copy(
-        update={"resource": store.config.resource.model_copy(update={"enable_img_embedding": True})}
-    )
     store.generation_id = "gen_fixture_text_only_resource_pages_v1"
     if add_image_capability:
         store.config = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
@@ -1040,7 +1037,6 @@ def test_oversized_text_page_keeps_its_original_searchable_passages():
     store.config = store.config.model_copy(
         update={
             "models": IMAGE_EMBEDDING_MODELS,
-            "resource": store.config.resource.model_copy(update={"enable_img_embedding": True}),
         }
     )
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
@@ -1085,12 +1081,11 @@ def test_page_embedding_generation_publishes_vectors_without_extra_citations(
     store = PageStore(content=content, media_type=media_type)
     store.page_embeddings = []
     base = store.config.model_copy(update={"models": IMAGE_EMBEDDING_MODELS})
-    disabled = base.model_copy(
-        update={"resource": base.resource.model_copy(update={"enable_img_embedding": False})}
+    store.config = base.model_copy(
+        update={"resource": base.resource.model_copy(update={"library_modalities": ("text",)})}
     )
-    store.config = base
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
-    assert store.generation_id != index_generation(disabled, IMAGE_EMBEDDING_ENV)
+    assert store.generation_id == index_generation(base, IMAGE_EMBEDDING_ENV)
 
     models = PageModels()
     models.embedding_admission = replace(
@@ -1129,9 +1124,7 @@ def test_resource_page_embeddings_share_visual_render_pixel_allowance(monkeypatc
     store.config = store.config.model_copy(
         update={
             "models": IMAGE_EMBEDDING_MODELS,
-            "resource": store.config.resource.model_copy(
-                update={"enable_img_embedding": True, "max_total_pixels": 100}
-            ),
+            "resource": store.config.resource.model_copy(update={"max_total_pixels": 100}),
         }
     )
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)
@@ -2956,16 +2949,14 @@ def test_uploaded_text_cites_original_location(filename, body, expected_heading,
 
 
 @pytest.mark.parametrize("enabled", [True, False])
-def test_image_upload_switch_selects_pixel_embedding_or_vision_text(enabled):
+def test_embedding_capability_selects_pixel_embedding_or_vision_text(enabled):
     png = BytesIO()
     Image.new("RGB", (20, 20), "red").save(png, "PNG")
     store = MemoryStore(content=png.getvalue(), media_type="image/png")
     store.config = store.config.model_copy(
         update={
-            "models": IMAGE_EMBEDDING_MODELS,
-            "resource": store.config.resource.model_copy(
-                update={"enable_img_embedding": enabled, "generate_abstract": False}
-            ),
+            "models": IMAGE_EMBEDDING_MODELS if enabled else ModelsConfig(),
+            "resource": store.config.resource.model_copy(update={"generate_abstract": False}),
         }
     )
     store.generation_id = index_generation(store.config, IMAGE_EMBEDDING_ENV)

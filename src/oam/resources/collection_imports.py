@@ -224,6 +224,7 @@ def process_remote_collection(store):
             provenance,
             bool(getattr(children, "limited", False)),
             getattr(children, "reason", None),
+            allow_images=request.get("allow_images", True),
         )
         connection.execute(
             "UPDATE resource_collection_requests SET sealed=true,request='{}'::jsonb "
@@ -317,6 +318,7 @@ def _accept_prepared(
             prepare_resource=prepare_resource,
         )
         if not receipt.reused:
+            allow_images = "image" in config.resource.library_modalities
             if remote_request is not None:
                 connection.execute(
                     "INSERT INTO resource_collection_requests(tenant_id,user_id,operation_id,"
@@ -326,7 +328,7 @@ def _accept_prepared(
                         authority.tenant_id,
                         authority.user_id,
                         receipt.operation_id,
-                        Jsonb(remote_request),
+                        Jsonb({**remote_request, "allow_images": allow_images}),
                     ),
                 )
                 connection.execute(
@@ -345,12 +347,22 @@ def _accept_prepared(
                     provenance,
                     limited,
                     limited_reason,
+                    allow_images=allow_images,
                 )
         return {"operation_id": receipt.operation_id, "reused": receipt.reused}
 
 
 def _write_members(
-    connection, authority, source_id, receipt, prepared, provenance, limited, limited_reason
+    connection,
+    authority,
+    source_id,
+    receipt,
+    prepared,
+    provenance,
+    limited,
+    limited_reason,
+    *,
+    allow_images,
 ):
     connection.execute(
         "UPDATE operations SET stage_state=stage_state||%s::jsonb WHERE tenant_id=%s "
@@ -369,6 +381,13 @@ def _write_members(
         ),
     )
     for child, media, error in prepared:
+        details = provenance.get(child.key, {})
+        outcome = details.get("outcome", "skipped" if error else "pending")
+        content = child.content
+        if not allow_images and media.startswith("image/"):
+            content, outcome, error = b"", "denied", "image_uploads_disabled"
+            if "outcome" in details:
+                details = {**details, "outcome": outcome}
         connection.execute(
             "INSERT INTO resource_collection_members(tenant_id,user_id,operation_id,"
             "child_key,"
@@ -381,13 +400,13 @@ def _write_members(
                 receipt.operation_id,
                 child.key,
                 member_source_id(source_id, child.key),
-                child.content,
+                content,
                 media,
-                provenance.get(child.key, {}).get("filename", child.key),
+                details.get("filename", child.key),
                 child.sha256,
-                provenance.get(child.key, {}).get("outcome", "skipped" if error else "pending"),
+                outcome,
                 error,
-                Jsonb(provenance.get(child.key, {})),
+                Jsonb(details),
             ),
         )
     # Discovery omissions are reported; existing child sources remain untouched.

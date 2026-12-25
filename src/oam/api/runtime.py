@@ -1644,6 +1644,14 @@ class DatabaseRuntime:
                 + original
             )
         request_hash = hashlib.sha256(request_bytes).digest()
+        image_blocked = "image" not in self.config.resource.library_modalities and (
+            stored_media_type.startswith("image/") or bool(markdown_images)
+        )
+
+        def check_upload_policy() -> None:
+            if image_blocked:
+                raise ValueError("Image uploads are disabled for this Library.")
+
         # Honor earlier receipts before fetching or applying a changed server default.
         if isinstance(body, RetainURLDocument):
             with self.pool.connection() as connection:
@@ -1673,11 +1681,12 @@ class DatabaseRuntime:
                     idempotency_key=idempotency_key,
                     request_hash=request_hash,
                     max_pending_per_user=None
-                    if conflicting_method
+                    if conflicting_method or image_blocked
                     else self.config.queue.max_pending_per_user,
                 )
                 if prior is not None:
                     return self._retain_response(connection, authority, prior)
+            check_upload_policy()
             if conflicting_method:
                 raise ValueError("light indexing does not support pdf_markdown_method=vlm")
             original = self.url_fetcher(
@@ -1689,6 +1698,7 @@ class DatabaseRuntime:
         content_hash = hashlib.sha256(original).hexdigest()
 
         def prepare_resource(command: AcceptSource, config: OAMConfig) -> AcceptSource:
+            check_upload_policy()
             indexing_mode = body.indexing_mode or config.resource.indexing_mode
             method = pdf_markdown_method
             if indexing_mode == "light" and method == "vlm":

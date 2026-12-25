@@ -62,8 +62,6 @@ models:
   embedding:
     protocol: kinfra_multimodal
     capabilities: [embeddings, image_embeddings]
-resource:
-  enable_img_embedding: true
 ```
 
 The protocol sends one text or one PNG with an optional caption. TokenHub returns one vector for the combined content. OAM sends independent inputs separately and checkpoints each indexing result. Run `oam preflight --config <operator.yaml>` to verify text and image embeddings against the configured endpoint, key and vector width. Reported `image_tokens` are included in `input_tokens`.
@@ -98,7 +96,7 @@ Existing-fact extraction context is enabled by default alongside message groupin
 
 ### Model generation
 
-OAM loads [packaged defaults](../configs/defaults.yaml), then overlays the default operator file and a separately selected file when present. OAM looks for the default operator file in the working directory as `configs/oam.yaml`, then in the checkout, then in the installed package. Select a separate YAML with `--config` or `OAM_CONFIG`. Later files override individual keys and inherit omitted keys. At CLI startup, inherited process variables take precedence and `./.env` fills only missing variables. Environment variables supply the PostgreSQL DSNs, deployment credentials such as `OAM_ROOT_API_KEY` and `OAM_OPERATOR_API_KEY`, model identifiers selected through `model_env`, model endpoint/key values referenced by the selected binding, operator secret-handoff destinations, and an optional alternate config path. `OAM_LIBRARY_MODALITIES` explicitly overrides the Library embedding modality settings when set. [Configuration reference](../configs/README.md#common-operator-tasks)
+OAM loads [packaged defaults](../configs/defaults.yaml), then overlays the default operator file and a separately selected file when present. OAM looks for the default operator file in the working directory as `configs/oam.yaml`, then in the checkout, then in the installed package. Select a separate YAML with `--config` or `OAM_CONFIG`. Later files override individual keys and inherit omitted keys. At CLI startup, inherited process variables take precedence and `./.env` fills only missing variables. Environment variables supply the PostgreSQL DSNs, deployment credentials such as `OAM_ROOT_API_KEY` and `OAM_OPERATOR_API_KEY`, model identifiers selected through `model_env`, model endpoint/key values referenced by the selected binding, operator secret-handoff destinations, and an optional alternate config path. In this checkout, `OAM_LIBRARY_MODALITIES` overrides only the Library upload policy. In 0.3.8 it also changes the embedding capabilities. [Configuration reference](../configs/README.md#common-operator-tasks)
 
 API and worker commands reject missing or malformed required PostgreSQL connection strings and unresolved enabled model bindings before starting their services. Migration validates only its migration connection configuration; it does not require model credentials. Startup validation performs no model calls. Optional `oam preflight` resolves VLM settings and probes the configured embedding, reranking, and decision endpoints.
 

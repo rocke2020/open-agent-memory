@@ -5283,6 +5283,10 @@
         body.append("original", selected);
         if (!imagesField.hidden) for (const image of images.files) body.append("image", image);
       } else if (method.value === "url") {
+        if (!state.libraryImages && /^image\//i.test(media.value.trim())) {
+          status(msg("Image uploads are disabled for this Library."), true);
+          return;
+        }
         headers["Content-Type"] = "application/json";
         body = JSON.stringify({ ...metadata, input_type: "document_url", media_type: media.value, url: url.value });
       } else {

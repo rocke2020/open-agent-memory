@@ -512,3 +512,14 @@ def test_markdown_upload_includes_selected_images(upload_form):
     assert len(writes) == 1
     assert b'name="original"; filename="story.md"' in writes[0]
     assert b'name="image"; filename="story.png"' in writes[0] and PNG in writes[0]
+
+
+@pytest.mark.parametrize("upload_form", [["text"]], indirect=True)
+def test_text_only_library_blocks_image_url_before_upload(upload_form):
+    page, writes = upload_form
+    page.locator("#detail select").first.select_option("url")
+    page.get_by_label("HTTPS URL", exact=True).fill("https://example.org/image.png")
+    page.get_by_label("Declared media type").fill("image/png")
+    page.get_by_role("button", name="Create Resource").click()
+    playwright.expect(page.locator("#status")).to_contain_text("Image uploads", timeout=1500)
+    assert not writes

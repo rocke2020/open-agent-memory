@@ -109,7 +109,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 
 填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需启用认证，请在新数据库首次启动前用 `openssl rand -hex 24` 生成密钥并设为 `OAM_ROOT_API_KEY`。此密钥可访问租户内的任意集合，只应由管理员或核验集合访问权限的可信应用保管。请为个人 Agent [签发用户密钥](../docs/zh/api.md#2-管理)。新用户使用 `POST /v1/users`，已有用户使用 `POST /v1/credentials` 并指定 `user_id`。已有密钥的数据库继续进行 API 认证。还可[单独设置 Inspector 网页访问密钥](../docs/zh/authentication.md#单独设置-inspector-登录密钥)，让可信用户访问已有集合而无需共享根密钥。
 
-内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。`resource.enable_img_embedding` 默认为 `true`。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
+内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
 ```bash
 docker run -d --name oam-standalone --stop-timeout 120 \

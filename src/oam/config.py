@@ -79,7 +79,6 @@ class ResourceConfig(FrozenModel):
         "text",
         "image",
     )
-    enable_img_embedding: StrictBool = True
     pdf_layout_text_grouping: StrictBool = False
     page_decision_enabled: StrictBool = True
     page_reranker_enabled: StrictBool = False
@@ -645,11 +644,7 @@ class OAMConfig(FrozenModel):
     @property
     def resource_page_embeddings_enabled(self) -> bool:
         embedding = self.models.embedding
-        return (
-            self.resource.enable_img_embedding
-            and embedding is not None
-            and ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities
-        )
+        return embedding is not None and ModelCapability.IMAGE_EMBEDDINGS in embedding.capabilities
 
     def for_insight_source_batch(self) -> OAMConfig:
         """Apply source-batch packing limits without changing L1 or target lookup limits."""
@@ -696,18 +691,25 @@ class ResolvedConfig:
 def load_config(
     path: str | Path, *, environment: Mapping[str, str] | None = None
 ) -> ResolvedConfig:
-    """Resolve operator files and the Library embedding modality override."""
+    """Resolve operator files and the Library upload policy override."""
     source_path = Path(path).expanduser().resolve()
     operator_path = paths.default_config_path()
     defaults = _read_config_mapping(paths.config_defaults_path())
     operator_values = _overlay_config(defaults, _read_config_mapping(operator_path))
+    legacy_images = _pop_legacy_image_switch(operator_values)
     try:
         config = OAMConfig.model_validate(operator_values)
         if source_path != operator_path.resolve():
             selected_values = _read_config_mapping(source_path)
+            legacy_images = _pop_legacy_image_switch(selected_values, legacy_images)
             config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
+    if not legacy_images and config.resource_page_embeddings_enabled:
+        raise ConfigurationError(
+            "Remove resource.enable_img_embedding or resource.index_page_embeddings. "
+            "For text only, omit image_embeddings from models.embedding.capabilities."
+        )
     runtime_environment = os.environ if environment is None else environment
     config = _with_library_modalities(config, runtime_environment.get("OAM_LIBRARY_MODALITIES", ""))
     canonical = json.dumps(
@@ -730,23 +732,21 @@ def _with_library_modalities(config: OAMConfig, value: str) -> OAMConfig:
     if modalities not in (["text"], ["image", "text"]):
         raise ConfigurationError("OAM_LIBRARY_MODALITIES must be text or text,image")
 
-    images = "image" in modalities
-    embedding = config.models.embedding
-    models = config.models
-    if embedding is not None:
-        capabilities = embedding.capabilities - {ModelCapability.IMAGE_EMBEDDINGS}
-        if images:
-            capabilities |= {ModelCapability.IMAGE_EMBEDDINGS}
-        models = models.model_copy(
-            update={"embedding": embedding.model_copy(update={"capabilities": capabilities})}
-        )
     resource = config.resource.model_copy(
-        update={
-            "library_modalities": ("text", "image") if images else ("text",),
-            "enable_img_embedding": images,
-        }
+        update={"library_modalities": ("text", "image") if "image" in modalities else ("text",)}
     )
-    return config.model_copy(update={"models": models, "resource": resource})
+    return config.model_copy(update={"resource": resource})
+
+
+def _pop_legacy_image_switch(values: dict, inherited: bool = True) -> bool:
+    # Preserve YAML precedence for old opt-outs without adding a runtime switch.
+    resource = values.get("resource")
+    if not isinstance(resource, dict):
+        return inherited
+    value = resource.pop("enable_img_embedding", resource.pop("index_page_embeddings", inherited))
+    if not isinstance(value, bool):
+        raise ConfigurationError("Legacy resource.enable_img_embedding must be a boolean")
+    return value
 
 
 def _read_config_mapping(path: Path) -> dict:
@@ -759,14 +759,8 @@ def _read_config_mapping(path: Path) -> dict:
     if not isinstance(raw, dict):
         raise ConfigurationError("OAM config must be a YAML mapping")
     resource = raw.get("resource")
-    if isinstance(resource, dict):
-        # Resolve names within each file so an old override can supersede a packaged default.
-        for old, current in (
-            ("index_page_embeddings", "enable_img_embedding"),
-            ("pdf_layout_embeddings", "pdf_layout_text_grouping"),
-        ):
-            if old in resource:
-                resource.setdefault(current, resource.pop(old))
+    if isinstance(resource, dict) and "pdf_layout_embeddings" in resource:
+        resource.setdefault("pdf_layout_text_grouping", resource.pop("pdf_layout_embeddings"))
     return raw
 
 

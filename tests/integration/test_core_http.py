@@ -816,7 +816,7 @@ async def test_structured_native_pdf_late_detail_reaches_fast_and_normal_context
     values = yaml.safe_load((ROOT / "configs/defaults.yaml").read_text())
     values["chunk"]["ingestion"]["target_estimated_tokens"] = 512
     values["chunk"]["ingestion"]["max_estimated_tokens"] = 1024
-    values["resource"]["enable_img_embedding"] = index_pages
+    values["resource"]["library_modalities"] = ["text"]
     values["resource"]["pdf_layout_text_grouping"] = use_layout
     if index_pages:
         values["models"]["embedding"]["capabilities"].append("image_embeddings")
@@ -1655,20 +1655,20 @@ async def test_partial_pdf_page_requires_explicit_partial_recall(
 
 
 @pytest.mark.parametrize(
-    ("image_capable", "explicit_off"), [(False, False), (True, False), (True, True)]
+    ("image_capable", "restrict_uploads"), [(False, False), (True, False), (True, True)]
 )
 async def test_resource_without_abstract_binding_completes_and_is_recalled(
-    core_database, tmp_path, image_capable, explicit_off
+    core_database, tmp_path, image_capable, restrict_uploads
 ):
     from oam.config import load_config
     from oam.workers.index_source import process_one
 
     dsn, _, headers = core_database
-    index_pages = image_capable and not explicit_off
+    index_pages = image_capable
     path = tmp_path / "resources.yaml"
     path.write_text(
         "resource:\n  generate_abstract: false\n"
-        + ("  enable_img_embedding: false\n" if explicit_off else "")
+        + ("  library_modalities: [text]\n" if restrict_uploads else "")
         + "models:\n  reasoning_effort:\n    abstract: null\n"
         + (
             "  embedding:\n    capabilities: [embeddings, image_embeddings]\n"
