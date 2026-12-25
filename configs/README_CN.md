@@ -365,6 +365,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `database` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
+| `database.migrate_on_startup` | 布尔值 | `false` | API 启动时使用 `database.migration_dsn_env` 指定的连接执行迁移和凭据初始化。独立工作进程不执行迁移。 |
 | `database.require_rls` | 布尔值 | `false` | 为 `true` 时，在启动时要求 API 和 worker 内容连接强制执行 PostgreSQL 行级安全（RLS）。`false` 允许运行期只依赖应用层隔离。两种设置下，PostgreSQL 都按运行期角色决定是否执行 RLS 策略。 |
 | `database.migration_dsn_env` | 字符串长度 ≥ 1 | `"OAM_MIGRATION_DSN"` | 保存数据库模式迁移及特权向量索引维护所用 DSN 的环境变量名。 |
 | `database.api_dsn_env` | 字符串长度 ≥ 1 | `"OAM_API_DSN"` | API 内容访问 DSN 的环境变量名。 |

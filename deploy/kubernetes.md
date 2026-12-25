@@ -6,6 +6,8 @@ Deploy the standard OAM image as two API pods and two worker pods. The API serve
 
 **API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
+For a console deployment with automatic migration during API startup, use the [0.3.9 native Kubernetes manifests](oam/README.md). The Helm procedure below keeps migration credentials in a separate Job.
+
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 
 The chart at `deploy/helm/oam` follows Hindsight’s separate API and worker workloads and support for existing Kubernetes Secrets. OAM workers use a Deployment because they can reclaim work through PostgreSQL under a new worker identity. OAM uses a separate migration Job and database credentials for each runtime role. [Hindsight Helm chart](https://github.com/vectorize-io/hindsight/tree/605f5a9b51ca84a01efe8785b1323ee8170b7ba4/helm/hindsight)

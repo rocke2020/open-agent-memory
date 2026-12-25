@@ -3,16 +3,18 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import logging
 import os
 import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 
 import psycopg
 
-from oam.config import MAX_EMBEDDING_DIMENSIONS, ConfigurationError, load_config
+from oam.config import MAX_EMBEDDING_DIMENSIONS, ConfigurationError, OAMConfig, load_config
 from oam.db.ann import HALFVEC_HNSW_MAX, VECTOR_HNSW_MAX
 from oam.paths import default_config_path, default_migration_directory
 from oam.startup import validate_startup_environment
@@ -190,7 +192,31 @@ def migrate_from_environment(config_path: str | Path) -> int:
     except ConfigurationError:
         print("invalid OAM configuration", file=sys.stderr)
         return 2
-    dsn_environment_name = resolved.config.database.migration_dsn_env
+    return _migrate(resolved.config)
+
+
+def migrate_before_api_start(config: OAMConfig) -> None:
+    """Finish schema and bootstrap before a runtime connection can use them."""
+    started = monotonic()
+    result = _migrate(config)
+    print(
+        json.dumps(
+            {
+                "stage": "database_migration",
+                "component": "api",
+                "outcome": "failed" if result else "complete",
+                "duration_ms": round((monotonic() - started) * 1000),
+            }
+        ),
+        file=sys.stderr,
+        flush=True,
+    )
+    if result:
+        raise ConfigurationError("API startup migration or credential bootstrap failed")
+
+
+def _migrate(config: OAMConfig) -> int:
+    dsn_environment_name = config.database.migration_dsn_env
     dsn = os.environ.get(dsn_environment_name)
     if not dsn:
         print(
@@ -199,13 +225,24 @@ def migrate_from_environment(config_path: str | Path) -> int:
         )
         return 2
     try:
-        validate_startup_environment(resolved.config, os.environ, command="migrate")
+        validate_startup_environment(config, os.environ, command="migrate")
     except ConfigurationError as error:
         print(str(error), file=sys.stderr)
         return 2
-    configured_root = os.environ.get(resolved.config.auth.root_key_env)
+    configured_root = os.environ.get(config.auth.root_key_env)
     if configured_root == "":
-        print(f"{resolved.config.auth.root_key_env} cannot be empty", file=sys.stderr)
+        print(f"{config.auth.root_key_env} cannot be empty", file=sys.stderr)
+        return 2
+    # Bootstrap hashes the exact value, but a bearer header cannot preserve outer whitespace.
+    if configured_root is not None and (
+        configured_root != configured_root.strip()
+        or "\r" in configured_root
+        or "\n" in configured_root
+    ):
+        print(
+            f"{config.auth.root_key_env} must be a single line without surrounding whitespace",
+            file=sys.stderr,
+        )
         return 2
     if configured_root is not None and os.environ.get("OAM_BOOTSTRAP_OUTPUT"):
         print("choose a supplied root key or an output destination", file=sys.stderr)
@@ -214,16 +251,20 @@ def migrate_from_environment(config_path: str | Path) -> int:
         apply_migrations(
             dsn,
             default_migration_directory(),
-            embedding_dimensions=resolved.config.index.embedding_dimensions,
+            embedding_dimensions=config.index.embedding_dimensions,
         )
+        return _bootstrap(config, dsn, configured_root)
     except (MigrationError, OSError, psycopg.Error):
         print("PostgreSQL migration failed", file=sys.stderr)
         return 1
-    from oam.auth.bootstrap import bootstrap_from_environment
+
+
+def _bootstrap(config: OAMConfig, dsn: str, configured_root: str | None) -> int:
+    from oam.auth.bootstrap import bootstrap_with_dsn
 
     if (
         configured_root is None
-        and resolved.config.auth.mode in (None, "standalone")
+        and config.auth.mode in (None, "standalone")
         and not os.environ.get("OAM_BOOTSTRAP_OUTPUT")
     ):
         with psycopg.connect(dsn) as connection:
@@ -252,4 +293,4 @@ def migrate_from_environment(config_path: str | Path) -> int:
                     return 0
                 print("keyed database has no active root credential", file=sys.stderr)
                 return 1
-    return bootstrap_from_environment(config_path)
+    return bootstrap_with_dsn(dsn, config.auth.root_key_env)

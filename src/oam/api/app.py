@@ -127,6 +127,7 @@ from oam.db.conversation_batching import (
 )
 from oam.db.inspection import INSPECTION_PAGE_SIZE, MemoryNotFound, SourcePolicyChanged
 from oam.db.memory_settings import MemorySettingsConflict, MemorySettingsInvalid
+from oam.db.migrations import migrate_before_api_start
 from oam.db.pdf_renditions import PdfReplacementConflict
 from oam.db.queue_admission import QueueAdmissionFull
 from oam.db.sources import IdempotencyConflict, SourceNotFound, SourceVersionConflict
@@ -293,6 +294,8 @@ def create_app(
         nonlocal web_login
         try:
             if owned_runtime is not None:
+                if resolved.config.database.migrate_on_startup:
+                    migrate_before_api_start(resolved.config)
                 owned_runtime.open()
                 if configured_root is not None:
                     root = owned_runtime.active_credential(configured_root)

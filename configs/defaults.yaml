@@ -343,6 +343,8 @@ lease:
   shutdown_seconds: 90
 
 database:
+  # Run migrations and bootstrap with the migration DSN before opening the API pool.
+  migrate_on_startup: false
   # Require forced row-level security on API and worker content connections.
   require_rls: false
   # Environment-variable name for the migration and vector-index maintenance DSN.

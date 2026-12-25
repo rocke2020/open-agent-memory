@@ -89,8 +89,12 @@ def bootstrap_from_environment(config_path: str | Path) -> int:
     except ConfigurationError as error:
         print(str(error), file=sys.stderr)
         return 2
+    return bootstrap_with_dsn(dsn, load_config(config_path).config.auth.root_key_env)
+
+
+def bootstrap_with_dsn(dsn: str, root_key_env: str) -> int:
+    """Use the same migration connection settings for the first credential."""
     output = os.environ.get("OAM_BOOTSTRAP_OUTPUT")
-    root_key_env = load_config(config_path).config.auth.root_key_env
     provided_secret = os.environ.get(root_key_env)
     if provided_secret == "":
         print(f"{root_key_env} cannot be empty", file=sys.stderr)

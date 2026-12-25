@@ -365,6 +365,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `database` | object | mapping | Nested settings. Child fields follow. |
+| `database.migrate_on_startup` | boolean | `false` | Run migrations and bootstrap before API startup using `database.migration_dsn_env`. Dedicated workers never migrate. |
 | `database.require_rls` | boolean | `false` | Require forced PostgreSQL row-level security on API and worker-content connections at startup. `false` allows application-only isolation. PostgreSQL applies its policies according to the runtime role in both modes. |
 | `database.migration_dsn_env` | string length ≥ 1 | `"OAM_MIGRATION_DSN"` | Environment variable holding the DSN for schema migrations and privileged vector-index maintenance. |
 | `database.api_dsn_env` | string length ≥ 1 | `"OAM_API_DSN"` | Environment-variable name holding API database DSN. |

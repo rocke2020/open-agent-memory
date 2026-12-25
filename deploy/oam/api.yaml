@@ -1,0 +1,87 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: oam-config
+data:
+  operator.yaml: |
+    auth:
+      mode: standalone
+    database:
+      migrate_on_startup: true
+      require_rls: true
+    worker:
+      embedded_enabled: false
+    index:
+      embedding_dimensions: 2048
+    models:
+      embedding:
+        protocol: kinfra_multimodal
+        capabilities: [embeddings, image_embeddings]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oam-api
+spec:
+  replicas: 1
+  progressDeadlineSeconds: 1860
+  selector:
+    matchLabels: {app: oam-api}
+  template:
+    metadata:
+      labels: {app: oam-api}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 90
+      containers:
+        - name: api
+          image: ghcr.io/rocke2020/open-agent-memory:0.3.9
+          args: [api, --host, "0.0.0.0"]
+          ports:
+            - {name: http, containerPort: 17333}
+          env:
+            - name: OAM_CONFIG
+              value: /etc/oam/operator.yaml
+            - name: OAM_MIGRATION_DSN
+              valueFrom:
+                secretKeyRef: {name: oam-migration, key: OAM_MIGRATION_DSN}
+            - name: OAM_API_DSN
+              valueFrom:
+                secretKeyRef: {name: oam-api-db, key: OAM_API_DSN}
+            - name: OAM_ROOT_API_KEY
+              valueFrom:
+                secretKeyRef: {name: oam-inspector, key: OAM_ROOT_API_KEY}
+            - name: OAM_WEB_ACCESS_KEY
+              valueFrom:
+                secretKeyRef: {name: oam-inspector, key: OAM_WEB_ACCESS_KEY}
+          envFrom:
+            - secretRef: {name: oam-models}
+          volumeMounts:
+            - {name: config, mountPath: /etc/oam/operator.yaml, subPath: operator.yaml, readOnly: true}
+            - {name: db-ca, mountPath: /etc/oam/db-ca, readOnly: true}
+          startupProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+            failureThreshold: 180
+          readinessProbe:
+            httpGet: {path: /health/ready, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 6
+          livenessProbe:
+            httpGet: {path: /health/live, port: http}
+            periodSeconds: 10
+      volumes:
+        - name: config
+          configMap: {name: oam-config}
+        - name: db-ca
+          configMap: {name: oam-db-ca}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: oam-api
+spec:
+  type: ClusterIP
+  selector: {app: oam-api}
+  ports:
+    - {name: http, port: 17333, targetPort: http}

@@ -8,7 +8,7 @@ The standard `open-agent-memory` image runs the API, Memory Inspector, worker an
 
 For a first installation, [Your first useful memory](../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
 
-For a company Kubernetes deployment, use the [Helm guide](kubernetes.md) for separate API and worker replicas, managed PostgreSQL and external model services.
+For Kubernetes, use the [0.3.9 native manifests with API startup migration](oam/README.md), or the [Helm guide](kubernetes.md) with a separate migration Job.
 
 ## API and worker roles
 

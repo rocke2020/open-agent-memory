@@ -23,17 +23,56 @@ ROOT = Path(__file__).parents[2]
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture
-def isolated_auth_database(synthetic_model_environment):
+def _empty_auth_database():
     dsn = os.environ.get("OAM_TEST_POSTGRES_DSN")
     if not dsn or os.environ.get("OAM_TEST_POSTGRES_ISOLATED") != "1":
         pytest.skip("requires an explicitly isolated PostgreSQL test database")
     database_name = "oam_auth_modes_" + uuid4().hex
     with psycopg.connect(dsn, autocommit=True) as administrator:
         administrator.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(database_name)))
-    selected_dsn = make_conninfo(dsn, dbname=database_name)
-    apply_migrations(selected_dsn, ROOT / "migrations")
-    return selected_dsn
+    return make_conninfo(dsn, dbname=database_name)
+
+
+@pytest.fixture
+def isolated_auth_database(synthetic_model_environment):
+    empty_auth_database = _empty_auth_database()
+    apply_migrations(empty_auth_database, ROOT / "migrations")
+    return empty_auth_database
+
+
+async def test_api_migrates_empty_database_before_capacity_and_preserves_root_on_restart(
+    synthetic_model_environment, monkeypatch, tmp_path
+):
+    empty_auth_database = _empty_auth_database()
+    path = tmp_path / "operator.yaml"
+    path.write_text(
+        "auth: {mode: standalone}\n"
+        "database: {migrate_on_startup: true, migration_dsn_env: TEST_OPERATOR_DSN}\n"
+        "index: {embedding_dimensions: 2048}\n"
+    )
+    root = f"test-root-{uuid4().hex}"
+    monkeypatch.setenv("OAM_ROOT_API_KEY", root)
+    monkeypatch.setenv("OAM_WEB_ACCESS_KEY", uuid4().hex)
+    monkeypatch.delenv("OAM_BOOTSTRAP_OUTPUT", raising=False)
+    monkeypatch.setenv("TEST_OPERATOR_DSN", empty_auth_database)
+    monkeypatch.setenv("OAM_API_DSN", make_conninfo(empty_auth_database, options="-c role=oam_api"))
+    for _ in range(2):
+        app = create_app(path, bind_host="0.0.0.0")
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            ready = (await client.get("/health/ready")).json()
+            assert ready["ready"] and ready["schema"] == "current"
+            assert (await client.get("/v1/capabilities")).json()["auth_mode"] == "shared_key"
+            assert (await client.get("/v1/users")).status_code == 401
+            response = await client.get("/v1/users", headers={"Authorization": f"Bearer {root}"})
+            assert response.status_code == 200 and response.json()["items"] == []
+    with psycopg.connect(empty_auth_database) as db:
+        assert db.execute("SELECT count(*) FROM credentials").fetchone() == (1,)
+        assert db.execute("SELECT embedding_dimensions FROM index_settings").fetchone() == (2048,)
 
 
 @pytest.fixture

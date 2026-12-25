@@ -16,7 +16,7 @@ from httpcore._sync import http11
 from oam.api.app import create_app
 from oam.api.runtime import DatabaseRuntime
 from oam.cli import main
-from oam.config import load_config
+from oam.config import ConfigurationError, load_config
 from oam.db.migrations import load_migrations
 from oam.startup import validate_startup_environment
 
@@ -162,6 +162,44 @@ def test_migration_command_rejects_malformed_database_without_exposing_credentia
     output = capsys.readouterr()
     assert "OAM_MIGRATION_DSN" in output.err
     assert "credential-must-stay-private" not in output.out + output.err
+
+
+@pytest.mark.parametrize("failure", ["missing", "malformed", "root_newline", "sql", "bootstrap"])
+async def test_startup_migration_failure_never_opens_runtime_or_exposes_secrets(
+    tmp_path, startup_environment, monkeypatch, capsys, failure
+):
+    path = runtime_config(tmp_path)
+    with path.open("a") as stream:
+        stream.write("database: {migrate_on_startup: true}\n")
+    monkeypatch.setenv("OAM_API_DSN", "dbname=runtime")
+    monkeypatch.delenv("OAM_BOOTSTRAP_OUTPUT", raising=False)
+    monkeypatch.delenv("OAM_WEB_ACCESS_KEY", raising=False)
+    if failure == "root_newline":
+        monkeypatch.setenv("OAM_ROOT_API_KEY", "private-value\n")
+    if failure != "missing":
+        key = "invalid_option" if failure == "malformed" else "dbname"
+        monkeypatch.setenv("OAM_MIGRATION_DSN", f"{key}=private-value")
+    calls = []
+
+    def apply(dsn, *args, **kwargs):
+        calls.append(dsn)
+        if failure == "sql":
+            raise psycopg.Error(dsn)
+
+    def connect(dsn, **kwargs):
+        raise psycopg.Error(dsn)
+
+    monkeypatch.setattr("oam.db.migrations.apply_migrations", apply)
+    monkeypatch.setattr(psycopg, "connect", connect)
+    monkeypatch.setattr(DatabaseRuntime, "open", lambda self: pytest.fail("runtime opened"))
+    app = create_app(path)
+    with pytest.raises(ConfigurationError, match="startup migration") as error:
+        async with app.router.lifespan_context(app):
+            pytest.fail("API started")
+    output = capsys.readouterr()
+    assert calls == (["dbname=private-value"] if failure in ("sql", "bootstrap") else [])
+    assert '"outcome": "failed"' in output.err
+    assert "private-value" not in output.out + output.err + str(error.value)
 
 
 def test_disabled_features_do_not_require_their_model_bindings(tmp_path, startup_environment):

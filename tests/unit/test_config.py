@@ -359,6 +359,7 @@ def test_unknown_configuration_keys_fail_closed(tmp_path: Path) -> None:
 def test_canonical_config_has_one_owner_for_database_auth_and_work_limits() -> None:
     config = load_config(REPOSITORY_ROOT / "configs" / "oam.yaml").config
 
+    assert config.database.migrate_on_startup is False
     assert config.database.migration_dsn_env == "OAM_MIGRATION_DSN"
     assert config.database.api_dsn_env == "OAM_API_DSN"
     assert config.database.worker_queue_dsn_env == "OAM_WORKER_QUEUE_DSN"

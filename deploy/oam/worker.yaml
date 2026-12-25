@@ -1,0 +1,32 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: oam-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: oam-worker}
+  template:
+    metadata:
+      labels: {app: oam-worker}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 120
+      containers:
+        - name: worker
+          image: ghcr.io/rocke2020/open-agent-memory:0.3.9
+          args: [worker]
+          env:
+            - name: OAM_CONFIG
+              value: /etc/oam/operator.yaml
+          envFrom:
+            - secretRef: {name: oam-worker-db}
+            - secretRef: {name: oam-models}
+          volumeMounts:
+            - {name: config, mountPath: /etc/oam/operator.yaml, subPath: operator.yaml, readOnly: true}
+            - {name: db-ca, mountPath: /etc/oam/db-ca, readOnly: true}
+      volumes:
+        - name: config
+          configMap: {name: oam-config}
+        - name: db-ca
+          configMap: {name: oam-db-ca}
