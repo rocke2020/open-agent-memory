@@ -47,6 +47,7 @@
   ]);
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
+  const indexingLabels = { light: "Light", generative: "Generative" };
   const retrievalMethods = {
     dense: "Semantic", lexical: "Lexical", graph: "Graph", temporal: "Temporal",
     resource_page_dense: "Resource Semantic", resource_page_lexical: "Resource Lexical",
@@ -342,7 +343,7 @@
     automaticResourceDetail: null,
     pendingListRequest: null,
     retrievalRequest: 0,
-    defaultModeRequest: 0,
+    defaultModeRequests: new WeakMap(),
     latestRetrieval: null,
     retrievalStorageKey: null,
     logErrorsOnly: false,
@@ -432,7 +433,7 @@
     disposeEntityGraph();
     closeEntity();
     state.generation += 1;
-    state.defaultModeRequest += 1;
+    state.defaultModeRequests = new WeakMap();
     state.latestRetrieval = null;
     byId("retrieval-views").hidden = true;
     state.retrievalStorageKey = null;
@@ -600,17 +601,23 @@
     return (await apiRequest("/v1/capabilities")).json();
   }
 
-  async function showCollectionDefault() {
-    // Removing evidence invalidates content reads but leaves the collection settings intact.
-    const requestId = ++state.defaultModeRequest;
-    const active = () => state.view === "retrieve" && requestId === state.defaultModeRequest;
+  function showRecallDefault() {
     const option = byId("recall-level").querySelector('option[value=""]');
+    showDefaultOption(option, "retrieval-settings", "default_recall_level", recallLabels);
+  }
+
+  async function showDefaultOption(option, path, key, labels) {
+    // A reopened ZIP panel can reuse its select while an earlier read is still in flight.
+    const view = state.view;
+    const requestId = Symbol();
+    state.defaultModeRequests.set(option, requestId);
+    const active = () => option.isConnected && state.view === view && state.defaultModeRequests.get(option) === requestId;
     const label = value => setText(option, () => `${translate(value)} · ${translate(msg("Use collection default"))}`);
     label(msg("Loading settings…"));
     try {
-      const settings = await json(route("retrieval-settings"), { shouldHandleUnauthorized: active });
-      const mode = settings.effective?.default_recall_level;
-      if (active()) label(msg(Object.hasOwn(recallLabels, mode) ? recallLabels[mode] : "Unknown"));
+      const settings = await json(route(path), { shouldHandleUnauthorized: active });
+      const mode = settings.effective?.[key];
+      if (active()) label(msg(Object.hasOwn(labels, mode) ? labels[mode] : "Unknown"));
     } catch (_) {
       if (active()) label(msg("Unknown"));
     }
@@ -1756,7 +1763,7 @@
       return;
     }
     if (view === "retrieve") {
-      showCollectionDefault();
+      showRecallDefault();
       if (state.latestRetrieval) {
         showRetrievedEvidence(state.latestRetrieval, true);
       } else {
@@ -3645,7 +3652,7 @@
   }
 
   const resourceId = (item) => item.profile_data_id || item.resource_id;
-  const resourceTitle = (item) => item.profile_data_id || item.title || msg("Untitled resource");
+  const resourceTitle = (item) => item.profile_data_id || item.title || item.resource_id;
   const resourcePath = (item) => `${item.profile_data_id ? "profile-data" : "resources"}/${encodeURIComponent(resourceId(item))}`;
   const isPdfResource = (item) => !item.profile_data_id && item.media_type === "application/pdf" && item.active_version > 0;
 
@@ -3751,7 +3758,7 @@
       if (!Number.isSafeInteger(citation.page) || citation.page < 1 || (count && citation.page > count)) throw new Error("ResourceUnavailable");
       detail.tabIndex = -1;
     } else {
-      detail.replaceChildren(element("h3", (resource.title ?? resource.metadata?.filename) || resourceTitle(resource), "resource-title"));
+      detail.replaceChildren(element("h3", resourceTitle(resource), "resource-title"));
       if (linked) detail.append(button(msg("Open memory →"), back),
         button(msg("Inspect original"), () => inspectOriginal(resource)), originalDownloadButton(resource));
     }
@@ -3845,8 +3852,7 @@
       labelValue("SHA-256", item.sha256),
       labelValue(msg("Index operation"), item.operation_status ? enumLabel(item.operation_status) : msg("Pending")),
     ];
-    const title = cited && !item.title ? item.metadata?.filename || resourceTitle(item) : resourceTitle(item);
-    const heading = element("h3", title, "resource-title");
+    const heading = element("h3", resourceTitle(item), "resource-title");
     const pdfPassages = pdf && element("details");
     if (!pdf) detail.replaceChildren(element("span", msg(item.profile_data_id ? "Profile Data" : "Resource"), "badge"), heading);
     if (!item.profile_data_id && !cited) {
@@ -5040,10 +5046,14 @@
     return label;
   }
 
+  function showIndexingDefault(mode) {
+    showDefaultOption(mode.options[0], "library-settings", "indexing_mode", indexingLabels);
+  }
+
   function appendIndexingMode(form, noteId, currentMode = "") {
     const mode = element("select");
-    for (const [value, label] of [["", msg("Use collection default")], ["light", msg("Light")], ["generative", msg("Generative")]]) {
-      const option = element("option", label);
+    for (const [value, label] of Object.entries({ "": "Use collection default", ...indexingLabels })) {
+      const option = element("option", msg(label));
       option.value = value;
       option.selected = value === currentMode;
       mode.append(option);
@@ -5052,6 +5062,7 @@
     note.id = noteId;
     mode.setAttribute("aria-describedby", noteId);
     form.append(field(msg("Indexing mode"), mode), note);
+    showIndexingDefault(mode);
     return mode;
   }
 
@@ -5059,7 +5070,8 @@
     const panel = byId("resource-batch-upload");
     panel.hidden = !panel.hidden;
     byId("batch-upload").setAttribute("aria-expanded", String(!panel.hidden));
-    if (panel.hidden || panel.firstChild) return;
+    if (panel.hidden) return;
+    if (panel.firstChild) return showIndexingDefault(panel.querySelector("select"));
     const form = element("form", undefined, "resource-form");
     const file = element("input");
     file.type = "file";

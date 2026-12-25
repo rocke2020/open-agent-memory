@@ -1,6 +1,7 @@
 """Public tenant/user admission and server-owned document revisions."""
 
 import asyncio
+import json
 from contextlib import ExitStack, closing
 
 import httpx
@@ -300,13 +301,107 @@ async def test_invalid_database_credential_is_rejected_before_upload(retain_clie
     assert not consumed
 
 
+@pytest.mark.parametrize("mode", ["light", "generative"])
+async def test_resource_title_distinguishes_real_and_synthetic_document_names(core_database, mode):
+    _, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    app.state.runtime.url_fetcher = lambda *args, **kwargs: b"<p>Example</p>"
+    path = "/v1/users/lin/resources"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "lin")
+        invalid = await client.post(
+            path,
+            headers={"Idempotency-Key": "invalid-filename"},
+            json={
+                "input_type": "document_url",
+                "media_type": "text/html",
+                "url": "https://example.test/report%00.html",
+                "indexing_mode": mode,
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+        for suffix in (None, "document", ""):
+            if suffix is None:
+                upload = {
+                    "data": {
+                        "metadata": json.dumps({"input_type": "document", "indexing_mode": mode})
+                    },
+                    "files": {"original": ("document", b"<p>Example</p>", "text/html")},
+                }
+            else:
+                upload = {
+                    "json": {
+                        "input_type": "document_url",
+                        "media_type": "text/html",
+                        "url": f"https://example.test/{suffix}",
+                        "indexing_mode": mode,
+                    }
+                }
+            response = await client.post(
+                path, headers={"Idempotency-Key": f"url-{suffix}"}, **upload
+            )
+            assert response.status_code == 202, response.text
+            resource_id = response.json()["source_id"]
+            expected = resource_id if suffix == "" else "document"
+            assert (await client.get(f"{path}/{resource_id}")).json()["title"] == expected
+            assert (await client.get(path)).json()["items"][0]["title"] == expected
+
+
 @pytest.mark.parametrize(
-    "title,expected", [("  Trip   notes  ", "Trip   notes"), ("   ", None), (None, None)]
+    "mode,filename,initial,expected",
+    [
+        (None, "folder/Annual report.txt", "Annual report.txt", "Annual report.txt"),
+        ("light", "document", "document", "document"),
+        ("generative", "report.txt", "report.txt", "Synthetic medical measurements."),
+    ],
+)
+async def test_blank_upload_title_uses_filename_until_generated(
+    retain_client, mode, filename, initial, expected
+):
+    client, dsn, _ = retain_client
+    path = "/v1/users/lin/resources"
+    metadata = {"input_type": "document", "title": "  "}
+    if mode:
+        metadata["indexing_mode"] = mode
+    response = await client.post(
+        path,
+        headers={"Idempotency-Key": "upload"},
+        data={"metadata": json.dumps(metadata)},
+        files={"original": (filename, b"Annual measurements.", "text/plain")},
+    )
+    assert response.status_code == 202, response.text
+    resource = f"{path}/{response.json()['source_id']}"
+    assert (await client.get(path)).json()["items"][0]["title"] == initial
+    assert (await client.get(resource)).json()["title"] == initial
+
+    models = SyntheticIndexModels()
+    assert process_one(
+        load_config(ROOT / "configs/oam.yaml").config,
+        make_conninfo(dsn, options="-c role=oam_queue"),
+        make_conninfo(dsn, options="-c role=oam_content"),
+        models=models,
+        worker_id="upload-title",
+    )
+    detail = (await client.get(resource)).json()
+    assert detail["operation_status"] == "succeeded"
+    assert detail["title"] == expected
+    assert (await client.get(path)).json()["items"][0]["title"] == expected
+    assert models.generation_calls == (["abstract"] if mode == "generative" else [])
+
+
+@pytest.mark.parametrize(
+    "title,expected",
+    [("  Trip   notes  ", "Trip   notes"), ("   ", "Train schedule"), (None, "Train schedule")],
 )
 async def test_resource_title_and_generated_identity(retain_client, title, expected):
     client, _, _ = retain_client
     path = "/v1/users/lin/resources"
-    body = {"input_type": "document", "text": "Train schedule"}
+    body = {"input_type": "document", "text": "  \nTrain schedule  \nMonday"}
     if title is not None:
         body["title"] = title
     first, retry, duplicate = [

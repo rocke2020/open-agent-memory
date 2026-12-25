@@ -2,12 +2,19 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
+from pathlib import PurePosixPath
+from urllib.parse import unquote, urlsplit
 
 from pydantic import AwareDatetime, field_validator, model_validator
 
 from oam.config import PdfParser, ResourceIndexingMode
 from oam.contracts.evidence import FrozenContract
-from oam.contracts.resources import CloudSource, EvidenceResourceCreate, ResourceMediaType
+from oam.contracts.resources import (
+    MAX_RESOURCE_TITLE_CHARS,
+    CloudSource,
+    EvidenceResourceCreate,
+    ResourceMediaType,
+)
 
 
 class CollectionSource(FrozenContract):
@@ -27,6 +34,18 @@ class CollectionSource(FrozenContract):
 
             return safe_source_url(value)
         return value
+
+
+def url_filename(url: str) -> str:
+    return PurePosixPath(unquote(urlsplit(url).path)).name
+
+
+def filename_title(filename: str | None, resource_id: str) -> str:
+    """Use only the filename, including its extension, within the title limit."""
+    if not isinstance(filename, str) or "\x00" in filename:
+        return resource_id
+    name = filename.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    return name[:MAX_RESOURCE_TITLE_CHARS].rstrip() or resource_id
 
 
 def stored_resource_indexing_mode(value: str | None) -> ResourceIndexingMode:

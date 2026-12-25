@@ -107,7 +107,7 @@ def test_browser_renames_and_clears_resource_title(core_database):
                     )
                     for value, shown in [
                         (f"  {new_title}  ", new_title),
-                        ("", "Untitled resource"),
+                        ("", receipt["source_id"]),
                     ]:
                         detail.get_by_text("Edit title", exact=True).click()
                         assert detail.get_by_text("Resource title", exact=True).count() == 0
@@ -204,7 +204,7 @@ def test_browser_renames_and_clears_resource_title(core_database):
                     with page.expect_response("**/title") as cleared:
                         pending_clear.pop().continue_()
                     assert cleared.value.json() == {"title": ""}
-                    detail.get_by_role("heading", name="Untitled resource", exact=True).wait_for()
+                    detail.get_by_role("heading", name=receipt["source_id"], exact=True).wait_for()
                     assert errors == []
                     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         finally:

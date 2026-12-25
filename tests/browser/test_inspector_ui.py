@@ -27,6 +27,14 @@ def stub_operator_discovery(page, *, default_mode="fast"):
         "**/v1/capabilities",
         lambda route: route.fulfill(json={"features": {"operator_memory_settings": False}}),
     )
+    page.route(
+        "**/library-settings",
+        lambda route: (
+            route.fulfill(json={"effective": {"indexing_mode": "light"}})
+            if route.request.method == "GET"
+            else route.fallback()
+        ),
+    )
     if default_mode is not None:
         page.route(
             "**/retrieval-settings",

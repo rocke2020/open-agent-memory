@@ -133,7 +133,7 @@ async def test_resource_operation_retry_preserves_the_accepted_abstract_policy(
             assert before["abstract"] and before["abstract"] != source_text and before["title"]
         else:
             assert before["abstract_status"] == "skipped"
-            assert before["abstract"] is None and before["title"] is None
+            assert before["abstract"] is None and before["title"] == source_text
 
         cancelled = await client.post(operation + "/cancel")
         assert cancelled.status_code == 200, cancelled.text

@@ -126,11 +126,11 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 
 ### 文本或文件文档
 
-使用 `POST /v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。生成摘要时，同一次调用会补充缺失的标题。在等待生成、跳过生成或生成失败时，未提供的标题为 `null`。资源列表和详情响应包含 `title`。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
+使用 `POST /v1/users/lin/resources` 创建文档时省略 `document_id`；OAM 生成标识并通过回执 `source_id` 返回。可选的 `title` 为显示标题，允许重复。OAM 去除首尾空白，保留词间空格，全空白标题按未填写处理。轻量模式下，新上传的资料默认使用带扩展名的文件名，粘贴的文本使用首个非空行，最多保留 256 个字符。生成模式下，生成摘要的同一次调用会补充缺失的标题。等待生成、跳过生成或生成失败时，列表和详情的 `title` 返回文件名，没有文件名时返回资料 ID。此规则也适用于标题为 `null` 的旧资料。修订时可提供新标题，省略则保留当前标题。旧资源以原标识作为初始显示标题。新资源的 `update_mode` 默认为 `replace`。更新已有资源时，通过 `document_id` 指定其标识，选择 `replace` 或仅限文本的 `append`。追加逐字拼接，不插入分隔符，并原子分配下一个不可变版本。
 
 每个新版本都可在文档 JSON 或 multipart 的 `metadata` 中设置 `"indexing_mode":"light"` 或 `"indexing_mode":"generative"`。省略时沿用[集合资料库设置](#集合资料库设置)，未保存覆盖值时使用 `resource.indexing_mode`（内置默认值为 `light`）。新写入的资源详情通过 `metadata.indexing_mode` 返回生效模式。重试沿用接收时的选择。将客户端发送的 `default` 改为 `generative`。如果旧请求可能已经被接收，请先检查其操作状态再提交新请求。切换模式时使用新的幂等键。要为轻量文档补充生成内容，可使用 `indexing_mode: generative` 替换原件。
 
-轻量模式跳过自动生成标题、摘要及生成式视觉调用。仍会按需生成文本和图像向量并转写音频。图片和没有可用文本的 PDF 页面需要图像向量。对于带有 `content_kind: image` 的 PDF 扫描页段落，使用引用中的页码和版本请求 `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` 查看原图。段落标签仅标明页面，不含转录文本。
+轻量模式不调用模型生成标题，跳过摘要及生成式视觉调用。仍会按需生成文本和图像向量并转写音频。图片和没有可用文本的 PDF 页面需要图像向量。对于带有 `content_kind: image` 的 PDF 扫描页段落，使用引用中的页码和版本请求 `GET /v1/users/{user_id}/resources/{resource_id}/pages/{page}/image?version=N` 查看原图。段落标签仅标明页面，不含转录文本。
 
 ```json
 {

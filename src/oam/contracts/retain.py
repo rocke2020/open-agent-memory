@@ -61,7 +61,10 @@ class DocumentMetadata(RetainMetadata):
     )
     title: ResourceTitle | None = Field(
         default=None,
-        description="Optional title. OAM names untitled resources during abstract generation.",
+        description=(
+            "For blank upload titles, Light uses the filename or first nonblank text line. "
+            "Generative supplies a title during abstract generation."
+        ),
     )
     labels: DocumentLabels | None = None
     temporal_annotations: list[ResourceTemporalAnnotation] = Field(default_factory=list)

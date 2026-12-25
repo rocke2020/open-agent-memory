@@ -60,7 +60,7 @@ from oam.contracts.memory_settings import (
 )
 from oam.contracts.operations import ReconcileAttemptRequest
 from oam.contracts.profile import ProfileDataRequest
-from oam.contracts.resources import ResourceMediaType
+from oam.contracts.resources import MAX_RESOURCE_TITLE_CHARS, ResourceMediaType
 from oam.contracts.retain import (
     RetainFileDocument,
     RetainInteraction,
@@ -95,7 +95,7 @@ from oam.paths import default_migration_directory
 from oam.profiles.resources import map_profile_data
 from oam.resources.formats import MARKDOWN_SUFFIXES, upload_media_type
 from oam.resources.markdown_images import validate_images
-from oam.resources.originals import AcceptedEvidenceResource
+from oam.resources.originals import AcceptedEvidenceResource, filename_title, url_filename
 from oam.resources.url_fetch import fetch_resource_url, safe_source_url
 from oam.retrieval.pdf_companion import PdfCompanionWork
 
@@ -1590,12 +1590,10 @@ class DatabaseRuntime:
         elif isinstance(body, RetainURLDocument):
             stored_media_type = body.media_type
             metadata_fields["source_url"] = safe_source_url(body.url)
-            from pathlib import PurePosixPath
-            from urllib.parse import unquote, urlsplit
-
-            stored_filename = (
-                PurePosixPath(unquote(urlsplit(body.url).path)).name or default_filename
-            )
+            filename = url_filename(body.url)
+            if "\x00" in filename:
+                raise ValueError("URL filename must not contain NUL")
+            stored_filename = filename or default_filename
         else:
             if not isinstance(body, RetainFileDocument) or content is None:
                 raise ValueError("document original is required")
@@ -1729,7 +1727,14 @@ class DatabaseRuntime:
             if not accepted_resource.file_upload:
                 omitted.add("file_upload")
             metadata = accepted_resource.model_dump_json(exclude=omitted)
-            return replace(command, content_text=metadata, pdf_markdown_method=method)
+            title = command.title
+            if body.document_id is None and title is None and indexing_mode == "light":
+                if isinstance(body, RetainTextDocument):
+                    preview = body.text.lstrip()[:MAX_RESOURCE_TITLE_CHARS].splitlines()[0]
+                    title = preview.replace("\x00", "").strip() or source_id
+                else:
+                    title = filename_title(filename, source_id)
+            return replace(command, content_text=metadata, pdf_markdown_method=method, title=title)
 
         with self.pool.connection() as connection:
             authority = self._authorize_intake(

@@ -313,6 +313,8 @@ async def test_library_defaults_apply_only_to_the_selected_user(core_database, o
             )
             document = _ok(await client.get(f"{path}/{receipt['source_id']}", headers=headers))
             assert document["metadata"]["indexing_mode"] == mode
+            if receipt == downloaded.json():
+                assert document["title"] == "file.txt"
             operation = _ok(
                 await client.get(
                     f"/v1/users/library/operations/{receipt['operation_id']}",

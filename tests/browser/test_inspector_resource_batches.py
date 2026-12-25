@@ -20,10 +20,15 @@ class ResourceRuntime:
     members = ()
     unavailable = None
     import_status = "succeeded"
+    default_mode = "light"
     metadata = {"filename": "../笔记.txt", "file_upload": True}
 
     def authenticate(self, actor):
         assert actor == "synthetic-key"
+
+    def library_settings(self, actor, user_id):
+        self.check_scope(actor, user_id)
+        return {"effective": {"indexing_mode": self.default_mode}}
 
     def retain(self, actor, body, idempotency_key, **upload):
         self.check_scope(actor, body.user_id)
@@ -174,6 +179,7 @@ def test_library_indexing_mode_reaches_document_admission(resources_page, kind, 
     page.get_by_role("button", name="Add Resource", exact=True).click()
     mode = page.get_by_role("combobox", name="Indexing mode", exact=True)
     assert mode.is_visible()
+    playwright.expect(mode.locator("option:checked")).to_have_text("Light · Use collection default")
     assert mode.input_value() == ""
     choices = mode.locator("option").evaluate_all("options => options.map(option => option.value)")
     assert choices == ["", "light", "generative"]
@@ -199,10 +205,15 @@ def test_library_indexing_mode_reaches_document_admission(resources_page, kind, 
 
 def test_revision_keeps_the_indexing_mode_of_the_loaded_version(resources_page):
     page, runtime = resources_page
+    runtime.default_mode = "generative"
     runtime.metadata = {"indexing_mode": "light"}
     page.get_by_role("button", name="First resource", exact=False).click()
     page.get_by_role("button", name="Revise", exact=True).click()
-    assert page.get_by_label("Indexing mode").input_value() == "light"
+    mode = page.get_by_label("Indexing mode")
+    playwright.expect(mode.locator("option").first).to_have_text(
+        "Generative · Use collection default"
+    )
+    assert mode.input_value() == "light"
     page.get_by_label("Original text").fill("Revised notes")
     page.get_by_role("button", name="Create immutable revision").click()
     page.get_by_role("heading", name="Durable operation").wait_for()
@@ -210,7 +221,8 @@ def test_revision_keeps_the_indexing_mode_of_the_loaded_version(resources_page):
 
 
 def test_zip_import_uses_the_selected_indexing_mode_and_resets_it(resources_page):
-    page, _ = resources_page
+    page, runtime = resources_page
+    runtime.default_mode = "generative"
     choose_zip(page, {"notes.txt": b"Library notes"})
     mode = page.get_by_label("Indexing mode")
     assert mode.input_value() == ""
@@ -220,7 +232,36 @@ def test_zip_import_uses_the_selected_indexing_mode_and_resets_it(resources_page
     with page.expect_request("**/resource-collections/*/imports?indexing_mode=light"):
         page.get_by_role("button", name="上传 ZIP", exact=True).click()
     page.get_by_text("notes.txt", exact=False).wait_for()
-    assert page.get_by_label("索引模式").input_value() == ""
+    mode = page.get_by_label("索引模式")
+    assert mode.input_value() == ""
+    playwright.expect(mode.locator("option:checked")).to_have_text(
+        "使用生成模型 · 使用记忆集合默认值"
+    )
+
+
+def test_reopened_zip_ignores_older_default_mode(resources_page):
+    page, _ = resources_page
+    pending = []
+    settings = "**/library-settings"
+    page.route(settings, pending.append)
+    toggle = page.get_by_role("button", name="Batch upload", exact=True)
+    with page.expect_request(settings):
+        toggle.click()
+    toggle.click()
+    with page.expect_request(settings):
+        toggle.click()
+    mode = page.get_by_label("Indexing mode")
+    inherited = mode.locator("option").first
+    pending.pop().fulfill(json={"effective": {"indexing_mode": "generative"}})
+    playwright.expect(inherited).to_have_text("Generative · Use collection default")
+    with page.expect_response(settings) as older:
+        pending.pop().fulfill(json={"effective": {"indexing_mode": "light"}})
+    older.value.finished()
+    page.evaluate(
+        "() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+    )
+    assert inherited.text_content() == "Generative · Use collection default"
+    assert mode.input_value() == ""
 
 
 def test_changing_zip_indexing_mode_after_failure_uses_a_fresh_key(resources_page):

@@ -30,7 +30,7 @@ from oam.db.eligibility import (
 )
 from oam.db.inspection_relationships import list_memory_entities, memory_connections
 from oam.profiles.resources import map_profile_data, public_profile_data_support
-from oam.resources.originals import stored_resource_indexing_mode
+from oam.resources.originals import filename_title, stored_resource_indexing_mode, url_filename
 
 INSPECTION_PAGE_SIZE = 50
 RESOURCE_PASSAGE_LIMIT = 200
@@ -47,6 +47,14 @@ RESOURCE_ORIGINAL_VERSION = """NOT EXISTS (
 RESOURCE_METADATA_EVIDENCE = """e.status='active' AND NOT EXISTS (
     SELECT 1 FROM passages p WHERE (p.tenant_id,p.user_id,p.evidence_id)=
     (e.tenant_id,e.user_id,e.evidence_id))"""
+
+_RESOURCE_METADATA = f"""
+    SELECT CASE WHEN pg_input_is_valid(e.content_text,'jsonb')
+                THEN e.content_text::jsonb END FROM evidence e
+    WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)=
+          ({{row}}.tenant_id,{{row}}.user_id,{{row}}.resource_id,{{row}}.active_version)
+      AND {RESOURCE_METADATA_EVIDENCE}
+    ORDER BY e.evidence_id LIMIT 1"""
 
 EVIDENCE_PREVIEW_CHARS = 240
 _EVIDENCE_PAGE = f"""
@@ -161,12 +169,26 @@ class SourceInspector:
             raise SourcePolicyChanged("source policy changed during inspection")
 
     @staticmethod
-    def _collection_row(item: dict, input_role: str) -> dict:
+    def _collection_row(item: dict, input_role: str, metadata: dict | None = None) -> dict:
         item.pop("resource_type", None)
         if input_role == "profile_resource":
             item.pop("labels", None)
             item.pop("title", None)
             item["profile_data_id"] = item.pop("resource_id")
+        elif item["title"] is None:
+            # Keep NULL in storage so the worker can still publish a generated title.
+            metadata = metadata if isinstance(metadata, dict) else {}
+            filename = metadata.get("filename")
+            if filename == "document":
+                # Pasted text and pathless URLs use a synthetic name in the stored metadata.
+                if metadata.get("source_url"):
+                    if not metadata.get("collection_source") and not url_filename(
+                        metadata["source_url"]
+                    ):
+                        filename = None
+                elif item["media_type"] == "text/plain" and not metadata.get("file_upload"):
+                    filename = None
+            item["title"] = filename_title(filename, item["resource_id"])
         return item
 
     def list_resources(
@@ -214,12 +236,8 @@ class SourceInspector:
                     f"AND s.input_role=%s AND v.status='active' AND {RESOURCE_ORIGINAL_VERSION}),"
                     "filtered AS (SELECT a.* FROM available a WHERE a.labels @> %s::text[] "
                     "AND (%s::text IS NULL OR strpos(lower(a.title),lower(%s))>0 "
-                    "OR strpos(lower((SELECT CASE WHEN pg_input_is_valid(e.content_text,'jsonb') "
-                    "THEN e.content_text::jsonb->>'filename' END FROM evidence e "
-                    "WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)="
-                    "(a.tenant_id,a.user_id,a.resource_id,a.active_version) "
-                    f"AND {RESOURCE_METADATA_EVIDENCE} "
-                    "ORDER BY e.evidence_id LIMIT 1)),lower(%s))>0 "
+                    f"OR strpos(lower(({_RESOURCE_METADATA.format(row='a')})->>'filename'),"
+                    "lower(%s))>0 "
                     "OR EXISTS (SELECT 1 FROM passages p "
                     "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
                     "WHERE e.tenant_id=a.tenant_id AND e.user_id=a.user_id "
@@ -229,6 +247,8 @@ class SourceInspector:
                     f"page AS (SELECT * FROM filtered WHERE {boundary} ORDER BY {order} LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
                     "p.media_type,p.byte_length,p.sha256,p.labels,p.title,"
+                    "CASE WHEN p.title IS NULL AND p.input_role='evidence_resource' THEN ("
+                    f"{_RESOURCE_METADATA.format(row='p')}) END AS metadata,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM (SELECT max(received_at) AS updated_at FROM available) totals "
                     "LEFT JOIN page p ON true "
@@ -259,7 +279,7 @@ class SourceInspector:
                 if row["resource_id"] is not None
             ]
             items = [
-                self._collection_row(self._resource_row(row), input_role)
+                self._collection_row(self._resource_row(row), input_role, row["metadata"])
                 for row in records[:INSPECTION_PAGE_SIZE]
             ]
             self._check_policy(connection, authority, epoch)
@@ -385,7 +405,7 @@ class SourceInspector:
                 except (TypeError, ValueError):
                     details["metadata"] = None
             self._check_policy(connection, authority, epoch)
-            return self._collection_row(details, input_role)
+            return self._collection_row(details, input_role, details.get("metadata"))
 
     def get_original(
         self,

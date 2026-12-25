@@ -49,7 +49,7 @@ Each row represents one source, which may group several messages. The row shows 
 
 The **Library** lists the most recently added documents first. A revision keeps the document in its original position. When adding a document, enter optional comma-separated labels such as `deep-learning, algorithm`. To change labels later, open the document, edit the labels and select **Save labels**. In **Content or filename**, enter part of a document's title, filename, or indexed text. Select **Apply filters** to find matching Resources. A document must have every label you enter. Leave both fields empty and apply to see all documents.
 
-When creating or revising a Resource or uploading a ZIP, choose **Indexing mode**. **Use collection default** follows the saved Library preference or falls back to the deployment default, which ships as Light. **Generative** allows automatic summaries and visual transcription. **Light** skips generative calls during indexing. Embedding and speech recognition services can still incur charges. For a scanned page in Light mode, open the cited page image to read it.
+When creating or revising a Resource or uploading a ZIP, choose **Indexing mode**. The first option shows the effective mode, for example **Light · Use collection default**. It follows the saved Library preference or falls back to the deployment default, which ships as Light. **Generative** allows automatic summaries and visual transcription. **Light** skips generative calls during indexing. Embedding and speech recognition services can still incur charges. For a scanned page in Light mode, open the cited page image to read it.
 
 For an illustrated Markdown file, choose **Add Resource → Upload file**, select the Markdown original, then select its referenced files under **Markdown images (optional)**. Browsers can only upload files you select. The Library shows the saved pictures in the document where they appear in the Markdown. Expand **Extracted passages** to see the indexed text or select **Inspect original** to see the raw Markdown.
 
@@ -61,7 +61,9 @@ The browser handles duplicate names in your download folder. With automatic down
 
 To download several originals together, choose **Select originals**, check the files you want, and choose **Export ZIP**. **Select shown** selects all Resources loaded in the current list, including those revealed by **Load more**. Reloading the list clears the selection so a new revision cannot replace a selected file. The browser builds one ZIP from the selected versions' original bytes. Duplicate filenames inside the ZIP receive numbered suffixes starting with ` (1)` before the extension. If a selected version becomes unavailable before it is fetched, the export stops and identifies the Resource to check.
 
-To rename a Resource, open it, select **Edit title**, enter the new title and select **Save title**. To clear it, empty the field and save. The list and details show **Untitled resource** when the title is empty. Title edits keep the current document revision and index.
+Leave the title blank when uploading a file to use its filename in **Light** mode. For pasted text, Light uses the first nonblank line. In **Generative** mode, the filename or Resource ID appears until OAM generates a title with the abstract.
+
+To rename a Resource, open it, select **Edit title**, enter the new title and select **Save title**. To clear it, empty the field and save. After you clear a title, the list and details show the Resource ID. Title edits keep the current document revision and index.
 
 Open a multi-page PDF in the **Library** to browse a full-width grid of numbered thumbnails. The heading shows the total, for example **Pages (21)**. Page numbers start at 1 and follow file order, including covers, blank pages and pages without indexed passages. Select a thumbnail to read the original page at the width of the workspace. A single-page PDF opens directly in the reader.
 
