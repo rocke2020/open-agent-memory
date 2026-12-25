@@ -105,6 +105,7 @@ def test_resource_labels_and_filters(inspector_browser):
         assert not page_errors
         assert title.evaluate("el => el === document.activeElement && !el.required")
         title.fill("  Work   notes  ")
+        page.get_by_role("combobox", name="Input", exact=True).select_option("text")
         page.get_by_label("Original text", exact=True).fill("<p>New source</p>")
         labels = page.get_by_label("Labels (optional, comma-separated)", exact=True)
         assert not labels.evaluate("el => el.required")
@@ -121,6 +122,7 @@ def test_resource_labels_and_filters(inspector_browser):
         assert posted[-1]["title"] == "Work   notes"
         assert posted[-1]["labels"] == ["team", "中文", "annual"]
         page.get_by_role("button", name="Add Resource", exact=True).click()
+        page.get_by_role("combobox", name="Input", exact=True).select_option("text")
         page.get_by_label("Original text", exact=True).fill("Content only.")
         with page.expect_request(
             lambda r: r.method == "POST" and r.url.endswith("/resources")
@@ -241,6 +243,7 @@ def test_title_edit_rechecks_library_filter_membership(inspector_browser):
         with page.expect_request("**/resources/report/title"):
             title_editor.get_by_role("button", name="Save title").click()
         page.get_by_role("button", name="Add Resource", exact=True).click()
+        page.get_by_role("combobox", name="Input", exact=True).select_option("text")
         draft = page.get_by_label("Original text", exact=True)
         draft.fill("Unsaved notes")
         [delayed] = delayed_saves

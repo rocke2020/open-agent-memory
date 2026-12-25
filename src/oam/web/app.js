@@ -5183,7 +5183,8 @@
     const labels = element("input"); labels.value = (existing?.labels || []).join(", ");
     const evidenceInputs = element("div", undefined, "resource-inputs");
     const method = element("select");
-    for (const value of ["text", "url", "file"]) {
+    const methods = existing ? ["text", "url", "file"] : ["file", "text", "url"];
+    for (const value of methods) {
       const option = element("option", value === "url" ? msg("HTTPS URL") : value === "file" ? msg("Upload file") : msg("Text"));
       option.value = value; method.append(option);
     }

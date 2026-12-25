@@ -138,6 +138,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                 else:
                     page.get_by_role("button", name="Add Resource", exact=True).click()
                     page.get_by_label("Title (optional)", exact=True).fill("new-resource")
+                    page.get_by_role("combobox", name="Input", exact=True).select_option("text")
                 page.get_by_label("Original text", exact=True).fill("Updated content.")
                 with page.expect_request(
                     lambda request: request.method in {"POST", "PUT"}
@@ -545,6 +546,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert page.get_by_label("Resource type", exact=True).count() == 0
                 assert page.get_by_label("Date of birth", exact=True).count() == 0
                 page.get_by_label("Title (optional)", exact=True).fill("report")
+                page.get_by_role("combobox", name="Input", exact=True).select_option("text")
                 page.get_by_label("Original text", exact=True).fill("The first report.")
                 pending_list, empty_list = paused_resource_lists.pop()
                 pause_resource_list = False

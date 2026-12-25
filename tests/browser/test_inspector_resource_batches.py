@@ -185,7 +185,13 @@ def test_library_indexing_mode_reaches_document_admission(resources_page, kind, 
     assert choices == ["", "light", "generative"]
     if choice:
         mode.select_option(choice)
-    page.get_by_role("combobox", name="Input", exact=True).select_option(kind)
+    method = page.get_by_role("combobox", name="Input", exact=True)
+    assert method.locator("option").all_text_contents() == ["Upload file", "Text", "HTTPS URL"]
+    assert method.input_value() == "file"
+    assert page.get_by_label("Original file").is_visible()
+    assert page.get_by_label("Original text").is_hidden()
+    if kind != "file":
+        method.select_option(kind)
     if kind == "file":
         page.get_by_label("Original file").set_input_files(
             {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"Library notes"}
