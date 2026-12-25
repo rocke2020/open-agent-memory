@@ -804,6 +804,7 @@ def create_app(
         web = files("oam.web")
         page = web.joinpath("index.html").read_text(encoding="utf-8")
         page = page.replace("__OAM_VERSION__", escape(__version__), 1)
+        page = page.replace("__OAM_AUTH_MODE__", escape(app.state.auth_mode), 1)
         # A local update can change the Inspector without changing the package version.
         for name in re.findall(r'"/ui/([\w-]+\.(?:js|css))"', page):
             revision = hashlib.sha256(web.joinpath(name).read_bytes()).hexdigest()[:16]

@@ -1003,21 +1003,19 @@
     body.replaceChildren(form);
   }
 
-  function renderConnection(usePersonalKey = false) {
+  function renderConnection() {
     const browsing = state.directory !== null;
-    const unlock = state.authMode === "shared_key" && !browsing && !usePersonalKey;
+    const unlock = state.authMode === "shared_key" && !browsing;
     const personal = !browsing && !unlock;
     setText(byId("connection-title"), msg(browsing ? "Memory collections" : unlock ? "Unlock memory collections" : "Connect to a personal memory"));
     byId("connect-description").hidden = !personal;
     byId("connect-form").hidden = !personal;
     byId("shared-connect-form").hidden = !unlock;
     byId("collection-picker").hidden = !browsing;
-    byId("use-user-key").hidden = !unlock;
-    byId("use-shared-key").hidden = !usePersonalKey;
     byId("lock-collections").hidden = state.authMode !== "shared_key";
   }
 
-  function showConnection(operator = false, personalKey = false) {
+  function showConnection(operator = false) {
     closeCollectionSwitcher();
     resetContent();
     state.credential = "";
@@ -1049,7 +1047,6 @@
     setCredentialVisibility(byId("show-operator-credential"), false);
     byId("operator-connect-form").querySelector("button[type=submit]").disabled = false;
     byId("operator-credential").disabled = false;
-    const userFromPath = userFromURLPath();
     byId("connection").hidden = operator;
     byId("operator-connection").hidden = !operator;
     if (operator) {
@@ -1058,11 +1055,12 @@
       const directory = { credential: "", nextOffset: null };
       state.directory = directory;
       renderConnection();
-      loadDirectory(directory).then(() => openURLCollection(directory, userFromPath));
+      openDirectory(directory);
     } else {
-      renderConnection(personalKey);
+      renderConnection();
+      const userFromPath = userFromURLPath();
       if (userFromPath && userFromPath !== "ui") byId("user").value = userFromPath;
-      byId(state.authMode === "shared_key" && !personalKey ? "shared-credential" : "user").focus();
+      byId(state.authMode === "shared_key" ? "shared-credential" : "user").focus();
     }
   }
 
@@ -1076,9 +1074,12 @@
     }
   }
 
-  async function openURLCollection(directory, user) {
-    if (!user || state.directory !== directory) return;
-    while (state.directory === directory) {
+  async function openDirectory(directory) {
+    const user = userFromURLPath();
+    const generation = state.generation;
+    if (!await loadDirectory(directory) || !user) return;
+    // A later page can populate the picker, but a manual choice supersedes the bookmark.
+    while (state.directory === directory && current(generation)) {
       const row = Array.from(byId("collection-picker-items").children).find(item => item.dataset.user === user);
       if (row) {
         await openCollection(user, directory.credential);
@@ -1196,7 +1197,7 @@
   function switchCollection(event) {
     event.preventDefault();
     if (!state.directory) {
-      showConnection(false, state.authMode === "shared_key");
+      showConnection();
       status("");
       return;
     }
@@ -1578,10 +1579,7 @@
     try {
       if (key !== undefined) await updateWebSession("POST", key);
       loadingDirectory = true;
-      const directory = { credential: "", nextOffset: null };
-      await loadDirectory(directory);
-      const user = userFromURLPath();
-      await openURLCollection(directory, user);
+      await openDirectory({ credential: "", nextOffset: null });
     } catch (error) {
       // A 401 is expected on first load, but a successful exchange has set a cookie.
       if (loadingDirectory && (key !== undefined || error.status !== 401)) {
@@ -5777,7 +5775,9 @@
   });
 
   initializeLanguage();
+  const sharedPage = document.documentElement.dataset.authMode === "shared_key";
   capabilities().then(({ features, limits, auth_mode }) => {
+    if (sharedPage && !auth_mode) throw new Error("CapabilityUnavailable");
     state.libraryImages = limits?.resource?.library_modalities?.includes("image") ?? true;
     const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
     causal.disabled = limits?.index?.enable_causal_graph !== true;
@@ -5793,16 +5793,20 @@
     }
     signIn.hidden = features?.operator_memory_settings !== true;
     state.authMode = auth_mode;
+    if (auth_mode === "shared_key") setText(byId("personal-sign-in"), msg("Back"));
     state.webLogin = auth_mode === "shared_key" && features?.inspector_web_login === true;
     if (state.webLogin) {
       const form = byId("shared-connect-form");
       setText(form.querySelector("label span"), msg("Web access key"));
       setText(form.querySelector(".form-note"), msg("This browser stays signed in for up to 24 hours. Sign out on shared devices."));
-      setText(byId("use-shared-key"), msg("Use web access key"));
     }
     showConnection();
     if (state.webLogin) openWebDirectory();
-  }).catch(() => { showConnection(); });
+  }).catch(error => {
+    if (!sharedPage) return showConnection();
+    showError(error);
+    byId("status").after(button(msg("Retry"), () => window.location.reload()));
+  });
 
   byId("connect-form").addEventListener("submit", connect);
   byId("shared-connect-form").addEventListener("submit", event => {
@@ -5810,19 +5814,9 @@
     const input = byId("shared-credential");
     const credential = input.value;
     input.value = "";
-    const user = userFromURLPath();
-    if (user && !state.webLogin) openCollection(user, credential);
-    else if (state.webLogin) openWebDirectory(credential);
-    else loadDirectory({ credential, nextOffset: null });
+    if (state.webLogin) return openWebDirectory(credential);
+    openDirectory({ credential, nextOffset: null });
   });
-  byId("use-user-key").addEventListener("click", () => {
-    resetContent();
-    byId("shared-connect-form").reset();
-    renderConnection(true);
-    byId("user").focus();
-    status("");
-  });
-  byId("use-shared-key").addEventListener("click", () => { showConnection(); status(""); });
   byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset, true));
   byId("collection-search").addEventListener("input", () => {
     filterCollections();

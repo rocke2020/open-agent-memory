@@ -349,10 +349,6 @@ main:has(> #workspace:not([hidden])) {
   margin-top: 1.25rem;
 }
 
-.connection-switch {
-  margin-top: 0.9rem;
-}
-
 .connection-card #collection-search {
   margin-top: 1rem;
 }

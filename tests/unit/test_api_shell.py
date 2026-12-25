@@ -102,6 +102,19 @@ async def test_inspector_serves_a_same_origin_script_under_its_csp(client) -> No
         assert script.headers["content-type"].startswith("text/javascript")
 
 
+async def test_inspector_identifies_shared_mode_before_capability_discovery(unbound_config):
+    app = create_app(unbound_config)
+    app.state.auth_mode = "shared_key"
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        for path in ("/ui/", "/ui/dsh"):
+            page = await client.get(path)
+            assert BeautifulSoup(page.text, "html.parser").select_one(
+                'html[data-auth-mode="shared_key"]'
+            )
+
+
 async def test_inspector_replaces_cached_assets_after_an_in_place_update(
     client, tmp_path, monkeypatch
 ) -> None:

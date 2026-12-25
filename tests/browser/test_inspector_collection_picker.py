@@ -21,6 +21,10 @@ def inspector(tmp_path):
             with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
                 page = browser.new_page(locale="en-US")
                 page.set_default_timeout(2000)
+                # The API serves the Inspector shell at bookmarked collection URLs too.
+                page.route(
+                    "**/ui/{alice,bob,dsh}?**", lambda route: route.fulfill(path=WEB / "index.html")
+                )
                 yield page, f"http://127.0.0.1:{server.server_port}/ui/"
         finally:
             server.shutdown()
@@ -158,15 +162,10 @@ def test_picker_opens_and_switches_collections_with_deployment_access(inspector,
     assert not asserted_identities
 
     if mode == "web":
-        page.route(
-            "**/ui/bob?**",
-            lambda route: route.fulfill(
-                content_type="text/html", body=(WEB / "index.html").read_text(encoding="utf-8")
-            ),
-        )
         page.reload()
         items.get_by_text("Evidence owned by bob", exact=True).wait_for()
         assert page.locator("#connection").is_hidden()
+        assert page.locator("#switch-collection-label").inner_text() == "bob"
         with page.expect_response("**/ui/session") as logout:
             page.get_by_role("button", name="Sign out", exact=True).click()
         assert logout.value.request.method == "DELETE"
@@ -290,20 +289,18 @@ def test_selecting_collection_navigates_to_user_home_url(inspector):
 def test_user_path_opens_named_collection(inspector, mode):
     page, url = inspector
     requested_users = []
-    page.route(
-        "**/ui/dsh?**",
-        lambda route: route.fulfill(
-            status=200,
-            content_type="text/html",
-            body=(WEB / "index.html").read_text(encoding="utf-8"),
-        ),
-    )
 
     def respond(route):
         parsed = urlparse(route.request.url)
         if parsed.path == "/v1/capabilities":
             route.fulfill(json={"auth_mode": mode, "features": {}})
         elif parsed.path == "/v1/users":
+            if (
+                mode == "shared_key"
+                and route.request.headers.get("authorization") != "Bearer root-fixture"
+            ):
+                route.fulfill(status=403, json={"detail": {"code": "Forbidden"}})
+                return
             offset = int(parse_qs(parsed.query).get("offset", ["0"])[0])
             if mode in {"none", "shared_key"} and offset == 0:
                 items = [{"user_id": f"user-{index}", "last_write_at": None} for index in range(50)]
@@ -334,6 +331,10 @@ def test_user_path_opens_named_collection(inspector, mode):
     page.route("**/v1/**", respond)
     page.goto(f"{url}dsh?view=memories")
     if mode == "shared_key":
+        page.get_by_label("Shared API key", exact=True).fill("dsh-fixture")
+        page.get_by_role("button", name="Unlock collections", exact=True).click()
+        page.get_by_text("Request failed (Forbidden).", exact=True).wait_for()
+        assert not requested_users
         page.get_by_label("Shared API key", exact=True).fill("root-fixture")
         page.get_by_role("button", name="Unlock collections", exact=True).click()
     elif mode == "api_key":
@@ -345,21 +346,17 @@ def test_user_path_opens_named_collection(inspector, mode):
     assert page.url.endswith("/ui/dsh?view=memories")
     assert "/v1/users/dsh/memories" in requested_users
     assert page.locator("#switch-collection-label").inner_text() == (
-        "dsh" if mode == "none" else "Switch user"
+        "Switch user" if mode == "api_key" else "dsh"
     )
+    if mode == "shared_key":
+        page.get_by_role("button", name="Switch collection", exact=True).click()
+        page.get_by_role("button", name="user-0", exact=True).wait_for()
+        assert page.get_by_label("User ID", exact=True).is_hidden()
 
 
 def test_user_path_stops_after_directory_page_failure(inspector):
     page, url = inspector
     users_requests = []
-    page.route(
-        "**/ui/dsh?**",
-        lambda route: route.fulfill(
-            status=200,
-            content_type="text/html",
-            body=(WEB / "index.html").read_text(encoding="utf-8"),
-        ),
-    )
 
     def respond(route):
         parsed = urlparse(route.request.url)
@@ -389,6 +386,37 @@ def test_user_path_stops_after_directory_page_failure(inspector):
     page.goto(f"{url}dsh?view=memories")
     page.get_by_text("Request failed (DirectoryUnavailable).", exact=True).wait_for()
     assert users_requests == [0, 50]
+
+
+def test_manual_choice_supersedes_pending_shared_bookmark(inspector):
+    page, url = inspector
+    pending = []
+
+    def respond(route):
+        endpoint = urlparse(route.request.url)
+        if endpoint.path == "/v1/capabilities":
+            route.fulfill(json=capabilities("shared_key"))
+        elif endpoint.path == "/v1/users":
+            if parse_qs(endpoint.query)["offset"] == ["1"]:
+                pending.append(route)
+                return
+            route.fulfill(json={"items": [{"user_id": "alice"}], "offset": 0, "total": 2})
+        else:
+            route.fulfill(json={"items": [], "next_after": None})
+
+    page.route("**/v1/**", respond)
+    page.goto(f"{url}dsh?view=memories")
+    page.get_by_label("Shared API key", exact=True).fill("root-fixture")
+    with page.expect_request(lambda request: "offset=1" in request.url):
+        page.get_by_role("button", name="Unlock collections").click()
+    page.get_by_role("button", name="alice", exact=True).click()
+    page.wait_for_url("**/ui/alice?view=home")
+    toggle = page.get_by_role("button", name="Switch collection", exact=True)
+    toggle.click()
+    pending[0].fulfill(json={"items": [{"user_id": "dsh"}], "offset": 1, "total": 2})
+    page.get_by_role("button", name="dsh", exact=True).wait_for()
+    playwright.expect(toggle).to_have_text("alice▾")
+    assert page.url.endswith("/ui/alice?view=home")
 
 
 def test_pending_directory_page_remains_available_after_switching_in_same_directory(inspector):
@@ -427,7 +455,53 @@ def test_pending_directory_page_remains_available_after_switching_in_same_direct
     playwright.expect(toggle).to_have_text("charlie▾")
 
 
-@pytest.mark.parametrize("mode", ["api_key", "shared_key", "web", None, "discovery_failure"])
+@pytest.mark.parametrize("mode", ["shared_key", "web"])
+def test_shared_sign_in_never_offers_personal_credentials(inspector, mode):
+    page, url = inspector
+    config = capabilities(mode)
+    config["features"]["operator_memory_settings"] = True
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=config))
+    page.route(
+        "**/v1/users?**",
+        lambda route: route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}}),
+    )
+    page.route("**/ui/session", web_session)
+    page.goto(url)
+    key = page.get_by_label("Web access key" if mode == "web" else "Shared API key", exact=True)
+    personal = page.get_by_role("button", name="Personal memory sign-in", exact=True)
+    key.wait_for()
+    assert personal.is_hidden()
+    key.fill("wrong-key")
+    page.get_by_role("button", name="Unlock collections").click()
+    page.get_by_text("Request failed (Unauthorized).", exact=True).wait_for()
+    assert personal.is_hidden()
+    page.get_by_role("button", name="Operator sign-in").click()
+    page.get_by_label("Operator credential").wait_for()
+    assert personal.is_hidden()
+    page.get_by_role("button", name="Back", exact=True).click()
+    key.wait_for()
+    assert page.get_by_label("User ID", exact=True).is_hidden()
+
+
+def test_shared_page_retries_failed_discovery_without_personal_sign_in(inspector):
+    page, url = inspector
+    shell = (
+        (WEB / "index.html").read_text(encoding="utf-8").replace("__OAM_AUTH_MODE__", "shared_key")
+    )
+    page.route(url, lambda route: route.fulfill(content_type="text/html", body=shell))
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=capabilities("web")))
+    page.route("**/v1/capabilities", lambda route: route.fulfill(status=503), times=1)
+    page.route("**/v1/users?**", lambda route: route.fulfill(status=401))
+    page.goto(url)
+    retry = page.get_by_role("button", name="Retry", exact=True)
+    retry.wait_for()
+    assert page.get_by_label("User ID", exact=True).is_hidden()
+    retry.click()
+    page.get_by_label("Web access key", exact=True).wait_for()
+    assert page.get_by_label("User ID", exact=True).is_hidden()
+
+
+@pytest.mark.parametrize("mode", ["api_key", None, "discovery_failure"])
 def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspector, mode):
     page, url = inspector
     paths = []
@@ -440,12 +514,9 @@ def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspec
             if mode == "discovery_failure":
                 route.fulfill(status=503, json={})
             else:
-                route.fulfill(json=capabilities(mode) if mode else {}, status=200 if mode else 503)
+                route.fulfill(json=capabilities(mode) if mode else {})
             return
         headers = route.request.headers
-        if mode == "web" and path != "/v1/users":
-            assert headers.get("x-oam-inspector") == "personal"
-            assert not route.request.header_value("cookie")
         asserted_identities.extend({"x-oam-user", "x-oam-tenant"}.intersection(headers))
         if (
             not path.startswith("/v1/users/alice/")
@@ -460,21 +531,13 @@ def test_personal_sign_in_uses_key_and_user_path_without_identity_headers(inspec
         seed_session(page, url)
         page.route("**/ui/session", web_session)
     page.goto(f"{url}?tenant=ignored")
-    if mode == "web":
-        page.get_by_role("button", name="Personal memory sign-in", exact=True).click()
-        seed_session(page, url)
-    if mode == "shared_key":
-        page.get_by_label("Shared API key", exact=True).fill("wrong-key")
-        page.get_by_role("button", name="Unlock collections", exact=True).click()
-        page.get_by_text("Request failed (Unauthorized).", exact=True).wait_for()
-        page.get_by_role("button", name="Personal memory sign-in", exact=True).click()
     assert page.get_by_label("Tenant", exact=True).count() == 0
     page.get_by_label("User ID", exact=True).fill("alice")
     page.get_by_label("API credential", exact=True).fill("alice-fixture")
     page.get_by_role("button", name="Connect", exact=True).click()
     playwright.expect(page.locator("#scope-label")).to_have_text("alice")
     assert not asserted_identities
-    assert paths.count("/v1/users") == int(mode in ("shared_key", "web"))
+    assert "/v1/users" not in paths
     assert page.get_by_role("button", name="Switch collection", exact=True).is_hidden()
     if mode == "discovery_failure":
         page.get_by_role("button", name="Sign out", exact=True).click()

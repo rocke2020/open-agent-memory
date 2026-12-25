@@ -48,13 +48,13 @@ Removing the environment variable leaves a keyed database protected. Replacing i
 
 ### Separate Inspector sign-in
 
-In `shared_key` mode, a separate web key lets trusted people use Memory Inspector across **all existing collections in one tenant**. They can list collections, recall memories and edit or delete content within each user's grants. They cannot create users, even by writing to an unknown user ID, manage credentials or grants, or administer the deployment. Give individual users a personal key if they should see only their own data.
+In `shared_key` mode, a separate web key lets trusted people use Memory Inspector across **all existing collections in one tenant**. They can list collections, recall memories and edit or delete content within each user's grants. They cannot create users, even by writing to an unknown user ID, manage credentials or grants, or administer the deployment. For API access limited to one user, issue a personal key.
 
 1. Keep the tenant's active `OAM_ROOT_API_KEY` on the server. The API uses it to identify the tenant and check that its administrator is still active. Generate a separate `OAM_WEB_ACCESS_KEY` with `openssl rand -hex 24`. Use at least 32 bytes on one line with no surrounding whitespace. The JSON login request must fit in 4,096 bytes. Reusing an active API or operator key prevents startup.
 2. Set both variables in the standalone container's private environment file and recreate the container with the same volume. For a manual deployment, supply both to each API replica. Cookies are shared across ports on a hostname. Use a dedicated HTTPS hostname outside loopback. For local use, make sure every service that can receive the cookie is trusted. A reverse proxy must preserve the public host, port and scheme.
-3. Check `GET /v1/capabilities` for `auth_mode` equal to `shared_key` and `features.inspector_web_login` equal to `true`. If the flag is missing, the running build does not advertise this feature. Open `/ui/`, enter the **Web access key** and choose **Unlock collections**. Use **Personal memory sign-in** for a user key.
+3. Check `GET /v1/capabilities` for `auth_mode` equal to `shared_key` and `features.inspector_web_login` equal to `true`. If the flag is missing, the running build does not advertise this feature. Open `/ui/`, enter the **Web access key** and choose **Unlock collections**.
 
-Inspector exchanges the web key for a signed, HttpOnly cookie valid for 24 hours. Reloading restores the collection picker. **Sign out** clears the browser cookie. Rotating the web key and restarting every API replica invalidates outstanding sessions. The web key cannot authenticate bearer requests. Leave it unset to keep the shared API key prompt. Personal keys and the `none` and `api_key` modes retain their usual behavior.
+Inspector exchanges the web key for a signed, HttpOnly cookie valid for 24 hours. While the session is active, reloading `/ui/` restores the collection picker. Reloading `/ui/<user_id>` reopens that collection if it is available. **Sign out** clears the browser cookie. Rotating the web key and restarting every API replica invalidates outstanding sessions. The web key cannot authenticate bearer requests. Leave it unset to keep the shared API key prompt. In `shared_key` mode, Inspector offers only the configured collection unlock form. If Inspector cannot load the server’s capabilities, select **Retry** to reload the page. Personal keys still work for user-scoped API requests.
 
 ## 3. Connect an agent or application
 
@@ -62,7 +62,7 @@ Send the user ID in the request path or body, as required by the route. For keye
 
 - **Keyless local use** — Omit the authorization header. The first accepted conversation or Resource creates the collection. Recall alone returns `404 UserUnavailable` for an unknown user.
 - **Trusted application** — Keep the shared root key on the server. Authenticate the caller and derive the authorized `user_id` from their session. For example, if Lin signs in, reject a request to read Sam's collection before sending it to OAM. A shared root key also allows the first accepted conversation or Resource to create a collection.
-- **Personal agent** — In either keyed mode, give the agent its user ID and a personal key. In [Memory Inspector](memory-web-ui.md#2-connect-to-your-memory), choose **Personal memory sign-in** if prompted for a shared key.
+- **Personal agent** — In either keyed mode, give the agent its user ID and a personal key. [Memory Inspector](memory-web-ui.md#2-connect-to-your-memory) offers personal sign-in only in `api_key` mode.
 
 To issue a personal key, a tenant administrator sends one of these requests with `Authorization: Bearer <root-key>` and `Content-Type: application/json`. Save the returned `secret` securely. OAM returns it only once.
 
