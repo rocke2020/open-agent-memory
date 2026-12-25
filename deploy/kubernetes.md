@@ -59,7 +59,7 @@ oamConfig:
     library_modalities: [text]
 ```
 
-In the 0.3.8 image, `oamConfig.resource.library_modalities: [text]` restricts local image uploads only in the Inspector. An image built from this checkout also enforces the policy in the API. For an embedding endpoint with no authentication, set `oamConfig.models.embedding.api_key_env: null` and omit `OAM_EMBEDDING_KEY`. For multimodal providers, configure the binding with `capabilities: [embeddings, image_embeddings]` and set `oamConfig.resource.library_modalities: [text, image]` to allow image uploads. Validate image/PDF indexing against that endpoint. Use the same values and image for migration, API and workers. Keep the embedding model, prefixes and dimensions consistent for an existing database. To change dimensions, create a new database and reindex the originals there. A model change can also require re-embedding when the dimensions match.
+In 0.3.9, `oamConfig.resource.library_modalities: [text]` restricts image uploads in both the Inspector and API without changing the embedding capabilities. For an embedding endpoint with no authentication, set `oamConfig.models.embedding.api_key_env: null` and omit `OAM_EMBEDDING_KEY`. For multimodal providers, configure the binding with `capabilities: [embeddings, image_embeddings]` and set `oamConfig.resource.library_modalities: [text, image]` to allow image uploads. Validate image/PDF indexing against that endpoint. Use the same values and image for migration, API and workers. Keep the embedding model, prefixes and dimensions consistent for an existing database. To change dimensions, create a new database and reindex the originals there. A model change can also require re-embedding when the dimensions match.
 
 ## 3. Migrate, then grant runtime roles
 
@@ -67,7 +67,7 @@ Run the migration separately so an operator can inspect its result before any wo
 
 ```bash
 set -o pipefail
-migration_job=oam-migrate-038-1
+migration_job=oam-migrate-039-1
 helm template oam deploy/helm/oam --namespace oam -f oam-values.yaml \
   --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
   | kubectl -n oam create -f -

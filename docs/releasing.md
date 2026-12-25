@@ -49,6 +49,8 @@ For v0.3.3, keep the populated v0.3.2 database at schema 0060 and use the [chang
 
 For v0.3.5, review authentication and drain the old plugin queues. Stop old writers and apply migrations 0063–0066 to an isolated populated v0.3.4 database. Follow the [changed-surface checks](acceptance.md#18-v035-changed-surface-checks) for existing citations, collection settings and scheduled reports.
 
+For v0.3.9, keep a populated v0.3.8 database at schema 0070 and run the [changed-surface checks](acceptance.md#22-v039-changed-surface-checks). Publish the server before the separate DSH and OpenClaw release.
+
 For v0.3.8, retain schema 0070 on a populated v0.3.7 volume and run the [changed-surface checks](acceptance.md#21-v038-changed-surface-checks). Publish the server before DSH and OpenClaw.
 
 For v0.3.7, apply migrations 0068–0070 to an isolated populated v0.3.6 database. Follow the [changed-surface checks](acceptance.md#20-v037-changed-surface-checks) for document references, Library defaults, Profile output and the Inspector. Publish the server before the companion plugins.

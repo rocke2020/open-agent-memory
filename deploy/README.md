@@ -30,14 +30,14 @@ For either image, configure a generation endpoint that accepts text and image in
 
 ## 1. Prepare configuration
 
-For the registry installation, pull the v0.3.8 multi-architecture image from the repository root. If the tag is unavailable, use the source build below.
+For the registry installation, pull the v0.3.9 multi-architecture image from the repository root. If the tag is unavailable, use the source build below.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.8
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.9
 cp deploy/.env.example deploy/.env
 ```
 
-The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.8-candidate .` and set `OAM_IMAGE=oam:0.3.8-candidate` in `deploy/.env`.
+The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.9-candidate .` and set `OAM_IMAGE=oam:0.3.9-candidate` in `deploy/.env`.
 
 Fill `deploy/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
@@ -64,7 +64,7 @@ Open `http://127.0.0.1:17333/ui/`. Use an administrator/root key to create a use
 
 ### Upgrade an existing deployment
 
-Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.8` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
+Keep the existing PostgreSQL volume and private `deploy/.env`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.9` in that file. Review your custom operator YAML against the [current configuration](../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../docs/operations.md#upgrading-an-operator-yaml).
 
 Back up the database before upgrading. Use PostgreSQL 16 or later with pgvector for external databases. If you used identity headers, `dev` or `trusted`, verify collection ownership using the [authentication upgrade instructions](../docs/operations.md#3-bootstrap-and-credentials). Let the old plugins and service finish delivering tenant-specific queued turns before removing tenant settings.
 
@@ -96,8 +96,8 @@ Keep at least one healthy API and worker available during rolling replacement. S
 The Dockerfile pins its multi-architecture Python base by digest. Update that digest deliberately and rerun both architecture checks when changing the base. On a Mac with Docker emulation enabled:
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.8-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.8-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.9-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.9-amd64 .
 ```
 
 Record which checks ran natively or under emulation. The manual candidate workflow exports an OCI archive without publishing it. A local image ID, an OCI manifest digest and a published registry digest are different identities; record the one actually tested. Candidate evidence and the opt-in public HTTP probe are described in [release evidence](../docs/release-evidence.md). Source visibility, release uploads, registry publication and release-triggering pushes remain manual release actions after content review.
@@ -109,8 +109,8 @@ The `open-agent-memory-standalone` build bundles PostgreSQL 18 with pgvector, Em
 To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.8 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.8 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.8 .
+docker build --target runtime -t open-agent-memory:0.3.9 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.9 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.9 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
@@ -124,7 +124,7 @@ The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision g
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.8
+  open-agent-memory-standalone:0.3.9
 ```
 
 Once the container is healthy, configure your agent with `http://127.0.0.1:17333` and a user ID. Open the Inspector at `http://127.0.0.1:17333/ui/` to inspect that collection after saving its first conversation or Resource. Keep the same volume and retain any configured key privately when replacing the container.

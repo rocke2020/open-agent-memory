@@ -1,7 +1,7 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md)
 
-[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [v0.3.8](docs/releases/0.3.8.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
+[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [v0.3.9](docs/releases/0.3.9.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agents. It learns useful facts and preferences from your conversations, retrieves relevant information from documents in your Library, and builds insights and profiles you can review and reuse.
 
@@ -59,7 +59,7 @@ I wanted a fully open-source memory engine that could find the right memories qu
 
 ## Quick Start
 
-Run `open-agent-memory-standalone:0.3.8` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
+Run `open-agent-memory-standalone:0.3.9` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
 
 ### 1. Prepare your settings
 
@@ -76,10 +76,10 @@ VLM_API_KEY=your-provider-api-key
 From the repository root, pull the official standalone image. If the pull fails, the commands below build the same version locally.
 
 ```bash
-image=ghcr.io/rocke2020/oam-standalone:0.3.8
+image=ghcr.io/rocke2020/oam-standalone:0.3.9
 if ! docker pull "$image"; then
-  image=open-agent-memory-standalone:0.3.8
-  docker build --target runtime -t open-agent-memory:0.3.8 . &&
+  image=open-agent-memory-standalone:0.3.9
+  docker build --target runtime -t open-agent-memory:0.3.9 . &&
     docker build -f deploy/standalone/Dockerfile -t "$image" .
 fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   --env-file deploy/standalone/.env -p 127.0.0.1:17333:17333 \
@@ -91,7 +91,7 @@ When `docker ps` shows `oam` as healthy, connect DSH.
 ### 3. Install the DSH plugin
 
 1. On the machine running OAM, open **Plugins → Add plugin** in DeepSeek Harness (DSH).
-2. Enter `@rocke-dong/oam-dsh@0.3.8` and choose **Official npm registry**. If your registry does not list this version yet, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path instead. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
+2. Enter `@rocke-dong/oam-dsh@0.3.9` and choose **Official npm registry**. If your registry does not list this version yet, run `realpath integrations/dsh` from the repository root on the DSH host and enter the resulting path instead. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
 3. Click **Install**, then **Enable now** in your private profile.
 
 Set these values in `~/.dsh/.env`, leave `OAM_DSH_API_KEY` unset, and restart DSH.
@@ -112,25 +112,25 @@ Tell DSH “Remember that I prefer vegetarian meals and train travel.” After t
 | Image | PostgreSQL | Semantic embeddings | Default API authentication | Setup |
 | --- | --- | --- | --- | --- |
 | `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Quick Start](#1-prepare-your-settings) |
-| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Docker Compose](deploy/README.md#1-prepare-configuration) |
+| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Kubernetes](deploy/oam/README.md) · [Docker Compose](deploy/README.md#1-prepare-configuration) |
 
 See [Authentication modes](docs/authentication.md) to choose between keyless access, a shared key and per-user keys, or check which mode your server uses.
 
-## Run the 0.3.8 registry image with authentication
+## Run the 0.3.9 registry image with authentication
 
-Use a fresh volume and the settings below for an authenticated setup with the 0.3.8 registry image and DSH plugin 0.3.8. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.8` in the startup command.
+Use a fresh volume and the settings below for an authenticated setup with the 0.3.9 registry image and DSH plugin 0.3.9. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.9` in the startup command.
 
 Pull the image from GitHub Container Registry.
 
 ```bash
-docker pull ghcr.io/rocke2020/oam-standalone:0.3.8
+docker pull ghcr.io/rocke2020/oam-standalone:0.3.9
 ```
 
-In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.8 startup command.
+In mainland China, you can use the 1ms mirror instead. Tag the downloaded image with the name used by the 0.3.9 startup command.
 
 ```bash
-docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.8
-docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.8 ghcr.io/rocke2020/oam-standalone:0.3.8
+docker pull ghcr.1ms.run/rocke2020/oam-standalone:0.3.9
+docker tag ghcr.1ms.run/rocke2020/oam-standalone:0.3.9 ghcr.io/rocke2020/oam-standalone:0.3.9
 ```
 
 ### Prepare settings for a keyed installation
@@ -155,18 +155,18 @@ Choose the npm registry for the DSH plugin in the same shell.
 
 ```bash
 OAM_NPM_REGISTRY=https://registry.npmjs.org
-# Once the mirror has synced 0.3.8: OAM_NPM_REGISTRY=https://registry.npmmirror.com
+# Once the mirror has synced 0.3.9: OAM_NPM_REGISTRY=https://registry.npmmirror.com
 ```
 
 From the private directory containing `oam.env`, start the keyed instance.
 
 ```bash
-docker run -d --name oam-038 --restart unless-stopped --stop-timeout 120 \
+docker run -d --name oam-039 --restart unless-stopped --stop-timeout 120 \
   --env-file oam.env -p 127.0.0.1:17334:17333 \
-  -v oam-038-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.8
+  -v oam-039-data:/var/lib/postgresql ghcr.io/rocke2020/oam-standalone:0.3.9
 ```
 
-When `docker ps` shows `oam-038` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-038-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
+When `docker ps` shows `oam-039` as healthy, continue to [Create a user key](#create-a-user-key). The `oam-039-data` volume stores your memories. Indexing uses your configured models and may incur provider charges.
 
 ### Create a user key
 
@@ -176,14 +176,14 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 (
   set -euo pipefail
   umask 077
-  test ! -e dsh-038.env || exit 0
+  test ! -e dsh-039.env || exit 0
   url=http://127.0.0.1:17334
   admin=$(sed -n 's/^OAM_ROOT_API_KEY=//p' oam.env)
   key=$(curl -fsS "$url/v1/users" -H "Authorization: Bearer $admin" \
     -H 'Content-Type: application/json' -d '{"user_id":"dsh-personal"}' |
     node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).secret.trim()')
   test -n "$key"
-  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-038.env
+  printf 'export OAM_DSH_URL=%s\nexport OAM_DSH_USER_ID=dsh-personal\nexport OAM_DSH_API_KEY=%s\n' "$url" "$key" > dsh-039.env
 )
 ```
 
@@ -192,12 +192,12 @@ With OAM healthy, run this once in the same directory using Bash, `curl` and Nod
 Add the plugin to your private DeepSeek Harness (DSH) Web profile. If you need `pnpm`, run `npm install -g pnpm@10 --registry="$OAM_NPM_REGISTRY"` first. Stop any running instance of this profile before relaunching it from this shell.
 
 ```bash
-dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.8 --registry="$OAM_NPM_REGISTRY"
-. ./dsh-038.env
+dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.9 --registry="$OAM_NPM_REGISTRY"
+. ./dsh-039.env
 dsh web
 ```
 
-On later launches, load `dsh-038.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
+On later launches, load `dsh-039.env` again before starting DSH. If you run DSH as a service, give it the three variables in that file and restart it.
 
 DSH selects its own chat model. For a mainland setup, you can use the **DeepSeek API** card in **Settings → Models** with your DeepSeek API key.
 
@@ -245,11 +245,11 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 
 | Goal | Guide |
 | --- | --- |
-| Deploy or upgrade OAM | [Docker Compose](deploy/README.md) |
+| Deploy or upgrade OAM | [Kubernetes](deploy/oam/README.md) · [Docker Compose](deploy/README.md) |
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
 | Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |
-| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.8.md) |
+| Understand verified behavior and limits | [Acceptance](docs/acceptance.md) · [Release notes](docs/releases/0.3.9.md) |
 | Build, test or contribute | [Contributing](CONTRIBUTING.md) · [Release procedure](docs/releasing.md) |
 
 Multiple stateless API replicas and workers can share one PostgreSQL database for source data, indexes and queued work. Database high availability depends on how you configure replication and failover in PostgreSQL. OAM’s replica tests ran on a single host. Multi-host operation and database failover remain unverified.

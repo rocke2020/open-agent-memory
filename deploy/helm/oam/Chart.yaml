@@ -3,4 +3,4 @@ name: oam
 description: Open Agent Memory API and workers backed by managed PostgreSQL and external model services
 type: application
 version: 0.1.0
-appVersion: "0.3.8"
+appVersion: "0.3.9"

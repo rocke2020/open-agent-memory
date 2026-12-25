@@ -17,7 +17,7 @@
 5. 设置 `index.generation_token_budget` 可限制每个来源、版本与代次的 L1/L2 生成预算。Chat 和 Gemini 必须在 `models.vlm.provider_output_token_bound` 声明省略输出限制时服务商保证的最大生成量，包含推理。该值仅用于本地预留。请求已发出或结果未知时保留预留额度，实际用量单独计量。
 6. 修改 YAML 或环境变量后，重启受影响的 API 和 worker 进程。可通过 `oam preflight --config /path/to/operator.yaml --json` 在本地解析 VLM 绑定，并探测已配置的向量、重排和决策模型端点。
 
-**当前源码的上传策略。** `resource.library_modalities` 默认为 `[text, image]`。设置 `[text]` 后，资料库网页和 API 拒绝独立图像文件、图像 URL 和单独上传的 Markdown 配图。集合导入将图像成员标记为 `denied`，继续处理其他成员。PDF 页面和文档内嵌图像仍可建立像素索引。`OAM_LIBRARY_MODALITIES` 可设为 `text` 或 `text,image`，只覆盖上传策略，未设置或留空时沿用 YAML。轻量模式下，图像和没有可用文本的 PDF 页面需要图像嵌入。
+**资料库上传策略。** `resource.library_modalities` 默认为 `[text, image]`。设置 `[text]` 后，资料库网页和 API 拒绝独立图像文件、图像 URL 和单独上传的 Markdown 配图。集合导入将图像成员标记为 `denied`，继续处理其他成员。PDF 页面和文档内嵌图像仍可建立像素索引。`OAM_LIBRARY_MODALITIES` 可设为 `text` 或 `text,image`，只覆盖上传策略，未设置或留空时沿用 YAML。轻量模式下，图像和没有可用文本的 PDF 页面需要图像嵌入。
 
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
 
@@ -106,7 +106,7 @@ models:
 
 ### `resource` 字段
 
-**从 0.3.8 升级到当前源码。** 旧版 `OAM_LIBRARY_MODALITIES` 还会修改模型能力。请在 API 和 worker 的 `models.embedding.capabilities` 中明确保留原有生效值，纯文本用 `[embeddings]`，多模态用 `[embeddings, image_embeddings]`。删除 `resource.enable_img_embedding` 及其旧名 `resource.index_page_embeddings`。旧值 `true` 可省略，纯文本绑定仍兼容旧值 `false`。如果最终生效的绑定声明了 `image_embeddings`，旧值 `false` 会导致启动失败，以免意外启用像素索引。仍可用 `resource.pdf_layout_embeddings` 作为 `resource.pdf_layout_text_grouping` 的旧名。
+**从 0.3.8 升级到 0.3.9。** 旧版 `OAM_LIBRARY_MODALITIES` 还会修改模型能力。请在 API 和 worker 的 `models.embedding.capabilities` 中明确保留原有生效值，纯文本用 `[embeddings]`，多模态用 `[embeddings, image_embeddings]`。删除 `resource.enable_img_embedding` 及其旧名 `resource.index_page_embeddings`。旧值 `true` 可省略，纯文本绑定仍兼容旧值 `false`。如果最终生效的绑定声明了 `image_embeddings`，旧值 `false` 会导致启动失败，以免意外启用像素索引。仍可用 `resource.pdf_layout_embeddings` 作为 `resource.pdf_layout_text_grouping` 的旧名。
 
 轻量模式是内置默认值，跳过生成标题、摘要和视觉转录。在轻量模式下，继承的 PDF 阅读副本转换方法为 `vlm` 时改用 `local`，图片原件和没有可用文本的 PDF 页面需要像素向量。设置 `resource.indexing_mode: generative` 可为新版本默认启用生成。向量嵌入和语音转写仍可能使用外部服务。OAM 其他功能保留原有启动模型要求。升级时先停止旧的 API 和工作进程，将显式配置的 `resource.indexing_mode: default` 改为 `generative` 以保留生成行为，或移除该覆盖以继承轻量模式，再启动新版本。[文档覆盖选项](../docs/zh/api.md)
 

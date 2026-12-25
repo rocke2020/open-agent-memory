@@ -189,3 +189,11 @@ Upgrade a populated 0.3.7 volume at schema 0070. Confirm that the original bytes
 1. In the Library, open Add Resource and upload a file without selecting an input type. Check title fallbacks, the effective indexing mode, Text and HTTPS URL inputs, and revision behavior.
 2. Check the shared-key and web unlock forms, collection bookmarks and personal sign-in in API key mode.
 3. Check DSH and OpenClaw removal confirmations with valid and malformed receipts. Server-provided receipt text must stay out of successful tool results.
+
+## 22. v0.3.9 changed-surface checks
+
+Start two APIs against an empty PostgreSQL database with `database.migrate_on_startup: true`. Confirm one administrator and one record per migration, then start a dedicated worker without migration credentials. Check that an invalid migration DSN or a root key with a trailing newline prevents initialization.
+
+1. Upgrade an isolated populated 0.3.8 database at schema 0070. Verify existing credentials, original bytes and a cited recall. Check manual migration and both standalone authentication modes.
+2. Check API and worker RLS coverage with restricted logins. Confirm that enforced RLS rejects a bypassing login. With enforcement disabled, verify tenant and user isolation with a shared login.
+3. Restrict Library uploads to text. Check direct uploads, revisions, image URLs, collection imports and the Inspector. Verify that embedding capabilities remain unchanged and conflicting legacy settings fail startup.

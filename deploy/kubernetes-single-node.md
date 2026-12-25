@@ -69,7 +69,7 @@ OAM_EMBEDDING_MODEL=YOUR_EMBEDDING_MODEL
 OAM_EMBEDDING_KEY=YOUR_EMBEDDING_API_KEY
 ```
 
-In the 0.3.8 image, `oamConfig.resource.library_modalities: [text]` restricts local image uploads only in the Inspector. An image built from this checkout also enforces the policy in the API. For multimodal indexing, set `oamConfig.models.embedding.capabilities: [embeddings, image_embeddings]`. To allow image uploads too, use `[text, image]` for the upload policy. Leave `OAM_LIBRARY_MODALITIES` unset to inherit YAML. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `models.env`. [Gemini protocol settings](../configs/README.md#model-protocols-and-reasoning)
+In 0.3.9, `oamConfig.resource.library_modalities: [text]` restricts image uploads in both the Inspector and API without changing the embedding capabilities. For multimodal indexing, set `oamConfig.models.embedding.capabilities: [embeddings, image_embeddings]`. To allow image uploads too, use `[text, image]` for the upload policy. Leave `OAM_LIBRARY_MODALITIES` unset to inherit YAML. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `models.env`. [Gemini protocol settings](../configs/README.md#model-protocols-and-reasoning)
 
 For Tencent TokenHub's `kinfra-vl-embedding-2b`, use the base URL and key for your TokenHub host in `models.env`. Set `oamConfig.models.embedding.protocol` to `kinfra_multimodal`, set `oamConfig.index.embedding_dimensions` to `2048` for a fresh database, and enable image embeddings using the linked settings. [TokenHub configuration](../docs/operations.md#vector-index-policy)
 
@@ -87,7 +87,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. `secrets.inspector` te
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.8
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.9
 secrets:
   inspector: oam-inspector
 database:
@@ -116,7 +116,7 @@ Run one migration Job and wait for completion before granting the runtime roles.
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-038-1
+  migration_job=oam-single-migrate-039-1
   helm lint --strict deploy/helm/oam -f "$values"
   helm template oam deploy/helm/oam --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \

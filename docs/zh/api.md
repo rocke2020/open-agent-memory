@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.8 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.8.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.9 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.9.md)。
 
 ## 1. 全局路由
 
@@ -162,7 +162,7 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 | PNG、JPEG、GIF、BMP、WebP、SVG、TIFF、ICO、DIB、ICNS、SGI、JP2 | 图像、代表帧或图标，或 TIFF 物理页。像素索引需要嵌入绑定声明 `image_embeddings`。系统拒绝 SVG 外部资源与活动内容。 |
 | MP3、WAV、Ogg、FLAC、AAC、M4A、Opus、AC-3 | 语音转写段落携带原录音上的毫秒范围，包含 `start_ms`，不含 `end_ms`。同一音频片段拆出的文本块共享此范围。 |
 
-当前源码中，资料库上传策略为 `[text]` 时，新建或修订独立图像、图像 URL 或附带配图文件的 Markdown 会返回 HTTP 422。集合中的图像文件标记为 `denied`。文档内嵌图像和 PDF 页面仍可建立索引。0.3.8 仅在网页限制本地图像上传。
+在 0.3.9 中，资料库上传策略为 `[text]` 时，新建或修订独立图像、图像 URL 或附带配图文件的 Markdown 会返回 HTTP 422。集合中的图像文件标记为 `denied`。文档内嵌图像和 PDF 页面仍可建立索引。
 
 PDF 上传后会自动转换。可在 multipart 的 `metadata` JSON 或 PDF URL 请求中添加 `"pdf_markdown_method":"vlm"`（也可选 `"local"` 或 `"mineru"`）。所选方法应用于全部物理页。未指定时采用当前集合的 PDF 读取设置，未保存覆盖值时使用 `resource.pdf_markdown_method`，内置默认值为 `local`。轻量模式将继承的 `vlm` 改为 `local`，并拒绝上传时显式指定的 `vlm`。日后的手动转换是独立请求。OAM 按原件版本记录方法，返回接收回执，并在后台处理各页。资源详情中的 `pdf_markdown` 用于查看页数发现、进度和失败状态。
 
