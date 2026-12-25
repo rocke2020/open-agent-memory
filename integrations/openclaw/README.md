@@ -1,6 +1,6 @@
 # Open Agent Memory for OpenClaw
 
-[简体中文](oam-openclaw-zh.md)
+[简体中文](https://cdn.jsdelivr.net/npm/@rocke-dong/oam-openclaw@latest/README_CN.md)（最新发布版）· 仅在 OpenClaw 控制台中打开[离线手册](oam-openclaw-zh.md)。
 
 ## Overview
 
@@ -10,23 +10,23 @@ This plugin connects one OAM user to owner-authorized local WebChat sessions of 
 
 Before changing the API key or removing a legacy tenant setting (`plugins.entries.oam-openclaw.config.tenantId`), pause new conversations. Keep the plugin and server running with the old settings until all queued turns reach the original collection. The new settings use a different queue. Verify the destination collection before switching.
 
-If your registry does not list 0.3.8 yet, use [source installation](#source-installation). For a first installation from a registry, choose one command below. Review the plugin and its declared tools, including `memory_present_file`, before accepting capabilities.
+If your registry does not list 0.3.9 yet, use [source installation](#source-installation). For a first installation from a registry, choose one command below. Review the plugin and its declared tools, including `memory_present_file`, before accepting capabilities.
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.8 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.9 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.8 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.9 --force --accept-capabilities
 ```
 
 **Upgrading a pinned ClawHub install?** `openclaw plugins update oam-openclaw` keeps an exact version pin. Replace it explicitly and preserve the current activation settings.
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.8 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.9 --force --no-enable --accept-capabilities
 ```
 
-For an existing npm install, append `--no-enable` to the npm command above. If your settings are unchanged, skip setup. Check that the running Gateway shows version 0.3.8 under **Plugins → Installed**, then test `memory_search` with a known fact and check its citation.
+For an existing npm install, append `--no-enable` to the npm command above. If your settings are unchanged, skip setup. Check that the running Gateway shows version 0.3.9 under **Plugins → Installed**, then test `memory_search` with a known fact and check its citation.
 
 You can also open **Plugins** in the dashboard (by default, [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)), search for `open-agent-memory`, and install **Open Agent Memory** by **@rocke2020**. A green dot on the card means the plugin is enabled.
 
@@ -41,7 +41,7 @@ See [setup and session admission](#source-installation) for other flags and how 
 
 ## Source installation
 
-Start OAM first. From this directory, install the local 0.3.8 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
+Start OAM first. From this directory, install the local 0.3.9 plugin and configure your OAM address and user ID. The example connects to standalone OAM without a bearer key.
 
 ```bash
 npm ci
@@ -82,7 +82,7 @@ openclaw gateway restart
 
 The setup command enables conversation access for the plugin. With that access, the plugin matches the complete final reply from `agent_end` to the `cron_changed` outcome for the same isolated recurring run. A completed reply still qualifies if required channel delivery fails.
 
-With plugin 0.3.8, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
+With plugin 0.3.9, successful runs can save the full document in the Library even when the final reply is just a receipt. No per-job paths are needed. For a non-sandboxed agent, the plugin checks local files saved by OpenClaw’s built-in `write` during that agent run. It accepts absolute and workspace-relative paths and selects documents in this order.
 
 1. Files explicitly marked with `memory_present_file`.
 2. Confirmed document writes linked in the final reply using local Markdown links.

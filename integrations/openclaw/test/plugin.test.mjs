@@ -125,21 +125,26 @@ test('dashboard Chinese README link serves the bundled Chinese text', async () =
   assert.ok(httpRoutes.some((entry) => entry.path === '/integrations/openclaw/README_CN.md'));
   const manual = new URL('../README.md', import.meta.url);
   const readme = await readFile(manual, 'utf8');
-  const href = readme.match(/\[简体中文\]\(([^)]+)\)/)[1];
-  assert.match(await readFile(new URL(href, manual), 'utf8'), /\]\(README_CN\.md\)/);
+  const href = readme.match(/\[离线手册\]\(([^)]+)\)/)[1];
+  // ClawHub downloads the linked file directly, without the dashboard's HTTP handler.
+  const chinese = await readFile(new URL('../README_CN.md', import.meta.url), 'utf8');
+  assert.match(chinese, /^## 安装或升级 OpenClaw 插件$/m);
+  assert.equal(await readFile(new URL(href, manual), 'utf8'), chinese,
+    'The linked Chinese manual must match README_CN.md. Copy it to the linked file after edits.');
   assert.doesNotMatch(readme, /\]\(\.\.\/\.\.\/docs\//);
   for (const page of ['plugins/rocke2020/oam-openclaw', 'plugins/local_b2FtLW9wZW5jbGF3', 'settings/plugins/oam-openclaw']) {
     const url = new URL(href, `http://localhost${uiBase}/${page}`);
     assert.ok(httpRoutes.some((route) => route.match === 'exact' && route.path === url.pathname));
   }
-  const route = httpRoutes.find((entry) => entry.path === `${uiBase}/plugins/rocke2020/README_CN.md`);
+  assert.ok(httpRoutes.some((entry) => entry.path === `${uiBase}/plugins/rocke2020/README_CN.md`));
+  const route = httpRoutes.find((entry) => entry.path === `${uiBase}/plugins/${href}`);
   const local = createServer(route.handler);
   await new Promise((resolve) => local.listen(0, '127.0.0.1', resolve));
   try {
     const response = await fetch(`http://127.0.0.1:${local.address().port}${route.path}`);
     assert.equal(response.status, 200);
     assert.equal(response.headers.get('content-type'), 'text/plain; charset=utf-8');
-    assert.equal(await response.text(), await readFile(new URL('../README_CN.md', import.meta.url), 'utf8'));
+    assert.equal(await response.text(), chinese);
   } finally {
     await new Promise((resolve) => local.close(resolve));
   }
