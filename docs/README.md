@@ -32,8 +32,9 @@ Open Agent Memory (OAM) stores your conversations and documents, learns supporte
 
 ## 4. Deploy and operate
 
-- [Docker Compose](../deploy/README.md) covers installing, configuring and running one instance or local replicas.
-- [Kubernetes with Helm](../deploy/kubernetes.md) covers company deployments with managed PostgreSQL, external model services and separate API and worker replicas.
+- [Docker Compose](../deploy/docker/README.md) covers installing, configuring and running one instance or local replicas.
+- [Native Kubernetes YAML](../deploy/k8s/deploy.md) runs migrations on API startup.
+- [Helm](../deploy/helm/README.md) runs migrations in a separate Job and supports single-node and multi-node deployments.
 - [Operations](operations.md) covers model providers, credentials, database roles, migrations and failure handling.
 - [Recall configuration](../configs/README.md) covers the default mode, per-mode presets, shared search settings and request overrides.
 

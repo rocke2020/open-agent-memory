@@ -83,7 +83,7 @@ npm pack ./integrations/dsh --pack-destination dist/plugins
 
 Record source commit, archive checksums, native versus emulated checks and immutable image identities. A local image ID does not prove a published registry digest. Verify installed Python/CLI metadata, packaged configuration/migrations and Inspector assets. Against an isolated candidate image, exercise authorized API input, readiness and cited recall, the changed Profile, Insight and recall surfaces, and the relevant native integration paths. Bound any provider calls and retain actual usage and failures separately from deterministic tests.
 
-The opt-in `tests/release/verify_candidate.py` command uses the bounded synthetic overlay documented in [deployment](../deploy/README.md#release-verification-overlay). Configure its isolated endpoint, root key and private output directory explicitly. Never place credentials, raw model responses or private user content in public artifacts.
+The opt-in `tests/release/verify_candidate.py` command uses the bounded synthetic overlay documented in [deployment](../deploy/docker/README.md#release-verification-overlay). Configure its isolated endpoint, root key and private output directory explicitly. Never place credentials, raw model responses or private user content in public artifacts.
 
 ## 4. Publish the verified product
 

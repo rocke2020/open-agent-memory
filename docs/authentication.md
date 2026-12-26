@@ -33,7 +33,7 @@ OAM combines the YAML setting `auth.mode` with the credentials stored in Postgre
 | `api_key` (standard image and Compose) | Requires a root key before the API can start | `api_key` |
 | `null` (source checkout default) | `none`, loopback bind only | `api_key` |
 
-Omitting `auth.mode` in an override inherits the image or checkout default. For a fresh, keyless [standalone installation](../deploy/README.md#5-run-the-standalone-image), keep the default `standalone` setting and leave both `OAM_ROOT_API_KEY` and `OAM_BOOTSTRAP_OUTPUT` unset. Publish the Docker port on loopback with `-p 127.0.0.1:17333:17333`. Anyone with access to that port can act as any user in the default tenant.
+Omitting `auth.mode` in an override inherits the image or checkout default. For a fresh, keyless [standalone installation](../deploy/docker/README.md#5-run-the-standalone-image), keep the default `standalone` setting and leave both `OAM_ROOT_API_KEY` and `OAM_BOOTSTRAP_OUTPUT` unset. Publish the Docker port on loopback with `-p 127.0.0.1:17333:17333`. Anyone with access to that port can act as any user in the default tenant.
 
 To require personal keys on the standalone image, add the following setting to your operator YAML. With bundled embeddings, start from a copy of [embedding.yaml](../deploy/standalone/embedding.yaml) to preserve the model settings. Mount the updated file in the container and set `OAM_CONFIG` to its path inside the container.
 

@@ -86,6 +86,10 @@ spec:
               value: /etc/oam/operator.yaml
             {{- if $isAPI }}
             {{- include "oam.secretEnv" (dict "name" $root.Values.secrets.apiDatabase "keys" (list "OAM_API_DSN")) | nindent 12 }}
+            {{- with $settings.forwardedAllowIPs }}
+            - name: FORWARDED_ALLOW_IPS
+              value: {{ . | quote }}
+            {{- end }}
             {{- if $root.Values.secrets.inspector }}
             {{- include "oam.inspectorEnv" $root | nindent 12 }}
             {{- end }}

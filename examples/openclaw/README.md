@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/openclaw/README.md)
 
-Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.9 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first.
+Connect one selected OpenClaw agent's owner-authorized local WebChat to an existing OAM 0.3.9 service. Set up [standalone OAM](../../deploy/docker/README.md#5-run-the-standalone-image) or an [authenticated OAM service](../../docs/operations.md) first.
 
 ## 1. Install and select the owner route
 

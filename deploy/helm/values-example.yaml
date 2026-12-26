@@ -1,0 +1,23 @@
+# From the repository root, pass -f deploy/helm/values-example.yaml.
+# Keep credentials in the existing Kubernetes Secrets listed in README.md.
+migration:
+  # Pre-grant runtime roles before using Helm hooks. For a manual Job, set this to false.
+  hooks: true
+
+database:
+  # This ConfigMap must contain ca.crt.
+  caConfigMap: oam-db-ca
+
+# Set both counts to 1 for a single-node installation.
+api:
+  replicas: 2
+worker:
+  replicas: 2
+
+oamConfig:
+  index:
+    # Match your embedding provider's output width before the first migration.
+    embedding_dimensions: 1024
+  resource:
+    # Library upload policy for this text-only example.
+    library_modalities: [text]

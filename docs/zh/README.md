@@ -32,8 +32,9 @@ Open Agent Memory（OAM）保存会话和文档，从中学习有来源支撑的
 
 ## 4. 部署和运维
 
-- [Docker Compose 部署](../../deploy/README_CN.md)介绍单实例和本地多副本的安装、配置与启动。
-- [Kubernetes Helm 部署（英文）](../../deploy/kubernetes.md)介绍使用托管 PostgreSQL、外部模型服务和独立 API 与工作进程副本的企业部署。
+- [Docker Compose 部署](../../deploy/docker/README_CN.md)介绍单实例和本地多副本的安装、配置与启动。
+- [Kubernetes 原生 YAML](../../deploy/k8s/deploy_CN.md) 由 API 在启动时自动迁移数据库。
+- [Helm](../../deploy/helm/README_CN.md) 使用独立迁移 Job，支持单节点和多节点部署。
 - [运维](operations.md)涵盖模型服务、凭据、数据库角色、迁移与失败处理。
 - [召回配置](../../configs/README_CN.md)说明默认模式、各模式的预设、共享检索设置和单请求覆盖。
 

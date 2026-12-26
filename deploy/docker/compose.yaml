@@ -36,7 +36,7 @@ services:
       OAM_CONTENT_DB_PASSWORD: ${OAM_CONTENT_DB_PASSWORD:?Set OAM_CONTENT_DB_PASSWORD}
     volumes:
       - postgres-data:/var/lib/postgresql
-      - ./runtime-roles.sql:/bootstrap/runtime-roles.sql:ro
+      - ../runtime-roles.sql:/bootstrap/runtime-roles.sql:ro
     healthcheck:
       test: [CMD-SHELL, "pg_isready -U postgres -d oam"]
       interval: 2s
@@ -71,6 +71,8 @@ services:
   worker:
     <<: *application
     command: [worker]
+    # Allow the 90-second lease.shutdown_seconds drain plus cleanup time.
+    stop_grace_period: 120s
     environment:
       <<: *models
       OAM_WORKER_QUEUE_DSN: postgresql://oam_queue_login:${OAM_QUEUE_DB_PASSWORD:?Set OAM_QUEUE_DB_PASSWORD}@postgres:5432/oam

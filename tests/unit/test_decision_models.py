@@ -38,7 +38,7 @@ def test_canonical_decision_binding_requires_explicit_opt_in():
 
 
 def test_compose_forwards_optional_decision_environment():
-    path = Path(__file__).parents[2] / "deploy/compose.yaml"
+    path = Path(__file__).parents[2] / "deploy/docker/compose.yaml"
     services = yaml.safe_load(path.read_text())["services"]
 
     for role in ("api", "worker"):

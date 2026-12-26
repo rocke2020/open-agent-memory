@@ -50,6 +50,6 @@ def test_private_candidate_save_never_relies_on_post_write_chmod(tmp_path, monke
 
 
 def test_compose_disables_postgres_jit_by_default():
-    compose = Path(__file__).parents[2] / "deploy/compose.yaml"
+    compose = Path(__file__).parents[2] / "deploy/docker/compose.yaml"
     postgres = yaml.safe_load(compose.read_text())["services"]["postgres"]
     assert postgres.get("command") == ["postgres", "-c", "jit=off"]

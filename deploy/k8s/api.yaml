@@ -1,3 +1,5 @@
+# Import first. Prepare the five Secrets and oam-db-ca in this namespace (deploy.md).
+# The API and worker share this ConfigMap. Restart both after editing operator.yaml.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -8,10 +10,15 @@ data:
       mode: standalone
     database:
       migrate_on_startup: true
-      require_rls: true
+      # Set true to refuse startup when the runtime login can bypass RLS.
+      require_rls: false
     worker:
       embedded_enabled: false
+    resource:
+      # Library upload policy, independent of image embedding support below.
+      library_modalities: [text, image]
     index:
+      # Match the embedding endpoint before the first migration.
       embedding_dimensions: 2048
     models:
       embedding:
@@ -55,6 +62,7 @@ spec:
               valueFrom:
                 secretKeyRef: {name: oam-inspector, key: OAM_WEB_ACCESS_KEY}
           envFrom:
+            # Every key in this Secret reaches both workloads. Use model settings only.
             - secretRef: {name: oam-models}
           volumeMounts:
             - {name: config, mountPath: /etc/oam/operator.yaml, subPath: operator.yaml, readOnly: true}

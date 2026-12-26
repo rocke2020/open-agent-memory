@@ -798,7 +798,7 @@ async def test_inspector_cookie_is_explicit_same_origin_and_bound_to_keys(
 async def test_disabled_web_login_preserves_bearer_auth(auth_database, monkeypatch):
     _, _, root = auth_database
     monkeypatch.setenv("OAM_ROOT_API_KEY", root)
-    for cfg in (STANDALONE, ROOT / "deploy/runtime.yaml"):
+    for cfg in (STANDALONE, ROOT / "deploy/docker/runtime.yaml"):
         if cfg == STANDALONE:
             monkeypatch.delenv("OAM_WEB_ACCESS_KEY", raising=False)
         else:

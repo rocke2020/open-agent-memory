@@ -1,9 +1,24 @@
-{{- with .Values.migration.jobName }}
-{{- $configName := printf "%s-config" . }}
+{{- define "oam.migrationHook" -}}
+annotations:
+  helm.sh/hook: pre-install,pre-upgrade
+  helm.sh/hook-weight: {{ . | quote }}
+  # Leave failed or timed-out attempts intact for inspection.
+  helm.sh/hook-delete-policy: hook-succeeded
+{{- end -}}
+{{- $hooks := eq .Values.migration.hooks true -}}
+{{- if and $hooks (or .Values.migration.jobName (dig "database" "migrate_on_startup" false .Values.oamConfig)) -}}
+  {{- fail "migration.hooks requires an empty migration.jobName and oamConfig.database.migrate_on_startup disabled" -}}
+{{- end -}}
+{{- $jobName := ternary (printf "%s-migrate" .Release.Name) .Values.migration.jobName $hooks -}}
+{{- if $jobName }}
+{{- $configName := ternary $jobName (printf "%s-config" $jobName) $hooks }}
 apiVersion: v1
 kind: ConfigMap
 metadata:
   name: {{ $configName }}
+  {{- if $hooks }}
+  {{- include "oam.migrationHook" "-10" | nindent 2 }}
+  {{- end }}
 data:
   operator.yaml: |
     {{- include "oam.config" $ | nindent 4 }}
@@ -11,7 +26,10 @@ data:
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ . }}
+  name: {{ $jobName }}
+  {{- if $hooks }}
+  {{- include "oam.migrationHook" "0" | nindent 2 }}
+  {{- end }}
 spec:
   backoffLimit: 0
   template:

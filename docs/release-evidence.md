@@ -49,7 +49,7 @@ node --check src/oam/web/app.js
 node --check src/oam/web/locales.js
 ```
 
-The container stack uses separate non-owner API, queue and content logins over shared PostgreSQL. The [deployment guide](../deploy/README.md) gives the startup/migration sequence, replica overlay and exact bounded synthetic probe configuration. Probe reservations were limited to 300,000 generation tokens per source, with explicit 16,384/8,192 output ceilings and a shortened L2 delay. The canonical production delay remains 24 hours. The task-specific operator file and resolved configuration identity accompany the evidence; credentials are excluded.
+The container stack uses separate non-owner API, queue and content logins over shared PostgreSQL. The [deployment guide](../deploy/docker/README.md) gives the startup/migration sequence, replica overlay and exact bounded synthetic probe configuration. Probe reservations were limited to 300,000 generation tokens per source, with explicit 16,384/8,192 output ceilings and a shortened L2 delay. The canonical production delay remains 24 hours. The task-specific operator file and resolved configuration identity accompany the evidence; credentials are excluded.
 
 The account-free archive path was tested through each host's native plugin manager. OpenClaw setup now selects OAM and disables its competing built-in memory entry in one validated configuration batch. Both hosts continued through backend unavailability; whole-context limits were exercised with tiny caps. DSH's independent 381-token control produced zero injected memory messages under its four-token cap. OpenClaw's corresponding control was 764 tokens, and the capped host continued with the automatic-recall warning.
 

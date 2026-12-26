@@ -112,13 +112,13 @@ Tell DSH “Remember that I prefer vegetarian meals and train travel.” After t
 | Image | PostgreSQL | Semantic embeddings | Default API authentication | Setup |
 | --- | --- | --- | --- | --- |
 | `open-agent-memory-standalone` | Bundled PostgreSQL with pgvector | Bundled EmbeddingGemma 2 or an external endpoint | None on a fresh installation | [Quick Start](#1-prepare-your-settings) |
-| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key | [Kubernetes](deploy/oam/README.md) · [Docker Compose](deploy/README.md#1-prepare-configuration) |
+| `open-agent-memory` | Separate PostgreSQL with pgvector | Separately configured embedding service | Per-user API key by default, shared key in the native YAML example | [Kubernetes YAML](deploy/k8s/README.md) · [Helm](deploy/helm/README.md) · [Docker Compose](deploy/docker/README.md#1-prepare-configuration) |
 
 See [Authentication modes](docs/authentication.md) to choose between keyless access, a shared key and per-user keys, or check which mode your server uses.
 
 ## Run the 0.3.9 registry image with authentication
 
-Use a fresh volume and the settings below for an authenticated setup with the 0.3.9 registry image and DSH plugin 0.3.9. If the image tag is unavailable, [build the standalone image from source](deploy/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.9` in the startup command.
+Use a fresh volume and the settings below for an authenticated setup with the 0.3.9 registry image and DSH plugin 0.3.9. If the image tag is unavailable, [build the standalone image from source](deploy/docker/README.md#5-run-the-standalone-image) and use `open-agent-memory-standalone:0.3.9` in the startup command.
 
 Pull the image from GitHub Container Registry.
 
@@ -245,7 +245,7 @@ Browse the [English documentation](docs/README.md) or [Simplified Chinese docume
 
 | Goal | Guide |
 | --- | --- |
-| Deploy or upgrade OAM | [Kubernetes](deploy/oam/README.md) · [Docker Compose](deploy/README.md) |
+| Deploy or upgrade OAM | [Kubernetes YAML](deploy/k8s/README.md) · [Helm](deploy/helm/README.md) · [Docker Compose](deploy/docker/README.md) |
 | Store and recall through HTTP | [Quickstart](docs/quickstart.md) · [API reference](docs/api.md) |
 | Add memory to an agent | [Integration examples](examples/README.md) |
 | Configure providers and operate the service | [Operations](docs/operations.md) |

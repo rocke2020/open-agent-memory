@@ -138,7 +138,7 @@ Chat、Responses 和 Gemini 请求省略所有输出长度限制字段，覆盖�
 
 独立镜像默认从数据库的引导状态确定认证方式。全新无密钥的安装会向任何能访问该端口的人开放默认租户的用户目录和集合。本地部署请将 Docker 端口绑定到环回地址。若要启用共享密钥，请在运行迁移时设置 `OAM_ROOT_API_KEY`，然后重启 API。为已初始化的无密钥部署添加首个根密钥后，现有集合会保留。数据库中已有密钥时，重启并省略环境变量仍要求凭据。标准镜像和 Compose 默认使用每用户密钥。
 
-默认在启动 API 或工作副本前运行 `oam migrate`。0.3.9 标准镜像也支持设置 `database.migrate_on_startup: true`。API 将在打开运行期连接池前执行相同的迁移和凭据初始化。向 API 注入迁移连接（默认 `OAM_MIGRATION_DSN`），确保它和 `OAM_API_DSN` 指向同一数据库。若有意复用登录，可设置 `database.migration_dsn_env: OAM_API_DSN`。提前授予运行期权限，等 API 就绪后再启动独立工作进程。缺少迁移连接、迁移失败或凭据初始化失败时，API 不会启动。参阅[原生 Kubernetes 部署指南](../../deploy/oam/deploy_CN.md)。
+默认在启动 API 或工作副本前运行 `oam migrate`。0.3.9 标准镜像也支持设置 `database.migrate_on_startup: true`。API 将在打开运行期连接池前执行相同的迁移和凭据初始化。向 API 注入迁移连接（默认 `OAM_MIGRATION_DSN`），确保它和 `OAM_API_DSN` 指向同一数据库。若有意复用登录，可设置 `database.migration_dsn_env: OAM_API_DSN`。提前授予运行期权限，等 API 就绪后再启动独立工作进程。缺少迁移连接、迁移失败或凭据初始化失败时，API 不会启动。参阅[原生 Kubernetes 部署指南](../../deploy/k8s/deploy_CN.md)。
 
 独立镜像已在入口脚本中执行迁移，应保持默认值 `false`。需要将迁移凭据与 API 隔离的部署也应保持默认值。应用 0017–0021 前，先处理完并停止旧 API 和工作进程，运行 `oam migrate` 后再启动新版。旧工作进程无法处理 0018 中具有依赖的画像任务，也无法写入 0020 要求的复数洞察子类型；新 API 需要 0019 的发布时间及 0021 的画像文档列。
 

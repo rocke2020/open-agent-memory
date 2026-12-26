@@ -3,7 +3,7 @@
 Set OAM_RELEASE_BASE_URL, OAM_RELEASE_ROOT_KEY and OAM_RELEASE_OUTPUT.
 This command creates synthetic users and calls the deployment's configured models.
 It is deliberately outside default pytest collection.
-Use the isolated probe configuration in deploy/README.md: the normal L2 delay is
+Use the isolated probe configuration in deploy/docker/README.md: the normal L2 delay is
 24 hours, while this bounded command waits four minutes.
 """
 

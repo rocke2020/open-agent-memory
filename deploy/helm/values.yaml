@@ -1,0 +1,59 @@
+# Leave reference empty to use the chart appVersion tag, or supply a full image reference.
+image:
+  reference: ""
+  pullSecrets: []
+
+# Names of existing Secrets in the release namespace. Keep credentials out of this file.
+secrets:
+  apiDatabase: oam-api-db          # OAM_API_DSN
+  workerDatabase: oam-worker-db    # OAM_WORKER_QUEUE_DSN and OAM_WORKER_CONTENT_DSN
+  # All keys reach both workloads. Include only model settings (see README.md).
+  models: oam-models
+  # Job only. Requires OAM_MIGRATION_DSN and, when inspector is empty, OAM_ROOT_API_KEY.
+  migration: oam-migration
+  # Empty selects per-user keys. Set a Secret name to use shared-key auth and web login.
+  # Both the Job and API then read OAM_ROOT_API_KEY and OAM_WEB_ACCESS_KEY from this Secret.
+  inspector: ""
+
+database:
+  # Optional ConfigMap containing ca.crt, mounted at /etc/oam/db-ca/ca.crt.
+  caConfigMap: ""
+
+# OAM operator YAML shared by the API, workers and migration. The chart sets
+# auth.mode based on secrets.inspector and sets worker.embedded_enabled=false.
+# Keep database.migrate_on_startup off. Only the separate Job gets the migration DSN.
+# Match index.embedding_dimensions to the provider before the first migration.
+oamConfig: {}
+
+api:
+  replicas: 2
+  # When a gateway terminates HTTPS, list only trusted proxy IPs or networks, comma-separated.
+  # Empty leaves the server's default proxy trust unchanged.
+  forwardedAllowIPs: ""
+  resources:
+    requests:
+      cpu: 250m
+      memory: 512Mi
+
+worker:
+  replicas: 2
+  # Keep above oamConfig.lease.shutdown_seconds (90 seconds by default).
+  terminationGracePeriodSeconds: 120
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+
+ingress:
+  enabled: false
+  className: ""
+  host: ""
+  tlsSecretName: ""
+  annotations: {}
+
+migration:
+  # Enable pre-install and pre-upgrade Jobs after the DBA has granted runtime roles.
+  # Leave disabled for an external migration or when grants must follow the first migration.
+  hooks: false
+  # Supply a unique name only when rendering the manual Job with --show-only.
+  jobName: ""

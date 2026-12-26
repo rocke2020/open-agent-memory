@@ -1,9 +1,12 @@
+# Import after the API reports schema=current. This worker uses oam-config from api.yaml.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: oam-worker
 spec:
   replicas: 1
+  # Catch early process exits during rollout. Verify actual indexing with a test request.
+  minReadySeconds: 30
   selector:
     matchLabels: {app: oam-worker}
   template:
@@ -11,6 +14,7 @@ spec:
       labels: {app: oam-worker}
     spec:
       automountServiceAccountToken: false
+      # Keep above lease.shutdown_seconds (90 seconds by default).
       terminationGracePeriodSeconds: 120
       containers:
         - name: worker

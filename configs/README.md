@@ -4,7 +4,7 @@
 
 ## Overview
 
-Use [oam.yaml](oam.yaml) as a short operator override and [defaults.yaml](defaults.yaml) for packaged settings. OAM loads packaged defaults, recursively overlays the discovered operator file, then overlays a separately selected `--config`/`OAM_CONFIG` file when different. Operator discovery selects the first existing `configs/oam.yaml` in the current directory, checkout or installed distribution. Alternate files inherit those site choices. [deploy/oam.yaml](../deploy/oam.yaml) is a sparse container override. Keep credentials and endpoint values in the environment.
+Use [oam.yaml](oam.yaml) as a short operator override and [defaults.yaml](defaults.yaml) for packaged settings. OAM loads packaged defaults, recursively overlays the discovered operator file, then overlays a separately selected `--config`/`OAM_CONFIG` file when different. Operator discovery selects the first existing `configs/oam.yaml` in the current directory, checkout or installed distribution. Alternate files inherit those site choices. [deploy/docker/oam.yaml](../deploy/docker/oam.yaml) is a sparse container override. Keep credentials and endpoint values in the environment.
 
 Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#model-protocols-and-reasoning), or the [complete field reference](#complete-field-reference). Sections [1–4](#1-graph-expansion-modes) retain retrieval guidance and measured tuning evidence. Sections [5–8](#5-defaults-and-example) cover packing, reranking and overrides. See [operations](../docs/operations.md#1-configuration) for deployment.
 

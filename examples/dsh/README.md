@@ -2,7 +2,7 @@
 
 [简体中文](README_CN.md) · [Plugin reference](../../integrations/dsh/README.md)
 
-Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.9 service. Set up [standalone OAM](../../deploy/README.md) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
+Connect an owner-only DeepSeek Harness profile to an existing OAM 0.3.9 service. Set up [standalone OAM](../../deploy/docker/README.md#5-run-the-standalone-image) or an [authenticated OAM service](../../docs/operations.md) first. Use a loopback HTTP or HTTPS origin. The plugin captures completed human messages and final visible assistant replies. Subagents are excluded.
 
 ## 1. Install and connect
 

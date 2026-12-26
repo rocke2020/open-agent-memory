@@ -2,7 +2,7 @@
 
 [English](README.md) · [插件参考](../../integrations/openclaw/README_CN.md)
 
-将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.9 服务。先配置[独立 OAM](../../deploy/README_CN.md)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
+将一个指定 OpenClaw 代理的所有者授权本地 WebChat 连接到已有 OAM 0.3.9 服务。先配置[独立 OAM](../../deploy/docker/README_CN.md#5-运行独立镜像)或[启用认证的 OAM 服务](../../docs/zh/operations.md)。
 
 ## 1. 安装并选择所有者通道
 

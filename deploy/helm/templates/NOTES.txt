@@ -1,0 +1,20 @@
+{{- if .Values.migration.hooks }}
+Migration hooks are enabled for this release.
+{{- else }}
+Migration hooks are off. Verify that the database migration and runtime grants are complete.
+{{- end }}
+
+Check both workloads:
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-api
+  kubectl -n {{ .Release.Namespace }} rollout status deployment/{{ .Release.Name }}-worker
+
+Forward the API to your workstation:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ .Release.Name }}-api 17333:17333
+
+Check http://127.0.0.1:17333/health/ready and open http://127.0.0.1:17333/ui/.
+{{- if .Values.secrets.inspector }}
+Use the Inspector web key for sign-in. Keep the root key on trusted backends.
+{{- else }}
+Create a test user and use its personal key to sign in.
+{{- end }}
+Save a test memory, wait for indexing, then recall it and open its citation.

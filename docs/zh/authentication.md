@@ -33,7 +33,7 @@ OAM 启动时根据 YAML 中的 `auth.mode` 和 PostgreSQL 中保存的凭据确
 | `api_key`（标准镜像和 Compose） | 需要先设置根密钥才能启动 API | `api_key` |
 | `null`（从源码运行时的默认值） | `none`，只能绑定环回地址 | `api_key` |
 
-覆盖配置中省略 `auth.mode` 时，会继承镜像或源码中的默认值。全新安装[独立镜像](../../deploy/README_CN.md#5-运行独立镜像)并使用无密钥模式时，请保留默认的 `standalone` 设置，不设置 `OAM_ROOT_API_KEY` 和 `OAM_BOOTSTRAP_OUTPUT`。请用 `-p 127.0.0.1:17333:17333` 将 Docker 端口发布到环回地址。任何能访问该端口的人都能以默认租户中任意用户的身份操作。
+覆盖配置中省略 `auth.mode` 时，会继承镜像或源码中的默认值。全新安装[独立镜像](../../deploy/docker/README_CN.md#5-运行独立镜像)并使用无密钥模式时，请保留默认的 `standalone` 设置，不设置 `OAM_ROOT_API_KEY` 和 `OAM_BOOTSTRAP_OUTPUT`。请用 `-p 127.0.0.1:17333:17333` 将 Docker 端口发布到环回地址。任何能访问该端口的人都能以默认租户中任意用户的身份操作。
 
 若要在独立镜像中要求使用个人密钥，请在部署用的 YAML 文件中加入以下设置。使用内置嵌入模型时，请先复制 [embedding.yaml](../../deploy/standalone/embedding.yaml)，在副本中保留模型配置。将修改后的文件挂载到容器中，并将 `OAM_CONFIG` 设为该文件在容器内的路径。
 

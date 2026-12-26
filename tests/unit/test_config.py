@@ -26,6 +26,25 @@ def test_standalone_embedding_config_enables_image_indexing():
     assert config.resource.library_modalities == ("text", "image")
 
 
+def test_native_kubernetes_migrates_on_startup_without_requiring_rls(tmp_path):
+    manifest = REPOSITORY_ROOT / "deploy" / "k8s" / "api.yaml"
+    config_map = next(yaml.safe_load_all(manifest.read_text()))
+    operator = tmp_path / "operator.yaml"
+    operator.write_text(config_map["data"]["operator.yaml"])
+
+    database = load_config(operator, environment={}).config.database
+    assert database.migrate_on_startup is True
+    assert database.require_rls is False
+
+
+def test_compose_worker_has_time_to_drain_before_docker_stops_it():
+    docker = REPOSITORY_ROOT / "deploy" / "docker"
+    worker = yaml.safe_load((docker / "compose.yaml").read_text())["services"]["worker"]
+    config = load_config(docker / "oam.yaml", environment={}).config
+
+    assert int(worker["stop_grace_period"].removesuffix("s")) > config.lease.shutdown_seconds
+
+
 @pytest.mark.parametrize(
     ("modalities", "image_configured", "images_enabled"),
     [("text", True, False), (" TEXT, image ", False, True), ("", True, True)],
