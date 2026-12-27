@@ -32,6 +32,7 @@ def test_native_kubernetes_api_and_worker_resolve_the_shared_environment():
     worker = yaml.safe_load((manifests / "worker.yaml").read_text())
     operator = REPOSITORY_ROOT / "deploy" / "docker" / "runtime.yaml"
 
+    assert config_map["data"]["OAM_DATABASE_REQUIRE_RLS"] == "false"
     for deployment in (api, worker):
         container = deployment["spec"]["template"]["spec"]["containers"][0]
         assert {"configMapRef": {"name": config_map["metadata"]["name"]}} in container["envFrom"]

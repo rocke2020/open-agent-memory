@@ -6,7 +6,7 @@
 
 Use [api.yaml](api.yaml) first and [worker.yaml](worker.yaml) after the API is ready. You can import these files directly in a Kubernetes console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
 
-These manifests use the environment overrides in this checkout. Build the image with `docker build --target runtime -t oam:env-config .` from the repository root and load it into your local cluster, or publish your build to an accessible registry and set both manifests to the same image. For the published 0.3.9 image, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [separate migration Job](kubernetes.md#3-migrate-then-grant-runtime-roles).
+Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.10`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [separate migration Job](kubernetes.md#3-migrate-then-grant-runtime-roles).
 
 ## 1. Prepare PostgreSQL
 
@@ -61,7 +61,7 @@ Edit the environment variables under `data` in the `oam-config` ConfigMap at the
 | --- | --- | --- |
 | `OAM_AUTH_MODE` | `standalone` | Inspector uses a separate web key and trusted backends use the root key. |
 | `OAM_DATABASE_MIGRATE_ON_STARTUP` | `true` | Only the API migrates and initializes credentials. |
-| `OAM_DATABASE_REQUIRE_RLS` | Unset (`false`) | Set to `true` to [require forced RLS](../../docs/authentication.md#runtime-row-level-security). PostgreSQL still applies its policies according to the runtime role either way. |
+| `OAM_DATABASE_REQUIRE_RLS` | `false` | Sets `database.require_rls: false`. Set it to `true` to [require forced RLS at startup](../../docs/authentication.md#runtime-row-level-security). PostgreSQL applies its policies according to the runtime role. |
 | `OAM_WORKER_EMBEDDED_ENABLED` | `false` | Deploy the dedicated worker after the API is ready. |
 | `OAM_EMBEDDING_DIMENSIONS` | `2048` | Confirm the actual output width before the first migration fixes it in the database. |
 | `OAM_EMBEDDING_PROTOCOL` | `kinfra_multimodal` | Supply the base URL in `OAM_EMBEDDING_URL`. OAM appends `/embeddings/multimodal`. |

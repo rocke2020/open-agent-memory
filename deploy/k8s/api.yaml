@@ -7,6 +7,7 @@ metadata:
 data:
   OAM_AUTH_MODE: standalone
   OAM_DATABASE_MIGRATE_ON_STARTUP: "true"
+  OAM_DATABASE_REQUIRE_RLS: "false"
   OAM_WORKER_EMBEDDED_ENABLED: "false"
   # Match the embedding endpoint before the first migration.
   OAM_EMBEDDING_DIMENSIONS: "2048"
@@ -30,7 +31,7 @@ spec:
       terminationGracePeriodSeconds: 90
       containers:
         - name: api
-          image: oam:env-config
+          image: ghcr.io/rocke2020/open-agent-memory:0.3.10
           args: [api, --host, "0.0.0.0"]
           ports:
             - {name: http, containerPort: 17333}

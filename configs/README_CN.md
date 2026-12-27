@@ -25,7 +25,7 @@
 
 ### 部署环境变量覆盖
 
-以下变量需要支持环境变量优先配置的构建。已发布的 0.3.9 镜像请参阅[对应版本的配置参考](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs)。
+OAM 0.3.10 支持以下部署环境变量。使用 0.3.9 时请参阅[对应版本的配置参考](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs)。
 
 | 环境变量 | 配置字段 | 取值或示例 |
 | --- | --- | --- |

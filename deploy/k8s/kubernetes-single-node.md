@@ -87,7 +87,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. `secrets.inspector` te
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.9
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.10
 secrets:
   inspector: oam-inspector
 database:
@@ -116,7 +116,7 @@ These commands use the manual Job. If the DBA has already granted the runtime ro
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-039-1
+  migration_job=oam-single-migrate-0310-1
   helm lint --strict deploy/helm -f "$values"
   helm template oam deploy/helm --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \

@@ -25,7 +25,7 @@ Conversation capture defaults to a fixed window of `ingest.conversation_batching
 
 ### Deployment environment overrides
 
-These overrides require a build with environment-first deployment support. For the published 0.3.9 image, use the [versioned configuration reference](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs).
+OAM 0.3.10 supports these deployment overrides. For 0.3.9, use the [versioned configuration reference](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs).
 
 | Environment variable | Configuration field | Values or example |
 | --- | --- | --- |

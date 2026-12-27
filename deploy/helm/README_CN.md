@@ -4,7 +4,7 @@
 
 ## 概述
 
-Chart 0.2.0 部署 OAM 0.3.9，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。只有迁移 Job 持有迁移凭据。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
+Chart 0.2.0 部署 OAM 0.3.10，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。只有迁移 Job 持有迁移凭据。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
 
 | 迁移方式 | 适用条件 | 启动方式 |
 | --- | --- | --- |

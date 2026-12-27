@@ -6,7 +6,7 @@
 
 在集群控制台先导入 [api.yaml](api.yaml)，API 就绪后再导入 [worker.yaml](worker.yaml)。API 启动时自动执行数据库迁移并初始化管理员。全程无需进入容器，也无需单独创建迁移 Job 或安装 Helm、Docker Compose。
 
-两份清单使用当前源码支持的部署环境变量。在仓库根目录运行 `docker build --target runtime -t oam:env-config .`，然后将镜像导入本地集群，或将构建的镜像发布到集群可访问的仓库，并在两份清单中使用同一镜像。已发布的 0.3.9 镜像请使用[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
+两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.10`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
 
 ## 1. DBA 准备 PostgreSQL
 
@@ -61,7 +61,7 @@ DSN 格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=verify-
 | --- | --- | --- |
 | `OAM_AUTH_MODE` | `standalone` | Inspector 使用独立网页密钥，可信后端使用管理员密钥。 |
 | `OAM_DATABASE_MIGRATE_ON_STARTUP` | `true` | 仅 API 执行迁移并初始化凭据。 |
-| `OAM_DATABASE_REQUIRE_RLS` | 未设置（`false`） | 如需[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)，改为 `true`。两种设置下 PostgreSQL 都按运行期角色执行已有策略。 |
+| `OAM_DATABASE_REQUIRE_RLS` | `false` | 对应 `database.require_rls: false`。如需在启动时[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)，改为 `true`。PostgreSQL 按运行期角色执行已有策略。 |
 | `OAM_WORKER_EMBEDDED_ENABLED` | `false` | API 就绪后启动独立工作进程。 |
 | `OAM_EMBEDDING_DIMENSIONS` | `2048` | 首次迁移会固定数据库中的向量维数，请事先确认服务实际输出的维数。 |
 | `OAM_EMBEDDING_PROTOCOL` | `kinfra_multimodal` | `OAM_EMBEDDING_URL` 填基础地址，OAM 追加 `/embeddings/multimodal`。 |
