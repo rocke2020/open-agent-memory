@@ -690,21 +690,35 @@ class ResolvedConfig:
     sha256: str
 
 
+_DEPLOYMENT_ENV_FIELDS = {
+    "OAM_AUTH_MODE": ("auth", "mode"),
+    "OAM_DATABASE_MIGRATE_ON_STARTUP": ("database", "migrate_on_startup"),
+    "OAM_DATABASE_REQUIRE_RLS": ("database", "require_rls"),
+    "OAM_WORKER_EMBEDDED_ENABLED": ("worker", "embedded_enabled"),
+    "OAM_EMBEDDING_DIMENSIONS": ("index", "embedding_dimensions"),
+    "OAM_EMBEDDING_PROTOCOL": ("models", "embedding", "protocol"),
+    "OAM_EMBEDDING_CAPABILITIES": ("models", "embedding", "capabilities"),
+    "OAM_LIBRARY_MODALITIES": ("resource", "library_modalities"),
+}
+
+
 def load_config(
     path: str | Path, *, environment: Mapping[str, str] | None = None
 ) -> ResolvedConfig:
-    """Resolve operator files and the Library upload policy override."""
+    """Resolve packaged defaults, operator files, and deployment environment overrides."""
     source_path = Path(path).expanduser().resolve()
     operator_path = paths.default_config_path()
     defaults = _read_config_mapping(paths.config_defaults_path())
     operator_values = _overlay_config(defaults, _read_config_mapping(operator_path))
     legacy_images = _pop_legacy_image_switch(operator_values)
+    if source_path != operator_path.resolve():
+        selected_values = _read_config_mapping(source_path)
+        legacy_images = _pop_legacy_image_switch(selected_values, legacy_images)
+        operator_values = _overlay_config(operator_values, selected_values)
+    runtime_environment = os.environ if environment is None else environment
+    effective_values = _overlay_config(operator_values, _deployment_overrides(runtime_environment))
     try:
-        config = OAMConfig.model_validate(operator_values)
-        if source_path != operator_path.resolve():
-            selected_values = _read_config_mapping(source_path)
-            legacy_images = _pop_legacy_image_switch(selected_values, legacy_images)
-            config = OAMConfig.model_validate(_overlay_config(operator_values, selected_values))
+        config = OAMConfig.model_validate(effective_values)
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
     if not legacy_images and config.resource_page_embeddings_enabled:
@@ -712,8 +726,6 @@ def load_config(
             "Remove resource.enable_img_embedding or resource.index_page_embeddings. "
             "For text only, omit image_embeddings from models.embedding.capabilities."
         )
-    runtime_environment = os.environ if environment is None else environment
-    config = _with_library_modalities(config, runtime_environment.get("OAM_LIBRARY_MODALITIES", ""))
     canonical = json.dumps(
         config.model_dump(mode="json"),
         ensure_ascii=False,
@@ -727,17 +739,25 @@ def load_config(
     )
 
 
-def _with_library_modalities(config: OAMConfig, value: str) -> OAMConfig:
-    if not value.strip():
-        return config
-    modalities = sorted(part.strip() for part in value.lower().split(","))
-    if modalities not in (["text"], ["image", "text"]):
-        raise ConfigurationError("OAM_LIBRARY_MODALITIES must be text or text,image")
-
-    resource = config.resource.model_copy(
-        update={"library_modalities": ("text", "image") if "image" in modalities else ("text",)}
-    )
-    return config.model_copy(update={"resource": resource})
+def _deployment_overrides(environment: Mapping[str, str]) -> dict:
+    overrides: dict = {}
+    for name, path in _DEPLOYMENT_ENV_FIELDS.items():
+        value = environment.get(name, "").strip()
+        if not value:
+            continue
+        parsed: object = value
+        if name == "OAM_EMBEDDING_CAPABILITIES":
+            parsed = [part.strip() for part in value.split(",")]
+        elif name == "OAM_LIBRARY_MODALITIES":
+            modalities = sorted(part.strip() for part in value.lower().split(","))
+            if modalities not in (["text"], ["image", "text"]):
+                raise ConfigurationError("OAM_LIBRARY_MODALITIES must be text or text,image")
+            parsed = ["text", "image"] if "image" in modalities else ["text"]
+        section = overrides
+        for key in path[:-1]:
+            section = section.setdefault(key, {})
+        section[path[-1]] = parsed
+    return overrides
 
 
 def _pop_legacy_image_switch(values: dict, inherited: bool = True) -> bool:

@@ -1,5 +1,0 @@
-# Deployment overrides inherit the packaged configuration defaults.
-auth:
-  mode: api_key
-worker:
-  embedded_enabled: false

@@ -8,20 +8,20 @@ The standard `open-agent-memory` image runs the API, Memory Inspector, worker an
 
 For a first installation, [Your first useful memory](../../docs/start-here.md) connects this deployment sequence to user-key creation, cited recall and a fresh agent session. This page covers deployment and operator details.
 
-For Kubernetes, use the [0.3.9 native manifests with API startup migration](../k8s/README.md), or the [Helm guide](../k8s/kubernetes.md) with a separate migration Job.
+For Kubernetes, use the [native manifests with API startup migration](../k8s/README.md), or the [Helm guide](../k8s/kubernetes.md) with a separate migration Job.
 
 ## API and worker roles
 
 - **API** (`oam api`) serves HTTP requests and Memory Inspector. It saves incoming data, queues background work in PostgreSQL and searches existing indexes.
 - **Worker** (`oam worker`) claims jobs from PostgreSQL to build indexes, generate Insights and refresh Profiles.
 
-The standard image starts `oam api` by default. With the packaged setting `worker.embedded_enabled: true`, the API starts a worker in the same process. The standalone image also uses an embedded worker by default. The Compose example sets `worker.embedded_enabled: false` in `deploy/docker/oam.yaml` and runs the two commands in separate containers using the same image.
+The standard image starts `oam api` by default. With the packaged setting `worker.embedded_enabled: true`, the API starts a worker in the same process. The standalone image also uses an embedded worker by default. The Compose API sets `OAM_WORKER_EMBEDDED_ENABLED=false` and runs the worker in a separate container using the same image.
 
 ## Docker Image Variants
 
 | Image | PostgreSQL | Semantic embeddings | Use it for | Setup |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | Separate PostgreSQL with pgvector (PostgreSQL 18 in Compose) | Separately configured embedding service | Deployments where you manage the supporting services | [Pull and run with Docker Compose](#1-prepare-configuration) |
+| `open-agent-memory` | Separate PostgreSQL with pgvector (PostgreSQL 18 in Compose) | Separately configured embedding service | Deployments where you manage the supporting services | [Build and run with Docker Compose](#1-prepare-configuration) |
 | `open-agent-memory-standalone` | Bundled PostgreSQL 18 with pgvector | Bundled EmbeddingGemma 2 Text-Vision (440M parameters, 768 dimensions, 4-bit ONNX on CPU) | Single-container local installation | [Build from source](#5-run-the-standalone-image) |
 
 The Compose database and standalone images built from this checkout start PostgreSQL with `-c jit=off`. This avoids just-in-time (JIT) compilation overhead on short queries such as the initial Inspector collection reads. To apply the default to an existing deployment, recreate the Compose PostgreSQL container or replace the standalone container with a rebuilt image, keeping the same data volume. Check `SHOW jit;` in a new database session. For an external database, the operator controls this setting.
@@ -30,25 +30,25 @@ For either image, configure a generation endpoint that accepts text and image in
 
 ## 1. Prepare configuration
 
-Run from the repository root. For an existing installation, [keep your credentials and data volume](#upgrade-an-existing-deployment). For a first installation, pull the image and copy the settings template.
+Run from the repository root. For an existing installation, [keep your credentials and data volume](#upgrade-an-existing-deployment). For a first installation, build the runtime image from this checkout and copy the settings template.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.9
+docker build --target runtime -t oam:env-config .
 cp -n deploy/docker/.env.example deploy/docker/.env
 ```
 
-The example selects that release image through `OAM_IMAGE`. To build from source instead, run `docker build -t oam:0.3.9-candidate .` and set `OAM_IMAGE=oam:0.3.9-candidate` in `deploy/docker/.env`.
+The example uses `oam:env-config` by default. Set `OAM_IMAGE` to select another image that supports [deployment environment overrides](../../configs/README.md#deployment-environment-overrides). For the published 0.3.9 image, use the [versioned Compose guide](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy).
 
 Fill `deploy/docker/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
-`deploy/docker/oam.yaml` selects keyed authentication and dedicated workers; omitted settings inherit the packaged defaults. To use another operator file, change the read-only mount while preserving the same file for all roles. A model endpoint on this Mac must use a container-reachable address such as `host.docker.internal`, rather than container loopback. The model endpoint still needs to accept requests from Docker's network.
+The standard image uses keyed authentication. For advanced settings, use an additional Compose file to mount your operator YAML read-only and set `OAM_CONFIG` to its container path on `api`, `worker` and `migrate`. Add `-f /path/to/compose.override.yaml` after the base file in every Compose command below. Settings provided by the process environment take precedence. On macOS, a model endpoint on the host must accept connections from the Docker network at an address such as `host.docker.internal`.
 
 On a source-built image with Jev support, opt in with `models.decision.enabled: true` in operator YAML and set `DECISION_MODEL`, `DECISION_BASE_URL` and `DECISION_API_KEY` in `deploy/docker/.env`. Compose passes these settings to the API and worker. [Decision model setup](../../docs/operations.md#optional-decision-model)
 
 ### Before the first migration
 
-1. Match [oam.yaml](oam.yaml) to your embedding service. The defaults expect an OpenAI-compatible `/embeddings` endpoint with 1,024-dimensional text vectors. If the width differs, set `index.embedding_dimensions` before migration.
-2. In your private copy of [.env.example](.env.example), supply generation and embedding base URLs, model IDs and keys. Optional `OAM_LIBRARY_MODALITIES=text` restricts image uploads. Set embedding support separately in `models.embedding.capabilities`.
+1. The defaults expect an OpenAI-compatible `/embeddings` endpoint with 1,024-dimensional text vectors. For a different endpoint, set `OAM_EMBEDDING_DIMENSIONS`, `OAM_EMBEDDING_PROTOCOL` and `OAM_EMBEDDING_CAPABILITIES` as needed before migration.
+2. In your private copy of [.env.example](.env.example), supply generation and embedding base URLs, model IDs and keys. Optional `OAM_LIBRARY_MODALITIES=text` restricts image uploads independently of embedding support.
 3. Check that Compose can resolve every required variable. The command below makes no provider or database requests and keeps resolved secrets out of the output. Fix any error before starting.
 
 ```bash
@@ -77,7 +77,7 @@ When a container stops, the worker stops claiming jobs and waits up to 90 second
 
 ### Upgrade an existing deployment
 
-Keep the existing PostgreSQL volume and Compose project name. If your private settings are still in `deploy/.env`, move that file to `deploy/docker/.env` or pass its existing path to `--env-file`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.9` in your private environment file. Review your custom operator YAML against the [current configuration](../../docs/operations.md#1-configuration) before restarting. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../../docs/operations.md#upgrading-an-operator-yaml).
+Keep the existing PostgreSQL volume and Compose project name. If your private settings are still in `deploy/.env`, move that file to `deploy/docker/.env` or pass its existing path to `--env-file`. Build the runtime image as above and set `OAM_IMAGE=oam:env-config` in your private environment file. If you previously customized `oam.yaml`, carry those settings over as environment variables or mount the operator file through a Compose override. Preserve your existing embedding dimensions. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../../docs/operations.md#upgrading-an-operator-yaml).
 
 Back up the database before upgrading. Use PostgreSQL 16 or later with pgvector for external databases. If you used identity headers, `dev` or `trusted`, verify collection ownership using the [authentication upgrade instructions](../../docs/operations.md#3-bootstrap-and-credentials). Let the old plugins and service finish delivering tenant-specific queued turns before removing tenant settings.
 
@@ -86,7 +86,6 @@ Schedule a write maintenance window. Drain accepted work and stop old API and wo
 ```bash
 (
   set -euo pipefail
-  docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml pull migrate api worker
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml stop api worker
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml run migrate
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml up -d --wait api worker

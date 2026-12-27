@@ -8,20 +8,20 @@
 
 首次安装可跟随[第一条有用的记忆](../../docs/zh/start-here.md)完成部署、创建用户密钥、带引用召回及新 Agent 会话验证。本页说明部署与运维细节。
 
-在 Kubernetes 上按 [0.3.9 原生 YAML 部署指南](../k8s/deploy_CN.md) 部署时，API 会在启动时自动迁移数据库。需要单独运行迁移 Job 时，参阅 [Helm 指南（英文）](../k8s/kubernetes.md)。
+在 Kubernetes 上按 [原生 YAML 部署指南](../k8s/deploy_CN.md) 部署时，API 会在启动时自动迁移数据库。需要单独运行迁移 Job 时，参阅 [Helm 指南（英文）](../k8s/kubernetes.md)。
 
 ## API 和工作进程的分工
 
 - **API**（`oam api`）处理 HTTP 请求，提供 Memory Inspector 界面，保存提交的数据，将后台任务写入 PostgreSQL 队列，并查询已有索引。
 - **工作进程**（`oam worker`）从 PostgreSQL 领取任务，构建索引、生成洞察（Insights）和刷新用户画像（Profiles）。
 
-标准镜像默认运行 `oam api`。内置配置为 `worker.embedded_enabled: true`，API 启动时会在同一进程内启动 worker。独立镜像（standalone）默认也使用内嵌 worker。Compose 示例在 `deploy/docker/oam.yaml` 中设置 `worker.embedded_enabled: false`，用同一镜像在两个容器中分别运行 `oam api` 和 `oam worker`。
+标准镜像默认运行 `oam api`。内置配置为 `worker.embedded_enabled: true`，API 启动时会在同一进程内启动 worker。独立镜像（standalone）默认也使用内嵌 worker。Compose 示例在 API 容器中设置 `OAM_WORKER_EMBEDDED_ENABLED=false`，并用同一镜像在独立容器中运行 worker。
 
 ## Docker 镜像类型
 
 | 镜像 | PostgreSQL | 语义向量 | 适用场景 | 安装方式 |
 | --- | --- | --- | --- | --- |
-| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector，Compose 使用 PostgreSQL 18） | 单独配置向量服务 | 自行管理配套服务的部署 | [拉取镜像并用 Docker Compose 运行](#1-准备配置) |
+| `open-agent-memory` | 单独运行的 PostgreSQL（含 pgvector，Compose 使用 PostgreSQL 18） | 单独配置向量服务 | 自行管理配套服务的部署 | [构建镜像并用 Docker Compose 运行](#1-准备配置) |
 | `open-agent-memory-standalone` | 内置 PostgreSQL 18（含 pgvector） | 内置 EmbeddingGemma 2 文本与图像模型（4.40 亿参数，768 维，CPU 运行 4 位 ONNX 模型） | 本地单容器安装 | [从源码构建](#5-运行独立镜像) |
 
 本仓库的 Compose 数据库和从当前源码构建的独立镜像均以 `-c jit=off` 启动 PostgreSQL，避免 Memory Inspector 首次打开集合等短查询产生即时编译（JIT）开销。已有部署需保留原数据卷，重新创建 Compose 的 PostgreSQL 容器，或用重新构建的独立镜像替换原容器。可在新数据库会话中执行 `SHOW jit;` 核对设置。外部数据库由运维人员管理此选项。
@@ -30,25 +30,25 @@
 
 ## 1. 准备配置
 
-在仓库根目录执行命令。已有部署请[保留原凭据和数据卷](#升级现有部署)。首次安装先拉取镜像，再复制配置模板。
+在仓库根目录执行命令。已有部署请[保留原凭据和数据卷](#升级现有部署)。首次安装先从当前源码构建运行镜像，再复制配置模板。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.9
+docker build --target runtime -t oam:env-config .
 cp -n deploy/docker/.env.example deploy/docker/.env
 ```
 
-示例通过 `OAM_IMAGE` 选择镜像。若改用源码构建，可运行 `docker build -t oam:0.3.9-candidate .`，并在 `deploy/docker/.env` 中设置 `OAM_IMAGE=oam:0.3.9-candidate`。
+示例默认使用 `oam:env-config`。也可通过 `OAM_IMAGE` 指定其他支持[部署环境变量覆盖](../../configs/README.md#deployment-environment-overrides)的镜像。已发布的 0.3.9 镜像请使用[对应版本的 Compose 指南](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy)。
 
 编辑 `deploy/docker/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
-`deploy/docker/oam.yaml` 选择 API 密钥认证和独立工作进程，省略的设置继承镜像内置的默认值。若需其他运维配置，可更改只读挂载，确保各进程角色读到同一份文件。Mac 宿主机上的模型端点应通过容器可访问的地址提供服务，例如 `host.docker.internal`，并允许来自 Docker 网络的请求。
+标准镜像使用 API 密钥认证。需要高级设置时，可通过额外的 Compose 文件给 `api`、`worker` 和 `migrate` 只读挂载同一份运维 YAML，并将 `OAM_CONFIG` 设为容器内的文件路径。在下文每条 Compose 命令的基础文件参数后追加 `-f /path/to/compose.override.yaml`。进程环境变量优先。Mac 宿主机上的模型端点应通过 `host.docker.internal` 等地址允许来自 Docker 网络的请求。
 
 使用支持 Jev 的源码构建镜像时，可在运维 YAML 中设置 `models.decision.enabled: true`，并在 `deploy/docker/.env` 中填入 `DECISION_MODEL`、`DECISION_BASE_URL` 和 `DECISION_API_KEY`。Compose 会将这些变量传给 API 和工作进程。 [决策模型配置（英文）](../../docs/operations.md#optional-decision-model)
 
 ### 首次迁移前
 
-1. 在 [oam.yaml](oam.yaml) 中核对向量服务的协议和输出维数。默认使用 OpenAI 兼容的 `/embeddings` 和 1024 维文本向量。若模型输出不同，请在首次迁移前设置 `index.embedding_dimensions`。
-2. 在 [.env.example](.env.example) 的私有副本中填写生成和向量服务的基础地址、模型名称和密钥。可选的 `OAM_LIBRARY_MODALITIES=text` 只限制图片上传，向量模型能力由 `models.embedding.capabilities` 控制。
+1. 默认使用 OpenAI 兼容的 `/embeddings` 和 1024 维文本向量。使用其他端点时，请在首次迁移前按需设置 `OAM_EMBEDDING_DIMENSIONS`、`OAM_EMBEDDING_PROTOCOL` 和 `OAM_EMBEDDING_CAPABILITIES`。
+2. 在 [.env.example](.env.example) 的私有副本中填写生成和向量服务的基础地址、模型名称和密钥。可选的 `OAM_LIBRARY_MODALITIES=text` 只限制图片上传，向量模型能力单独配置。
 3. 执行以下检查，确认 Compose 能加载所有必需变量。该命令不会连接数据库或调用模型，也不会打印解析后的密钥。检查失败时先修复配置。
 
 ```bash
@@ -77,7 +77,7 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml --pro
 
 ### 升级现有部署
 
-保留原有 PostgreSQL 卷和 Compose 项目名。如果私有配置仍在 `deploy/.env`，将该文件移至 `deploy/docker/.env`，或用 `--env-file` 指定原路径。在该文件中设置 `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.9`。重启前将自定义 YAML 与[当前配置](../../docs/zh/operations.md#1-配置)核对。从 v0.2.0 升级时，还需按[配置升级](../../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
+保留原有 PostgreSQL 卷和 Compose 项目名。如果私有配置仍在 `deploy/.env`，将该文件移至 `deploy/docker/.env`，或用 `--env-file` 指定原路径。按本节说明构建镜像并设置 `OAM_IMAGE=oam:env-config`。如已自定义 `oam.yaml`，可用环境变量保留相关设置，或通过 Compose 覆盖文件挂载该文件。保留数据库现有的向量维数。从 v0.2.0 升级时，还需按[配置升级](../../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
 升级前请备份数据库。外部数据库需使用 PostgreSQL 16 或更新版本及 pgvector。若曾使用身份请求头、`dev` 或 `trusted` 模式，请先按[认证升级说明](../../docs/zh/operations.md#3-初始化与凭据)确认集合归属。在旧插件和服务中发送完队列中按租户保存的对话，再移除租户配置。
 
@@ -86,7 +86,6 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml --pro
 ```bash
 (
   set -euo pipefail
-  docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml pull migrate api worker
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml stop api worker
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml run migrate
   docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml up -d --wait api worker

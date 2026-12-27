@@ -18,19 +18,14 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
         - name: worker
-          image: ghcr.io/rocke2020/open-agent-memory:0.3.9
+          image: oam:env-config
           args: [worker]
-          env:
-            - name: OAM_CONFIG
-              value: /etc/oam/operator.yaml
           envFrom:
             - secretRef: {name: oam-worker-db}
             - secretRef: {name: oam-models}
+            - configMapRef: {name: oam-config}
           volumeMounts:
-            - {name: config, mountPath: /etc/oam/operator.yaml, subPath: operator.yaml, readOnly: true}
             - {name: db-ca, mountPath: /etc/oam/db-ca, readOnly: true}
       volumes:
-        - name: config
-          configMap: {name: oam-config}
         - name: db-ca
           configMap: {name: oam-db-ca}

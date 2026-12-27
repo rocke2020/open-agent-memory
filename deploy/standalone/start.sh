@@ -92,17 +92,24 @@ if [[ -z "$embedding_endpoint" ]]; then
     export OAM_EMBEDDING_MODEL=embeddinggemma-2-onnx-q4
     export OAM_BUNDLED_EMBEDDING_TOKENIZER=/opt/oam-embedding/tokenizer.json
     export OAM_CONFIG="${OAM_CONFIG:-$config/embedding.yaml}"
-    env -i "PATH=$PATH" "LANG=$LANG" "OAM_CONFIG=$OAM_CONFIG" \
-        "${as_oam[@]}" python - 9>&- <<'PY' &
+    "${as_oam[@]}" python - 9>&- <<'PY'
 import os
 
-import uvicorn
 from oam.config import load_config
-from oam.gemma_embeddings_api import DIMENSIONS, create_app
+from oam.gemma_embeddings_api import DIMENSIONS
+
+config = load_config(os.environ["OAM_CONFIG"]).config
+if config.index.embedding_dimensions != DIMENSIONS:
+    raise SystemExit(f"Bundled embeddings require index.embedding_dimensions: {DIMENSIONS}")
+if config.models.embedding is None or config.models.embedding.protocol != "openai_compatible":
+    raise SystemExit("Bundled embeddings require models.embedding.protocol: openai_compatible")
+PY
+    env -i "PATH=$PATH" "LANG=$LANG" "${as_oam[@]}" python - 9>&- <<'PY' &
+import uvicorn
+
+from oam.gemma_embeddings_api import create_app
 from oam.standalone_embeddings import MODEL, MODEL_PATH, LocalEncoder
 
-if load_config(os.environ["OAM_CONFIG"]).config.index.embedding_dimensions != DIMENSIONS:
-    raise SystemExit(f"Bundled embeddings require index.embedding_dimensions: {DIMENSIONS}")
 uvicorn.run(
     create_app(LocalEncoder(MODEL_PATH), model=MODEL, strict_model=True), host="127.0.0.1", port=8080,
     access_log=False, timeout_graceful_shutdown=5,

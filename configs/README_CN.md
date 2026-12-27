@@ -4,7 +4,7 @@
 
 ## 概述
 
-在 [oam.yaml](oam.yaml) 中填写需要覆盖的运维设置。[defaults.yaml](defaults.yaml) 提供随产品打包的默认设置。OAM 先加载打包默认值，再用发现的运维文件递归覆盖。如果通过 `--config` 或 `OAM_CONFIG` 另行选择了不同的文件，再用该文件覆盖。OAM 依次在当前目录、源码检出目录和安装包中查找，选用第一份存在的 `configs/oam.yaml`。另行指定的文件仍继承这些站点设置。[deploy/docker/oam.yaml](../deploy/docker/oam.yaml) 仅包含容器部署所需的覆盖项。凭据和端点值保存在环境变量中。
+从[内置默认值](defaults.yaml)开始，通过环境变量设置凭据、端点和常用部署选项。其他设置可通过 [oam.yaml](oam.yaml) 自定义。OAM 先加载内置默认值，再应用发现的运维文件，然后应用通过 `--config` 或 `OAM_CONFIG` 另行选择的文件。OAM 依次在当前目录、源码检出目录和安装包中查找，选用第一份存在的 `configs/oam.yaml`。非空的[部署环境变量](#部署环境变量覆盖)优先于两层 YAML 中对应的字段。
 
 可从[常见运维任务](#常见运维任务)、[生成协议与推理语义](#生成协议与推理语义)或[完整字段参考](#完整字段参考)开始阅读。[第 1–4 节](#1-图扩展模式)解释检索行为和调优实测结果，[第 5–8 节](#5-默认值与示例)介绍上下文组装、重排和请求覆盖。部署见[运维文档](../docs/zh/operations.md#1-配置)。
 
@@ -22,6 +22,23 @@
 空覆盖 `{}` 继承前面各层的配置。映射逐键递归合并，标量、列表和 `null` 替换继承值。只有 schema 允许的字段可设为 `null`，该值不会恢复默认设置。未知键无法通过校验。运维文件只填写所需的覆盖项，即可继续继承其余默认值。
 
 会话采集默认使用 `ingest.conversation_batching.window_seconds: 180` 固定窗口。设置 `ingest.conversation_batching.enabled: true` 后改用轮次数、空闲时间及估算 token 阈值。已保存部署字段 `conversation_batching_<field>` 直接对应 `ingest.conversation_batching.<field>`，在新建批次时应用；既有批次保留记录的策略。此开关不关闭采集。[API 与已保存设置](../docs/zh/api.md#部署级记忆设置)
+
+### 部署环境变量覆盖
+
+以下变量需要支持环境变量优先配置的构建。已发布的 0.3.9 镜像请参阅[对应版本的配置参考](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs)。
+
+| 环境变量 | 配置字段 | 取值或示例 |
+| --- | --- | --- |
+| `OAM_AUTH_MODE` | `auth.mode` | `api_key`、`standalone` |
+| `OAM_DATABASE_MIGRATE_ON_STARTUP` | `database.migrate_on_startup` | `true`、`false` |
+| `OAM_DATABASE_REQUIRE_RLS` | `database.require_rls` | `true`、`false` |
+| `OAM_WORKER_EMBEDDED_ENABLED` | `worker.embedded_enabled` | `true`、`false` |
+| `OAM_EMBEDDING_DIMENSIONS` | `index.embedding_dimensions` | `1024` |
+| `OAM_EMBEDDING_PROTOCOL` | `models.embedding.protocol` | `openai_compatible`、`kinfra_multimodal`、`gemini_embed_content` |
+| `OAM_EMBEDDING_CAPABILITIES` | `models.embedding.capabilities` | `embeddings` 或 `embeddings,image_embeddings` |
+| `OAM_LIBRARY_MODALITIES` | `resource.library_modalities` | `text` 或 `text,image` |
+
+变量留空或未设置时继承 YAML 或内置默认值。API、工作进程和迁移进程应使用一致的向量维数、协议和能力设置。首次迁移前确认维数，升级时保留数据库的现有维数。独立镜像使用内置向量模型时，请沿用内置配置。仅在使用启动迁移或内嵌工作进程的部署角色中设置相应选项。
 
 ### 生成协议与推理语义
 

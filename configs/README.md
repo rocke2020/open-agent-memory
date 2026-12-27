@@ -4,7 +4,7 @@
 
 ## Overview
 
-Use [oam.yaml](oam.yaml) as a short operator override and [defaults.yaml](defaults.yaml) for packaged settings. OAM loads packaged defaults, recursively overlays the discovered operator file, then overlays a separately selected `--config`/`OAM_CONFIG` file when different. Operator discovery selects the first existing `configs/oam.yaml` in the current directory, checkout or installed distribution. Alternate files inherit those site choices. [deploy/docker/oam.yaml](../deploy/docker/oam.yaml) is a sparse container override. Keep credentials and endpoint values in the environment.
+Start with [packaged defaults](defaults.yaml) and set credentials, endpoints and common deployment options in the environment. Use [oam.yaml](oam.yaml) when you need to customize other settings. OAM loads packaged defaults, overlays the discovered operator file, then overlays a separate `--config` or `OAM_CONFIG` file when selected. The first existing `configs/oam.yaml` in the working directory, checkout or installed distribution supplies the discovered settings. Nonblank deployment variables override their corresponding fields after both YAML layers.
 
 Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#model-protocols-and-reasoning), or the [complete field reference](#complete-field-reference). Sections [1–4](#1-graph-expansion-modes) retain retrieval guidance and measured tuning evidence. Sections [5–8](#5-defaults-and-example) cover packing, reranking and overrides. See [operations](../docs/operations.md#1-configuration) for deployment.
 
@@ -22,6 +22,23 @@ Start with [common tasks](#common-operator-tasks), [protocols and reasoning](#mo
 An empty override `{}` inherits prior layers. Mappings merge recursively. Scalar, list and null values replace inherited values. Null works only where schema permits it and does not restore a default. Unknown keys fail validation. Sparse operator files avoid pinning unrelated defaults.
 
 Conversation capture defaults to a fixed window of `ingest.conversation_batching.window_seconds: 180`. Set `ingest.conversation_batching.enabled: true` to select turn-count, idle-time and estimated-token thresholds instead. Saved deployment fields `conversation_batching_<field>` map directly to `ingest.conversation_batching.<field>` and apply when a batch opens; existing batches retain their recorded policy. The switch does not disable capture. [API and saved settings](../docs/api.md#deployment-memory-settings)
+
+### Deployment environment overrides
+
+These overrides require a build with environment-first deployment support. For the published 0.3.9 image, use the [versioned configuration reference](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs).
+
+| Environment variable | Configuration field | Values or example |
+| --- | --- | --- |
+| `OAM_AUTH_MODE` | `auth.mode` | `api_key`, `standalone` |
+| `OAM_DATABASE_MIGRATE_ON_STARTUP` | `database.migrate_on_startup` | `true`, `false` |
+| `OAM_DATABASE_REQUIRE_RLS` | `database.require_rls` | `true`, `false` |
+| `OAM_WORKER_EMBEDDED_ENABLED` | `worker.embedded_enabled` | `true`, `false` |
+| `OAM_EMBEDDING_DIMENSIONS` | `index.embedding_dimensions` | `1024` |
+| `OAM_EMBEDDING_PROTOCOL` | `models.embedding.protocol` | `openai_compatible`, `kinfra_multimodal`, `gemini_embed_content` |
+| `OAM_EMBEDDING_CAPABILITIES` | `models.embedding.capabilities` | `embeddings` or `embeddings,image_embeddings` |
+| `OAM_LIBRARY_MODALITIES` | `resource.library_modalities` | `text` or `text,image` |
+
+Blank or unset variables inherit YAML or packaged defaults. Set matching embedding dimensions, protocol and capabilities across the API, workers and migration process. Confirm dimensions before the first migration and preserve the existing embedding width on upgrades. For the standalone image's bundled encoder, use the bundled embedding profile. Scope startup migration and embedded-worker settings to the deployment roles that use them.
 
 ### Model protocols and reasoning
 

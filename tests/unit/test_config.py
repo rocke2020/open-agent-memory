@@ -26,23 +26,84 @@ def test_standalone_embedding_config_enables_image_indexing():
     assert config.resource.library_modalities == ("text", "image")
 
 
-def test_native_kubernetes_migrates_on_startup_without_requiring_rls(tmp_path):
-    manifest = REPOSITORY_ROOT / "deploy" / "k8s" / "api.yaml"
-    config_map = next(yaml.safe_load_all(manifest.read_text()))
-    operator = tmp_path / "operator.yaml"
-    operator.write_text(config_map["data"]["operator.yaml"])
+def test_native_kubernetes_api_and_worker_resolve_the_shared_environment():
+    manifests = REPOSITORY_ROOT / "deploy" / "k8s"
+    config_map, api, _ = yaml.safe_load_all((manifests / "api.yaml").read_text())
+    worker = yaml.safe_load((manifests / "worker.yaml").read_text())
+    operator = REPOSITORY_ROOT / "deploy" / "docker" / "runtime.yaml"
 
-    database = load_config(operator, environment={}).config.database
-    assert database.migrate_on_startup is True
-    assert database.require_rls is False
+    for deployment in (api, worker):
+        container = deployment["spec"]["template"]["spec"]["containers"][0]
+        assert {"configMapRef": {"name": config_map["metadata"]["name"]}} in container["envFrom"]
+        config = load_config(operator, environment=config_map["data"]).config
+        assert config.database.migrate_on_startup
+        assert not config.database.require_rls
+        assert config.auth.mode == "standalone"
+        assert not config.worker.embedded_enabled
+        assert config.index.embedding_dimensions == 2048
+        assert config.models.embedding and config.models.embedding.protocol == "kinfra_multimodal"
+        assert config.resource_page_embeddings_enabled
 
 
 def test_compose_worker_has_time_to_drain_before_docker_stops_it():
     docker = REPOSITORY_ROOT / "deploy" / "docker"
     worker = yaml.safe_load((docker / "compose.yaml").read_text())["services"]["worker"]
-    config = load_config(docker / "oam.yaml", environment={}).config
+    config = load_config(docker / "runtime.yaml", environment={}).config
 
     assert int(worker["stop_grace_period"].removesuffix("s")) > config.lease.shutdown_seconds
+
+
+def test_deployment_environment_overrides_operator_yaml(tmp_path):
+    operator = tmp_path / "operator.yaml"
+    operator.write_text(
+        "auth: {mode: api_key}\n"
+        "database: {migrate_on_startup: false, require_rls: false}\n"
+        "worker: {embedded_enabled: true}\n"
+        "index: {embedding_dimensions: 1024}\n"
+        "models: {embedding: {protocol: openai_compatible, capabilities: [embeddings]}}\n"
+        "resource: {library_modalities: [text, image], max_bytes: 12345}\n"
+    )
+    environment = {
+        "OAM_AUTH_MODE": "standalone",
+        "OAM_DATABASE_MIGRATE_ON_STARTUP": "true",
+        "OAM_DATABASE_REQUIRE_RLS": "true",
+        "OAM_WORKER_EMBEDDED_ENABLED": "false",
+        "OAM_EMBEDDING_DIMENSIONS": "2048",
+        "OAM_EMBEDDING_PROTOCOL": "kinfra_multimodal",
+        "OAM_EMBEDDING_CAPABILITIES": "embeddings, image_embeddings",
+        "OAM_LIBRARY_MODALITIES": "text",
+    }
+
+    resolved = load_config(operator, environment=environment)
+    config = resolved.config
+
+    assert config.auth.mode == "standalone"
+    assert config.database.migrate_on_startup and config.database.require_rls
+    assert not config.worker.embedded_enabled
+    assert config.index.embedding_dimensions == 2048
+    assert config.models.embedding and config.models.embedding.protocol == "kinfra_multimodal"
+    assert config.resource_page_embeddings_enabled
+    assert config.resource.library_modalities == ("text",)
+    assert config.resource.max_bytes == 12345
+    assert resolved.sha256 != load_config(operator, environment={}).sha256
+    assert load_config(operator, environment=dict.fromkeys(environment, " ")) == load_config(
+        operator, environment={}
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "error"),
+    [
+        ("OAM_DATABASE_REQUIRE_RLS", "typo", r"database\.require_rls"),
+        ("OAM_AUTH_MODE", "none", r"auth\.mode"),
+        ("OAM_EMBEDDING_DIMENSIONS", "0", r"index\.embedding_dimensions"),
+        ("OAM_EMBEDDING_PROTOCOL", "openai_chat", r"models\.embedding\.protocol"),
+        ("OAM_EMBEDDING_CAPABILITIES", "image_embeddings", "requires capability 'embeddings'"),
+    ],
+)
+def test_invalid_deployment_environment_fails_config_validation(name, value, error):
+    with pytest.raises(ConfigurationError, match=error):
+        load_config(REPOSITORY_ROOT / "configs" / "oam.yaml", environment={name: value})
 
 
 @pytest.mark.parametrize(

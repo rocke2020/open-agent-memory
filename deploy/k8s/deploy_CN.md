@@ -6,7 +6,7 @@
 
 在集群控制台先导入 [api.yaml](api.yaml)，API 就绪后再导入 [worker.yaml](worker.yaml)。API 启动时自动执行数据库迁移并初始化管理员。全程无需进入容器，也无需单独创建迁移 Job 或安装 Helm、Docker Compose。
 
-两份清单均使用 `ghcr.io/rocke2020/open-agent-memory:0.3.9`。部署前确认集群可拉取该版本。如使用镜像站，两份清单应指向同一镜像摘要。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
+两份清单使用当前源码支持的部署环境变量。在仓库根目录运行 `docker build --target runtime -t oam:env-config .`，然后将镜像导入本地集群，或将构建的镜像发布到集群可访问的仓库，并在两份清单中使用同一镜像。已发布的 0.3.9 镜像请使用[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
 
 ## 1. DBA 准备 PostgreSQL
 
@@ -55,28 +55,27 @@ DSN 格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=verify-
 
 ### 导入前核对配置
 
-[api.yaml](api.yaml) 的第一个对象是 `oam-config` ConfigMap。直接编辑其中的 `data["operator.yaml"]`。API 和工作进程都将其挂载到 `/etc/oam/operator.yaml`。仅需导入两份清单，无需另挂 `oam.yaml`。
+在 [api.yaml](api.yaml) 顶部的 `oam-config` ConfigMap 中编辑 `data` 下的环境变量。API 和工作进程都读取此 ConfigMap。布尔值和数字需加引号，因为 ConfigMap 的值必须为字符串。需要高级设置时，可在两个工作负载中挂载同一份运维 YAML，并用 `OAM_CONFIG` 选择该文件。共享环境变量优先。
 
 | 配置项 | 原生清单示例值 | 核对事项 |
 | --- | --- | --- |
-| `database.migrate_on_startup` | `true` | 仅 API 执行迁移并初始化凭据。 |
-| `database.require_rls` | `false` | 如需[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)，改为 `true`。两种设置下 PostgreSQL 都按运行期角色执行已有策略。 |
-| `worker.embedded_enabled` | `false` | API 就绪后启动独立工作进程。 |
-| `index.embedding_dimensions` | `2048` | 首次迁移会固定数据库中的向量维数，请事先确认服务实际输出的维数。 |
-| `models.embedding.protocol` | `kinfra_multimodal` | `OAM_EMBEDDING_URL` 填基础地址，OAM 追加 `/embeddings/multimodal`。 |
-| `models.embedding.capabilities` | `[embeddings, image_embeddings]` | 向量模型需支持把文本和图片映射到同一向量空间。 |
-| `resource.library_modalities` | `[text, image]` | 改为 `[text]` 可限制图片上传，同时保留文档页面的视觉索引。非空的 `OAM_LIBRARY_MODALITIES` 会覆盖此项。 |
+| `OAM_AUTH_MODE` | `standalone` | Inspector 使用独立网页密钥，可信后端使用管理员密钥。 |
+| `OAM_DATABASE_MIGRATE_ON_STARTUP` | `true` | 仅 API 执行迁移并初始化凭据。 |
+| `OAM_DATABASE_REQUIRE_RLS` | 未设置（`false`） | 如需[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)，改为 `true`。两种设置下 PostgreSQL 都按运行期角色执行已有策略。 |
+| `OAM_WORKER_EMBEDDED_ENABLED` | `false` | API 就绪后启动独立工作进程。 |
+| `OAM_EMBEDDING_DIMENSIONS` | `2048` | 首次迁移会固定数据库中的向量维数，请事先确认服务实际输出的维数。 |
+| `OAM_EMBEDDING_PROTOCOL` | `kinfra_multimodal` | `OAM_EMBEDDING_URL` 填基础地址，OAM 追加 `/embeddings/multimodal`。 |
+| `OAM_EMBEDDING_CAPABILITIES` | `embeddings,image_embeddings` | 向量模型需支持把文本和图片映射到同一向量空间。 |
+| `OAM_LIBRARY_MODALITIES` | 未设置（`text,image`） | 设为 `text` 可限制图片上传，同时保留文档页面的视觉索引。 |
 
 生成模型需支持文本和图片输入。示例向量模型为 `kinfra-vl-embedding-2b`。使用其他向量服务时，请按[模型配置](../../configs/README_CN.md)核对协议、模型能力和维数。
-
-**使用原始 v0.3.9 下载文件时**，该标签的 `api.yaml` 设置了 `require_rls: true`，如需采用上表默认值，请改为 `false`。该标签的资料库上传策略继承默认值 `[text, image]`。
 
 ## 3. 先启动 API，再启动工作进程
 
 1. 按 [api.yaml](api.yaml) 中的顺序导入 ConfigMap、Deployment、ClusterIP Service。保留标准镜像入口 `oam`，参数为 `[api, --host, "0.0.0.0"]`。初始设置一个副本，`database.migrate_on_startup: true`，`worker.embedded_enabled: false`。
 2. 查看 API 日志。应先出现 `"stage": "database_migration"` 且 `"outcome": "complete"`，随后出现 `"stage": "database_startup"` 和 `Application startup complete`。确认 `GET /health/ready` 返回 `ready=true`、`database=connected`、`schema=current`。失败时暂停部署。启动探针预留 30 分钟，大规模回填前按需同时延长探针等待时间、Deployment 进度期限（31 分钟）和发布等待时间（32 分钟）。
 3. 导入 [worker.yaml](worker.yaml)，参数为 `[worker]`。检查 API 和工作进程的 `database_startup` 日志，默认均应显示 `require_rls=false`。若启用强制检查，确认两者均为 `require_rls=true` 且 `rls_active_tables = rls_content_tables > 0`。工作进程不执行迁移。首次启动成功后再扩容，多个 API 副本同时启动时 PostgreSQL 会串行处理迁移和首次凭据初始化。
-4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization` 并转发原始 HTTPS 协议。在 API 上设置 `FORWARDED_ALLOW_IPS` 指定可信代理地址。避免将服务直接暴露到公网。修改 Secret 或挂载配置后重建相关 Pod。
+4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization` 并转发原始 HTTPS 协议。在 API 上设置 `FORWARDED_ALLOW_IPS` 指定可信代理地址。避免将服务直接暴露到公网。修改 ConfigMap、Secret 或自定义运维文件后重建相关 Pod。
 
 使用 kubectl 时，在仓库根目录用 Bash 执行以下命令。先确认集群上下文，将 `NS` 设为已有命名空间。确认五个 Secret 和 CA ConfigMap 已存在后再导入 API。任一步失败都应暂停。
 

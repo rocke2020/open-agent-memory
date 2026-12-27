@@ -1,24 +1,27 @@
 name: oam
 
+x-deployment-environment: &deployment
+  OAM_EMBEDDING_DIMENSIONS: ${OAM_EMBEDDING_DIMENSIONS:-}
+  OAM_EMBEDDING_PROTOCOL: ${OAM_EMBEDDING_PROTOCOL:-}
+  OAM_EMBEDDING_CAPABILITIES: ${OAM_EMBEDDING_CAPABILITIES:-}
+  OAM_LIBRARY_MODALITIES: ${OAM_LIBRARY_MODALITIES:-}
+
 x-model-environment: &models
+  <<: *deployment
   VLM_BASE_URL: ${VLM_BASE_URL:?Set VLM_BASE_URL}
   VLM_API_KEY: ${VLM_API_KEY:?Set VLM_API_KEY}
   VLM_MODEL: ${VLM_MODEL:?Set VLM_MODEL}
   OAM_EMBEDDING_URL: ${OAM_EMBEDDING_URL:?Set OAM_EMBEDDING_URL}
   OAM_EMBEDDING_KEY: ${OAM_EMBEDDING_KEY:?Set OAM_EMBEDDING_KEY}
   OAM_EMBEDDING_MODEL: ${OAM_EMBEDDING_MODEL:?Set OAM_EMBEDDING_MODEL}
-  OAM_LIBRARY_MODALITIES: ${OAM_LIBRARY_MODALITIES:-}
   DECISION_MODEL: ${DECISION_MODEL:-}
   DECISION_BASE_URL: ${DECISION_BASE_URL:-}
   DECISION_API_KEY: ${DECISION_API_KEY:-}
-  OAM_CONFIG: /etc/oam/operator.yaml
 
 x-application: &application
-  image: ${OAM_IMAGE:-ghcr.io/rocke2020/open-agent-memory:0.3.9}
+  image: ${OAM_IMAGE:-oam:env-config}
   init: true
   stop_grace_period: 90s
-  volumes:
-    - ./oam.yaml:/etc/oam/operator.yaml:ro
   depends_on:
     postgres:
       condition: service_healthy
@@ -48,8 +51,7 @@ services:
     profiles: [tools]
     command: [migrate]
     environment:
-      OAM_CONFIG: /etc/oam/operator.yaml
-      OAM_LIBRARY_MODALITIES: ${OAM_LIBRARY_MODALITIES:-}
+      <<: *deployment
       OAM_MIGRATION_DSN: postgresql://postgres:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/oam
       OAM_ROOT_API_KEY: ${OAM_ROOT_API_KEY:?Set OAM_ROOT_API_KEY}
 
@@ -58,6 +60,7 @@ services:
     command: [api, --host, 0.0.0.0]
     environment:
       <<: *models
+      OAM_WORKER_EMBEDDED_ENABLED: "false"
       OAM_API_DSN: postgresql://oam_api_login:${OAM_API_DB_PASSWORD:?Set OAM_API_DB_PASSWORD}@postgres:5432/oam
       OAM_OPERATOR_API_KEY: ${OAM_OPERATOR_API_KEY:-}
     ports:
