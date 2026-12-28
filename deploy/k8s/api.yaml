@@ -1,4 +1,4 @@
-# Import first. Prepare the five Secrets and oam-db-ca in this namespace (deploy.md).
+# Import first. Prepare the five Secrets in this namespace (deploy.md).
 # The API and worker share this environment. Restart both after editing it.
 apiVersion: v1
 kind: ConfigMap
@@ -52,8 +52,6 @@ spec:
             # Every key in this Secret reaches both workloads. Use model settings only.
             - secretRef: {name: oam-models}
             - configMapRef: {name: oam-config}
-          volumeMounts:
-            - {name: db-ca, mountPath: /etc/oam/db-ca, readOnly: true}
           startupProbe:
             httpGet: {path: /health/live, port: http}
             periodSeconds: 10
@@ -65,9 +63,6 @@ spec:
           livenessProbe:
             httpGet: {path: /health/live, port: http}
             periodSeconds: 10
-      volumes:
-        - name: db-ca
-          configMap: {name: oam-db-ca}
 ---
 apiVersion: v1
 kind: Service

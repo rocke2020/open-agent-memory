@@ -49,9 +49,8 @@ Select the target cluster and namespace. Create these objects there using your s
 | Secret `oam-worker-db` | `OAM_WORKER_QUEUE_DSN`, `OAM_WORKER_CONTENT_DSN` | Worker |
 | Secret `oam-inspector` | `OAM_ROOT_API_KEY`, `OAM_WEB_ACCESS_KEY` | API |
 | Secret `oam-models` | `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY`, `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY` | Both |
-| ConfigMap `oam-db-ca` | `ca.crt` | Both |
 
-Use DSNs of the form `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt`. Generate the root and web keys independently, for example as hex strings from 32 random bytes each. Store each as a single line with no leading or trailing whitespace. When importing a file as a Secret, omit the final newline. The web key unlocks Inspector and the root key belongs only on trusted backends.
+Use DSNs of the form `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=require` by default (encrypts the connection without verifying the hostname; this deployment does not provide a CA file). Generate the root and web keys independently, for example as hex strings from 32 random bytes each. Store each as a single line with no leading or trailing whitespace. When importing a file as a Secret, omit the final newline. The web key unlocks Inspector and the root key belongs only on trusted backends.
 
 ### Settings to review before import
 
@@ -77,7 +76,7 @@ Use a generation model that accepts text and images. The example embedding model
 3. Import [worker.yaml](worker.yaml) with arguments `[worker]`. Check the API and worker `database_startup` logs for `require_rls=false` by default. If you enabled the check, verify `require_rls=true` and `rls_active_tables = rls_content_tables > 0` for both processes. The worker never runs migrations. Scale replicas after the first successful startup. PostgreSQL serializes concurrent API migrations and first-credential initialization.
 4. Route the internal gateway to `oam-api:17333`. Preserve `Host` and `Authorization`, forward the HTTPS scheme and configure `FORWARDED_ALLOW_IPS` on the API for trusted proxy addresses. Keep the service private. Restart affected pods after changing the ConfigMap, Secrets or a custom operator file.
 
-For kubectl, run the Bash commands from the repository root. Check the context and set `NS` to your existing namespace. Confirm the five Secrets and CA ConfigMap exist before applying the API. Stop on any error.
+For kubectl, run the Bash commands from the repository root. Check the context and set `NS` to your existing namespace. Confirm the five Secrets exist before applying the API. Stop on any error.
 
 ```bash
 NS=oam
@@ -85,7 +84,6 @@ NS=oam
   set -euo pipefail
   kubectl config current-context
   kubectl -n "$NS" get secret oam-migration oam-api-db oam-worker-db oam-inspector oam-models -o name
-  kubectl -n "$NS" get configmap oam-db-ca -o name
 )
 ```
 
@@ -138,4 +136,4 @@ SELECT max(version) FROM public.schema_migrations;
 
 For a failed migration or credential bootstrap, check the migration Secret, database privileges, embedding width and active root credential. Fix the underlying issue before restarting. A pod rollback does not undo committed migrations. For interrupted credential delivery, use [bootstrap recovery](../../docs/operations.md#3-bootstrap-and-credentials).
 
-**Upgrading an existing installation?** Back up PostgreSQL, drain work and stop the old replicas. Keep the database, active root key and embedding settings. Start the new API, wait for readiness, then start the worker.
+**Upgrading an existing installation?** If the old environment still uses `verify-full`/`sslrootcert` or `caConfigMap`, first update all four DSNs in the Secrets to `sslmode=require`, remove `sslrootcert`, and remove the CA ConfigMap configuration. Back up PostgreSQL, drain work and stop the old replicas. Keep the database, active root key and embedding settings. Start the new API, wait for readiness, then start the worker.

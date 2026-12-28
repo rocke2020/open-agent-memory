@@ -10,7 +10,7 @@ The effective authentication mode is `shared_key`. A trusted backend keeps `OAM_
 
 Use Bash, Helm, `kubectl`, `openssl`, `curl` and `jq`, and use `psql` on the DBA host. Run from the repository root on a machine with access to the intended cluster. Use Kubernetes 1.27 or later with pod topology spread label matching enabled, one Ready schedulable node, and enough capacity for replacement pods during rollout. Allow the node to reach the image registry and the pods to reach PostgreSQL, both model endpoints and DNS. [Kubernetes topology spread](https://kubernetes.io/docs/concepts/scheduling-eviction/topology-spread-constraints/)
 
-Prepare a dedicated UTF-8 database named `oam` on external PostgreSQL 16 or later with `vector` and HNSW support. Use a direct writable endpoint, a CA that validates its host certificate, and a migration login with the required schema and role privileges. Reserve separate runtime logins for the API, worker queue and worker content. Roles are cluster-wide, so coordinate login names and database access with the DBA if the PostgreSQL server is shared. [PostgreSQL requirements](kubernetes.md#1-prepare-postgresql-and-the-namespace)
+Prepare a dedicated UTF-8 database named `oam` on external PostgreSQL 16 or later with `vector` and HNSW support. Use a direct writable endpoint and a migration login with the required schema and role privileges. Reserve separate runtime logins for the API, worker queue and worker content. Roles are cluster-wide, so coordinate login names and database access with the DBA if the PostgreSQL server is shared. [PostgreSQL requirements](kubernetes.md#1-prepare-postgresql-and-the-namespace)
 
 Use an OpenAI-compatible Chat Completions endpoint with text and image input for `VLM_BASE_URL`, and an OpenAI-compatible text embedding endpoint for `OAM_EMBEDDING_URL`. Supply each provider's base URL, exact model ID and key as a set. For example, `https://vlm.example.com/v1` serves `/chat/completions` under that base, and `https://embed.example.com/v1` serves `/embeddings`. This example uses a 1,024-dimensional embedding model. Set the width your embedding model returns before first migration, and keep the model and width consistent for an existing database. [OAM model configuration](../../docs/operations.md#1-configuration)
 
@@ -18,7 +18,6 @@ Use an OpenAI-compatible Chat Completions endpoint with text and image input for
 kubectl config current-context
 kubectl get nodes
 kubectl create namespace oam-single
-kubectl -n oam-single create configmap oam-db-ca --from-file=ca.crt=/path/to/postgresql-ca.pem
 ```
 
 ## 2. Create Secrets and set Helm values
@@ -42,20 +41,20 @@ In the same private directory, create the four files below with file mode `600`.
 `migration.env`
 
 ```dotenv
-OAM_MIGRATION_DSN=postgresql://oam_migrate:MIGRATION_PASSWORD@pg.example.com:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt
+OAM_MIGRATION_DSN=postgresql://oam_migrate:MIGRATION_PASSWORD@pg.example.com:5432/oam?sslmode=require
 ```
 
 `api-db.env`
 
 ```dotenv
-OAM_API_DSN=postgresql://oam_api_login:API_PASSWORD@pg.example.com:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt
+OAM_API_DSN=postgresql://oam_api_login:API_PASSWORD@pg.example.com:5432/oam?sslmode=require
 ```
 
 `worker-db.env`
 
 ```dotenv
-OAM_WORKER_QUEUE_DSN=postgresql://oam_queue_login:QUEUE_PASSWORD@pg.example.com:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt
-OAM_WORKER_CONTENT_DSN=postgresql://oam_content_login:CONTENT_PASSWORD@pg.example.com:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt
+OAM_WORKER_QUEUE_DSN=postgresql://oam_queue_login:QUEUE_PASSWORD@pg.example.com:5432/oam?sslmode=require
+OAM_WORKER_CONTENT_DSN=postgresql://oam_content_login:CONTENT_PASSWORD@pg.example.com:5432/oam?sslmode=require
 ```
 
 `models.env`
@@ -90,8 +89,6 @@ image:
   reference: ghcr.io/rocke2020/open-agent-memory:0.3.10
 secrets:
   inspector: oam-inspector
-database:
-  caConfigMap: oam-db-ca
 api:
   replicas: 1
 worker:
@@ -110,7 +107,7 @@ oamConfig:
 
 ## 3. Migrate and start OAM
 
-These commands use the manual Job. If the DBA has already granted the runtime roles, you can instead enable [automatic Helm migration](../helm/README.md#1-install-with-an-automatic-migration-job) in the single-node values and go straight to the installation command. For the manual path, run one migration Job and wait for completion before granting the runtime roles. Reuse the same values for migration and runtime. If the Job fails or times out, follow the [manual Job recovery steps](kubernetes.md#3-migrate-then-grant-runtime-roles) in namespace `oam-single`. Confirm the previous attempt has stopped before retrying with a new Job name.
+For an existing installation, update all four DSNs in its Secrets to `sslmode=require`, remove `sslrootcert`, and remove `database.caConfigMap` from values before the migration Job or new workloads start. Use a new unused `migration_job` name for every migration attempt; an existing Job or ConfigMap makes `kubectl create` fail with `AlreadyExists`. These commands use the manual Job. If the DBA has already granted the runtime roles, you can instead enable [automatic Helm migration](../helm/README.md#1-install-with-an-automatic-migration-job) in the single-node values and go straight to the installation command. For the manual path, run one migration Job and wait for completion before granting the runtime roles. Reuse the same values for migration and runtime. If the Job fails or times out, follow the [manual Job recovery steps](kubernetes.md#3-migrate-then-grant-runtime-roles) in namespace `oam-single`. Confirm the previous attempt has stopped before retrying with a new Job name.
 
 ```bash
 (
@@ -125,7 +122,7 @@ These commands use the manual Job. If the DBA has already granted the runtime ro
 )
 ```
 
-After migration, have the DBA run `psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql` with `OAM_API_DB_PASSWORD`, `OAM_QUEUE_DB_PASSWORD` and `OAM_CONTENT_DB_PASSWORD` set securely. Use a DBA DSN with the CA path on the DBA host and supply the DBA password through a protected password file or the `psql` prompt. The script creates the three logins if needed and grants their OAM roles. For DBA-managed login names, grant `oam_api`, `oam_queue` and `oam_content` to the matching logins and use those names in the Secrets. Existing login passwords stay in place when the script runs again. [Runtime role script](../runtime-roles.sql)
+After migration, have the DBA run `psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql` with `OAM_API_DB_PASSWORD`, `OAM_QUEUE_DB_PASSWORD` and `OAM_CONTENT_DB_PASSWORD` set securely. Use a DBA DSN on the DBA host, for example with `sslmode=require`, and supply the DBA password through a protected password file or the `psql` prompt. The script creates the three logins if needed and grants their OAM roles. For DBA-managed login names, grant `oam_api`, `oam_queue` and `oam_content` to the matching logins and use those names in the Secrets. Existing login passwords stay in place when the script runs again. [Runtime role script](../runtime-roles.sql)
 
 ```bash
 (

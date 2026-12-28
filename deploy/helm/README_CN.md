@@ -17,9 +17,9 @@ Chart 0.2.0 部署 OAM 0.3.10，使用独立的 API 和工作进程 Deployment�
 
 1. 准备 [PostgreSQL 和命名空间（英文）](../k8s/kubernetes.md#1-prepare-postgresql-and-the-namespace)。数据库使用 PostgreSQL 16 及以上和 pgvector 0.8.x。四个 DSN 通过直连或会话级连接池连接同一可写库。
 2. 安装前请 DBA [创建缺失的组角色并完成运行期授权](../k8s/deploy_CN.md#1-dba-准备-postgresql)。迁移账号保持独立，需具备管理组成员关系的权限。Helm 创建应用资源前会先运行迁移 Job。
-3. 在目标命名空间准备 [Secret 和 CA ConfigMap（英文）](../k8s/kubernetes.md#2-configure-external-services-and-values)。各对象名称见下表。首次迁移前请确认向量服务的实际输出维数。
+3. 在目标命名空间准备 [Secret（英文）](../k8s/kubernetes.md#2-configure-external-services-and-values)。各对象名称见下表。首次迁移前请确认向量服务的实际输出维数。
 
-[values-example.yaml](values-example.yaml) 启用自动迁移，使用个人 API 密钥、`oam-db-ca` ConfigMap 和 1024 维文本向量。配置与部署环境一致时，可直接运行下方命令。如需修改，请将示例复制到 Chart 目录外，并用 `-f` 指定副本。单节点部署可将两种副本数均设为 1。[单节点指南（英文）](../k8s/kubernetes-single-node.md)还介绍了共享密钥和 Inspector 网页登录。
+[values-example.yaml](values-example.yaml) 启用自动迁移，使用个人 API 密钥和 1024 维文本向量。配置与部署环境一致时，可直接运行下方命令。如需修改，请将示例复制到 Chart 目录外，并用 `-f` 指定副本。单节点部署可将两种副本数均设为 1。[单节点指南（英文）](../k8s/kubernetes-single-node.md)还介绍了共享密钥和 Inspector 网页登录。
 
 ```bash
 (
@@ -55,7 +55,6 @@ kubectl -n oam port-forward svc/oam-api 17333:17333
 | `secrets.apiDatabase` | `oam-api-db` | 提供 `OAM_API_DSN`。 |
 | `secrets.workerDatabase` | `oam-worker-db` | 提供 `OAM_WORKER_QUEUE_DSN` 和 `OAM_WORKER_CONTENT_DSN`。 |
 | `secrets.models` | `oam-models` | 设置 `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`、`OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL` 和 `OAM_EMBEDDING_KEY`。两个工作负载都会读取全部字段。 |
-| `database.caConfigMap` | 空 | 填写包含 `ca.crt` 的 ConfigMap 名，证书会挂载到 `/etc/oam/db-ca/ca.crt`。 |
 | `oamConfig` | `{}` | 设置 [OAM 配置](../../configs/README_CN.md)。Chart 设置 `auth.mode` 并关闭内嵌工作进程。RLS 强制校验需显式开启。 |
 | `api.replicas`、`worker.replicas` | 各 `2` | 按需分别扩缩容，并为滚动替换预留资源。 |
 | `api.forwardedAllowIPs` | 空 | 代理终止 HTTPS 时，用逗号分隔可信代理地址或网段。只有 API 会收到 `FORWARDED_ALLOW_IPS`。 |
@@ -65,6 +64,6 @@ kubectl -n oam port-forward svc/oam-api 17333:17333
 
 ## 4. 升级和恢复
 
-- **升级** — 每次升级都传入同一份配置文件。即使只调整副本数，Helm 也会先执行已启用的迁移钩子。如需变更数据库结构，请先停止写入、排空任务、备份 PostgreSQL，并按[升级步骤（英文）](../k8s/kubernetes.md#6-operate-and-upgrade)停止旧 Pod。Helm 回滚无法撤销数据库迁移。
+- **升级** — 每次升级都传入同一份配置文件。在首次迁移 Job、Helm 钩子或新工作负载 Pod 启动前，先将现有 Secret 中的四个 DSN 更新为 `sslmode=require`、移除 `sslrootcert`，并从 values 中移除已废弃的 `database.caConfigMap`。即使只调整副本数，Helm 也会先执行已启用的迁移钩子。如需变更数据库结构，请先停止写入、排空任务、备份 PostgreSQL，并按[升级步骤（英文）](../k8s/kubernetes.md#6-operate-and-upgrade)停止旧 Pod。Helm 回滚无法撤销数据库迁移。
 - **迁移失败或超时** — 等待超时不会停止 Job。执行 `kubectl -n oam describe job oam-migrate`，查看 Pod 事件和 `kubectl -n oam logs job/oam-migrate` 可获取的日志。请 DBA 核对迁移活动。正在执行的迁移应等它结束。若 Pod 因 `ImagePullBackOff` 等原因一直无法启动，核对发布名和命名空间后，删除本次 Job 以取消该次尝试。重试前确认没有 Pod 或数据库会话仍在执行迁移，核对数据库版本，仅清理本次遗留的钩子 Job 和 ConfigMap（本例均名为 `oam-migrate`）。修正问题后重新执行安装命令。Helm 通常会自动清理成功的钩子。
 - **配置变更** — 运维 YAML 变化会触发滚动更新。轮换外部 Secret 后请重启受影响的工作负载，再次验证就绪状态和已有引用。
