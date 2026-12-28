@@ -197,7 +197,7 @@ for (const single of [false, true]) {
     run.present();
     await run.end();
     assert.deepEqual(run.requests, [{ path: '/v1/users/u/resources', body: {
-      input_type: 'document', update_mode: 'replace', text: run.content, source_created_at: '1970-01-01T00:00:02.000Z',
+      input_type: 'document', update_mode: 'replace', text: run.content, title: 'report-2026-12-10.md', source_created_at: '1970-01-01T00:00:02.000Z',
     } }]);
   });
 }
@@ -205,7 +205,7 @@ for (const single of [false, true]) {
 test('default capture uses distinct Resource identities for two files written at the same time', async t => {
   const run = await scheduledFile(t, { native: true });
   const other = run.path + '.txt';
-  const text = 'Second deliverable.\n';
+  const text = '# Plain text, not Markdown.\n';
   await writeFile(other, text);
   run.write();
   run.confirm();
@@ -214,6 +214,7 @@ test('default capture uses distinct Resource identities for two files written at
   run.present([run.path, other, other]);
   await run.end();
   assert.deepEqual(run.requests.map(request => request.body.text).sort(), [run.content, text].sort());
+  assert.deepEqual(run.requests.map(r => r.body.title).sort(), ['report-2026-12-10.md', 'report-2026-12-10.md.txt']);
   assert.ok(run.keys.every(key => typeof key === 'string' && key.length > 0));
   assert.equal(new Set(run.keys).size, 2);
 });
@@ -356,7 +357,7 @@ test('December 10 failure: a confirmed write survives a link check and five mode
   run.emit('turn/end', { turn: 6, reason: { kind: 'error', error: { code: 'RATE_LIMIT' } } });
   await run.dispose();
   assert.deepEqual(run.requests, [{ path: '/v1/users/u/resources', body: {
-    input_type: 'document', update_mode: 'replace', text: run.content, source_created_at: '1970-01-01T00:00:02.000Z',
+    input_type: 'document', update_mode: 'replace', text: run.content, title: 'report-2026-12-10.md', source_created_at: '1970-01-01T00:00:02.000Z',
   } }]);
 });
 
@@ -367,7 +368,7 @@ for (const single of [false, true]) {
     run.confirm();
     await run.end();
     assert.deepEqual(run.requests, [{ path: '/v1/users/u/resources', body: {
-      input_type: 'document', update_mode: 'replace', text: run.content, source_created_at: '1970-01-01T00:00:02.000Z',
+      input_type: 'document', update_mode: 'replace', text: run.content, title: 'report-2026-12-10.md', source_created_at: '1970-01-01T00:00:02.000Z',
     } }]);
   });
 }
@@ -566,8 +567,35 @@ test('scheduled Markdown attaches existing relative images without bash activity
   assert.equal(run.requests.length, 1);
   const { body } = run.requests[0];
   assert.ok(body instanceof FormData);
+  assert.equal(JSON.parse(body.get('metadata')).title, 'Report');
+  assert.equal(body.get('original').name, 'report-2026-12-10.md');
   assert.equal(await body.get('original').text(), text);
   assert.deepEqual(body.getAll('image').map(file => file.name), ['./图.png', './pics/two cats(1).png']);
   assert.deepEqual(Buffer.from(await body.get('image').arrayBuffer()), png);
   assert.equal(JSON.parse(body.get('metadata')).input_type, 'document');
 });
+
+for (const [scenario, text, title] of [
+  ['first H1 outside code', '~~~sh\n# comment\n~~~\n## Part\n  # 小小的灯 ###\r\n# Another', '小小的灯'],
+  ['fence in a list', '- ```sh\n  # shell comment\n  ```\n\n# Actual report', 'Actual report'],
+  ['numbered list fence', '10. ~~~sh\n    # comment\n    ~~~\n\n# Report', 'Report'],
+  ['hidden comment', '<!--\n# Draft\n-->\n\n# Report', 'Report'],
+  ['front matter', '---\ntitle: draft\n# metadata comment\n---\n# Visible report', 'Visible report'],
+  ['opening rule', '---\n# Visible report', 'Visible report'],
+  ['multiline underlined H1', 'Introduction\n\nQuarterly\nOperations Report\n===\n', 'Quarterly Operations Report'],
+  ['underlined H1', 'A fine day\n===\nBody', 'A fine day'],
+  ['list before H1', '1. Item\n===\n\n# Actual title', 'Actual title'],
+  ['empty H1', '#   \nBody', 'report-2026-12-10.md'],
+  ['no H1', '## Part\n#tag\n    # Code', 'report-2026-12-10.md'],
+  ['long H1', '# ' + '🌟'.repeat(257), '🌟'.repeat(256)],
+]) {
+  test('scheduled Markdown without images uses the correct title for ' + scenario, async t => {
+    const run = await scheduledFile(t, { native: true, disk: text });
+    run.write('write-1', text);
+    run.confirm();
+    run.present();
+    await run.end('completed');
+    assert.equal(run.requests[0].body.title, title);
+    assert.equal(run.requests[0].body.text, text);
+  });
+}

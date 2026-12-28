@@ -459,6 +459,7 @@ for (const target of [{}, { jobId: 'job-story', fileName: 'story.txt' }]) {
     assert.equal(requests[0].path, '/v1/users/u1/resources');
     assert.equal(requests[0].body.input_type, 'document');
     assert.deepEqual(Buffer.from(requests[0].body.text), await readFile(run.path));
+    assert.equal(requests[0].body.title, target.fileName ?? 'briefing.md');
     const timestamp = Date.parse(requests[0].body.source_created_at);
     assert.ok(timestamp >= beforeWrite && timestamp <= afterWrite);
   });
@@ -1822,6 +1823,8 @@ test('an isolated cron report attaches existing relative images without exec act
   assert.equal(requests.length, 1);
   const { body, headers } = requests[0];
   assert.ok(body instanceof FormData);
+  assert.equal(JSON.parse(body.get('metadata')).title, 'Lift');
+  assert.equal(body.get('original').name, 'briefing.md');
   assert.equal(await body.get('original').text(), text);
   assert.deepEqual(body.getAll('image').map(f => f.name), ['./图.png', './pics/two cats(1).png']);
   assert.deepEqual(Buffer.from(await body.get('image').arrayBuffer()), png);

@@ -44,9 +44,11 @@ test('a rejected image upload preserves the report and key only on definitive re
       if (calls.length === 1) throw Object.assign(new Error('upload failed'), { status });
       return receipt;
     };
-    const result = publishScheduledResource({ ...output, images, request, warn: m => warnings.push(m) });
+    const result = publishScheduledResource({ ...output, filename: 'summary.md', images, request, warn: m => warnings.push(m) });
     if ([400, 413, 415, 422].includes(status)) {
       assert.deepEqual(await result, receipt);
+      assert.equal(JSON.parse(calls[0].body.get('metadata')).title, 'summary.md');
+      assert.equal(calls[1].body.title, 'summary.md');
       assert.equal(calls[1].body.text, output.text);
       assert.equal(calls[1].key, output.key);
       assert.equal(calls.length, 2);

@@ -1,6 +1,6 @@
 # 在 OpenClaw 中使用 Open Agent Memory
 
-[English](README.md)
+[English](https://github.com/rocke2020/open-agent-memory/blob/main/integrations/openclaw/README.md)（在线手册）· 离线阅读已安装版本的英文手册，请返回插件概述。
 
 ## 概述
 
@@ -10,23 +10,23 @@
 
 更换 API 密钥或移除旧版租户设置（`plugins.entries.oam-openclaw.config.tenantId`）前，请暂停新对话。保持插件和服务按原配置运行，直到所有待发送的对话轮次都出现在原集合中。新配置使用不同的队列，切换前请确认目标集合。
 
-若安装源尚未提供 0.3.9，请[从源码安装](#从源码安装)。首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
+首次从安装源安装时，请从以下两条命令中选择一条。接受能力授权前，请先核对插件及其声明的工具，包括 `memory_present_file`。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.9 --force --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.10 --force --accept-capabilities
 ```
 
 ```bash
-openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.9 --force --accept-capabilities
+openclaw plugins install npm:@rocke-dong/oam-openclaw@0.3.10 --force --accept-capabilities
 ```
 
 **升级已锁定版本的 ClawHub 插件时**，`openclaw plugins update oam-openclaw` 会保留原有版本。运行以下命令可明确替换为新版本，并保留原有启用设置。
 
 ```bash
-openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.9 --force --no-enable --accept-capabilities
+openclaw plugins install clawhub:@rocke2020/oam-openclaw@0.3.10 --force --no-enable --accept-capabilities
 ```
 
-已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.9，然后使用 `memory_search` 查询一条已知事实并核对引用。
+已有 npm 安装可在上方 npm 命令末尾添加 `--no-enable`。如果配置未变，可跳过配置脚本。在运行中 Gateway 的**插件 → 已安装**中确认版本为 0.3.10，然后使用 `memory_search` 查询一条已知事实并核对引用。
 
 也可在控制台打开**插件**页（默认地址为 [http://127.0.0.1:18789/plugins](http://127.0.0.1:18789/plugins)），搜索 `open-agent-memory`，安装 **@rocke2020** 发布的 **Open Agent Memory**。卡片上的绿点表示插件已启用。
 
@@ -41,7 +41,7 @@ openclaw gateway restart --safe
 
 ## 从源码安装
 
-先启动 OAM。在当前目录安装本地 0.3.9 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
+先启动 OAM。在当前目录安装本地 0.3.10 插件，配置 OAM 地址和用户 ID。以下示例连接无需 Bearer 密钥的独立 OAM。
 
 ```bash
 npm ci
@@ -82,13 +82,15 @@ openclaw gateway restart
 
 安装配置命令会为插件开启会话访问权限。插件将同一次隔离周期任务的 `agent_end` 完整最终回复与 `cron_changed` 结束状态配对。即使必需的渠道投递失败，已完成的回复仍可采集。
 
-使用 0.3.9 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
+使用 0.3.10 插件时，即使任务的最终回复只有完成回执，成功运行生成的完整文档也可以自动保存到资料库，无需逐个配置任务或路径。对于未使用沙箱的智能体，插件检查其本次运行中通过 OpenClaw 内置 `write` 写入的本机文件，支持绝对路径和相对于工作区的路径，按以下优先顺序选择文档。
 
 1. 使用 `memory_present_file` 明确标记的文件。
 2. 最终回复中通过 Markdown 本地链接指向、且已确认写入的文档。
 3. 如果没有本地文档链接，且本次运行只写入了一份文档，则在确认该文档为本次新建时选用它。自动选择支持的扩展名为 `.md`、`.markdown`、`.mdx`、`.txt`、`.rst` 和 `.adoc`。
 
 插件逐一核对所选文件的内容与写入时记录的 SHA-256 指纹，匹配时才保存正文和写入时间。文件丢失或内容改变时会跳过该文件，完成回执留在 OpenClaw 中。如果没有选中文件，插件保存最终回复。插件不会扫描目录，也不会从 Shell 命令中选择文档。如果任务还会写入草稿，可明确标记成品以便区分。
+
+对于定时任务生成的 Markdown 文件（`.md`、`.markdown`、`.mdx`），插件使用代码块外的第一个一级标题作为资料库标题。若该标题为空或不存在，则使用含扩展名的文件名。其他格式的文件直接使用文件名。是否附带图片不影响标题。
 
 对于选中的 `.md` 和 `.markdown` 文档，OAM 自 0.3.5 起可以在资料库中按原文位置显示 `![图表](figures/chart.png)` 这类相对路径图片。插件会随文上传文档所在目录及其子目录中已存在的配图，包括保留旧时间戳的副本。建议将报告放在专用目录中，以免误传私人图片。插件会跳过绝对路径、指向上级目录的路径、远程网址和文件链接。插件将原文与最多 20 张 PNG、JPEG、GIF 或 WebP 图片一起上传，含正文共计最多 100 MiB。服务端的限制同样适用。没有符合条件的图片时，文档仍会以文本形式保存。如果带图上传返回 HTTP 400、413、415 或 422，插件会记录警告，并使用相同的幂等键尝试保存 Markdown 正文。
 

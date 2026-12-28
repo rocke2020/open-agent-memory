@@ -24,7 +24,14 @@ def test_npm_chinese_link_targets_latest_published_manual(plugin):
     # The repository advertises the next plugin version before npm publishes it.
     assert target == f"https://cdn.jsdelivr.net/npm/{name}@latest/README_CN.md"
     assert "README_CN.md" in package["files"]
-    assert "## 验证" in (root / "README_CN.md").read_text()
+    chinese = (root / "README_CN.md").read_text()
+    assert "## 验证" in chinese
+    # Host detail panels can render relative Markdown links as plain text.
+    english = re.search(r"\[English\]\(([^)]+)\)", chinese)
+    assert english
+    assert english[1] == (
+        f"https://github.com/rocke2020/open-agent-memory/blob/main/integrations/{plugin}/README.md"
+    )
     if plugin == "dsh":
         assert "locale/zh.json" in package["files"]
         locale = json.loads((root / "locale/zh.json").read_text())

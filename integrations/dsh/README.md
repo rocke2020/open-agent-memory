@@ -12,15 +12,13 @@ For a completed human turn with an eligible final reply, OAM retains one tool-ro
 
 Before changing the API key or removing a legacy tenant setting (`OAM_DSH_TENANT_ID` or `tenantId`), pause new conversations. Keep the plugin and server running with the old settings until all queued turns reach the original collection. The new settings use a different queue. Verify the destination collection before switching.
 
-If npm does not list 0.3.9 yet, use the local source instructions below. Desktop and Web use separate profiles. Install the npm package in each private profile that should use OAM.
-
 1. In Desktop or Web, open **Plugins** (插件) → **Add plugin** (添加插件) from the main sidebar.
-2. Enter `@rocke-dong/oam-dsh@0.3.9` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
+2. Enter `@rocke-dong/oam-dsh@0.3.10` and select **Official npm registry** or **Mainland China mirror** (中国大陆镜像源, `registry.npmmirror.com`) under **Registry** (安装源).
 3. Click **Install** (安装), then **Enable now** (立即启用).
 
-**Upgrade from npm.** Open **Plugins**, refresh the list and select the installed OAM plugin. If DSH offers **Update to 0.3.9**, confirm the target version and restart if prompted. Check **Current version** and the enablement switch.
+**Upgrade from npm.** Open **Plugins**, refresh the list and select the installed OAM plugin. If DSH offers **Update to 0.3.10**, confirm the target version and restart if prompted. Check **Current version** and the enablement switch.
 
-To install an exact version by CLI, stop the Web profile, run `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.9`, then restart the profile. For Desktop, install or repair the bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, use that CLI with `--profile desktop`, then reopen the app.
+To install an exact version by CLI, stop the Web profile, run `dsh plugin --profile web add --save-exact @rocke-dong/oam-dsh@0.3.10`, then restart the profile. For Desktop, install or repair the bundled CLI from **Manage dsh Command…** in the application menu. Quit Desktop, use that CLI with `--profile desktop`, then reopen the app.
 
 **Local source.** Run `realpath integrations/dsh` from the OAM repository root on the DSH host. Enter the resulting path in **Add plugin** for a first installation. To upgrade from source, replace the package name and version in the CLI command with `"file:$(realpath integrations/dsh)"`.
 
@@ -46,6 +44,8 @@ A single scheduled job can save a finished local document to the Library without
 3. When the job neither presents nor links a document, the plugin can use a single newly created document from a successful local `write`. It recognizes `.md`, `.markdown`, `.mdx`, `.txt`, `.rst` and `.adoc`. If several files could be the output, it leaves the choice to the final reply. Jobs that only reply still save that text.
 
 The plugin checks the bytes against the write. For a file created or revised by shell or patch tools, it needs corroborating path and time evidence from the local calls. A shell-only job should present its result or link it explicitly. A presented reference without a matching local operation still allows a linked report or the final reply. If a selected file has changed outside the verified operations, the plugin skips it. It rejects binary files, links, unstable reads and files above 16 MiB. It does not scan the workspace.
+
+For scheduled Markdown files (`.md`, `.markdown`, `.mdx`), the Library title comes from the first level-one heading outside code blocks. If that heading is empty or missing, the plugin uses the filename including its extension. Other file types use the filename. The title stays the same with or without images.
 
 For `.md` and `.markdown` reports, the plugin can send relative images such as `![Chart](figures/chart.png)` with the original in one upload to OAM 0.3.5 or later. The plugin includes referenced images already in the document directory or its subdirectories, including copies with older timestamps. Use a dedicated report folder to keep private images out of reach. The plugin skips absolute paths, parent traversal, remote URLs and file links. The 16 MiB limit applies to the text. The plugin sends up to 20 PNG, JPEG, GIF or WebP files within 100 MiB including the Markdown. The server also checks its configured limits. The Library displays these images inline. Search uses the original Markdown, including alt text. If the server rejects the image upload with HTTP 400, 413, 415 or 422, the plugin logs a warning and retries with the Markdown text and the same idempotency key.
 
@@ -115,10 +115,10 @@ Conversation capture waits for upload acceptance, then includes the accepted Res
 
 ## npm installation
 
-To install 0.3.9 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
+To install 0.3.10 from npm using the CLI, select your owner-only DSH profile. This example uses `headless`.
 
 ```bash
-dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.9
+dsh plugin --profile headless add --save-exact @rocke-dong/oam-dsh@0.3.10
 ```
 
 No npm login is required to install the public package. Supply the OAM environment variables above, then restart or reload that profile. If an earlier local `@rocke2020/oam-dsh` package is installed, remove that package through the same profile's plugin manager before adding the renamed package.

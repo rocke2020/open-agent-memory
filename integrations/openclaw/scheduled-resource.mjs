@@ -30,27 +30,72 @@ export async function readStableFile(path, limit, acceptStat) {
   }
 }
 
-function* markdownImages(text) {
-  let fence = "";
-  const inline = /`+[^`]*`+|(?<!\\)!\[([^\[\]\n]*)\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
-  for (const line of text.split("\n")) {
-    const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(line);
+function* markdownLines(text, forTitle = false) {
+  const lines = forTitle ? text.replace(/^\uFEFF/, '').split(/\r\n?|\n/) : text.split("\n");
+  let start = 0;
+  if (forTitle && lines[0].trimEnd() === '---') {
+    const end = lines.findIndex((line, i) => i > 0 && /^(?:---|\.\.\.)[ \t]*$/.test(line));
+    // A horizontal rule alone is not YAML front matter.
+    if (end > 0 && lines.slice(1, end).some(line => /^[^#\s:][^:]*:(?:\s|$)/.test(line))) start = end + 1;
+  }
+  let fence = "", listIndent = 0, comment = false;
+  for (let i = start; i < lines.length; i++) {
+    const line = lines[i];
+    if (forTitle && !fence && (comment || /^ {0,3}<!--/.test(line))) {
+      comment = !line.includes('-->');
+      yield "";
+      continue;
+    }
+    // Keep image discovery aligned with the server's top-level fence rules.
+    let candidate = line;
+    if (forTitle && !fence) {
+      candidate = line.replace(/^ {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+/, '');
+      listIndent = line.length - candidate.length;
+    } else if (listIndent && line.startsWith(' '.repeat(listIndent))) {
+      candidate = line.slice(listIndent);
+    }
+    const marker = /^ {0,3}(`{3,}|~{3,})(.*)/.exec(candidate);
     if (marker) {
       if (!fence) fence = marker[1];
       else if (marker[1].startsWith(fence) && !marker[2].trim()) fence = "";
-    } else if (!fence && !/^(    |\t)/.test(line)) {
-      for (const match of line.matchAll(inline)) {
-        if (match[1] === undefined) continue;
-        const target = (match[2] || match[3]).split(/[?#]/, 1)[0];
-        let path;
-        try { path = decodeURIComponent(target).replace(/^\.\//, ""); }
-        catch { continue; }
-        yield path;
-      }
+      yield "";
+    } else if (!fence) {
+      yield /^(    |\t)/.test(line) ? "" : line;
     }
   }
 }
 
+function markdownHeading(text) {
+  let paragraph = "";
+  for (const line of markdownLines(text, true)) {
+    if (/^ {0,3}#(?:[ \t]|$)/.test(line)) {
+      return line.trimStart().slice(1).trimEnd().replace(/[ \t]#+$/, '').trim();
+    }
+    if (paragraph && /^ {0,3}=+[ \t]*$/.test(line)) return paragraph;
+    const part = line.trim();
+    if (!part || /^ {0,3}(?:#{2,6}(?:[ \t]|$)|>|(?:[-+*]|\d{1,9}[.)])[ \t]|-+[ \t]*$)/.test(line)) {
+      paragraph = "";
+    } else if (paragraph.length < MAX_TITLE_CHARS * 2) {
+      paragraph = paragraph ? paragraph + ' ' + part : part;
+    }
+  }
+}
+
+function* markdownImages(text) {
+  const inline = /`+[^`]*`+|(?<!\\)!\[([^\[\]\n]*)\]\(\s*(?:<([^>\n]+)>|((?:[^\s()]|\([^\s()]*\))+))(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/g;
+  for (const line of markdownLines(text)) {
+    for (const match of line.matchAll(inline)) {
+      if (match[1] === undefined) continue;
+      const target = (match[2] || match[3]).split(/[?#]/, 1)[0];
+      let path;
+      try { path = decodeURIComponent(target).replace(/^\.\//, ""); }
+      catch { continue; }
+      yield path;
+    }
+  }
+}
+
+const MAX_TITLE_CHARS = 256;
 const MAX_RESOURCE_BYTES = 100 * 1024 * 1024;
 const MAX_IMAGES = 20;
 
@@ -79,15 +124,21 @@ export async function readImages(document, text) {
   return images;
 }
 
-export async function publishScheduledResource({ request, userId, key, text, images, createdAt, warn }) {
+export async function publishScheduledResource({ request, userId, key, text, filename, images, createdAt, warn }) {
   const path = `/v1/users/${encodeURIComponent(userId)}/resources`;
   const document = { input_type: 'document', update_mode: 'replace', text, source_created_at: createdAt };
+  if (filename) {
+    const heading = /\.(md|markdown|mdx)$/i.test(filename) && markdownHeading(text);
+    // Bound the UTF-16 input before counting Unicode code points.
+    const prefix = (heading || filename).slice(0, MAX_TITLE_CHARS * 2);
+    document.title = Array.from(prefix).slice(0, MAX_TITLE_CHARS).join('').trimEnd();
+  }
   let receipt;
   if (images?.size) {
     const form = new FormData();
     const { text: original, ...metadata } = document;
     form.append('metadata', JSON.stringify(metadata));
-    form.append('original', new Blob([original], { type: 'text/markdown' }), 'document.md');
+    form.append('original', new Blob([original], { type: 'text/markdown' }), filename);
     for (const [name, content] of images) form.append('image', new Blob([content]), './' + name);
     try {
       receipt = await request(path, form, key);
@@ -95,7 +146,7 @@ export async function publishScheduledResource({ request, userId, key, text, ima
       // Older servers accept only one file. A rejected attachment must not lose the report.
       if (![400, 413, 415, 422].includes(error?.status)) throw error;
       warn?.(`image upload rejected (HTTP ${error.status}), submitting report as text`);
-      return publishScheduledResource({ request, userId, key, text, createdAt });
+      return publishScheduledResource({ request, userId, key, text, filename, createdAt });
     }
   } else {
     try {

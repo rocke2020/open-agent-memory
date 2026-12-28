@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { basename } from 'node:path';
 import { completedCronFiles, cronFileTool, readConfirmedText, settleWrite, writeInvocation } from './cron-files.ts';
 import { publishScheduledResource, readImages } from './scheduled-resource.mjs';
 
@@ -55,12 +56,13 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
     item.timer.refresh();
     return item;
   }
-  async function publish(jobId, key, content, event_time, signal, fileIdentity, images) {
+  async function publish(jobId, key, content, event_time, signal, write, images) {
     const parts = [config.userId, config.targetAgentId, key];
+    const fileIdentity = write && ['file', write.runId, write.callId, write.path];
     const idempotencyKey = `oam-oc-cron-${hash(parts.concat(fileIdentity ?? [content, event_time]))}`;
     try {
       const receipt = await publishScheduledResource({ request: (path, body, key) => request(path, body, key, signal), userId: config.userId,
-        key: idempotencyKey, text: content, images, createdAt: event_time,
+        key: idempotencyKey, text: content, filename: write && basename(write.path), images, createdAt: event_time,
         warn: message => api.logger.warn(`oam-openclaw: cron report job=${jobId} ${message}`) });
       api.logger.info(`oam-openclaw: cron report job=${jobId} operation=${receipt.operation_id}`);
     } catch (error) {
@@ -78,8 +80,7 @@ export function registerCronCapture(api, config, request, safeError, finalAssist
       }
       const images = await readImages(write.path, content);
       if (signal.aborted || abortSignal?.aborted) return;
-      await publish(jobId, key, content, new Date(write.time).toISOString(), signal,
-        ['file', write.runId, write.callId, write.path], images);
+      await publish(jobId, key, content, new Date(write.time).toISOString(), signal, write, images);
     }
   }
   async function flush(key, item) {

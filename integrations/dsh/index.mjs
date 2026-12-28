@@ -4,7 +4,7 @@ import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduled
 import { publishScheduledResource, readImages, uploadAttachment } from './scheduled-resource.mjs';
 import { checkedRecall, distinctReferences, recalledReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
 
 export const name = 'oam-memory';
@@ -146,11 +146,12 @@ function startMemory(ctx, input, observe = undefined) {
   const text = message => message?.role === 'user' && message.source?.kind === 'user' && Array.isArray(message.content) ? withoutInlineMedia(message.content.filter(p => p.type === 'text' && typeof p.text === 'string').map(p => p.text).join('\n')).trim() : '';
   const isScheduleDelivery = message => message?.source?.kind === 'schedule' &&
     !message.content?.[0]?.text?.startsWith('[SCHEDULE CHANGE]\n');
-  async function sendScheduledOutput(session, messageId, content, time, path, images) {
+  async function sendScheduledOutput(session, messageId, content, time, path, includePath) {
     const identity = [userId, session.header.id, messageId, time];
-    if (path !== undefined) identity.push(path);
+    if (includePath) identity.push(path);
     const key = createHash('sha256').update(JSON.stringify(identity)).digest('hex');
-    const receipt = await publishScheduledResource({ request, userId, key, text: content, images,
+    const receipt = await publishScheduledResource({ request, userId, key, text: content,
+      filename: path && basename(path), images: path && await readImages(path, content),
       createdAt: new Date(time).toISOString(), warn: message => log('warn', message) });
     log('info', `scheduled output accepted operation=${receipt.operation_id} source=${receipt.source_id}`);
   }
@@ -169,7 +170,7 @@ function startMemory(ctx, input, observe = undefined) {
         }
         // Preserve the identity of a single completed reply and of legacy configured recovery.
         const includePath = reason.kind === 'completed' ? outputs.length > 1 : output.path !== files.configuredPath;
-        await sendScheduledOutput(session, files.messageId, content, output.time, includePath ? output.path : undefined, await readImages(output.path, content));
+        await sendScheduledOutput(session, files.messageId, content, output.time, output.path, includePath);
       } catch (error) {
         log('warn', `schedule capture failed: ${safeError(error)}`);
       }
