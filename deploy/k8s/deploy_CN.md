@@ -49,9 +49,8 @@ GRANT oam_content TO oam_content_login;
 | Secret `oam-worker-db` | `OAM_WORKER_QUEUE_DSN`、`OAM_WORKER_CONTENT_DSN` | 工作进程 |
 | Secret `oam-inspector` | `OAM_ROOT_API_KEY`、`OAM_WEB_ACCESS_KEY` | API |
 | Secret `oam-models` | `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`、`OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL`、`OAM_EMBEDDING_KEY` | 两者 |
-| ConfigMap `oam-db-ca` | `ca.crt` | 两者 |
 
-DSN 格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=verify-full&sslrootcert=/etc/oam/db-ca/ca.crt`。根密钥和网页密钥分别独立生成，建议各用 32 个随机字节编码为十六进制字符串。每个密钥须为单行，首尾不含空白。用文件创建 Secret 时不要保留末尾换行符。网页密钥用于登录 Inspector，根密钥只交给可信后端。
+DSN 默认格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=require`（强制加密，不校验主机名；本部署不提供 CA 文件）。根密钥和网页密钥分别独立生成，建议各用 32 个随机字节编码为十六进制字符串。每个密钥须为单行，首尾不含空白。用文件创建 Secret 时不要保留末尾换行符。网页密钥用于登录 Inspector，根密钥只交给可信后端。
 
 ### 导入前核对配置
 
@@ -77,7 +76,7 @@ DSN 格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=verify-
 3. 导入 [worker.yaml](worker.yaml)，参数为 `[worker]`。检查 API 和工作进程的 `database_startup` 日志，默认均应显示 `require_rls=false`。若启用强制检查，确认两者均为 `require_rls=true` 且 `rls_active_tables = rls_content_tables > 0`。工作进程不执行迁移。首次启动成功后再扩容，多个 API 副本同时启动时 PostgreSQL 会串行处理迁移和首次凭据初始化。
 4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization` 并转发原始 HTTPS 协议。在 API 上设置 `FORWARDED_ALLOW_IPS` 指定可信代理地址。避免将服务直接暴露到公网。修改 ConfigMap、Secret 或自定义运维文件后重建相关 Pod。
 
-使用 kubectl 时，在仓库根目录用 Bash 执行以下命令。先确认集群上下文，将 `NS` 设为已有命名空间。确认五个 Secret 和 CA ConfigMap 已存在后再导入 API。任一步失败都应暂停。
+使用 kubectl 时，在仓库根目录用 Bash 执行以下命令。先确认集群上下文，将 `NS` 设为已有命名空间。确认五个 Secret 已存在后再导入 API。任一步失败都应暂停。
 
 ```bash
 NS=oam
@@ -85,7 +84,6 @@ NS=oam
   set -euo pipefail
   kubectl config current-context
   kubectl -n "$NS" get secret oam-migration oam-api-db oam-worker-db oam-inspector oam-models -o name
-  kubectl -n "$NS" get configmap oam-db-ca -o name
 )
 ```
 
@@ -138,4 +136,4 @@ SELECT max(version) FROM public.schema_migrations;
 
 迁移或凭据初始化失败时，检查迁移 Secret、数据库权限、向量维数和现有根密钥。修正后再重启。回滚 Pod 不会撤销已提交的数据库迁移。密钥交付中断时请参阅[初始化与凭据恢复](../../docs/zh/operations.md#3-初始化与凭据)。
 
-**已有部署升级** 先备份 PostgreSQL，排空任务并停止旧副本。沿用原数据库、有效根密钥和向量模型配置。先启动新版 API，等就绪后再启动工作进程。
+**已有部署升级** 如旧环境仍使用 `verify-full`/`sslrootcert` 或 `caConfigMap`，先将四个 DSN 更新为 `sslmode=require`、移除 `sslrootcert` 和 CA ConfigMap 配置。先备份 PostgreSQL，排空任务并停止旧副本。沿用原数据库、有效根密钥和向量模型配置。先启动新版 API，等就绪后再启动工作进程。

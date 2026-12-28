@@ -17,9 +17,9 @@ Use Helm 3 and kubectl with Kubernetes 1.27+ and topology spread label matching.
 
 1. Prepare [PostgreSQL and the namespace](../k8s/kubernetes.md#1-prepare-postgresql-and-the-namespace). Use PostgreSQL 16+ with pgvector 0.8.x. Use a direct or session-pooled connection to the same writable database for all four DSNs.
 2. Before installation, have the DBA [create any missing group roles and grant runtime access](../k8s/deploy.md#1-prepare-postgresql). Use a separate migration login with authority to manage group memberships. The Job starts before Helm creates the application resources.
-3. Create the [Secrets and CA ConfigMap](../k8s/kubernetes.md#2-configure-external-services-and-values) in the release namespace. The table below lists the expected names. Supply your actual embedding width before the first migration.
+3. Create the [Secrets](../k8s/kubernetes.md#2-configure-external-services-and-values) in the release namespace. The table below lists the expected names. Supply your actual embedding width before the first migration.
 
-[values-example.yaml](values-example.yaml) enables automatic migration and uses per-user keys, the `oam-db-ca` ConfigMap and 1,024-dimensional text embeddings. Run the commands below as written if these settings match your deployment. Otherwise, copy the example outside the chart directory and pass your copy with `-f`. For a single node, set both replica counts to 1. The [single-node guide](../k8s/kubernetes-single-node.md) also covers shared-key access and Inspector sign-in.
+[values-example.yaml](values-example.yaml) enables automatic migration and uses per-user keys and 1,024-dimensional text embeddings. Run the commands below as written if these settings match your deployment. Otherwise, copy the example outside the chart directory and pass your copy with `-f`. For a single node, set both replica counts to 1. The [single-node guide](../k8s/kubernetes-single-node.md) also covers shared-key access and Inspector sign-in.
 
 ```bash
 (
@@ -55,7 +55,6 @@ Keep credentials in existing Secrets. The Job and workloads share the same effec
 | `secrets.apiDatabase` | `oam-api-db` | Supply `OAM_API_DSN`. |
 | `secrets.workerDatabase` | `oam-worker-db` | Supply `OAM_WORKER_QUEUE_DSN` and `OAM_WORKER_CONTENT_DSN`. |
 | `secrets.models` | `oam-models` | Set `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY`, `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL` and `OAM_EMBEDDING_KEY`. Both workloads receive every entry. |
-| `database.caConfigMap` | Empty | Name a ConfigMap with `ca.crt` to mount it at `/etc/oam/db-ca/ca.crt`. |
 | `oamConfig` | `{}` | Set [OAM overrides](../../configs/README.md). The chart sets `auth.mode` and disables the embedded worker. RLS enforcement is opt-in. |
 | `api.replicas`, `worker.replicas` | `2` each | Scale independently. Allow extra capacity for replacements. |
 | `api.forwardedAllowIPs` | Empty | When a proxy terminates HTTPS, list trusted proxy addresses or networks separated by commas. Only the API receives `FORWARDED_ALLOW_IPS`. |
@@ -65,6 +64,6 @@ Keep credentials in existing Secrets. The Job and workloads share the same effec
 
 ## 4. Upgrade and recover
 
-- **Upgrade** — Pass the same values file on every upgrade. Hooks run before workload changes, including replica changes. For schema changes, first block writes, drain work, back up PostgreSQL and stop old pods as described in [upgrade steps](../k8s/kubernetes.md#6-operate-and-upgrade). A Helm rollback cannot undo database migrations.
+- **Upgrade** — Pass the same values file on every upgrade. Before the first migration Job, Helm hook or new workload Pod, update all four DSNs in existing Secrets to `sslmode=require`, remove any `sslrootcert` parameter and remove obsolete `database.caConfigMap` from values. Hooks run before workload changes, including replica changes. For schema changes, first block writes, drain work, back up PostgreSQL and stop old pods as described in [upgrade steps](../k8s/kubernetes.md#6-operate-and-upgrade). A Helm rollback cannot undo database migrations.
 - **Failed or timed-out hook** — A timeout leaves the Job under Kubernetes control. Check `kubectl -n oam describe job oam-migrate`, Pod events and any logs from `kubectl -n oam logs job/oam-migrate`. Ask the DBA to check migration activity. Let an active migration finish. If the Pod is stuck before startup, for example in `ImagePullBackOff`, confirm the release and namespace, then cancel that attempt by deleting its Job. Before retrying, verify that no Pod or database session is still migrating, check the schema and remove only this attempt’s remaining hook Job and ConfigMap (`oam-migrate` for both). Fix the cause and rerun the install command. Helm normally removes successful hooks.
 - **Configuration changes** — Operator YAML changes trigger a rollout. Restart affected workloads after rotating external Secrets. Verify readiness and a known citation again.

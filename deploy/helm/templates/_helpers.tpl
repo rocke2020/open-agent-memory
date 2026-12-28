@@ -62,11 +62,6 @@ volumeMounts:
     mountPath: /etc/oam/operator.yaml
     subPath: operator.yaml
     readOnly: true
-  {{- if .Values.database.caConfigMap }}
-  - name: db-ca
-    mountPath: /etc/oam/db-ca
-    readOnly: true
-  {{- end }}
 {{- end -}}
 
 {{- define "oam.volumes" -}}
@@ -74,9 +69,4 @@ volumes:
   - name: config
     configMap:
       name: {{ .configName }}
-  {{- with .root.Values.database.caConfigMap }}
-  - name: db-ca
-    configMap:
-      name: {{ . | quote }}
-  {{- end }}
 {{- end -}}

@@ -24,8 +24,3 @@ spec:
             - secretRef: {name: oam-worker-db}
             - secretRef: {name: oam-models}
             - configMapRef: {name: oam-config}
-          volumeMounts:
-            - {name: db-ca, mountPath: /etc/oam/db-ca, readOnly: true}
-      volumes:
-        - name: db-ca
-          configMap: {name: oam-db-ca}
