@@ -403,7 +403,7 @@ The login owns all OAM objects. Tenant and user isolation relies on application 
 
 ### `auth` fields
 
-For [separate Inspector sign-in](../docs/authentication.md#separate-inspector-sign-in) in `shared_key` mode, supply the optional `OAM_WEB_ACCESS_KEY` alongside the active root key on every API replica. The web key grants access to all existing collections in the tenant.
+For [separate Inspector sign-in](../docs/authentication.md#separate-inspector-sign-in) in `shared_key` mode, supply the optional `OAM_WEB_ACCESS_KEY` alongside the active root key on every API replica. The web key grants access to all collections in the tenant. The current source build also allows web users to create empty collections.
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |

@@ -13,7 +13,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 - `GET /health/live` 报告 API 进程存活。
 - `GET /health/ready` 执行有界的数据库和模式检查、已启用角色的模型配置检查、模型容量接收检查以及适用的内嵌工作进程检查。通过返回 `200`，失败返回 `503` 及脱敏原因。该检查不调用模型。
 - `GET /v1/capabilities` 返回契约、配置和当前索引方案标识，以及实现的功能和有效限制。在 `limits.search.default_recall_level` 和 `limits.search` 中的各档预设查看部署默认值。集合的覆盖值由集合检索设置接口提供。`features.deep_recall` 标明支持 Deep。`models.vlm` 和 `models.embedding` 返回此部署解析后的模型标识和协议，绑定无法解析时为 `null`；响应不包含端点、环境变量名或凭据。`models.embedding.modalities` 按生效的向量能力返回 `["text"]` 或 `["text", "image"]`。实际访问能力通过授权的数据操作验证。
-- `GET /ui/` 提供同源 Inspector 客户端，网页资源不内嵌用户内容或 API 密钥。可通过 `GET /v1/capabilities` 返回的 `features.inspector_web_login` 查看是否启用[独立的 Inspector 登录密钥](authentication.md#单独设置-inspector-登录密钥)。网页会话使用 HttpOnly Cookie，无权管理用户、凭据或部署设置。
+- `GET /ui/` 提供同源 Inspector 客户端，网页资源不内嵌用户内容或 API 密钥。可通过 `GET /v1/capabilities` 返回的 `features.inspector_web_login` 查看是否启用[独立的 Inspector 登录密钥](authentication.md#单独设置-inspector-登录密钥)。网页会话使用 HttpOnly Cookie，无权管理凭据、授权或部署设置。
 
 ## 2. 管理
 
@@ -29,7 +29,9 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 OAM 忽略 `X-OAM-Tenant`、`X-OAM-User` 和 `X-OAM-Role`。例如，甲乙两家公司都可以有用户 `1001`。采用共享密钥时，应用须根据已认证的企业选择对应凭据，再根据会话权限设置路径或正文中的用户 ID。根密钥只保存在服务端。持有根密钥的个人可以选择该租户的其他用户。
 
-`POST /v1/users` 接收租户管理员的 `{"user_id":"lin"}`，原子创建个人集合、绑定用户主体、权限和首个用户密钥。提交后返回 `user_id`、`credential_id` 及仅返回一次的密钥。在 `api_key` 模式下，创建用户不会赋予管理员个人内容访问权。在 `none` 模式下，该接口返回 `503 CapabilityUnavailable`，首次接收会话或资源时才注册该用户。用户密钥只可保存、召回和查看对应用户的操作。
+**尚未发布。** `POST /v1/collections` 接收 `{"user_id":"test-bank"}`，支持无密钥模式、共享根密钥和 Inspector 网页会话。它在调用方所属租户中创建带默认用户权限的空集合，返回 HTTP 201 和仅含 `user_id` 的响应，不签发凭据。ID 已存在时返回 HTTP 409（`CollectionAlreadyExists`）。ID 不能为空，最多 256 个字符，须能作为单个 URL 路径段使用。请避开斜杠、反斜杠、控制字符、`.`、`..` 和 Inspector 静态文件名。个人密钥和 `api_key` 部署无法使用此接口。
+
+`POST /v1/users` 接收租户管理员的 `{"user_id":"lin"}`，原子创建个人集合、绑定用户主体、权限和首个用户密钥。提交后返回 `user_id`、`credential_id` 及仅返回一次的密钥。在 `api_key` 模式下，创建用户不会赋予管理员个人内容访问权。在 `none` 模式下，该接口返回 `503 CapabilityUnavailable`，首次接收会话或资源时也可注册该用户。用户密钥只可保存、召回和查看对应用户的操作。
 
 `GET /v1/users` 列出活跃用户 ID 及最近接收输入时间。在 `none` 模式下使用默认租户，密钥认证时使用管理员所属的租户。可用 `limit`（默认 100，最大 10,000）、从 0 开始的 `offset`（默认 0）、包含边界的 `last_write_at_gte`（带明确 UTC 偏移的 RFC 3339 时间）。先筛选和精确计数，再分页。响应含 `items`、`total`、`limit`、`offset`。每项含 `user_id` 和可为 null 的 `last_write_at`。接收新会话、证据资源或画像资料版本（包括修订）会推进时间，幂等重放、读取、生成画像和后台索引不推进。历史值从已接收来源版本的回执时间回填。同步画像资料的应用应把自己的写入也算入扫描水位。
 

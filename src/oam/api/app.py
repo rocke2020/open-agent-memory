@@ -378,7 +378,10 @@ def create_app(
         operator_authenticated = matches_operator_key(bearer_secret)
         inspector = request.headers.get("x-oam-inspector")
         if web_login is not None and requires_bearer and "authorization" not in request.headers:
-            directory = request.method == "GET" and path == "/v1/users"
+            directory = (request.method, path) in {
+                ("GET", "/v1/users"),
+                ("POST", "/v1/collections"),
+            }
             collection = path.startswith("/v1/users/") and not admin_route
             if not web_login.valid(request.cookies.get(inspector_session.COOKIE, "")):
                 response = inspector_session.denied(401)
@@ -918,6 +921,32 @@ def _register_reserved_routes(
     runtime: APIRuntime | None,
     config: OAMConfig,
 ) -> None:
+    inspector_assets = {
+        route.path
+        for route in app.routes
+        if isinstance(route, APIRoute)
+        and "GET" in route.methods
+        and route.path.startswith("/ui/")
+        and not route.param_convertors
+    }
+
+    @app.post("/v1/collections", status_code=201, tags=["Inspection"])
+    def create_collection(request: Request, body: UserRequest) -> UserRequest:
+        """Create an empty standalone memory collection without issuing a key."""
+        user_id = body.user_id
+        if (
+            user_id in {".", ".."}
+            or re.search(r"[/\\\x00-\x1f]", user_id)
+            or f"/ui/{user_id}" in inspector_assets
+        ):
+            raise HTTPException(422, detail={"code": "InvalidCollectionId"})
+        created = _credential_call(
+            lambda: _require_runtime(runtime).create_collection(request.state.actor, user_id)
+        )
+        if not created:
+            raise HTTPException(409, detail={"code": "CollectionAlreadyExists"})
+        return body
+
     @app.post("/v1/users", status_code=201, tags=["Administration"])
     def create_user(request: Request, body: UserRequest) -> dict:
         return _content_call(

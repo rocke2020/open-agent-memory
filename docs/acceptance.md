@@ -14,6 +14,8 @@ The repository records deterministic unit/contract coverage and PostgreSQL integ
 
 Exercise all three runtime modes against isolated PostgreSQL. In `none`, check first-write registration, read-only directory listing and automatic loopback binding. In `shared_key`, use the same user ID in two tenants and verify that each root key opens only its own tenant. In `api_key`, verify that a personal credential can read its own data and that a different user’s key and the root key cannot. Repeat with conflicting identity headers. Verify that keyed and incompletely initialized databases cannot start anonymously.
 
+In a source build with **New collection**, create an empty collection as a keyless caller, a shared root and a web session. Check that it opens on Home, persists after reload and issues no credentials. A duplicate must leave the current selection unchanged. Verify that a personal key cannot create collections and a web session cannot issue credentials or change grants.
+
 The dated commands, artifact probe, and explicit exclusions are recorded in [Steps 1–4 foundation evidence](foundation-evidence.md).
 
 ## 2. Step 5 Core Indexing and Recall Gate

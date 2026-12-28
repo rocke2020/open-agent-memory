@@ -349,12 +349,21 @@ main:has(> #workspace:not([hidden])) {
   margin-top: 1.25rem;
 }
 
-.connection-card #collection-search {
+.collection-tools {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.connection-card .collection-tools {
   margin-top: 1rem;
 }
 
 #collection-search {
-  width: 100%;
+  flex: 1 1 10rem;
+  min-width: 0;
 }
 
 #collection-picker-items {
@@ -970,21 +979,21 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
   overflow-wrap: anywhere;
 }
 
-.profile-dialog {
+.create-dialog {
   width: min(34rem, calc(100vw - 2rem));
   color: var(--text);
 }
 
-.profile-dialog::backdrop {
+.create-dialog::backdrop {
   background: #10202755;
 }
 
-.profile-dialog form {
+.create-dialog form {
   display: grid;
   gap: 0.65rem;
 }
 
-.profile-dialog .actions {
+.create-dialog .actions {
   justify-content: flex-end;
 }
 

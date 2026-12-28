@@ -18,6 +18,7 @@ import psycopg
 from psycopg.errors import (
     InsufficientPrivilege,
     InvalidAuthorizationSpecification,
+    SerializationFailure,
     UndefinedTable,
     UniqueViolation,
 )
@@ -70,7 +71,7 @@ from oam.contracts.retain import (
 )
 from oam.contracts.search import SearchManyRequest, SearchRequest
 from oam.contracts.users import UserListResponse
-from oam.db.context import bind_user
+from oam.db.context import SET_USER_CONTEXT_SQL, bind_user
 from oam.db.conversation_batching import append_turn, turn_status
 from oam.db.inspection import MemoryNotFound, SourceInspector
 from oam.db.interaction_admission import interaction_command
@@ -137,6 +138,8 @@ class APIRuntime(Protocol):
     def conversation_turn_status(
         self, actor: RequestActor, user_id: str, turn_id: str, *, withdraw: bool = False
     ) -> ConversationTurnStatus: ...
+
+    def create_collection(self, actor: RequestActor, user_id: str) -> bool: ...
 
     def list_users(
         self,
@@ -1394,6 +1397,34 @@ class DatabaseRuntime:
             pdf_companions=self._pdf_companions,
         )
 
+    def create_collection(self, actor: RequestActor, user_id: str) -> bool:
+        """Register a new standalone user without creating credentials or content."""
+        if not isinstance(actor, (StandaloneAccess, InspectorAccess)):
+            raise AuthorizationFailed
+        with self.pool.connection() as connection, connection.transaction():
+            # Registration accepts existing users for first-write callers. Keep the
+            # absence check and registration on one snapshot for create-only semantics.
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            principal = self._authenticate(connection, actor)
+            if isinstance(principal, StandaloneAccess):
+                tenant_id = "default"
+            elif isinstance(principal, InspectorAccess) or principal.role == "administrator":
+                tenant_id = principal.tenant_id
+            else:
+                raise AuthorizationFailed
+            key = (tenant_id, user_id)
+            connection.execute(SET_USER_CONTEXT_SQL, key)
+            if connection.execute(
+                "SELECT 1 FROM users WHERE tenant_id=%s AND user_id=%s", key
+            ).fetchone():
+                return False
+            try:
+                self._register_collection(connection, tenant_id, user_id)
+            except SerializationFailure:
+                # A concurrent insert won the unique user ID during registration.
+                return False
+        return True
+
     def create_user(self, actor: str, user_id: str) -> dict:
         """Create a personal collection and return its first user key after commit."""
         issued = issue_credential()
@@ -2174,16 +2205,20 @@ class DatabaseRuntime:
             raise AuthorizationFailed from exc
 
     @staticmethod
-    def _collection_principal(connection, tenant_id, user_id, credential_id, *, create_user):
+    def _register_collection(connection, tenant_id, user_id):
+        try:
+            registered = connection.execute(
+                "SELECT oam_register_asserted_user(%s,%s)", (tenant_id, user_id)
+            ).fetchone()[0]
+        except UniqueViolation as exc:
+            raise AuthorizationFailed from exc
+        if not registered:
+            raise AuthorizationFailed
+
+    @classmethod
+    def _collection_principal(cls, connection, tenant_id, user_id, credential_id, *, create_user):
         if create_user:
-            try:
-                registered = connection.execute(
-                    "SELECT oam_register_asserted_user(%s,%s)", (tenant_id, user_id)
-                ).fetchone()[0]
-            except UniqueViolation as exc:
-                raise AuthorizationFailed from exc
-            if not registered:
-                raise AuthorizationFailed
+            cls._register_collection(connection, tenant_id, user_id)
         return AuthenticatedPrincipal(
             credential_id=credential_id,
             tenant_id=tenant_id,

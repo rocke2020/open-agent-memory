@@ -440,6 +440,9 @@ async def test_existing_keyed_database_keeps_per_user_access_when_mode_omitted(a
         spoofed = {**user, **identity, "X-OAM-User": "bob"}
         assert (await client.get("/v1/users/bob/resources", headers=spoofed)).status_code == 404
         assert (await client.get("/v1/users", headers=spoofed)).status_code == 403
+        for headers in (admin, user):
+            denied = await client.post("/v1/collections", headers=headers, json={"user_id": "bob"})
+            assert denied.status_code == 403
 
 
 async def test_api_key_requires_active_root(fresh_rootless_database, tmp_path: Path) -> None:
@@ -644,7 +647,68 @@ WEB_KEY = "synthetic-inspector-" + "w" * 32
 STANDALONE = ROOT / "deploy/standalone/oam.yaml"
 
 
-async def test_web_session_allows_only_existing_collections_in_the_configured_tenant(
+@pytest.mark.parametrize("mode", ["none", "shared_key", "web"])
+async def test_create_empty_collection_is_tenant_scoped_and_issues_no_key(
+    mode, fresh_rootless_database, monkeypatch
+):
+    dsn = fresh_rootless_database
+    headers = {}
+    if mode == "none":
+        assert migrate_from_environment(STANDALONE) == 0
+    else:
+        _, root = _create_tenant(dsn)
+        other, other_root = _create_tenant(dsn)
+        headers["X-OAM-Tenant"] = other
+        if mode == "web":
+            monkeypatch.setenv("OAM_ROOT_API_KEY", root)
+            monkeypatch.setenv("OAM_WEB_ACCESS_KEY", WEB_KEY)
+        else:
+            headers["Authorization"] = f"Bearer {root}"
+    app = create_app(STANDALONE)
+    path = "/v1/collections"
+    body = {"user_id": " test-bank "}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="https://test"
+        ) as client,
+    ):
+        if mode != "none":
+            assert (await client.post(path, json=body)).status_code == 401
+        if mode == "web":
+            assert (await client.post("/ui/session", json={"key": WEB_KEY})).status_code == 200
+        results = await asyncio.gather(
+            *(client.post(path, headers=headers, json=body) for _ in range(2))
+        )
+        created, duplicate = sorted(results, key=lambda response: response.status_code)
+        assert created.status_code == 201, created.text
+        assert created.json() == {"user_id": "test-bank"}
+        assert duplicate.status_code == 409, duplicate.text
+        assert duplicate.json()["detail"]["code"] == "CollectionAlreadyExists"
+        for invalid in (" ", "a/b", ".", "..", "app.js", "x" * 257):
+            rejected = await client.post(path, headers=headers, json={"user_id": invalid})
+            assert rejected.status_code == 422
+        listed = await client.get("/v1/users", headers=headers)
+        assert listed.json()["items"] == [{"user_id": "test-bank", "last_write_at": None}]
+        for view in ("memories", "resources"):
+            page = await client.get(f"/v1/users/test-bank/{view}", headers=headers)
+            assert page.json()["items"] == []
+        with psycopg.connect(dsn) as db:
+            assert db.execute("SELECT count(*) FROM credentials").fetchone() == (
+                0 if mode == "none" else 2,
+            )
+            assert db.execute("SELECT count(*) FROM operations").fetchone() == (0,)
+        if mode != "none":
+            other_admin = {"Authorization": f"Bearer {other_root}"}
+            assert (await client.get("/v1/users", headers=other_admin)).json()["total"] == 0
+            issued = await client.post("/v1/users", headers=other_admin, json={"user_id": "person"})
+            personal = {"Authorization": f"Bearer {issued.json()['secret']}"}
+            denied = await client.post(path, headers=personal, json={"user_id": "forbidden"})
+            assert denied.status_code == 403
+            assert (await client.get("/v1/users", headers=other_admin)).json()["total"] == 1
+
+
+async def test_web_session_writes_require_existing_collections_in_the_configured_tenant(
     auth_database, monkeypatch
 ):
     dsn, _, root = auth_database
@@ -852,6 +916,8 @@ async def test_revoked_binding_closes_existing_web_sessions(auth_database, monke
             )
         for path in paths:
             assert (await client.get(path)).status_code == 401
+        denied = await client.post("/v1/collections", json={"user_id": "revoked"})
+        assert denied.status_code == 401
 
 
 @pytest.mark.parametrize("padding", ["", " "])

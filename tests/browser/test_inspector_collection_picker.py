@@ -801,3 +801,137 @@ def test_late_settings_denial_does_not_close_new_collection(inspector, method, m
     page.evaluate("() => new Promise(requestAnimationFrame)")
     assert page.locator("#workspace").is_visible()
     assert page.locator("#switch-collection-label").inner_text() == "bob"
+
+
+@pytest.mark.parametrize("mode", ["none", "shared_key", "web"])
+def test_create_collection_from_empty_directory_and_switcher(inspector, mode):
+    page, url = inspector
+    users = []
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+
+    def respond(route):
+        request = route.request
+        path = urlparse(request.url).path
+        if path == "/v1/capabilities":
+            return route.fulfill(json=capabilities(mode))
+        if mode == "web":
+            if not has_session(route):
+                return route.fulfill(status=401, json={"detail": {"code": "Unauthorized"}})
+        else:
+            assert request.headers.get("authorization") == (
+                "Bearer root-fixture" if mode == "shared_key" else None
+            )
+        if path == "/v1/collections":
+            assert request.method == "POST"
+            user = request.post_data_json["user_id"]
+            if user in users:
+                return route.fulfill(
+                    status=409, json={"detail": {"code": "CollectionAlreadyExists"}}
+                )
+            users.append(user)
+            return route.fulfill(status=201, json={"user_id": user})
+        if path == "/v1/users":
+            if mode == "none" and users:
+                return route.fulfill(status=503)
+            items = [{"user_id": user, "last_write_at": None} for user in users]
+            return route.fulfill(
+                json={"items": items, "total": len(items), "limit": 50, "offset": 0}
+            )
+        assert path.split("/")[3] in users
+        if path.endswith("/memory-stats"):
+            return route.fulfill(json={"resource_count": 0})
+        if path.endswith("/profile"):
+            return route.fulfill(json={"profile_revision": None, "updated_at": None})
+        return route.fulfill(json={"items": [], "next_after": None})
+
+    page.route("**/v1/**", respond)
+    if mode == "web":
+        seed_session(page, url)
+    page.goto(url)
+    if mode == "shared_key":
+        page.get_by_label("Shared API key").fill("root-fixture")
+        page.get_by_role("button", name="Unlock collections").click()
+    page.get_by_text("No memory collections yet.", exact=True).wait_for()
+    for user in ("alice", "bob"):
+        page.get_by_role("button", name="New collection").click()
+        dialog = page.get_by_role("dialog", name="New collection")
+        field = dialog.get_by_label("Collection ID (user_id)")
+        if user == "bob":
+            field.fill("alice")
+            dialog.get_by_role("button", name="Create", exact=True).click()
+            dialog.get_by_role("alert").get_by_text("already exists").wait_for()
+            assert page.url.endswith("/ui/alice?view=memories")
+        field.fill(f" {user} ")
+        field.press("Enter")
+        page.wait_for_url(f"**/ui/{user}?view=home")
+        page.get_by_role("heading", name="Home", exact=True).wait_for()
+        if user == "alice":
+            page.locator('[data-view="memories"]').click()
+        else:
+            for navigate, expected in ((page.go_back, "alice"), (page.go_forward, "bob")):
+                navigate()
+                page.wait_for_url(f"**/ui/{expected}?view=home")
+                playwright.expect(page.locator("#switch-collection-label")).to_have_text(expected)
+        page.get_by_role("button", name="Switch collection").click()
+        page.get_by_role("button", name=user, exact=True).wait_for()
+        assert not page.get_by_text("No memory collections yet.").is_visible()
+    page.get_by_role("button", name="alice", exact=True).click()
+    page.wait_for_url("**/ui/alice?view=home")
+    if mode == "web":
+        page.get_by_role("button", name="Switch collection").click()
+        page.get_by_role("button", name="New collection").click()
+        page.context.clear_cookies()
+        field.fill("expired")
+        field.press("Enter")
+        page.get_by_label("Web access key", exact=True).wait_for()
+        assert dialog.is_hidden() and page.locator("#workspace").is_hidden()
+    assert users == ["alice", "bob"]
+    assert not errors
+
+
+def test_new_collection_remains_available_across_directory_pages(inspector):
+    page, url = inspector
+    users = ["alice", "bob"]
+
+    def respond(route):
+        request = route.request
+        parsed = urlparse(request.url)
+        if parsed.path == "/v1/capabilities":
+            return route.fulfill(json=capabilities("none"))
+        if parsed.path == "/v1/collections":
+            users.append(request.post_data_json["user_id"])
+            users.sort()
+            return route.fulfill(status=201, json=request.post_data_json)
+        if parsed.path == "/v1/users":
+            offset = int(parse_qs(parsed.query)["offset"][0])
+            return route.fulfill(
+                json={
+                    "items": [{"user_id": users[offset], "last_write_at": None}],
+                    "offset": offset,
+                    "total": len(users),
+                    "limit": 1,
+                }
+            )
+        if parsed.path.endswith("/memory-stats"):
+            return route.fulfill(json={"resource_count": 0})
+        if parsed.path.endswith("/profile"):
+            return route.fulfill(json={"profile_revision": None})
+        return route.fulfill(json={"items": [], "next_after": None})
+
+    page.route("**/v1/**", respond)
+    page.goto(url)
+    page.get_by_role("button", name="alice", exact=True).wait_for()
+    for name in ("zulu", "aaron"):
+        page.get_by_role("button", name="New collection").click()
+        field = page.get_by_label("Collection ID (user_id)")
+        field.fill(name)
+        field.press("Enter")
+        page.wait_for_url(f"**/ui/{name}?view=home")
+        page.get_by_role("button", name="Switch collection").click()
+        page.get_by_role("button", name=name, exact=True).wait_for()
+    page.get_by_role("searchbox").fill("bob")
+    page.get_by_role("button", name="bob", exact=True).wait_for()
+    page.get_by_role("searchbox").fill("")
+    page.get_by_role("button", name="Load more collections").wait_for(state="hidden")
+    assert sorted(page.locator("#collection-picker-items button").all_inner_texts()) == users

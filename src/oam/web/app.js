@@ -480,6 +480,8 @@
     state.collectionUpdatedAt = {};
     state.profileUpdatedAt = null;
     state.profileRevision = null;
+    byId("create-collection-dialog").close();
+    byId("create-collection-form").reset();
     byId("create-profile-dialog").close();
     byId("create-profile-form").reset();
     byId("create-saved-profile").disabled = false;
@@ -1038,7 +1040,6 @@
     byId("collection-search").value = "";
     byId("collection-picker-empty").hidden = true;
     byId("collection-search-empty").hidden = true;
-    byId("collection-picker-help").hidden = true;
     byId("load-more-collections").hidden = true;
     byId("load-more-collections").disabled = false;
     setCredentialVisibility(byId("show-credential"), false);
@@ -1112,22 +1113,59 @@
     }
   }
 
+  async function selectCollection(user, directory, home = !byId("connection").hidden) {
+    closeCollectionSwitcher();
+    if (user === state.user && !byId("workspace").hidden) return;
+    if (!await openCollection(user, directory.credential, home ? "home" : undefined) || state.user !== user) return;
+    const url = new URL(window.location.href);
+    url.pathname = `/ui/${encodeURIComponent(user)}`;
+    if (home) url.search = "?view=home";
+    window.history.replaceState(window.history.state, "", url);
+  }
+
+  async function createCollection(event) {
+    event.preventDefault();
+    const directory = state.directory;
+    const generation = state.generation;
+    const dialog = byId("create-collection-dialog");
+    const field = byId("new-collection-id");
+    const submit = byId("create-collection");
+    const cancel = byId("cancel-create-collection");
+    const errorField = byId("create-collection-error");
+    if (!directory || submit.disabled) return;
+    const user = field.value.trim();
+    if (!user) { field.value = ""; field.reportValidity(); return; }
+    setText(errorField, "");
+    field.disabled = submit.disabled = cancel.disabled = true;
+    try {
+      const headers = { "Content-Type": "application/json" };
+      if (directory.credential) headers.Authorization = `Bearer ${directory.credential}`;
+      const response = await apiRequest("/v1/collections", {
+        method: "POST", headers, session: state.webLogin, body: JSON.stringify({ user_id: user }),
+      });
+      const created = await response.json();
+      if (response.status !== 201 || created.user_id !== user) throw new Error("InvalidResponse");
+      if (!current(generation)) return;
+      byId("collection-search").value = "";
+      byId("collection-picker-items").prepend(collectionRow(created, directory));
+      byId("collection-picker-empty").hidden = true;
+      filterCollections();
+      dialog.close();
+      await selectCollection(user, directory, true);
+    } catch (error) {
+      if (!current(generation) || !dialog.open) return;
+      setText(errorField, error.message === "CollectionAlreadyExists" ? msg("A collection with this user ID already exists.") :
+        error.status === 422 ? msg("Choose a different user ID, up to 256 characters.") : errorMessage(error));
+    } finally {
+      field.disabled = submit.disabled = cancel.disabled = false;
+      if (dialog.open) field.focus();
+    }
+  }
+
   function collectionRow(item, directory) {
     const row = element("li");
     row.dataset.user = item.user_id;
-    row.append(button(item.user_id, () => {
-      const openingFromRoot = !byId("connection").hidden;
-      closeCollectionSwitcher();
-      if (item.user_id === state.user && !byId("workspace").hidden) return;
-      openCollection(item.user_id, directory.credential).then(opened => {
-        if (!opened || state.user !== item.user_id) return;
-        const url = new URL(window.location.href);
-        url.pathname = `/ui/${encodeURIComponent(item.user_id)}`;
-        if (openingFromRoot) url.search = "?view=home";
-        window.history.replaceState(window.history.state, "", url);
-        if (openingFromRoot) setView("home", "replace");
-      });
-    }));
+    row.append(button(item.user_id, () => selectCollection(item.user_id, directory)));
     if (item.last_write_at) {
       const time = element("time", () => displayTime(item.last_write_at));
       time.dateTime = item.last_write_at;
@@ -1144,7 +1182,7 @@
     const list = byId("collection-picker-items");
     const more = byId("load-more-collections");
     const unlock = byId("shared-connect-form").querySelector("button");
-    more.disabled = unlock.disabled = true;
+    byId("new-collection").disabled = more.disabled = unlock.disabled = true;
     status(msg("Loading collections…"));
     try {
       const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
@@ -1155,7 +1193,9 @@
         const nextOffset = page.offset + page.items.length;
         directory.nextOffset = page.items.length && nextOffset < page.total ? nextOffset : null;
         if (!offset) list.replaceChildren();
-        const rows = page.items.map(item => collectionRow(item, directory));
+        // A newly created row can appear again or shift an earlier row onto this page.
+        const shown = new Set(Array.from(list.children, row => row.dataset.user));
+        const rows = page.items.filter(item => !shown.has(item.user_id)).map(item => collectionRow(item, directory));
         list.append(...rows);
         updateCurrentCollection();
         filterCollections();
@@ -1164,7 +1204,6 @@
       } while (offset !== null && collectionPickerActive() && collectionSearch());
       const empty = !list.children.length;
       byId("collection-picker-empty").hidden = !empty;
-      byId("collection-picker-help").hidden = !empty;
       more.hidden = directory.nextOffset === null;
       if (current(generation)) {
         renderConnection();
@@ -1177,7 +1216,7 @@
       return false;
     } finally {
       directory.loading = false;
-      if (current(generation) || state.directory === directory) more.disabled = unlock.disabled = false;
+      if (current(generation) || state.directory === directory) byId("new-collection").disabled = more.disabled = unlock.disabled = false;
     }
   }
 
@@ -1499,7 +1538,7 @@
     await openCollection(byId("user").value.trim(), credential);
   }
 
-  async function openCollection(user, credential) {
+  async function openCollection(user, credential, initialView) {
     resetContent();
     state.user = user;
     state.credential = credential;
@@ -1536,7 +1575,7 @@
       state.collectionUpdatedAt.memories = memories.data.updated_at || null;
       state.collectionUpdatedAt.resources = resources.data.updated_at || null;
       state.view = "memories";
-      setView(personalViewFromURL(), "replace");
+      setView(initialView || personalViewFromURL(), "replace");
       loadProfileHeader();
       // Home and Insights share these reads. Opening either joins a pending preload.
       for (const path of [insightPage, statsPath]) browseRead(path).pending?.catch(() => {});
@@ -5821,6 +5860,17 @@
     if (state.webLogin) return openWebDirectory(credential);
     openDirectory({ credential, nextOffset: null });
   });
+  byId("new-collection").addEventListener("click", () => {
+    closeCollectionSwitcher();
+    byId("create-collection-form").reset();
+    setText(byId("create-collection-error"), "");
+    byId("create-collection-dialog").showModal();
+  });
+  byId("cancel-create-collection").addEventListener("click", () => byId("create-collection-dialog").close());
+  byId("create-collection-dialog").addEventListener("cancel", event => {
+    if (byId("create-collection").disabled) event.preventDefault();
+  });
+  byId("create-collection-form").addEventListener("submit", createCollection);
   byId("load-more-collections").addEventListener("click", () => loadDirectory(state.directory, state.directory.nextOffset, true));
   byId("collection-search").addEventListener("input", () => {
     filterCollections();
@@ -5973,7 +6023,13 @@
   });
   byId("profile-use-default").addEventListener("click", () => refreshProfile({ reset_instruction: true }));
   window.addEventListener("popstate", () => {
-    if (!byId("workspace").hidden) setView(personalViewFromURL(), "replace");
+    const user = userFromURLPath();
+    // A previous view can belong to the collection we left before creating another.
+    if (state.directory && state.user && byId("connection").hidden && user && user !== state.user) {
+      selectCollection(user, state.directory, false);
+    } else if (!byId("workspace").hidden) {
+      setView(personalViewFromURL(), "replace");
+    }
   });
   for (const tab of document.querySelectorAll("[data-collection]")) {
     tab.addEventListener("click", () => setView(tab.dataset.collection));

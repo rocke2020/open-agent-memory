@@ -67,11 +67,13 @@
           <button type="submit" data-i18n="Unlock collections">Unlock collections</button>
         </form>
         <div id="collection-picker-home"><div id="collection-picker" hidden>
-          <input id="collection-search" type="search" autocomplete="off" aria-label="Search collections" data-i18n-aria-label="Search collections" placeholder="Search collections" data-i18n-placeholder="Search collections">
+          <div class="collection-tools">
+            <input id="collection-search" type="search" autocomplete="off" aria-label="Search collections" data-i18n-aria-label="Search collections" placeholder="Search collections" data-i18n-placeholder="Search collections">
+            <button id="new-collection" type="button" aria-haspopup="dialog"><span aria-hidden="true">＋</span> <span data-i18n="New collection">New collection</span></button>
+          </div>
           <ul id="collection-picker-items"></ul>
           <p id="collection-picker-empty" class="form-note" hidden data-i18n="No memory collections yet.">No memory collections yet.</p>
           <p id="collection-search-empty" class="form-note" role="status" hidden data-i18n="No matching collections.">No matching collections.</p>
-          <p id="collection-picker-help" class="form-note" hidden data-i18n="A collection appears after an agent first saves memory for that user.">A collection appears after an agent first saves memory for that user.</p>
           <div class="actions collection-actions">
             <button id="load-more-collections" type="button" class="secondary" hidden data-i18n="Load more collections">Load more collections</button>
             <button id="lock-collections" type="button" class="secondary" hidden data-i18n="Sign out">Sign out</button>
@@ -371,7 +373,19 @@
 
     <p id="status" class="status" role="status" aria-live="polite"></p>
   </main>
-  <dialog id="create-profile-dialog" class="card profile-dialog" aria-labelledby="create-profile-title">
+  <dialog id="create-collection-dialog" class="card create-dialog" aria-labelledby="create-collection-title">
+    <h2 id="create-collection-title" data-i18n="New collection">New collection</h2>
+    <form id="create-collection-form">
+      <label for="new-collection-id" data-i18n="Collection ID (user_id)">Collection ID (user_id)</label>
+      <input id="new-collection-id" placeholder="test-bank" required autofocus autocomplete="off" aria-describedby="create-collection-error">
+      <p id="create-collection-error" class="form-error" role="alert"></p>
+      <div class="actions">
+        <button id="cancel-create-collection" type="button" class="secondary" data-i18n="Cancel">Cancel</button>
+        <button id="create-collection" type="submit" data-i18n="Create">Create</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="create-profile-dialog" class="card create-dialog" aria-labelledby="create-profile-title">
     <h2 id="create-profile-title" data-i18n="Add Profile">Add Profile</h2>
     <form id="create-profile-form">
       <label for="new-profile-name" data-i18n="Profile name">Profile name</label>

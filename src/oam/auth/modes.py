@@ -16,7 +16,7 @@ class StandaloneAccess:
 
 @dataclass(frozen=True, slots=True)
 class InspectorAccess:
-    """Server-side binding for an existing-collection session, never a bearer."""
+    """Server-side binding for a tenant-scoped Inspector session, never a bearer."""
 
     root_digest: bytes = field(repr=False)
     tenant_id: str
