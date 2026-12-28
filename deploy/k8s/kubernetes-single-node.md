@@ -76,7 +76,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. Setting `secrets.inspe
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.11
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.12
 secrets:
   migration: oam-secrets
   apiDatabase: oam-secrets
@@ -107,7 +107,7 @@ Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`,
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-0311-1
+  migration_job=oam-single-migrate-0312-1
   helm lint --strict deploy/helm -f "$values"
   helm template oam deploy/helm --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
@@ -167,6 +167,6 @@ OAM_USER_API_KEY=$(cat "$config_dir/oam-smoke.key")
 export OAM_USER_API_KEY
 ```
 
-For a gateway terminating HTTPS, preserve `Host`, `Authorization` and the original HTTPS scheme. In chart 0.3.0 set `api.forwardedAllowIPs` to the trusted proxy addresses or networks, separated by commas. With chart 0.1.0, configure `FORWARDED_ALLOW_IPS` on the API container through your deployment platform. Test web sign-in through the gateway.
+For a gateway terminating HTTPS, preserve `Host`, `Authorization` and the original HTTPS scheme. Overwrite client-supplied `X-Forwarded-Proto` with the original scheme. Inspector sign-in works with the default empty `api.forwardedAllowIPs`. Test web sign-in through the gateway.
 
 Applications inside the cluster can connect to `http://oam-api.oam-single.svc:17333`. The example uses a loopback port-forward for browser access. To rotate the web key, update `OAM_WEB_ACCESS_KEY` in both `oam-secrets.env` and the Kubernetes Secret, then roll the API and worker deployments. Once every API replica uses the new key, it rejects sessions signed with the old key. Keep the root key in the Secret synchronized with the active credential stored in PostgreSQL. [Root credential lifecycle](../../docs/authentication.md#2-configure-the-server)

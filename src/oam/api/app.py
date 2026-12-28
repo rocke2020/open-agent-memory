@@ -53,7 +53,12 @@ from oam.auth.administration import (
     CredentialPrincipalUnavailable,
 )
 from oam.auth.credentials import digest_secret
-from oam.auth.modes import InspectorAccess, RequestActor, StandaloneAccess
+from oam.auth.modes import (
+    MAX_INSPECTOR_LOGIN_BYTES,
+    InspectorAccess,
+    RequestActor,
+    StandaloneAccess,
+)
 from oam.capacity import CapacityUnavailable
 from oam.config import ConfigurationError, ModelCapability, OAMConfig, load_config
 from oam.contracts.conversation_batching import (
@@ -304,7 +309,7 @@ def create_app(
                             "configured root key is not active in this database"
                         )
                     if web_key is not None:
-                        if owned_runtime.active_credential(web_key.decode()) is not None:
+                        if owned_runtime.active_credential(web_key.decode().strip()) is not None:
                             raise ConfigurationError(
                                 "OAM_WEB_ACCESS_KEY must be separate from API credentials"
                             )
@@ -372,14 +377,10 @@ def create_app(
         local_directory = mode == "none" and request.method == "GET" and path == "/v1/users"
         operator_authenticated = matches_operator_key(bearer_secret)
         inspector = request.headers.get("x-oam-inspector")
-        if inspector == "session" and requires_bearer:
+        if web_login is not None and requires_bearer and "authorization" not in request.headers:
             directory = request.method == "GET" and path == "/v1/users"
             collection = path.startswith("/v1/users/") and not admin_route
-            if not inspector_session.same_origin(request):
-                response = inspector_session.denied(403)
-            elif web_login is None or not web_login.valid(
-                request.cookies.get(inspector_session.COOKIE, "")
-            ):
+            if not web_login.valid(request.cookies.get(inspector_session.COOKIE, "")):
                 response = inspector_session.denied(401)
             elif not (directory or collection or path in ("/v1/recall", "/v1/retain")):
                 response = inspector_session.denied(403)
@@ -798,6 +799,7 @@ def create_app(
 
     @app.api_route("/ui/session", methods=["POST", "DELETE"], include_in_schema=False)
     async def web_session(request: Request) -> Response:
+        _check_content_length(request, MAX_INSPECTOR_LOGIN_BYTES)
         response = await inspector_session.exchange(request, web_login)
         response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -883,7 +885,7 @@ def _resource_evidence_schema(model) -> dict:
     return schema
 
 
-def _bounded_request(request: Request, limit: int) -> tuple[Request, Callable[[], bool]]:
+def _check_content_length(request: Request, limit: int) -> None:
     declared = request.headers.get("content-length")
     if declared is not None:
         try:
@@ -894,6 +896,10 @@ def _bounded_request(request: Request, limit: int) -> tuple[Request, Callable[[]
             raise HTTPException(400, detail={"code": "InvalidContentLength"}) from exc
         if length > limit:
             raise HTTPException(413, detail={"code": "RequestTooLarge"})
+
+
+def _bounded_request(request: Request, limit: int) -> tuple[Request, Callable[[], bool]]:
+    _check_content_length(request, limit)
     consumed = 0
 
     async def limited_receive():
@@ -2169,16 +2175,7 @@ async def _resource_upload(form, config: OAMConfig) -> dict:
 
 async def _parse_retain_request(request: Request, config: OAMConfig):
     limit = config.api.max_request_bytes
-    declared = request.headers.get("content-length")
-    if declared is not None:
-        try:
-            length = int(declared)
-            if length < 0:
-                raise ValueError
-        except ValueError as exc:
-            raise HTTPException(400, detail={"code": "InvalidContentLength"}) from exc
-        if length > limit:
-            raise HTTPException(413, detail={"code": "RequestTooLarge"})
+    _check_content_length(request, limit)
     consumed = 0
 
     async def limited_receive():

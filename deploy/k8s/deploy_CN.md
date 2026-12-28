@@ -6,7 +6,7 @@
 
 使用一份 Secret 时，请先按第 2 节修改 [api.yaml](api.yaml) 和 [worker.yaml](worker.yaml)，再在集群控制台导入。API 启动时自动执行数据库迁移并初始化管理员。全程无需进入容器，也无需单独创建迁移 Job 或安装 Helm、Docker Compose。
 
-两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.11`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用 [Helm 独立迁移 Job 并保留分开的 Secret](kubernetes.md#2-configure-external-services-and-values)。
+两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.12`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用 [Helm 独立迁移 Job 并保留分开的 Secret](kubernetes.md#2-configure-external-services-and-values)。
 
 ## 1. DBA 准备 PostgreSQL
 
@@ -95,7 +95,7 @@ DSN 默认格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=r
 1. 按 [api.yaml](api.yaml) 中的顺序导入 ConfigMap、Deployment、ClusterIP Service。保留标准镜像入口 `oam`，参数为 `[api, --host, "0.0.0.0"]`。初始设置一个副本，`database.migrate_on_startup: true`，`worker.embedded_enabled: false`。
 2. 查看 API 日志。应先出现 `"stage": "database_migration"` 且 `"outcome": "complete"`，随后出现 `"stage": "database_startup"` 和 `Application startup complete`。确认 `GET /health/ready` 返回 `ready=true`、`database=connected`、`schema=current`。失败时暂停部署。启动探针预留 30 分钟，大规模回填前按需同时延长探针等待时间、Deployment 进度期限（31 分钟）和发布等待时间（32 分钟）。
 3. 导入 [worker.yaml](worker.yaml)，参数为 `[worker]`。检查 API 和工作进程的 `database_startup` 日志，默认均应显示 `require_rls=false`。若启用强制检查，确认两者均为 `require_rls=true` 且 `rls_active_tables = rls_content_tables > 0`。工作进程不执行迁移。首次启动成功后再扩容，多个 API 副本同时启动时 PostgreSQL 会串行处理迁移和首次凭据初始化。
-4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization` 并转发原始 HTTPS 协议。在 API 上设置 `FORWARDED_ALLOW_IPS` 指定可信代理地址。避免将服务直接暴露到公网。修改 ConfigMap、Secret 或自定义运维文件后重建相关 Pod。
+4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization`，使用原始协议覆盖 `X-Forwarded-Proto`。Inspector 登录无需配置 `FORWARDED_ALLOW_IPS`。避免将服务直接暴露到公网。修改 ConfigMap、Secret 或自定义运维文件后重建相关 Pod。
 
 在仓库根目录用 Bash 执行以下命令。核对集群上下文，将 `NS` 设为已有命名空间。下方命令使用第 2 节修改后的清单。若保留分开的 Secret，请改为检查表中五个对象。任一步失败都应暂停。
 

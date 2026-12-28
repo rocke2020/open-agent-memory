@@ -4,7 +4,7 @@
 
 ## 概述
 
-Chart 0.3.0 部署 OAM 0.3.11，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。由独立 Job 执行迁移。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
+Chart 0.3.1 部署 OAM 0.3.12，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。由独立 Job 执行迁移。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
 
 | 迁移方式 | 适用条件 | 启动方式 |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ kubectl -n oam port-forward svc/oam-api 17333:17333
 | `secrets.models` | `oam-models` | 设置 `VLM_BASE_URL`、`VLM_MODEL`、`VLM_API_KEY`、`OAM_EMBEDDING_URL`、`OAM_EMBEDDING_MODEL` 和 `OAM_EMBEDDING_KEY`。两个工作负载都会读取全部字段。 |
 | `oamConfig` | `{}` | 设置 [OAM 配置](../../configs/README_CN.md)。Chart 设置 `auth.mode` 并关闭内嵌工作进程。RLS 强制校验需显式开启。 |
 | `api.replicas`、`worker.replicas` | 各 `2` | 按需分别扩缩容，并为滚动替换预留资源。 |
-| `api.forwardedAllowIPs` | 空 | 代理终止 HTTPS 时，用逗号分隔可信代理地址或网段。只有 API 会收到 `FORWARDED_ALLOW_IPS`。 |
+| `api.forwardedAllowIPs` | 空 | 可选，用逗号分隔 Uvicorn 可信代理地址或网段。只有 API 会收到 `FORWARDED_ALLOW_IPS`。Inspector 直接读取 `X-Forwarded-Proto` 的首个值，网关应使用原始协议覆盖该请求头。 |
 | `worker.terminationGracePeriodSeconds` | `120` | 应大于工作进程排空时间，后者默认为 90 秒。 |
 | `migration.hooks` | `false` | 设为布尔值 `true` 可启用 Helm 自动迁移。 |
 | `migration.jobName` | 空 | 仅在单独渲染手动迁移 Job 时指定唯一名称。 |

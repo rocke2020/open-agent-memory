@@ -19,15 +19,13 @@ def inspector_key(config: OAMConfig, environment: Mapping[str, str]) -> bytes | 
     root = environment.get(config.auth.root_key_env)
     if not root:
         raise ConfigurationError("OAM_WEB_ACCESS_KEY requires a configured root key")
-    if len(key.encode()) < 32 or key.strip() != key or "\n" in key or "\r" in key:
-        raise ConfigurationError(
-            "OAM_WEB_ACCESS_KEY requires at least 32 bytes, no line breaks or outer whitespace"
-        )
+    if not key or "\n" in key or "\r" in key:
+        raise ConfigurationError("OAM_WEB_ACCESS_KEY requires a nonempty single-line key")
     # Match the UTF-8 body produced by JSON.stringify({key}) in Inspector.
     body = json.dumps({"key": key}, ensure_ascii=False, separators=(",", ":"))
     if len(body.encode()) > MAX_INSPECTOR_LOGIN_BYTES:
         raise ConfigurationError("OAM_WEB_ACCESS_KEY exceeds the Inspector login request limit")
-    if key in (root.strip(), environment.get("OAM_OPERATOR_API_KEY", "").strip()):
+    if key.strip() in (root.strip(), environment.get("OAM_OPERATOR_API_KEY", "").strip()):
         raise ConfigurationError("OAM_WEB_ACCESS_KEY must be separate from API credentials")
     return key.encode()
 

@@ -6,7 +6,7 @@ Deploy the standard OAM image as two API pods and two worker pods. The API serve
 
 **API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
-For a console deployment with automatic migration during API startup, use the [0.3.11 native Kubernetes manifests](README.md). Helm runs migrations in a separate Job.
+For a console deployment with automatic migration during API startup, use the [0.3.12 native Kubernetes manifests](README.md). Helm runs migrations in a separate Job.
 
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 
@@ -63,7 +63,7 @@ For this manual path, leave `migration.hooks` off. Run the migration separately 
 ```bash
 (
   set -euo pipefail
-  migration_job=oam-migrate-0311-1
+  migration_job=oam-migrate-0312-1
   helm template oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --set migration.hooks=false \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
     | kubectl -n oam create -f -
@@ -84,7 +84,7 @@ psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql
 
 ## 4. Install and connect
 
-Install the API and worker workloads after migration and grants. The API Service starts as a `ClusterIP`, reachable only through the cluster network. For a company HTTPS endpoint, route your internal Gateway or load balancer to `oam-api:17333`. The chart can create an Ingress if you set `ingress.enabled`, `ingress.className`, `ingress.host` and `ingress.tlsSecretName`. Set controller-specific ingress annotations through `ingress.annotations`. Route `/` so `/ui/`, its assets and `/v1/*` share a hostname. Preserve `Host` and `Authorization`, forward the original HTTPS scheme and match proxy body and timeout limits to your expected uploads and API requests. When the gateway terminates HTTPS, set `api.forwardedAllowIPs` in chart 0.3.0 to the trusted proxy addresses or networks, separated by commas. Verify sign-in through the gateway.
+Install the API and worker workloads after migration and grants. The API Service starts as a `ClusterIP`, reachable only through the cluster network. For a company HTTPS endpoint, route your internal Gateway or load balancer to `oam-api:17333`. The chart can create an Ingress if you set `ingress.enabled`, `ingress.className`, `ingress.host` and `ingress.tlsSecretName`. Set controller-specific ingress annotations through `ingress.annotations`. Route `/` so `/ui/`, its assets and `/v1/*` share a hostname. Preserve `Host` and `Authorization`, forward the original HTTPS scheme and match proxy body and timeout limits to your expected uploads and API requests. Overwrite client-supplied `X-Forwarded-Proto` with the original scheme. Inspector sign-in works with the default empty `api.forwardedAllowIPs`. Verify sign-in through the gateway.
 
 ```bash
 (

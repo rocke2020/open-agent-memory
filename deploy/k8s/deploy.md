@@ -6,7 +6,7 @@
 
 For one Secret, edit [api.yaml](api.yaml) and [worker.yaml](worker.yaml) as shown in section 2 before importing them in the cluster console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
 
-Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.11`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [Helm migration Job with separate Secrets](kubernetes.md#2-configure-external-services-and-values).
+Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.12`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [Helm migration Job with separate Secrets](kubernetes.md#2-configure-external-services-and-values).
 
 ## 1. Prepare PostgreSQL
 
@@ -95,7 +95,7 @@ Use a generation model that accepts text and images. The example embedding model
 1. Import [api.yaml](api.yaml) in order as ConfigMap, Deployment and ClusterIP Service. Keep the standard image entrypoint `oam` and arguments `[api, --host, "0.0.0.0"]`. The example starts one API replica with `database.migrate_on_startup: true` and `worker.embedded_enabled: false`.
 2. Check the API logs for `"stage": "database_migration"` with `"outcome": "complete"`, followed by `"stage": "database_startup"` and `Application startup complete`. Confirm `GET /health/ready` reports `ready=true`, `database=connected` and `schema=current`. On failure, keep workers stopped. The startup probe allows 30 minutes. For longer backfills, increase the probe budget, Deployment progress deadline (31 minutes) and rollout timeout (32 minutes) together.
 3. Import [worker.yaml](worker.yaml) with arguments `[worker]`. Check the API and worker `database_startup` logs for `require_rls=false` by default. If you enabled the check, verify `require_rls=true` and `rls_active_tables = rls_content_tables > 0` for both processes. The worker never runs migrations. Scale replicas after the first successful startup. PostgreSQL serializes concurrent API migrations and first-credential initialization.
-4. Route the internal gateway to `oam-api:17333`. Preserve `Host` and `Authorization`, forward the HTTPS scheme and configure `FORWARDED_ALLOW_IPS` on the API for trusted proxy addresses. Keep the service private. Restart affected pods after changing the ConfigMap, Secrets or a custom operator file.
+4. Route the internal gateway to `oam-api:17333`. Preserve `Host` and `Authorization`, and overwrite `X-Forwarded-Proto` with the original scheme. Inspector sign-in does not require `FORWARDED_ALLOW_IPS`. Keep the service private. Restart affected pods after changing the ConfigMap, Secrets or a custom operator file.
 
 Run these Bash commands from the repository root. Check the context and set `NS` to your existing namespace. The commands use the manifests edited in section 2. For split Secrets, check the five names in the table instead. Stop on any error.
 

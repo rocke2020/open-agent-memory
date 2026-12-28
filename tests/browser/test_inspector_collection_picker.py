@@ -199,7 +199,7 @@ def capabilities(mode):
 
 
 def has_session(route):
-    assert route.request.headers.get("x-oam-inspector") == "session"
+    assert "x-oam-inspector" not in route.request.headers
     assert "authorization" not in route.request.headers
     return route.request.header_value("cookie") == "session=active"
 
@@ -211,9 +211,9 @@ def seed_session(page, url):
                 "name": "session",
                 "value": "active",
                 "domain": urlparse(url).hostname,
-                "path": "/v1/",
+                "path": "/",
                 "httpOnly": True,
-                "sameSite": "Strict",
+                "sameSite": "Lax",
             }
         ]
     )
@@ -221,7 +221,7 @@ def seed_session(page, url):
 
 def web_session(route):
     request = route.request
-    assert request.headers.get("x-oam-inspector") == "session"
+    assert "x-oam-inspector" not in request.headers
     assert "authorization" not in request.headers
     if request.method == "POST":
         assert request.headers["content-type"] == "application/json"
@@ -233,7 +233,7 @@ def web_session(route):
         assert request.method == "DELETE"
         cookie = "session=; Max-Age=0"
     route.fulfill(
-        status=204, headers={"Set-Cookie": f"{cookie}; HttpOnly; SameSite=Strict; Path=/v1/"}
+        json={"success": True}, headers={"Set-Cookie": f"{cookie}; HttpOnly; SameSite=Lax; Path=/"}
     )
 
 

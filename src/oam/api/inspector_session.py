@@ -1,4 +1,4 @@
-"""Same-origin sign-in for the bundled Inspector, independent of API bearers."""
+"""Browser sign-in for the bundled Inspector, independent of API bearers."""
 
 import json
 from dataclasses import dataclass, field
@@ -10,8 +10,8 @@ from fastapi.responses import JSONResponse
 
 from oam.auth.modes import MAX_INSPECTOR_LOGIN_BYTES, InspectorAccess
 
-COOKIE = "oam_inspector"
-COOKIE_PATH = "/v1/"
+COOKIE = "oam_inspector_session"
+CLOCK_SKEW_SECONDS = 60
 SESSION_SECONDS = 24 * 60 * 60
 
 
@@ -33,20 +33,17 @@ class InspectorLogin:
         issued, _, signature = cookie.partition(".")
         if not (cookie.isascii() and len(issued) <= 12 and issued.isdecimal()):
             return False
-        return 0 <= time() - int(issued) < SESSION_SECONDS and compare_digest(
+        age = int(time()) - int(issued)
+        return -CLOCK_SKEW_SECONDS <= age <= SESSION_SECONDS and compare_digest(
             signature, self._sign(issued)
         )
 
 
-def same_origin(request: Request) -> bool:
-    # A custom header also prevents a simple cross-origin form or image request.
-    headers = request.headers
-    return (
-        headers.get("x-oam-inspector") == "session"
-        and "authorization" not in headers
-        and headers.get("sec-fetch-site", "same-origin") == "same-origin"
-        and headers.get("origin") in (None, f"{request.url.scheme}://{request.url.netloc}")
-    )
+def _secure(request: Request) -> bool:
+    forwarded = request.headers.get("x-forwarded-proto")
+    if forwarded:
+        return forwarded.partition(",")[0].strip().lower() == "https"
+    return request.url.scheme == "https"
 
 
 def denied(status: int) -> JSONResponse:
@@ -55,17 +52,22 @@ def denied(status: int) -> JSONResponse:
 
 
 async def exchange(request: Request, login: InspectorLogin | None) -> Response:
-    if login is None:
-        return Response(status_code=404)
-    if not same_origin(request):
-        return denied(403)
-    response = Response(status_code=204)
-    secure = request.url.scheme == "https"
+    # Already-open Inspectors through 0.3.11 expect an empty 204 on success.
+    response = (
+        Response(status_code=204)
+        if request.headers.get("x-oam-inspector") == "session"
+        else JSONResponse({"success": True})
+    )
+    secure = _secure(request)
     if request.method == "DELETE":
+        response.delete_cookie(COOKIE, secure=secure, httponly=True, samesite="lax")
+        # Clear the pre-0.3.12 cookie too during a rolling upgrade.
         response.delete_cookie(
-            COOKIE, path=COOKIE_PATH, secure=secure, httponly=True, samesite="strict"
+            "oam_inspector", path="/v1/", secure=secure, httponly=True, samesite="lax"
         )
         return response
+    if login is None:
+        return JSONResponse({"detail": {"code": "CapabilityUnavailable"}}, status_code=503)
 
     # Never echo submitted credentials in framework validation errors.
     body = bytearray()
@@ -79,14 +81,13 @@ async def exchange(request: Request, login: InspectorLogin | None) -> Response:
         if not isinstance(key, str) or not compare_digest(key.encode(), login.key):
             return denied(401)
     except (ValueError, RecursionError):
-        return denied(401)
+        return JSONResponse({"detail": {"code": "InvalidRequest"}}, status_code=400)
     response.set_cookie(
         COOKIE,
         login.issue(),
         max_age=SESSION_SECONDS,
-        path=COOKIE_PATH,
         secure=secure,
         httponly=True,
-        samesite="strict",
+        samesite="lax",
     )
     return response

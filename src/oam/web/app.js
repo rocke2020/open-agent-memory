@@ -542,7 +542,6 @@
     const directory = state.directory;
     const generation = state.generation;
     const headers = new Headers(options.headers);
-    if (session) headers.set("X-OAM-Inspector", "session");
     const response = await fetch(path, {
       ...options, headers, cache: "no-store", mode: "same-origin",
       credentials: state.webLogin && !session ? "omit" : "same-origin",
@@ -1558,7 +1557,7 @@
       method, session: true, redirect: "error",
       ...(method === "POST" && { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key }) }),
     });
-    if (response.status !== 204) throw new Error(`HTTP ${response.status}`);
+    if ((await response.json()).success !== true) throw new Error("Invalid session response");
   }
 
   async function clearWebSession() {

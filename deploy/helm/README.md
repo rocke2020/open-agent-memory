@@ -4,7 +4,7 @@
 
 ## Overview
 
-Chart 0.3.0 runs OAM 0.3.11 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. A separate Job runs migrations. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
+Chart 0.3.1 runs OAM 0.3.12 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. A separate Job runs migrations. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
 
 | Choose a migration method | When to use it | How it starts |
 | --- | --- | --- |
@@ -66,7 +66,7 @@ Keep credential values in Kubernetes. The chart requires all four DSN keys even 
 | `secrets.models` | `oam-models` | Set `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY`, `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL` and `OAM_EMBEDDING_KEY`. Both workloads receive every entry. |
 | `oamConfig` | `{}` | Set [OAM overrides](../../configs/README.md). The chart sets `auth.mode` and disables the embedded worker. RLS enforcement is opt-in. |
 | `api.replicas`, `worker.replicas` | `2` each | Scale independently. Allow extra capacity for replacements. |
-| `api.forwardedAllowIPs` | Empty | When a proxy terminates HTTPS, list trusted proxy addresses or networks separated by commas. Only the API receives `FORWARDED_ALLOW_IPS`. |
+| `api.forwardedAllowIPs` | Empty | Optional trusted proxy addresses or networks for Uvicorn, separated by commas. Only the API receives `FORWARDED_ALLOW_IPS`. Inspector reads the first `X-Forwarded-Proto` value directly. Have the gateway overwrite it with the original scheme. |
 | `worker.terminationGracePeriodSeconds` | `120` | Keep above the worker drain window, which defaults to 90 seconds. |
 | `migration.hooks` | `false` | Set the boolean to `true` for automatic Helm migration. |
 | `migration.jobName` | Empty | Supply a unique name only when rendering the manual Job. |

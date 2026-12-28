@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-MAX_INSPECTOR_LOGIN_BYTES = 4096
+MAX_INSPECTOR_LOGIN_BYTES = 100 * 1024 * 1024
 
 
 @dataclass(frozen=True, slots=True)

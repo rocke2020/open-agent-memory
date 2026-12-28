@@ -641,7 +641,6 @@ async def test_standalone_lists_and_opens_separate_user_collections(
 
 
 WEB_KEY = "synthetic-inspector-" + "w" * 32
-SESSION = {"X-OAM-Inspector": "session"}
 STANDALONE = ROOT / "deploy/standalone/oam.yaml"
 
 
@@ -675,25 +674,25 @@ async def test_web_session_allows_only_existing_collections_in_the_configured_te
             "Authorization": f"Bearer {issued.json()['secret']}",
             "X-OAM-Inspector": "personal",
         }
-        assert (await client.get("/v1/users", headers=SESSION)).status_code == 401
+        assert (await client.get("/v1/users")).status_code == 401
         for wrong in (root, issued.json()["secret"], "wrong"):
-            rejected = await client.post("/ui/session", headers=SESSION, json={"key": wrong})
+            rejected = await client.post("/ui/session", json={"key": wrong})
             assert rejected.status_code == 401
             assert wrong not in rejected.text and not rejected.cookies
-        bad = await client.post("/ui/session", headers=SESSION, content=b"malformed")
-        assert bad.status_code == 401 and not bad.cookies
-        oversized = await client.post("/ui/session", headers=SESSION, json={"key": "x" * 8192})
-        assert oversized.status_code == 413 and not oversized.cookies
-        login = await client.post("/ui/session", headers=SESSION, json={"key": WEB_KEY})
-        assert login.status_code == 204
+        bad = await client.post("/ui/session", content=b"malformed")
+        assert bad.status_code == 400 and not bad.cookies
+        oversized = await client.post("/ui/session", json={"key": "x" * 8192})
+        assert oversized.status_code == 401 and not oversized.cookies
+        login = await client.post("/ui/session", json={"key": WEB_KEY})
+        assert login.status_code == 200 and login.json() == {"success": True}
         assert len(login.cookies) == 1
         cookie = login.headers["set-cookie"].lower()
         assert all(
             attr in cookie
-            for attr in ("httponly", "samesite=strict", "secure", "max-age=86400", "path=/v1/")
+            for attr in ("httponly", "samesite=lax", "secure", "max-age=86400", "path=/")
         )
         assert WEB_KEY not in cookie and root.lower() not in cookie
-        listed = await client.get("/v1/users", headers={**SESSION, "X-OAM-Tenant": other})
+        listed = await client.get("/v1/users", headers={"X-OAM-Tenant": other})
         assert [item["user_id"] for item in listed.json()["items"]] == ["alice", "bob"]
         assert "no-store" in listed.headers["cache-control"]
         alice = "/v1/users/alice/resources"
@@ -701,7 +700,7 @@ async def test_web_session_allows_only_existing_collections_in_the_configured_te
             path = f"/v1/users/{user}/resources"
             result = await client.post(
                 path,
-                headers={**SESSION, "Idempotency-Key": "doc", "X-OAM-Tenant": other},
+                headers={"Idempotency-Key": "doc", "X-OAM-Tenant": other},
                 json={
                     "input_type": "document",
                     "title": user,
@@ -710,11 +709,11 @@ async def test_web_session_allows_only_existing_collections_in_the_configured_te
                 },
             )
             assert result.status_code == (202 if user in ("alice", "bob") else 404), result.text
-        assert (await client.get("/v1/users", headers=SESSION)).json()["total"] == 2
+        assert (await client.get("/v1/users")).json()["total"] == 2
         assert (await client.get(alice, headers={"Authorization": f"Bearer {other_root}"})).json()[
             "items"
         ] == []
-        assert (await client.get(alice, headers=SESSION)).json()["items"][0]["title"] == "alice"
+        assert (await client.get(alice)).json()["items"][0]["title"] == "alice"
         assert (await client.get(alice, headers=personal)).status_code == 200
         assert (await client.get("/v1/users/bob/resources", headers=personal)).status_code == 404
         assert (
@@ -728,12 +727,12 @@ async def test_web_session_allows_only_existing_collections_in_the_configured_te
             ("GET", "/v1/operator/memory-settings"),
             ("GET", "/v1/operator/monitoring"),
         ):
-            denied = await client.request(method, path, headers=SESSION, json={"user_id": "eve"})
+            denied = await client.request(method, path, json={"user_id": "eve"})
             assert denied.status_code == 403, (path, denied.text)
         assert (await client.get("/v1/credentials", headers=admin)).status_code == 200
-        assert (await client.delete("/ui/session", headers=SESSION)).status_code == 204
+        assert (await client.delete("/ui/session")).json() == {"success": True}
         assert not client.cookies
-        assert (await client.get(alice, headers=SESSION)).status_code == 401
+        assert (await client.get(alice)).status_code == 401
 
 
 def test_web_key_cannot_bootstrap_as_root(fresh_rootless_database, monkeypatch):
@@ -744,9 +743,7 @@ def test_web_key_cannot_bootstrap_as_root(fresh_rootless_database, monkeypatch):
         assert connection.execute("SELECT count(*) FROM credentials").fetchone() == (0,)
 
 
-async def test_inspector_cookie_is_explicit_same_origin_and_bound_to_keys(
-    auth_database, monkeypatch
-):
+async def test_inspector_cookie_is_automatic_and_bound_to_keys(auth_database, monkeypatch):
     dsn, _, root = auth_database
     _, other_root = _create_tenant(dsn)
     monkeypatch.setenv("OAM_ROOT_API_KEY", root)
@@ -756,35 +753,38 @@ async def test_inspector_cookie_is_explicit_same_origin_and_bound_to_keys(
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
-        for headers in (
-            {},
-            {**SESSION, "Origin": "https://other"},
-            {**SESSION, "Sec-Fetch-Site": "same-site"},
+        for proto, secure in (
+            ("https", True),
+            (" HTTPS , http", True),
+            ("http, https", False),
+            (None, False),
         ):
+            headers = {"Origin": "https://inspector.example", "Sec-Fetch-Site": "same-site"}
+            if proto:
+                headers["X-Forwarded-Proto"] = proto
             login = await client.post("/ui/session", headers=headers, json={"key": WEB_KEY})
-            assert login.status_code == 403 and not client.cookies
-        login = await client.post(
-            "/ui/session", headers={**SESSION, "Origin": "http://test"}, json={"key": WEB_KEY}
-        )
-        assert login.status_code == 204 and "secure" not in login.headers["set-cookie"].lower()
-        session_cookie = login.headers["set-cookie"].split(";", 1)[0]
-        assert (await client.get("/v1/users")).status_code == 401
-        for extra in (
-            {"Authorization": f"Bearer {root}"},
-            {"Origin": "https://other"},
-            {"Sec-Fetch-Site": "cross-site"},
-        ):
-            assert (await client.get("/v1/users", headers={**SESSION, **extra})).status_code == 403
-        assert (
-            await client.get("/v1/users", headers={"Authorization": f"Bearer {WEB_KEY}"})
-        ).status_code == 401
-        assert (
-            await client.delete("/ui/session", headers={**SESSION, "Origin": "null"})
-        ).status_code == 403
-        assert (await client.get("/v1/users", headers=SESSION)).status_code == 200
-        assert (
-            await client.get("/v1/users", headers={**SESSION, "Cookie": session_cookie + "x"})
-        ).status_code == 401
+            assert login.status_code == 200 and login.json() == {"success": True}
+            assert ("secure" in login.headers["set-cookie"].lower()) is secure
+            session_cookie = login.headers["set-cookie"].split(";", 1)[0]
+            # The proxy forwards the browser's HTTPS cookie over the internal HTTP hop.
+            result = await client.get("/v1/users", headers={**headers, "Cookie": session_cookie})
+            assert result.status_code == 200 and result.json()["items"] == []
+            assert (
+                await client.get("/v1/users", headers={"Cookie": session_cookie + "x"})
+            ).status_code == 401
+            for auth in ("Bearer " + WEB_KEY, "invalid"):
+                assert (
+                    await client.get("/v1/users", headers={"Authorization": auth})
+                ).status_code == 401
+            client.cookies.set("oam_inspector", "legacy", domain="test.local", path="/v1/")
+            logout = await client.delete("/ui/session", headers=headers)
+            assert logout.json() == {"success": True}
+            assert all(
+                ("secure" in item.lower()) is secure
+                for item in logout.headers.get_list("set-cookie")
+            )
+            assert not client.cookies
+            assert (await client.get("/v1/users")).status_code == 401
     for api_key, web_key, expected in (
         (root, WEB_KEY, 200),
         (root, "other-" + WEB_KEY, 401),
@@ -799,9 +799,7 @@ async def test_inspector_cookie_is_explicit_same_origin_and_bound_to_keys(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as replica,
         ):
-            directory = await replica.get(
-                "/v1/users", headers={**SESSION, "Cookie": session_cookie}
-            )
+            directory = await replica.get("/v1/users", headers={"Cookie": session_cookie})
             assert directory.status_code == expected
 
 
@@ -822,9 +820,7 @@ async def test_disabled_web_login_preserves_bearer_auth(auth_database, monkeypat
         ):
             caps = (await client.get("/v1/capabilities")).json()
             assert not caps["features"].get("inspector_web_login")
-            assert (
-                await client.post("/ui/session", headers=SESSION, json={"key": WEB_KEY})
-            ).status_code == 404
+            assert (await client.post("/ui/session", json={"key": WEB_KEY})).status_code == 503
             assert (
                 await client.get("/v1/users", headers={"Authorization": f"Bearer {root}"})
             ).status_code == 200
@@ -843,11 +839,11 @@ async def test_revoked_binding_closes_existing_web_sessions(auth_database, monke
             "/v1/users", headers={"Authorization": f"Bearer {root}"}, json={"user_id": "alice"}
         )
         assert created.status_code == 201
-        login = await client.post("/ui/session", headers=SESSION, json={"key": WEB_KEY})
-        assert login.status_code == 204
+        login = await client.post("/ui/session", json={"key": WEB_KEY})
+        assert login.status_code == 200 and login.json() == {"success": True}
         paths = ("/v1/users", "/v1/users/alice/resources")
         for path in paths:
-            assert (await client.get(path, headers=SESSION)).status_code == 200
+            assert (await client.get(path)).status_code == 200
         with psycopg.connect(dsn) as connection:
             connection.execute(
                 "UPDATE credentials SET state='revoked', revoked_at=now() "
@@ -855,15 +851,38 @@ async def test_revoked_binding_closes_existing_web_sessions(auth_database, monke
                 (tenant,),
             )
         for path in paths:
-            assert (await client.get(path, headers=SESSION)).status_code == 401
+            assert (await client.get(path)).status_code == 401
 
 
-async def test_active_api_key_cannot_also_unlock_inspector(auth_database, monkeypatch):
+@pytest.mark.parametrize("padding", ["", " "])
+async def test_active_api_key_cannot_also_unlock_inspector(auth_database, monkeypatch, padding):
     dsn, _, root = auth_database
     _, other_root = _create_tenant(dsn)
     monkeypatch.setenv("OAM_ROOT_API_KEY", root)
-    monkeypatch.setenv("OAM_WEB_ACCESS_KEY", other_root)
+    monkeypatch.setenv("OAM_WEB_ACCESS_KEY", f"{padding}{other_root}{padding}")
     app = create_app(STANDALONE)
     with pytest.raises(ConfigurationError, match="OAM_WEB_ACCESS_KEY"):
         async with app.router.lifespan_context(app):
             pass
+
+
+async def test_open_0311_tab_can_sign_in_and_out_after_upgrade(auth_database, monkeypatch):
+    _, _, root = auth_database
+    monkeypatch.setenv("OAM_ROOT_API_KEY", root)
+    monkeypatch.setenv("OAM_WEB_ACCESS_KEY", WEB_KEY)
+    app = create_app(STANDALONE)
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="https://test",
+            headers={"X-OAM-Inspector": "session"},
+        ) as client,
+    ):
+        login = await client.post("/ui/session", json={"key": WEB_KEY})
+        assert login.status_code == 204 and not login.content
+        assert (await client.get("/v1/users")).json()["items"] == []
+        logout = await client.delete("/ui/session")
+        assert logout.status_code == 204 and not logout.content
+        assert not client.cookies
+        assert (await client.get("/v1/users")).status_code == 401

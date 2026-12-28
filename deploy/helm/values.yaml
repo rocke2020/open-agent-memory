@@ -24,7 +24,7 @@ oamConfig: {}
 
 api:
   replicas: 2
-  # When a gateway terminates HTTPS, list only trusted proxy IPs or networks, comma-separated.
+  # Optional trusted proxy IPs or networks for Uvicorn, comma-separated.
   # Empty leaves the server's default proxy trust unchanged.
   forwardedAllowIPs: ""
   resources:
