@@ -6,7 +6,7 @@ Deploy the standard OAM image as two API pods and two worker pods. The API serve
 
 **API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
-For a console deployment with automatic migration during API startup, use the [0.3.10 native Kubernetes manifests](README.md). The Helm procedure below keeps migration credentials in a separate Job.
+For a console deployment with automatic migration during API startup, use the [0.3.11 native Kubernetes manifests](README.md). The Helm procedure below keeps migration credentials in a separate Job.
 
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 
@@ -53,7 +53,7 @@ For this manual path, leave `migration.hooks` off. Run the migration separately 
 ```bash
 (
   set -euo pipefail
-  migration_job=oam-migrate-0310-1
+  migration_job=oam-migrate-0311-1
   helm template oam deploy/helm --namespace oam -f deploy/helm/values-example.yaml --set migration.hooks=false \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
     | kubectl -n oam create -f -
@@ -74,7 +74,7 @@ psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql
 
 ## 4. Install and connect
 
-Install the API and worker workloads after migration and grants. The API Service starts as a `ClusterIP`, reachable only through the cluster network. For a company HTTPS endpoint, route your internal Gateway or load balancer to `oam-api:17333`. The chart can create an Ingress if you set `ingress.enabled`, `ingress.className`, `ingress.host` and `ingress.tlsSecretName`. Set controller-specific ingress annotations through `ingress.annotations`. Route `/` so `/ui/`, its assets and `/v1/*` share a hostname. Preserve `Host` and `Authorization`, forward the original HTTPS scheme and match proxy body and timeout limits to your expected uploads and API requests. When the gateway terminates HTTPS, set `api.forwardedAllowIPs` in chart 0.2.0 to the trusted proxy addresses or networks, separated by commas. Verify sign-in through the gateway.
+Install the API and worker workloads after migration and grants. The API Service starts as a `ClusterIP`, reachable only through the cluster network. For a company HTTPS endpoint, route your internal Gateway or load balancer to `oam-api:17333`. The chart can create an Ingress if you set `ingress.enabled`, `ingress.className`, `ingress.host` and `ingress.tlsSecretName`. Set controller-specific ingress annotations through `ingress.annotations`. Route `/` so `/ui/`, its assets and `/v1/*` share a hostname. Preserve `Host` and `Authorization`, forward the original HTTPS scheme and match proxy body and timeout limits to your expected uploads and API requests. When the gateway terminates HTTPS, set `api.forwardedAllowIPs` in chart 0.3.0 to the trusted proxy addresses or networks, separated by commas. Verify sign-in through the gateway.
 
 ```bash
 (
@@ -116,5 +116,5 @@ Run the following with the expected HTTPS address in `OAM_BASE_URL`. Confirm the
 - Track API readiness and latency, worker restarts, queued operation age and failures, database connections and provider errors. Each worker claims durable work through PostgreSQL. A replacement can resume after the old lease expires. A provider may still charge for work sent by an interrupted pod. Keep `worker.terminationGracePeriodSeconds` greater than OAM’s `lease.shutdown_seconds` to allow drains. [Worker leases and recovery](../../docs/operations.md#4-limits-and-failure-ownership)
 - Size API and worker pods from observed load. Keep separate pools and allow rollout connection headroom. Change database-wide capacity through the documented `oam model-permits configure` procedure with all API and worker processes stopped. Use identical effective shared settings in all replicas. [Deployment capacity and limits](../../docs/operations.md#4-limits-and-failure-ownership)
 - Rotate database and model credentials in the secret manager, then roll the affected pods so new processes read the updated values. For example, `kubectl -n oam rollout restart deployment/oam-api deployment/oam-worker` reloads model credentials for both roles. For configuration changes, use `helm upgrade`. Operator YAML changes trigger a pod rollout. Verify the same retain and recall flow after rotation.
-- Before upgrading an existing installation, update the four DSNs in the Secret manager to `sslmode=require`, remove any `sslrootcert` parameter and remove `database.caConfigMap` from values, then roll the workloads.
+- Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification.
 - Before a schema-changing upgrade, review release notes and rehearse from a restored copy. Block writes, drain accepted work, back up PostgreSQL, and stop both old workloads. With automatic hooks, use `kubectl -n oam scale deployment/oam-api deployment/oam-worker --replicas=0` to stop the old workloads. A Helm upgrade runs its pre-upgrade Job before applying replica changes. Confirm `kubectl -n oam get pods -l app.kubernetes.io/instance=oam` shows no application pods, including terminating pods. For the manual path, run the explicit Job with the new release image and values before upgrading. For automatic migration, run the [Helm upgrade](../helm/README.md#1-install-with-an-automatic-migration-job) with hooks enabled and the desired replica counts. Verify readiness and an existing citation before reopening traffic. A Helm rollback only restores Kubernetes resources. Plan a tested database restore or use a compatible application version if you must roll back after a migration. [OAM release notes](../../docs/releases/README.md)

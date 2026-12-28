@@ -19,7 +19,7 @@ x-model-environment: &models
   DECISION_API_KEY: ${DECISION_API_KEY:-}
 
 x-application: &application
-  image: ${OAM_IMAGE:-ghcr.io/rocke2020/open-agent-memory:0.3.10}
+  image: ${OAM_IMAGE:-ghcr.io/rocke2020/open-agent-memory:0.3.11}
   init: true
   stop_grace_period: 90s
   depends_on:

@@ -6,13 +6,13 @@
 
 Use [api.yaml](api.yaml) first and [worker.yaml](worker.yaml) after the API is ready. You can import these files directly in a Kubernetes console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
 
-Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.10`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [separate migration Job](kubernetes.md#3-migrate-then-grant-runtime-roles).
+Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.11`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [separate migration Job](kubernetes.md#3-migrate-then-grant-runtime-roles).
 
 ## 1. Prepare PostgreSQL
 
 Use a dedicated UTF-8 database with PostgreSQL 16+ and pgvector 0.8.x. The sample uses 2,048 dimensions and requires halfvec HNSW. Use direct or session-pooled connections to a writable database.
 
-**Single login for a new managed database (source build).** Use an image built from this checkout for both workloads. The published 0.3.10 image predates this option. Follow the [single-login requirements](../../configs/README.md#database-fields) and create one `oam-db` Secret containing only `OAM_DATABASE_URL`. In `api.yaml`, remove the `OAM_MIGRATION_DSN` and `OAM_API_DSN` entries and add `- secretRef: {name: oam-db}` under `envFrom`. In `worker.yaml`, replace `oam-worker-db` with `oam-db`. Keep the model and Inspector Secrets. Skip the role grants and three database Secrets below. The API migrates on startup. Direct database access has no tenant isolation.
+**Single login for a new managed database.** Use the 0.3.11 image for both workloads. Follow the [single-login requirements](../../configs/README.md#database-fields) and create one `oam-db` Secret containing only `OAM_DATABASE_URL`. In `api.yaml`, remove the `OAM_MIGRATION_DSN` and `OAM_API_DSN` entries and add `- secretRef: {name: oam-db}` under `envFrom`. In `worker.yaml`, replace `oam-worker-db` with `oam-db`. Keep the model and Inspector Secrets. Skip the role grants and three database Secrets below. The API migrates on startup. Direct database access has no tenant isolation.
 
 **Role-separated installation (supplied manifests).**
 
@@ -143,4 +143,4 @@ SELECT max(version) FROM public.schema_migrations;
 
 For a failed migration or credential bootstrap, check the migration Secret, database privileges, embedding width and active root credential. Fix the underlying issue before restarting. A pod rollback does not undo committed migrations. For interrupted credential delivery, use [bootstrap recovery](../../docs/operations.md#3-bootstrap-and-credentials).
 
-**Upgrading an existing installation?** If the old environment still uses `verify-full`/`sslrootcert` or `caConfigMap`, first update all four DSNs in the Secrets to `sslmode=require`, remove `sslrootcert`, and remove the CA ConfigMap configuration. Back up PostgreSQL, drain work and stop the old replicas. Keep the database, active root key and embedding settings. Start the new API, wait for readiness, then start the worker.
+**Upgrading an existing installation?** To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification. Back up PostgreSQL, drain work and stop the old replicas. Keep the database, active root key and embedding settings. Start the new API, wait for readiness, then start the worker.

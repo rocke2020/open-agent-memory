@@ -4,7 +4,7 @@
 
 ## Overview
 
-Chart 0.2.0 runs OAM 0.3.10 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. Only the migration Job receives the migration login. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
+Chart 0.3.0 runs OAM 0.3.11 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. Only the migration Job receives the migration login. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
 
 | Choose a migration method | When to use it | How it starts |
 | --- | --- | --- |
@@ -64,6 +64,6 @@ Keep credentials in existing Secrets. The Job and workloads share the same effec
 
 ## 4. Upgrade and recover
 
-- **Upgrade** — Pass the same values file on every upgrade. Before the first migration Job, Helm hook or new workload Pod, update all four DSNs in existing Secrets to `sslmode=require`, remove any `sslrootcert` parameter and remove obsolete `database.caConfigMap` from values. Hooks run before workload changes, including replica changes. For schema changes, first block writes, drain work, back up PostgreSQL and stop old pods as described in [upgrade steps](../k8s/kubernetes.md#6-operate-and-upgrade). A Helm rollback cannot undo database migrations.
+- **Upgrade** — Pass the same values file on every upgrade. Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification. Hooks run before workload changes, including replica changes. For schema changes, first block writes, drain work, back up PostgreSQL and stop old pods as described in [upgrade steps](../k8s/kubernetes.md#6-operate-and-upgrade). A Helm rollback cannot undo database migrations.
 - **Failed or timed-out hook** — A timeout leaves the Job under Kubernetes control. Check `kubectl -n oam describe job oam-migrate`, Pod events and any logs from `kubectl -n oam logs job/oam-migrate`. Ask the DBA to check migration activity. Let an active migration finish. If the Pod is stuck before startup, for example in `ImagePullBackOff`, confirm the release and namespace, then cancel that attempt by deleting its Job. Before retrying, verify that no Pod or database session is still migrating, check the schema and remove only this attempt’s remaining hook Job and ConfigMap (`oam-migrate` for both). Fix the cause and rerun the install command. Helm normally removes successful hooks.
 - **Configuration changes** — Operator YAML changes trigger a rollout. Restart affected workloads after rotating external Secrets. Verify readiness and a known citation again.

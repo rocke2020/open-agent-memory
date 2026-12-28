@@ -6,13 +6,13 @@
 
 在集群控制台先导入 [api.yaml](api.yaml)，API 就绪后再导入 [worker.yaml](worker.yaml)。API 启动时自动执行数据库迁移并初始化管理员。全程无需进入容器，也无需单独创建迁移 Job 或安装 Helm、Docker Compose。
 
-两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.10`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
+两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.11`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用[独立迁移 Job](kubernetes.md#3-migrate-then-grant-runtime-roles)。
 
 ## 1. DBA 准备 PostgreSQL
 
 使用独立的 UTF-8 数据库、PostgreSQL 16 及以上版本和 pgvector 0.8.x。示例采用 2048 维向量，需支持 halfvec HNSW。使用直连或会话级连接池连接可写数据库。
 
-**托管新库使用单账号（源码构建）。** 两个工作负载都使用当前源码构建的镜像。已发布的 0.3.10 镜像尚不支持此选项。按[单账号要求](../../configs/README_CN.md#database-字段)准备数据库，创建只含 `OAM_DATABASE_URL` 的 Secret `oam-db`。在 `api.yaml` 删除 `OAM_MIGRATION_DSN` 和 `OAM_API_DSN` 两项，在 `envFrom` 下增加 `- secretRef: {name: oam-db}`。在 `worker.yaml` 将 `oam-worker-db` 换成 `oam-db`。保留模型和 Inspector 密钥，跳过下方角色授权和三个数据库 Secret。API 启动时自动迁移。直接使用数据库凭据访问时没有租户隔离。
+**托管新库使用单账号。** 两个工作负载都使用 0.3.11 镜像。按[单账号要求](../../configs/README_CN.md#database-字段)准备数据库，创建只含 `OAM_DATABASE_URL` 的 Secret `oam-db`。在 `api.yaml` 删除 `OAM_MIGRATION_DSN` 和 `OAM_API_DSN` 两项，在 `envFrom` 下增加 `- secretRef: {name: oam-db}`。在 `worker.yaml` 将 `oam-worker-db` 换成 `oam-db`。保留模型和 Inspector 密钥，跳过下方角色授权和三个数据库 Secret。API 启动时自动迁移。直接使用数据库凭据访问时没有租户隔离。
 
 **分角色部署（随附清单）。**
 
@@ -143,4 +143,4 @@ SELECT max(version) FROM public.schema_migrations;
 
 迁移或凭据初始化失败时，检查迁移 Secret、数据库权限、向量维数和现有根密钥。修正后再重启。回滚 Pod 不会撤销已提交的数据库迁移。密钥交付中断时请参阅[初始化与凭据恢复](../../docs/zh/operations.md#3-初始化与凭据)。
 
-**已有部署升级** 如旧环境仍使用 `verify-full`/`sslrootcert` 或 `caConfigMap`，先将四个 DSN 更新为 `sslmode=require`、移除 `sslrootcert` 和 CA ConfigMap 配置。先备份 PostgreSQL，排空任务并停止旧副本。沿用原数据库、有效根密钥和向量模型配置。先启动新版 API，等就绪后再启动工作进程。
+**已有部署升级** 如需保留 `sslmode=verify-full`，请为 API、工作进程和所有迁移 Job 或钩子自行在 `sslrootcert` 路径挂载 CA 证书。仅在接受不校验主机名的连接时，才将 DSN 改为 `sslmode=require` 并移除 `sslrootcert`。先备份 PostgreSQL，排空任务并停止旧副本。沿用原数据库、有效根密钥和向量模型配置。先启动新版 API，等就绪后再启动工作进程。

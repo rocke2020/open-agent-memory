@@ -4,7 +4,7 @@
 
 ## 概述
 
-Chart 0.2.0 部署 OAM 0.3.10，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。只有迁移 Job 持有迁移凭据。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
+Chart 0.3.0 部署 OAM 0.3.11，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。只有迁移 Job 持有迁移凭据。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
 
 | 迁移方式 | 适用条件 | 启动方式 |
 | --- | --- | --- |
@@ -64,6 +64,6 @@ kubectl -n oam port-forward svc/oam-api 17333:17333
 
 ## 4. 升级和恢复
 
-- **升级** — 每次升级都传入同一份配置文件。在首次迁移 Job、Helm 钩子或新工作负载 Pod 启动前，先将现有 Secret 中的四个 DSN 更新为 `sslmode=require`、移除 `sslrootcert`，并从 values 中移除已废弃的 `database.caConfigMap`。即使只调整副本数，Helm 也会先执行已启用的迁移钩子。如需变更数据库结构，请先停止写入、排空任务、备份 PostgreSQL，并按[升级步骤（英文）](../k8s/kubernetes.md#6-operate-and-upgrade)停止旧 Pod。Helm 回滚无法撤销数据库迁移。
+- **升级** — 每次升级都传入同一份配置文件。从 values 中移除已废弃的 `database.caConfigMap`。如需保留 `sslmode=verify-full`，请为 API、工作进程和所有迁移 Job 或钩子自行在 `sslrootcert` 路径挂载 CA 证书。仅在接受不校验主机名的连接时，才将 DSN 改为 `sslmode=require` 并移除 `sslrootcert`。即使只调整副本数，Helm 也会先执行已启用的迁移钩子。如需变更数据库结构，请先停止写入、排空任务、备份 PostgreSQL，并按[升级步骤（英文）](../k8s/kubernetes.md#6-operate-and-upgrade)停止旧 Pod。Helm 回滚无法撤销数据库迁移。
 - **迁移失败或超时** — 等待超时不会停止 Job。执行 `kubectl -n oam describe job oam-migrate`，查看 Pod 事件和 `kubectl -n oam logs job/oam-migrate` 可获取的日志。请 DBA 核对迁移活动。正在执行的迁移应等它结束。若 Pod 因 `ImagePullBackOff` 等原因一直无法启动，核对发布名和命名空间后，删除本次 Job 以取消该次尝试。重试前确认没有 Pod 或数据库会话仍在执行迁移，核对数据库版本，仅清理本次遗留的钩子 Job 和 ConfigMap（本例均名为 `oam-migrate`）。修正问题后重新执行安装命令。Helm 通常会自动清理成功的钩子。
 - **配置变更** — 运维 YAML 变化会触发滚动更新。轮换外部 Secret 后请重启受影响的工作负载，再次验证就绪状态和已有引用。

@@ -86,7 +86,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. `secrets.inspector` te
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.10
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.11
 secrets:
   inspector: oam-inspector
 api:
@@ -107,13 +107,13 @@ oamConfig:
 
 ## 3. Migrate and start OAM
 
-For an existing installation, update all four DSNs in its Secrets to `sslmode=require`, remove `sslrootcert`, and remove `database.caConfigMap` from values before the migration Job or new workloads start. Use a new unused `migration_job` name for every migration attempt; an existing Job or ConfigMap makes `kubectl create` fail with `AlreadyExists`. These commands use the manual Job. If the DBA has already granted the runtime roles, you can instead enable [automatic Helm migration](../helm/README.md#1-install-with-an-automatic-migration-job) in the single-node values and go straight to the installation command. For the manual path, run one migration Job and wait for completion before granting the runtime roles. Reuse the same values for migration and runtime. If the Job fails or times out, follow the [manual Job recovery steps](kubernetes.md#3-migrate-then-grant-runtime-roles) in namespace `oam-single`. Confirm the previous attempt has stopped before retrying with a new Job name.
+Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification. Use a new unused `migration_job` name for every migration attempt; an existing Job or ConfigMap makes `kubectl create` fail with `AlreadyExists`. These commands use the manual Job. If the DBA has already granted the runtime roles, you can instead enable [automatic Helm migration](../helm/README.md#1-install-with-an-automatic-migration-job) in the single-node values and go straight to the installation command. For the manual path, run one migration Job and wait for completion before granting the runtime roles. Reuse the same values for migration and runtime. If the Job fails or times out, follow the [manual Job recovery steps](kubernetes.md#3-migrate-then-grant-runtime-roles) in namespace `oam-single`. Confirm the previous attempt has stopped before retrying with a new Job name.
 
 ```bash
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-0310-1
+  migration_job=oam-single-migrate-0311-1
   helm lint --strict deploy/helm -f "$values"
   helm template oam deploy/helm --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
@@ -173,6 +173,6 @@ OAM_USER_API_KEY=$(cat "$config_dir/oam-smoke.key")
 export OAM_USER_API_KEY
 ```
 
-For a gateway terminating HTTPS, preserve `Host`, `Authorization` and the original HTTPS scheme. In chart 0.2.0 set `api.forwardedAllowIPs` to the trusted proxy addresses or networks, separated by commas. With chart 0.1.0, configure `FORWARDED_ALLOW_IPS` on the API container through your deployment platform. Test web sign-in through the gateway.
+For a gateway terminating HTTPS, preserve `Host`, `Authorization` and the original HTTPS scheme. In chart 0.3.0 set `api.forwardedAllowIPs` to the trusted proxy addresses or networks, separated by commas. With chart 0.1.0, configure `FORWARDED_ALLOW_IPS` on the API container through your deployment platform. Test web sign-in through the gateway.
 
 Applications inside the cluster can connect to `http://oam-api.oam-single.svc:17333`. The example uses a loopback port-forward for browser access. After changing the web key in the Secret, restart `deployment/oam-api` to invalidate existing browser sessions. Keep the root key in the Secret synchronized with the active credential stored in PostgreSQL. [Root credential lifecycle](../../docs/authentication.md#2-configure-the-server)
