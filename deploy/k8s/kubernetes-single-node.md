@@ -20,46 +20,38 @@ kubectl get nodes
 kubectl create namespace oam-single
 ```
 
-## 2. Create Secrets and set Helm values
+## 2. Create the Secret and set Helm values
 
-On a fresh database, generate the root key and the web key independently. For an existing keyed database, use the tenant's active root key. Keep the files in a private directory outside the repository and avoid shell tracing when handling them.
+Use one `oam-secrets` Secret when the API and worker can both hold all credentials. Both receive the entire Secret through `envFrom`, including the migration login and root and web keys. If those credentials must stay out of workers, use [separate Secrets](../helm/README.md#3-configure-the-chart) with `secrets.inspector` pointing to a dedicated Secret for the root and web keys.
+
+Keep the file outside the repository and disable shell tracing. Prepare the private directory first.
 
 ```bash
 config_dir="$HOME/.config/oam-single-node"
 umask 077
 mkdir -p "$config_dir"
-( set -e; set -o noclobber
+```
+
+**For a fresh database only**, generate independent keys with the following command. For an existing keyed database, skip generation and put the active `OAM_ROOT_API_KEY` and independent `OAM_WEB_ACCESS_KEY` in `$config_dir/oam-secrets.env` as two `NAME=value` lines with file mode `600`.
+
+```bash
+(
+  set -e
+  set -o noclobber
   root_key=$(openssl rand -hex 24)
   web_key=$(openssl rand -hex 24)
   printf 'OAM_ROOT_API_KEY=%s\nOAM_WEB_ACCESS_KEY=%s\n' "$root_key" "$web_key" \
-    > "$config_dir/inspector.env"
+    > "$config_dir/oam-secrets.env"
 )
 ```
 
-In the same private directory, create the four files below with file mode `600`. Replace the sample hosts, model IDs and credential placeholders. Use URI-encoded passwords in PostgreSQL DSNs. The three runtime passwords must match those the DBA supplies to the grant step.
-
-`migration.env`
+Append the database and model fields below to the private `oam-secrets.env` file. Replace sample hosts, model IDs and credential placeholders. Use URI-encoded passwords in PostgreSQL DSNs. The three runtime passwords must match those the DBA supplies to the grant step.
 
 ```dotenv
 OAM_MIGRATION_DSN=postgresql://oam_migrate:MIGRATION_PASSWORD@pg.example.com:5432/oam?sslmode=require
-```
-
-`api-db.env`
-
-```dotenv
 OAM_API_DSN=postgresql://oam_api_login:API_PASSWORD@pg.example.com:5432/oam?sslmode=require
-```
-
-`worker-db.env`
-
-```dotenv
 OAM_WORKER_QUEUE_DSN=postgresql://oam_queue_login:QUEUE_PASSWORD@pg.example.com:5432/oam?sslmode=require
 OAM_WORKER_CONTENT_DSN=postgresql://oam_content_login:CONTENT_PASSWORD@pg.example.com:5432/oam?sslmode=require
-```
-
-`models.env`
-
-```dotenv
 VLM_BASE_URL=https://vlm.example.com/v1
 VLM_MODEL=YOUR_VLM_MODEL
 VLM_API_KEY=YOUR_VLM_API_KEY
@@ -68,27 +60,29 @@ OAM_EMBEDDING_MODEL=YOUR_EMBEDDING_MODEL
 OAM_EMBEDDING_KEY=YOUR_EMBEDDING_API_KEY
 ```
 
-In 0.3.9, `oamConfig.resource.library_modalities: [text]` restricts image uploads in both the Inspector and API without changing the embedding capabilities. For multimodal indexing, set `oamConfig.models.embedding.capabilities: [embeddings, image_embeddings]`. To allow image uploads too, use `[text, image]` for the upload policy. Leave `OAM_LIBRARY_MODALITIES` unset to inherit YAML. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `models.env`. [Gemini protocol settings](../../configs/README.md#model-protocols-and-reasoning)
+`oamConfig.resource.library_modalities: [text]` restricts image uploads in both the Inspector and API without changing the embedding capabilities. For multimodal indexing, set `oamConfig.models.embedding.capabilities: [embeddings, image_embeddings]`. To allow image uploads too, use `[text, image]` for the upload policy. Leave `OAM_LIBRARY_MODALITIES` unset to inherit YAML. To use native Gemini, set the protocol fields under `oamConfig.models` and use the corresponding endpoints, models and keys in `oam-secrets.env`. [Gemini protocol settings](../../configs/README.md#model-protocols-and-reasoning)
 
-For Tencent TokenHub's `kinfra-vl-embedding-2b`, use the base URL and key for your TokenHub host in `models.env`. Set `oamConfig.models.embedding.protocol` to `kinfra_multimodal`, set `oamConfig.index.embedding_dimensions` to `2048` for a fresh database, and enable image embeddings using the linked settings. [TokenHub configuration](../../docs/operations.md#vector-index-policy)
+For Tencent TokenHub's `kinfra-vl-embedding-2b`, use the base URL and key for your TokenHub host in `oam-secrets.env`. Set `oamConfig.models.embedding.protocol` to `kinfra_multimodal`, set `oamConfig.index.embedding_dimensions` to `2048` for a fresh database, and enable image embeddings using the linked settings. [TokenHub configuration](../../docs/operations.md#vector-index-policy)
 
 ```bash
 (
   set -e
-  for name in migration api-db worker-db models inspector; do
-    kubectl -n oam-single create secret generic "oam-$name" \
-      --from-env-file="$config_dir/$name.env"
-  done
+  kubectl -n oam-single create secret generic oam-secrets \
+    --from-env-file="$config_dir/oam-secrets.env"
 )
 ```
 
-Save this as `oam-single-node.yaml` inside `$config_dir`. `secrets.inspector` tells the chart to set `auth.mode: standalone` and pass both keys to migration and the API from `oam-inspector`. The API uses the active root key to identify the tenant for Inspector sessions. Workers receive their own database credentials and the two model configurations. The workloads use the standard image and external services.
+Save this as `oam-single-node.yaml` inside `$config_dir`. Setting `secrets.inspector` selects `auth.mode: standalone`. With the active root key, the API uses shared-key access and resolves the tenant for Inspector sessions. The migration Job receives only the migration DSN, root key and web key.
 
 ```yaml
 image:
   reference: ghcr.io/rocke2020/open-agent-memory:0.3.11
 secrets:
-  inspector: oam-inspector
+  migration: oam-secrets
+  apiDatabase: oam-secrets
+  workerDatabase: oam-secrets
+  models: oam-secrets
+  inspector: oam-secrets
 api:
   replicas: 1
 worker:
@@ -122,7 +116,7 @@ Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`,
 )
 ```
 
-After migration, have the DBA run `psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql` with `OAM_API_DB_PASSWORD`, `OAM_QUEUE_DB_PASSWORD` and `OAM_CONTENT_DB_PASSWORD` set securely. Use a DBA DSN on the DBA host, for example with `sslmode=require`, and supply the DBA password through a protected password file or the `psql` prompt. The script creates the three logins if needed and grants their OAM roles. For DBA-managed login names, grant `oam_api`, `oam_queue` and `oam_content` to the matching logins and use those names in the Secrets. Existing login passwords stay in place when the script runs again. [Runtime role script](../runtime-roles.sql)
+After migration, have the DBA run `psql -X "$OAM_DBA_DSN" -f deploy/runtime-roles.sql` with `OAM_API_DB_PASSWORD`, `OAM_QUEUE_DB_PASSWORD` and `OAM_CONTENT_DB_PASSWORD` set securely. Use a DBA DSN on the DBA host, for example with `sslmode=require`, and supply the DBA password through a protected password file or the `psql` prompt. The script creates the three logins if needed and grants their OAM roles. For DBA-managed login names, grant `oam_api`, `oam_queue` and `oam_content` to the matching logins and use those names in the Secret. Existing login passwords stay in place when the script runs again. [Runtime role script](../runtime-roles.sql)
 
 ```bash
 (
@@ -138,7 +132,7 @@ After migration, have the DBA run `psql -X "$OAM_DBA_DSN" -f deploy/runtime-role
 
 ## 4. Verify the API and Inspector
 
-In another terminal, confirm the API has the current schema and both authentication features. Create the synthetic `oam-smoke` collection with the root key from `inspector.env`. Save its personal key in the private configuration directory for the indexing check.
+In another terminal, confirm the API has the current schema and both authentication features. Create the synthetic `oam-smoke` collection with the root key from `oam-secrets.env`. Save its personal key in the private configuration directory for the indexing check.
 
 ```bash
 export OAM_BASE_URL=http://127.0.0.1:17333
@@ -151,8 +145,8 @@ config_dir="$HOME/.config/oam-single-node"
     | jq -e '.ready and .database == "connected" and .schema == "current"'
   curl -fsS --max-time 15 "$OAM_BASE_URL/v1/capabilities" \
     | jq -e '.auth_mode == "shared_key" and .features.inspector_web_login == true'
-  root_key=$(sed -n 's/^OAM_ROOT_API_KEY=//p' "$config_dir/inspector.env")
-  : "${root_key:?Set OAM_ROOT_API_KEY in inspector.env}"
+  root_key=$(sed -n 's/^OAM_ROOT_API_KEY=//p' "$config_dir/oam-secrets.env")
+  : "${root_key:?Set OAM_ROOT_API_KEY in oam-secrets.env}"
   test ! -e "$config_dir/oam-smoke.key"
   issued=$(printf 'Authorization: Bearer %s\n' "$root_key" \
     | curl -fsS --max-time 15 -H @- -H 'Content-Type: application/json' \
@@ -175,4 +169,4 @@ export OAM_USER_API_KEY
 
 For a gateway terminating HTTPS, preserve `Host`, `Authorization` and the original HTTPS scheme. In chart 0.3.0 set `api.forwardedAllowIPs` to the trusted proxy addresses or networks, separated by commas. With chart 0.1.0, configure `FORWARDED_ALLOW_IPS` on the API container through your deployment platform. Test web sign-in through the gateway.
 
-Applications inside the cluster can connect to `http://oam-api.oam-single.svc:17333`. The example uses a loopback port-forward for browser access. After changing the web key in the Secret, restart `deployment/oam-api` to invalidate existing browser sessions. Keep the root key in the Secret synchronized with the active credential stored in PostgreSQL. [Root credential lifecycle](../../docs/authentication.md#2-configure-the-server)
+Applications inside the cluster can connect to `http://oam-api.oam-single.svc:17333`. The example uses a loopback port-forward for browser access. To rotate the web key, update `OAM_WEB_ACCESS_KEY` in both `oam-secrets.env` and the Kubernetes Secret, then roll the API and worker deployments. Once every API replica uses the new key, it rejects sessions signed with the old key. Keep the root key in the Secret synchronized with the active credential stored in PostgreSQL. [Root credential lifecycle](../../docs/authentication.md#2-configure-the-server)

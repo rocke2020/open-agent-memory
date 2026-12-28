@@ -4,7 +4,7 @@
 
 ## 概述
 
-Chart 0.3.0 部署 OAM 0.3.11，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。只有迁移 Job 持有迁移凭据。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
+Chart 0.3.0 部署 OAM 0.3.11，使用独立的 API 和工作进程 Deployment、监听 `17333` 端口的集群内 Service、外部 PostgreSQL 和模型服务。由独立 Job 执行迁移。原始 OAM `v0.3.9` 标签内的 Chart 为 0.1.0，支持手动迁移流程。
 
 | 迁移方式 | 适用条件 | 启动方式 |
 | --- | --- | --- |
@@ -17,15 +17,24 @@ Chart 0.3.0 部署 OAM 0.3.11，使用独立的 API 和工作进程 Deployment�
 
 1. 准备 [PostgreSQL 和命名空间（英文）](../k8s/kubernetes.md#1-prepare-postgresql-and-the-namespace)。数据库使用 PostgreSQL 16 及以上和 pgvector 0.8.x。四个 DSN 通过直连或会话级连接池连接同一可写库。
 2. 安装前请 DBA [创建缺失的组角色并完成运行期授权](../k8s/deploy_CN.md#1-dba-准备-postgresql)。迁移账号保持独立，需具备管理组成员关系的权限。Helm 创建应用资源前会先运行迁移 Job。
-3. 在目标命名空间准备 [Secret（英文）](../k8s/kubernetes.md#2-configure-external-services-and-values)。各对象名称见下表。首次迁移前请确认向量服务的实际输出维数。
+3. 若 API 和工作进程均可持有全部凭据，推荐在发布命名空间创建一份 `oam-secrets`，填入[第 3 节](#3-chart-配置)列出的四个 DSN、根密钥和模型字段。已有数据库须沿用有效根密钥。两个工作负载通过 `envFrom` 获取全部字段，包括迁移凭据和根密钥。若仅允许 Job 持有迁移凭据，请按表中默认名称分别创建 Secret，模型 Secret 只放模型字段，并跳过下方 `secrets` 配置。
 
-[values-example.yaml](values-example.yaml) 启用自动迁移，使用个人 API 密钥和 1024 维文本向量。配置与部署环境一致时，可直接运行下方命令。如需修改，请将示例复制到 Chart 目录外，并用 `-f` 指定副本。单节点部署可将两种副本数均设为 1。[单节点指南（英文）](../k8s/kubernetes-single-node.md)还介绍了共享密钥和 Inspector 网页登录。
+将 [values-example.yaml](values-example.yaml) 复制到 Chart 目录外，保存为 `$HOME/oam-values.yaml`。在文件顶层添加以下配置。示例启用自动迁移，保留个人密钥登录，使用 1024 维文本向量。首次迁移前按实际服务调整向量维数。[单节点示例](../k8s/kubernetes-single-node.md)使用共享密钥和独立的 Inspector 网页密钥。
+
+```yaml
+secrets:
+  migration: oam-secrets
+  apiDatabase: oam-secrets
+  workerDatabase: oam-secrets
+  models: oam-secrets
+  inspector: ""
+```
 
 ```bash
 (
   set -euo pipefail
-  helm lint --strict deploy/helm -f deploy/helm/values-example.yaml
-  helm upgrade --install oam deploy/helm --namespace oam -f deploy/helm/values-example.yaml --wait --timeout 32m
+  helm lint --strict deploy/helm -f "$HOME/oam-values.yaml"
+  helm upgrade --install oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --wait --timeout 32m
   kubectl -n oam rollout status deployment/oam-api --timeout=5m
   kubectl -n oam rollout status deployment/oam-worker --timeout=5m
 )
@@ -45,7 +54,7 @@ kubectl -n oam port-forward svc/oam-api 17333:17333
 
 ## 3. Chart 配置
 
-将凭据保存在已有 Secret 中。迁移 Job 和工作负载共用相同的运维 YAML 配置。
+凭据保存在 Kubernetes 中。使用一份 Secret 时，Chart 仍要求提供全部四个 DSN。使用个人密钥模式 `api_key` 时，将 `secrets.inspector` 留空，省略 `OAM_WEB_ACCESS_KEY`。填写 Secret 名称会启用共享密钥和独立网页密钥。Job 只接收迁移 DSN、根密钥和启用时的网页密钥。
 
 | 配置项 | 默认值 | 运维操作 |
 | --- | --- | --- |

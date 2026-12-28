@@ -4,15 +4,15 @@
 
 ## Overview
 
-Use [api.yaml](api.yaml) first and [worker.yaml](worker.yaml) after the API is ready. You can import these files directly in a Kubernetes console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
+For one Secret, edit [api.yaml](api.yaml) and [worker.yaml](worker.yaml) as shown in section 2 before importing them in the cluster console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
 
-Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.11`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [separate migration Job](kubernetes.md#3-migrate-then-grant-runtime-roles).
+Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.11`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [Helm migration Job with separate Secrets](kubernetes.md#2-configure-external-services-and-values).
 
 ## 1. Prepare PostgreSQL
 
 Use a dedicated UTF-8 database with PostgreSQL 16+ and pgvector 0.8.x. The sample uses 2,048 dimensions and requires halfvec HNSW. Use direct or session-pooled connections to a writable database.
 
-**Single login for a new managed database.** Use the 0.3.11 image for both workloads. Follow the [single-login requirements](../../configs/README.md#database-fields) and create one `oam-db` Secret containing only `OAM_DATABASE_URL`. In `api.yaml`, remove the `OAM_MIGRATION_DSN` and `OAM_API_DSN` entries and add `- secretRef: {name: oam-db}` under `envFrom`. In `worker.yaml`, replace `oam-worker-db` with `oam-db`. Keep the model and Inspector Secrets. Skip the role grants and three database Secrets below. The API migrates on startup. Direct database access has no tenant isolation.
+**Single login for a new managed database.** Follow the [single-login requirements](../../configs/README.md#database-fields) for a fresh, dedicated database. Have the DBA install pgvector in the current schema `public` and grant a normal login `USAGE, CREATE` there. Keep `OAM_DATABASE_REQUIRE_RLS: "false"`, skip the grants below and use `OAM_DATABASE_URL` in section 2. Anyone with this database credential can access every tenant directly. Existing role-based databases must keep their layout.
 
 **Role-separated installation (supplied manifests).**
 
@@ -42,21 +42,36 @@ GRANT oam_queue TO oam_queue_login;
 GRANT oam_content TO oam_content_login;
 ```
 
-Keep the migration login separate. The API pod retains access to it after startup. Restrict who can read its Secrets or enter the pod.
+Keep the migration login separate. The API pod retains access to it after startup.
 
 ## 2. Create Secrets and configuration
 
-Select the target cluster and namespace. Create these objects there using your secret manager or console. Keep credentials out of the manifests. Both workloads receive every key in `oam-models`, so include only model settings there.
+We recommend one `oam-secrets` Secret in the target namespace **when both the API and worker can hold every credential**. Both receive the root and web keys and all database credentials through `envFrom`, including the migration login in a role-based installation. Restrict access to the Secret and both pods. Enter credentials only in your console or secret manager.
 
-| Object | Keys | Used by |
+For role-based PostgreSQL, put the keys from all five rows in the same Secret. For a single login, keep the Inspector and model keys and replace all four DSNs with `OAM_DATABASE_URL`. The two database options are mutually exclusive.
+
+| Original Secret | Keys | Purpose |
 | --- | --- | --- |
-| Secret `oam-migration` | `OAM_MIGRATION_DSN` | API startup |
-| Secret `oam-api-db` | `OAM_API_DSN` | API runtime |
-| Secret `oam-worker-db` | `OAM_WORKER_QUEUE_DSN`, `OAM_WORKER_CONTENT_DSN` | Worker |
-| Secret `oam-inspector` | `OAM_ROOT_API_KEY`, `OAM_WEB_ACCESS_KEY` | API |
-| Secret `oam-models` | `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY`, `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY` | Both |
+| `oam-migration` | `OAM_MIGRATION_DSN` | API startup |
+| `oam-api-db` | `OAM_API_DSN` | API runtime |
+| `oam-worker-db` | `OAM_WORKER_QUEUE_DSN`, `OAM_WORKER_CONTENT_DSN` | Worker |
+| `oam-inspector` | `OAM_ROOT_API_KEY`, `OAM_WEB_ACCESS_KEY` | API |
+| `oam-models` | `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY`, `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY` | Both |
 
-Use DSNs of the form `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=require` by default (encrypts the connection without verifying the hostname; this deployment does not provide a CA file). Generate the root and web keys independently, for example as hex strings from 32 random bytes each. Store each as a single line with no leading or trailing whitespace. When importing a file as a Secret, omit the final newline. The web key unlocks Inspector and the root key belongs only on trusted backends.
+**Edit both manifests before import**
+
+1. In the API container's `env` in `api.yaml`, set `secretKeyRef.name` to `oam-secrets` for the root and web keys. For role-based PostgreSQL, do the same for both DSNs. For a single login, remove the entire `OAM_MIGRATION_DSN` and `OAM_API_DSN` entries.
+2. Replace the entire `envFrom` block in each container in `api.yaml` and `worker.yaml` with the following block, aligned with `args`. This also supplies `OAM_DATABASE_URL` for a single login.
+
+```yaml
+envFrom:
+  - secretRef: {name: oam-secrets}
+  - configMapRef: {name: oam-config}
+```
+
+If the worker must never receive the root key or migration login, use role-based PostgreSQL, leave the original references intact and create the five named Secrets separately. Put only model settings in `oam-models`.
+
+Use DSNs of the form `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=require` by default (encrypts the connection without verifying the hostname; this deployment does not provide a CA file). For an existing installation, reuse the active root and web keys. For a fresh installation, generate them independently, for example as hex strings from 32 random bytes each. Store each as a single line with no leading or trailing whitespace. When importing a file as a Secret, omit the final newline. The web key unlocks Inspector and the root key belongs only on trusted backends.
 
 ### Settings to review before import
 
@@ -82,15 +97,14 @@ Use a generation model that accepts text and images. The example embedding model
 3. Import [worker.yaml](worker.yaml) with arguments `[worker]`. Check the API and worker `database_startup` logs for `require_rls=false` by default. If you enabled the check, verify `require_rls=true` and `rls_active_tables = rls_content_tables > 0` for both processes. The worker never runs migrations. Scale replicas after the first successful startup. PostgreSQL serializes concurrent API migrations and first-credential initialization.
 4. Route the internal gateway to `oam-api:17333`. Preserve `Host` and `Authorization`, forward the HTTPS scheme and configure `FORWARDED_ALLOW_IPS` on the API for trusted proxy addresses. Keep the service private. Restart affected pods after changing the ConfigMap, Secrets or a custom operator file.
 
-For kubectl, run the Bash commands from the repository root. Check the context and set `NS` to your existing namespace. For single-login deployments, replace the `db_secrets` line with `db_secrets=(oam-db)`. Confirm all listed Secrets exist before applying the API. Stop on any error.
+Run these Bash commands from the repository root. Check the context and set `NS` to your existing namespace. The commands use the manifests edited in section 2. For split Secrets, check the five names in the table instead. Stop on any error.
 
 ```bash
 NS=oam
-db_secrets=(oam-migration oam-api-db oam-worker-db)
 (
   set -euo pipefail
   kubectl config current-context
-  kubectl -n "$NS" get secret "${db_secrets[@]}" oam-inspector oam-models -o name
+  kubectl -n "$NS" get secret oam-secrets -o name
 )
 ```
 
@@ -141,6 +155,6 @@ SELECT current_database(), current_user, current_schemas(true),
 SELECT max(version) FROM public.schema_migrations;
 ```
 
-For a failed migration or credential bootstrap, check the migration Secret, database privileges, embedding width and active root credential. Fix the underlying issue before restarting. A pod rollback does not undo committed migrations. For interrupted credential delivery, use [bootstrap recovery](../../docs/operations.md#3-bootstrap-and-credentials).
+For a failed migration or credential bootstrap, check the migration connection string, database privileges, embedding width and active root credential. Fix the underlying issue before restarting. A pod rollback does not undo committed migrations. For interrupted credential delivery, use [bootstrap recovery](../../docs/operations.md#3-bootstrap-and-credentials).
 
 **Upgrading an existing installation?** To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification. Back up PostgreSQL, drain work and stop the old replicas. Keep the database, active root key and embedding settings. Start the new API, wait for readiness, then start the worker.

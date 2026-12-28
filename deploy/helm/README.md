@@ -4,7 +4,7 @@
 
 ## Overview
 
-Chart 0.3.0 runs OAM 0.3.11 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. Only the migration Job receives the migration login. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
+Chart 0.3.0 runs OAM 0.3.11 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. A separate Job runs migrations. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
 
 | Choose a migration method | When to use it | How it starts |
 | --- | --- | --- |
@@ -17,15 +17,24 @@ Use Helm 3 and kubectl with Kubernetes 1.27+ and topology spread label matching.
 
 1. Prepare [PostgreSQL and the namespace](../k8s/kubernetes.md#1-prepare-postgresql-and-the-namespace). Use PostgreSQL 16+ with pgvector 0.8.x. Use a direct or session-pooled connection to the same writable database for all four DSNs.
 2. Before installation, have the DBA [create any missing group roles and grant runtime access](../k8s/deploy.md#1-prepare-postgresql). Use a separate migration login with authority to manage group memberships. The Job starts before Helm creates the application resources.
-3. Create the [Secrets](../k8s/kubernetes.md#2-configure-external-services-and-values) in the release namespace. The table below lists the expected names. Supply your actual embedding width before the first migration.
+3. When both the API and worker can hold every credential, we recommend one `oam-secrets` Secret in the release namespace. Include the four DSNs, root key and model fields in [section 3](#3-configure-the-chart). Reuse the active root key for an existing database. Both workloads receive every field through `envFrom`, including the migration login and root key. If only the Job may receive the migration login, create the separate Secrets under their default names, put only model settings in the model Secret and skip the `secrets` block below.
 
-[values-example.yaml](values-example.yaml) enables automatic migration and uses per-user keys and 1,024-dimensional text embeddings. Run the commands below as written if these settings match your deployment. Otherwise, copy the example outside the chart directory and pass your copy with `-f`. For a single node, set both replica counts to 1. The [single-node guide](../k8s/kubernetes-single-node.md) also covers shared-key access and Inspector sign-in.
+Copy [values-example.yaml](values-example.yaml) outside the chart to `$HOME/oam-values.yaml` and add this top-level block. The example enables automatic migration, keeps per-user sign-in and uses 1,024-dimensional text embeddings. Match the embedding width before the first migration. The [single-node example](../k8s/kubernetes-single-node.md) uses shared-key access and a separate Inspector web key.
+
+```yaml
+secrets:
+  migration: oam-secrets
+  apiDatabase: oam-secrets
+  workerDatabase: oam-secrets
+  models: oam-secrets
+  inspector: ""
+```
 
 ```bash
 (
   set -euo pipefail
-  helm lint --strict deploy/helm -f deploy/helm/values-example.yaml
-  helm upgrade --install oam deploy/helm --namespace oam -f deploy/helm/values-example.yaml --wait --timeout 32m
+  helm lint --strict deploy/helm -f "$HOME/oam-values.yaml"
+  helm upgrade --install oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --wait --timeout 32m
   kubectl -n oam rollout status deployment/oam-api --timeout=5m
   kubectl -n oam rollout status deployment/oam-worker --timeout=5m
 )
@@ -45,7 +54,7 @@ In another terminal, check `http://127.0.0.1:17333/health/ready` for `ready=true
 
 ## 3. Configure the chart
 
-Keep credentials in existing Secrets. The Job and workloads share the same effective operator YAML.
+Keep credential values in Kubernetes. The chart requires all four DSN keys even with one Secret. Leave `secrets.inspector` empty for `api_key` mode and omit `OAM_WEB_ACCESS_KEY`. Setting it to a Secret name selects shared-key access with a separate web key. The Job receives only the migration DSN, root key and, when enabled, web key.
 
 | Value | Default | Operator action |
 | --- | --- | --- |

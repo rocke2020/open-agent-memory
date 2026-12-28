@@ -6,11 +6,11 @@ Deploy the standard OAM image as two API pods and two worker pods. The API serve
 
 **API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
-For a console deployment with automatic migration during API startup, use the [0.3.11 native Kubernetes manifests](README.md). The Helm procedure below keeps migration credentials in a separate Job.
+For a console deployment with automatic migration during API startup, use the [0.3.11 native Kubernetes manifests](README.md). Helm runs migrations in a separate Job.
 
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 
-This guide uses a manual Job so the DBA can grant roles after migration. If the DBA can pre-grant the runtime roles, follow [automatic migration with Helm](../helm/README.md#1-install-with-an-automatic-migration-job) instead of the manual Job in section 3. In either case, only the Job receives the migration login.
+This guide uses a manual Job so the DBA can grant roles after migration. If the DBA can pre-grant the runtime roles, follow [automatic migration with Helm](../helm/README.md#1-install-with-an-automatic-migration-job) instead of the manual Job in section 3.
 
 ## 1. Prepare PostgreSQL and the namespace
 
@@ -29,20 +29,30 @@ If the namespace is managed by your platform team, use that existing object. All
 
 ## 2. Configure external services and values
 
-Have your secret manager create these Secrets in the same namespace. Helm values contain the object names. Keep passwords, DSNs and keys in the Secrets.
+For the simplest setup, create one `oam-secrets` Secret in the release namespace **only if both runtime workloads can hold every credential**. The API and worker receive the entire Secret through `envFrom`, including the migration login and root key. The manual Job receives only the migration DSN and root key in this example. Keep credentials out of Helm values.
 
-| Secret | Required keys | Consumer |
-| --- | --- | --- |
-| `oam-migration` | `OAM_MIGRATION_DSN`, `OAM_ROOT_API_KEY` | Explicit migration Job |
-| `oam-api-db` | `OAM_API_DSN` | API pods |
-| `oam-worker-db` | `OAM_WORKER_QUEUE_DSN`, `OAM_WORKER_CONTENT_DSN` | Worker pods |
-| `oam-models` | `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY`, `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY` | API and worker pods |
+| Purpose | Keys in `oam-secrets` |
+| --- | --- |
+| Migration and bootstrap | `OAM_MIGRATION_DSN`, `OAM_ROOT_API_KEY` |
+| API and worker | `OAM_API_DSN`, `OAM_WORKER_QUEUE_DSN`, `OAM_WORKER_CONTENT_DSN` |
+| Models | `OAM_EMBEDDING_URL`, `OAM_EMBEDDING_MODEL`, `OAM_EMBEDDING_KEY`, `VLM_BASE_URL`, `VLM_MODEL`, `VLM_API_KEY` |
 
-Use separate database logins for API, worker queue and worker content. Each DSN uses the form `postgresql://LOGIN:URI_ENCODED_PASSWORD@DB_HOST:5432/oam?sslmode=require` by default. Generate a random root API key, for example with `openssl rand -hex 24`, and keep it in the company’s administrator vault to manage users and run later migrations. Put only model settings in `oam-models` because all its entries are passed to both runtime workloads.
+Use separate database logins for migration, API, worker queue and worker content. Each DSN uses the form `postgresql://LOGIN:URI_ENCODED_PASSWORD@DB_HOST:5432/oam?sslmode=require`. Generate a root key for a fresh database with `openssl rand -hex 24` and store it securely. Reuse the active root key for an existing database.
+
+Copy [values-example.yaml](../helm/values-example.yaml) to `$HOME/oam-values.yaml`. Add this top-level block to keep per-user authentication. Leave out `OAM_WEB_ACCESS_KEY`. If only the Job may receive the migration login, skip this block and use the [default split Secrets](../helm/README.md#3-configure-the-chart) with only model settings in `oam-models`.
+
+```yaml
+secrets:
+  migration: oam-secrets
+  apiDatabase: oam-secrets
+  workerDatabase: oam-secrets
+  models: oam-secrets
+  inspector: ""
+```
 
 Set `OAM_EMBEDDING_URL` to your provider’s protocol base URL, for example `https://embed.example.com/v1`. The default protocol appends `/embeddings`. Supply the provider’s exact model ID and configure the vector width the provider actually returns. Use `VLM_BASE_URL`, `VLM_MODEL` and `VLM_API_KEY` for the generation endpoint used to learn from source material. A text-only embedding endpoint can work with an image-capable generation endpoint. Enable image embeddings only if the configured embedding protocol and model support image inputs in the same vector space. [Model and vector configuration](../../docs/operations.md#1-configuration)
 
-Use [values-example.yaml](../helm/values-example.yaml) for two API and two worker replicas with 1,024-dimensional text embeddings. This guide runs the migration manually, so every Helm command overrides the example with `--set migration.hooks=false`. If your embedding width or image reference differs, copy the file outside the chart directory, edit it before the first migration and pass the same copy to every command with `-f`.
+The example runs two API and two worker replicas with 1,024-dimensional text embeddings. Adjust your copy before the first migration and use it throughout. The commands below disable automatic hooks with `--set migration.hooks=false`.
 
 In 0.3.9, `oamConfig.resource.library_modalities: [text]` restricts image uploads in both the Inspector and API without changing the embedding capabilities. For an embedding endpoint with no authentication, set `oamConfig.models.embedding.api_key_env: null` and omit `OAM_EMBEDDING_KEY`. For multimodal providers, configure the binding with `capabilities: [embeddings, image_embeddings]` and set `oamConfig.resource.library_modalities: [text, image]` to allow image uploads. Validate image/PDF indexing against that endpoint. Use the same values and image for migration, API and workers. Keep the embedding model, prefixes and dimensions consistent for an existing database. To change dimensions, create a new database and reindex the originals there. A model change can also require re-embedding when the dimensions match.
 
@@ -54,7 +64,7 @@ For this manual path, leave `migration.hooks` off. Run the migration separately 
 (
   set -euo pipefail
   migration_job=oam-migrate-0311-1
-  helm template oam deploy/helm --namespace oam -f deploy/helm/values-example.yaml --set migration.hooks=false \
+  helm template oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --set migration.hooks=false \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
     | kubectl -n oam create -f -
   kubectl -n oam wait --for=condition=complete --timeout=30m "job/$migration_job"
@@ -79,8 +89,8 @@ Install the API and worker workloads after migration and grants. The API Service
 ```bash
 (
   set -euo pipefail
-  helm lint --strict deploy/helm -f deploy/helm/values-example.yaml --set migration.hooks=false
-  helm upgrade --install oam deploy/helm --namespace oam -f deploy/helm/values-example.yaml --set migration.hooks=false \
+  helm lint --strict deploy/helm -f "$HOME/oam-values.yaml" --set migration.hooks=false
+  helm upgrade --install oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --set migration.hooks=false \
     --wait --timeout 10m
   kubectl -n oam rollout status deployment/oam-api --timeout=5m
   kubectl -n oam rollout status deployment/oam-worker --timeout=5m
@@ -115,6 +125,6 @@ Run the following with the expected HTTPS address in `OAM_BASE_URL`. Confirm the
 - The API waits five seconds before shutdown to give Kubernetes Service endpoint changes time to propagate. Test this window with the company’s ingress or gateway and reuse the same idempotency key when a write response is ambiguous. [Pod termination flow](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#pod-termination-flow)
 - Track API readiness and latency, worker restarts, queued operation age and failures, database connections and provider errors. Each worker claims durable work through PostgreSQL. A replacement can resume after the old lease expires. A provider may still charge for work sent by an interrupted pod. Keep `worker.terminationGracePeriodSeconds` greater than OAM’s `lease.shutdown_seconds` to allow drains. [Worker leases and recovery](../../docs/operations.md#4-limits-and-failure-ownership)
 - Size API and worker pods from observed load. Keep separate pools and allow rollout connection headroom. Change database-wide capacity through the documented `oam model-permits configure` procedure with all API and worker processes stopped. Use identical effective shared settings in all replicas. [Deployment capacity and limits](../../docs/operations.md#4-limits-and-failure-ownership)
-- Rotate database and model credentials in the secret manager, then roll the affected pods so new processes read the updated values. For example, `kubectl -n oam rollout restart deployment/oam-api deployment/oam-worker` reloads model credentials for both roles. For configuration changes, use `helm upgrade`. Operator YAML changes trigger a pod rollout. Verify the same retain and recall flow after rotation.
+- After rotating any field in the shared Secret, roll both workloads to refresh their environments. For example, `kubectl -n oam rollout restart deployment/oam-api deployment/oam-worker` reloads model credentials for both roles. For configuration changes, use `helm upgrade`. Operator YAML changes trigger a pod rollout. Verify the same retain and recall flow after rotation.
 - Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`, supply a custom CA mount at the `sslrootcert` path for the API, worker and any migration Job or hook. Only switch the DSNs to `sslmode=require` and remove `sslrootcert` if you accept connections without hostname verification.
 - Before a schema-changing upgrade, review release notes and rehearse from a restored copy. Block writes, drain accepted work, back up PostgreSQL, and stop both old workloads. With automatic hooks, use `kubectl -n oam scale deployment/oam-api deployment/oam-worker --replicas=0` to stop the old workloads. A Helm upgrade runs its pre-upgrade Job before applying replica changes. Confirm `kubectl -n oam get pods -l app.kubernetes.io/instance=oam` shows no application pods, including terminating pods. For the manual path, run the explicit Job with the new release image and values before upgrading. For automatic migration, run the [Helm upgrade](../helm/README.md#1-install-with-an-automatic-migration-job) with hooks enabled and the desired replica counts. Verify readiness and an existing citation before reopening traffic. A Helm rollback only restores Kubernetes resources. Plan a tested database restore or use a compatible application version if you must roll back after a migration. [OAM release notes](../../docs/releases/README.md)
