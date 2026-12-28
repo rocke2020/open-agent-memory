@@ -379,6 +379,10 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 ### `database` 字段
 
+在托管 PostgreSQL 上使用**全新独立数据库**时，给 API、worker 和迁移命令设置同一个密钥变量 `OAM_DATABASE_URL`。普通登录账号只需能连接数据库并对当前模式 `public` 有 `USAGE, CREATE` 权限。请提前在该模式安装 pgvector 0.8.x。无需 `CREATEROLE`、`SUPERUSER`、`BYPASSRLS` 或预建 OAM 角色。运行 `oam migrate`，或在 API 设置 `OAM_DATABASE_MIGRATE_ON_STARTUP=true`。模型与认证配置保持不变。
+
+该账号拥有全部 OAM 对象。租户和用户隔离依赖应用层授权和查询条件。持有数据库凭据的人可以访问所有租户。变量名 `OAM_DATABASE_URL` 会为所有角色选择单账号模式。若旧版 YAML 仅为某个角色使用此变量名，请在升级前同时修改变量名及 YAML 中的引用。请勿同时设置四个分角色 DSN，并保持 `database.require_rls` 为 false。已有分角色数据库须沿用原配置，迁移校验和会阻止原地切换。普通账号仍无法运行特权运维命令 `oam l2-hold`、`oam l2-index` 和 `oam vector-indexes`。
+
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
 | `database` | 对象 | 映射 | 嵌套设置，子字段见下方。 |

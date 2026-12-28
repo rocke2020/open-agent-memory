@@ -10,7 +10,13 @@ Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.10`. If you use a m
 
 ## 1. Prepare PostgreSQL
 
-Use a dedicated UTF-8 database with PostgreSQL 16+ and pgvector 0.8.x. The sample uses 2,048 dimensions and requires halfvec HNSW. Point all four connection strings (DSNs) at the same writable database through direct or session-pooled connections.
+Use a dedicated UTF-8 database with PostgreSQL 16+ and pgvector 0.8.x. The sample uses 2,048 dimensions and requires halfvec HNSW. Use direct or session-pooled connections to a writable database.
+
+**Single login for a new managed database (source build).** Use an image built from this checkout for both workloads. The published 0.3.10 image predates this option. Follow the [single-login requirements](../../configs/README.md#database-fields) and create one `oam-db` Secret containing only `OAM_DATABASE_URL`. In `api.yaml`, remove the `OAM_MIGRATION_DSN` and `OAM_API_DSN` entries and add `- secretRef: {name: oam-db}` under `envFrom`. In `worker.yaml`, replace `oam-worker-db` with `oam-db`. Keep the model and Inspector Secrets. Skip the role grants and three database Secrets below. The API migrates on startup. Direct database access has no tenant isolation.
+
+**Role-separated installation (supplied manifests).**
+
+Point all four connection strings (DSNs) at that database.
 
 1. **Migration login** — Use it only for `OAM_MIGRATION_DSN`. It must manage roles and memberships, create and alter database objects, transfer function ownership and bypass row-level security (RLS) during backfills. Have the DBA install `vector` if this login cannot.
 2. **Group roles** — Check existing cluster-wide roles and create only the missing groups below. Use the migration login or give it membership administration rights.
@@ -60,7 +66,7 @@ Edit the environment variables under `data` in the `oam-config` ConfigMap at the
 | --- | --- | --- |
 | `OAM_AUTH_MODE` | `standalone` | Inspector uses a separate web key and trusted backends use the root key. |
 | `OAM_DATABASE_MIGRATE_ON_STARTUP` | `true` | Only the API migrates and initializes credentials. |
-| `OAM_DATABASE_REQUIRE_RLS` | `false` | Sets `database.require_rls: false`. Set it to `true` to [require forced RLS at startup](../../docs/authentication.md#runtime-row-level-security). PostgreSQL applies its policies according to the runtime role. |
+| `OAM_DATABASE_REQUIRE_RLS` | `false` | Sets `database.require_rls: false`. Only role-separated installations can set it to `true` to [require forced RLS at startup](../../docs/authentication.md#runtime-row-level-security). PostgreSQL applies its policies according to the runtime role. |
 | `OAM_WORKER_EMBEDDED_ENABLED` | `false` | Deploy the dedicated worker after the API is ready. |
 | `OAM_EMBEDDING_DIMENSIONS` | `2048` | Confirm the actual output width before the first migration fixes it in the database. |
 | `OAM_EMBEDDING_PROTOCOL` | `kinfra_multimodal` | Supply the base URL in `OAM_EMBEDDING_URL`. OAM appends `/embeddings/multimodal`. |
@@ -76,14 +82,15 @@ Use a generation model that accepts text and images. The example embedding model
 3. Import [worker.yaml](worker.yaml) with arguments `[worker]`. Check the API and worker `database_startup` logs for `require_rls=false` by default. If you enabled the check, verify `require_rls=true` and `rls_active_tables = rls_content_tables > 0` for both processes. The worker never runs migrations. Scale replicas after the first successful startup. PostgreSQL serializes concurrent API migrations and first-credential initialization.
 4. Route the internal gateway to `oam-api:17333`. Preserve `Host` and `Authorization`, forward the HTTPS scheme and configure `FORWARDED_ALLOW_IPS` on the API for trusted proxy addresses. Keep the service private. Restart affected pods after changing the ConfigMap, Secrets or a custom operator file.
 
-For kubectl, run the Bash commands from the repository root. Check the context and set `NS` to your existing namespace. Confirm the five Secrets exist before applying the API. Stop on any error.
+For kubectl, run the Bash commands from the repository root. Check the context and set `NS` to your existing namespace. For single-login deployments, replace the `db_secrets` line with `db_secrets=(oam-db)`. Confirm all listed Secrets exist before applying the API. Stop on any error.
 
 ```bash
 NS=oam
+db_secrets=(oam-migration oam-api-db oam-worker-db)
 (
   set -euo pipefail
   kubectl config current-context
-  kubectl -n "$NS" get secret oam-migration oam-api-db oam-worker-db oam-inspector oam-models -o name
+  kubectl -n "$NS" get secret "${db_secrets[@]}" oam-inspector oam-models -o name
 )
 ```
 

@@ -379,6 +379,10 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 
 ### `database` fields
 
+For a **new dedicated database** on managed PostgreSQL, set one secret `OAM_DATABASE_URL` on the API, worker and migration command. Use a normal login with `USAGE, CREATE` on the current schema `public` and pgvector 0.8.x preinstalled there. No `CREATEROLE`, `SUPERUSER`, `BYPASSRLS` or pre-created OAM roles are needed. Run `oam migrate` or set `OAM_DATABASE_MIGRATE_ON_STARTUP=true` on the API. Keep model and authentication settings as usual.
+
+The login owns all OAM objects. Tenant and user isolation relies on application authorization and scoped queries. Anyone with this database credential can access all tenants. The name `OAM_DATABASE_URL` selects this layout for every role. If an older YAML file uses that name for just one DSN, rename the variable and its YAML reference before upgrading. Leave the four role-specific DSNs unset and `database.require_rls` false. Existing role-based databases must keep their original configuration. Migration checksums prevent switching layouts in place. The privileged maintenance commands `oam l2-hold`, `oam l2-index` and `oam vector-indexes` remain unavailable to this ordinary login.
+
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |
 | `database` | object | mapping | Nested settings. Child fields follow. |

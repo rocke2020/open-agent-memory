@@ -293,6 +293,9 @@ class LeaseConfig(FrozenModel):
     shutdown_seconds: PositiveInt
 
 
+SINGLE_OWNER_URL = "OAM_DATABASE_URL"
+
+
 class DatabaseConfig(FrozenModel):
     migrate_on_startup: bool
     require_rls: bool
@@ -721,6 +724,26 @@ def load_config(
         config = OAMConfig.model_validate(effective_values)
     except ValidationError as exc:
         raise ConfigurationError(str(exc)) from exc
+    if SINGLE_OWNER_URL in runtime_environment:
+        if not runtime_environment[SINGLE_OWNER_URL].strip():
+            raise ConfigurationError("OAM_DATABASE_URL cannot be blank")
+        db = config.database
+        fields = (
+            "migration_dsn_env",
+            "api_dsn_env",
+            "worker_queue_dsn_env",
+            "worker_content_dsn_env",
+        )
+        if db.require_rls or any(
+            runtime_environment.get(getattr(db, field)) and getattr(db, field) != SINGLE_OWNER_URL
+            for field in fields
+        ):
+            raise ConfigurationError(
+                "OAM_DATABASE_URL requires require_rls=false and no role-specific DSNs"
+            )
+        config = config.model_copy(
+            update={"database": db.model_copy(update=dict.fromkeys(fields, SINGLE_OWNER_URL))}
+        )
     if not legacy_images and config.resource_page_embeddings_enabled:
         raise ConfigurationError(
             "Remove resource.enable_img_embedding or resource.index_page_embeddings. "

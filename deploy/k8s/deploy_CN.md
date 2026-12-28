@@ -10,7 +10,13 @@
 
 ## 1. DBA 准备 PostgreSQL
 
-使用独立的 UTF-8 数据库、PostgreSQL 16 及以上版本和 pgvector 0.8.x。示例采用 2048 维向量，需支持 halfvec HNSW。四个连接串（DSN）都指向同一可写数据库，使用直连或会话级连接池。
+使用独立的 UTF-8 数据库、PostgreSQL 16 及以上版本和 pgvector 0.8.x。示例采用 2048 维向量，需支持 halfvec HNSW。使用直连或会话级连接池连接可写数据库。
+
+**托管新库使用单账号（源码构建）。** 两个工作负载都使用当前源码构建的镜像。已发布的 0.3.10 镜像尚不支持此选项。按[单账号要求](../../configs/README_CN.md#database-字段)准备数据库，创建只含 `OAM_DATABASE_URL` 的 Secret `oam-db`。在 `api.yaml` 删除 `OAM_MIGRATION_DSN` 和 `OAM_API_DSN` 两项，在 `envFrom` 下增加 `- secretRef: {name: oam-db}`。在 `worker.yaml` 将 `oam-worker-db` 换成 `oam-db`。保留模型和 Inspector 密钥，跳过下方角色授权和三个数据库 Secret。API 启动时自动迁移。直接使用数据库凭据访问时没有租户隔离。
+
+**分角色部署（随附清单）。**
+
+四个连接串（DSN）都指向该数据库。
 
 1. **迁移账号**仅用于 `OAM_MIGRATION_DSN`。该账号需要创建角色、分配成员关系、建改数据库对象、转移函数所有权以及回填时绕过行级安全（RLS）的权限。若无法创建 `vector` 扩展，请 DBA 预装。
 2. **组角色**由整个 PostgreSQL 集群共享。先核对已有角色，再用迁移账号创建下方缺失的组，或授予迁移账号相应的成员管理权限。
@@ -60,7 +66,7 @@ DSN 默认格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=r
 | --- | --- | --- |
 | `OAM_AUTH_MODE` | `standalone` | Inspector 使用独立网页密钥，可信后端使用管理员密钥。 |
 | `OAM_DATABASE_MIGRATE_ON_STARTUP` | `true` | 仅 API 执行迁移并初始化凭据。 |
-| `OAM_DATABASE_REQUIRE_RLS` | `false` | 对应 `database.require_rls: false`。如需在启动时[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)，改为 `true`。PostgreSQL 按运行期角色执行已有策略。 |
+| `OAM_DATABASE_REQUIRE_RLS` | `false` | 对应 `database.require_rls: false`。仅分角色部署可设为 `true`，在启动时[强制检查 RLS](../../docs/zh/authentication.md#运行期行级安全)。PostgreSQL 按运行期角色执行已有策略。 |
 | `OAM_WORKER_EMBEDDED_ENABLED` | `false` | API 就绪后启动独立工作进程。 |
 | `OAM_EMBEDDING_DIMENSIONS` | `2048` | 首次迁移会固定数据库中的向量维数，请事先确认服务实际输出的维数。 |
 | `OAM_EMBEDDING_PROTOCOL` | `kinfra_multimodal` | `OAM_EMBEDDING_URL` 填基础地址，OAM 追加 `/embeddings/multimodal`。 |
@@ -76,14 +82,15 @@ DSN 默认格式为 `postgresql://LOGIN:ENCODED_PASSWORD@HOST:5432/oam?sslmode=r
 3. 导入 [worker.yaml](worker.yaml)，参数为 `[worker]`。检查 API 和工作进程的 `database_startup` 日志，默认均应显示 `require_rls=false`。若启用强制检查，确认两者均为 `require_rls=true` 且 `rls_active_tables = rls_content_tables > 0`。工作进程不执行迁移。首次启动成功后再扩容，多个 API 副本同时启动时 PostgreSQL 会串行处理迁移和首次凭据初始化。
 4. 内网网关转发至 `oam-api:17333`，保留 `Host`、`Authorization` 并转发原始 HTTPS 协议。在 API 上设置 `FORWARDED_ALLOW_IPS` 指定可信代理地址。避免将服务直接暴露到公网。修改 ConfigMap、Secret 或自定义运维文件后重建相关 Pod。
 
-使用 kubectl 时，在仓库根目录用 Bash 执行以下命令。先确认集群上下文，将 `NS` 设为已有命名空间。确认五个 Secret 已存在后再导入 API。任一步失败都应暂停。
+使用 kubectl 时，在仓库根目录用 Bash 执行以下命令。先确认集群上下文，将 `NS` 设为已有命名空间。单账号部署时将 `db_secrets` 一行替换为 `db_secrets=(oam-db)`。确认所列 Secret 都已存在后再导入 API。任一步失败都应暂停。
 
 ```bash
 NS=oam
+db_secrets=(oam-migration oam-api-db oam-worker-db)
 (
   set -euo pipefail
   kubectl config current-context
-  kubectl -n "$NS" get secret oam-migration oam-api-db oam-worker-db oam-inspector oam-models -o name
+  kubectl -n "$NS" get secret "${db_secrets[@]}" oam-inspector oam-models -o name
 )
 ```
 

@@ -20,7 +20,7 @@ SELECT count(*), count(*) FILTER (WHERE pg_catalog.row_security_active(t.oid)),
 FROM pg_catalog.pg_class t
 JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
 JOIN pg_catalog.pg_roles login ON login.rolname=session_user
-JOIN pg_catalog.pg_roles content_role ON content_role.rolname='oam_content'
+LEFT JOIN pg_catalog.pg_roles content_role ON content_role.rolname='oam_content'
 WHERE n.nspname='public' AND t.relkind IN ('r','p')
   AND (pg_catalog.has_table_privilege(content_role.oid, t.oid, 'SELECT,INSERT,UPDATE,DELETE')
        OR pg_catalog.has_table_privilege(t.oid, 'SELECT,INSERT,UPDATE,DELETE'))

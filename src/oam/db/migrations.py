@@ -14,8 +14,15 @@ from time import monotonic
 
 import psycopg
 
-from oam.config import MAX_EMBEDDING_DIMENSIONS, ConfigurationError, OAMConfig, load_config
+from oam.config import (
+    MAX_EMBEDDING_DIMENSIONS,
+    SINGLE_OWNER_URL,
+    ConfigurationError,
+    OAMConfig,
+    load_config,
+)
 from oam.db.ann import HALFVEC_HNSW_MAX, VECTOR_HNSW_MAX
+from oam.db.single_owner import single_owner_sql
 from oam.paths import default_config_path, default_migration_directory
 from oam.startup import validate_startup_environment
 
@@ -93,7 +100,11 @@ def _check_dimensions(cursor, dimensions: int) -> None:
 
 
 def apply_migrations(
-    dsn: str, directory: str | Path, *, embedding_dimensions: int | None = None
+    dsn: str,
+    directory: str | Path,
+    *,
+    embedding_dimensions: int | None = None,
+    single_owner: bool = False,
 ) -> int:
     """Apply each new migration and reject checksum drift in applied versions."""
     planned = load_migrations(directory)
@@ -113,6 +124,10 @@ def apply_migrations(
         connection.cursor() as cursor,
     ):
         cursor.execute("SELECT pg_advisory_xact_lock(hashtext('open-agent-memory:migrations'))")
+        if single_owner:
+            cursor.execute("SELECT current_schema()")
+            if cursor.fetchone() != ("public",):
+                raise MigrationError("OAM_DATABASE_URL requires public as the current schema")
         cursor.execute("SELECT to_regclass('public.schema_migrations')")
         registry_exists = cursor.fetchone()[0] is not None
         applied: dict[int, str] = {}
@@ -126,9 +141,16 @@ def apply_migrations(
             _check_dimensions(cursor, embedding_dimensions)
 
         for migration in planned:
+            source = None
+            checksum = migration.sha256
+            if single_owner:
+                source = single_owner_sql(
+                    migration.version, migration.path.read_text(encoding="utf-8")
+                )
+                checksum = hashlib.sha256(source.encode()).hexdigest()
             recorded = applied.get(migration.version)
             if recorded is not None:
-                if recorded != migration.sha256:
+                if recorded != checksum:
                     legacy_v12 = (
                         migration.version == 12
                         and migration.name == "asserted_resource_grants"
@@ -155,24 +177,32 @@ def apply_migrations(
             dimensions = embedding_dimensions
             if (migration.version, migration.name) == (2, "indexing_recall"):
                 dimensions = min(dimensions, VECTOR_HNSW_MAX)
-            statement = migration.path.read_text(encoding="utf-8").replace(
-                "__OAM_EMBEDDING_DIMENSIONS__", str(dimensions)
-            )
-            if (migration.version, migration.name) in {
-                (61, "japanese_korean_lexical"),
-                (62, "chinese_lexical"),
-            }:
-                from oam.retrieval.fts import HAN, KANA_OR_HANGUL
+            if source is None:
+                source = migration.path.read_text(encoding="utf-8")
+            statement = source.replace("__OAM_EMBEDDING_DIMENSIONS__", str(dimensions))
+            try:
+                if (migration.version, migration.name) in {
+                    (61, "japanese_korean_lexical"),
+                    (62, "chinese_lexical"),
+                }:
+                    from oam.retrieval.fts import HAN, KANA_OR_HANGUL
 
-                cursor.execute(statement.rstrip().removesuffix("__OAM_REFRESH_SCRIPT_TERMS__"))
-                script = KANA_OR_HANGUL if migration.version == 61 else HAN
-                _refresh_script_terms(connection, script.pattern)
-            else:
-                cursor.execute(statement)
-            cursor.execute(
-                "INSERT INTO schema_migrations (version, name, sha256) VALUES (%s, %s, %s)",
-                (migration.version, migration.name, migration.sha256),
-            )
+                    cursor.execute(statement.rstrip().removesuffix("__OAM_REFRESH_SCRIPT_TERMS__"))
+                    script = KANA_OR_HANGUL if migration.version == 61 else HAN
+                    _refresh_script_terms(connection, script.pattern)
+                else:
+                    cursor.execute(statement)
+                cursor.execute(
+                    "INSERT INTO schema_migrations (version, name, sha256) VALUES (%s, %s, %s)",
+                    (migration.version, migration.name, checksum),
+                )
+            except psycopg.Error as error:
+                print(
+                    f"migration={migration.version:04d} sqlstate={error.sqlstate or 'unknown'} "
+                    f"error={type(error).__name__}",
+                    file=sys.stderr,
+                )
+                raise
             applied_count += 1
         if has_vectors and 2 not in applied:
             _check_dimensions(cursor, embedding_dimensions)
@@ -252,10 +282,13 @@ def _migrate(config: OAMConfig) -> int:
             dsn,
             default_migration_directory(),
             embedding_dimensions=config.index.embedding_dimensions,
+            single_owner=dsn_environment_name == SINGLE_OWNER_URL,
         )
         return _bootstrap(config, dsn, configured_root)
-    except (MigrationError, OSError, psycopg.Error):
-        print("PostgreSQL migration failed", file=sys.stderr)
+    except (MigrationError, OSError, psycopg.Error) as error:
+        # Never include driver messages, query text, DSNs or credential values.
+        detail = str(error) if isinstance(error, MigrationError) else type(error).__name__
+        print(f"PostgreSQL migration failed ({detail})", file=sys.stderr)
         return 1
 
 

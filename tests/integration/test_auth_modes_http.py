@@ -40,10 +40,13 @@ def isolated_auth_database(synthetic_model_environment):
     return empty_auth_database
 
 
+@pytest.mark.parametrize("single_owner", [False, True])
 async def test_api_migrates_empty_database_before_capacity_and_preserves_root_on_restart(
-    synthetic_model_environment, monkeypatch, tmp_path
+    synthetic_model_environment, monkeypatch, tmp_path, single_owner, request
 ):
-    empty_auth_database = _empty_auth_database()
+    empty_auth_database = (
+        request.getfixturevalue("managed_database") if single_owner else _empty_auth_database()
+    )
     path = tmp_path / "operator.yaml"
     path.write_text(
         "auth: {mode: standalone}\n"
@@ -54,8 +57,11 @@ async def test_api_migrates_empty_database_before_capacity_and_preserves_root_on
     monkeypatch.setenv("OAM_ROOT_API_KEY", root)
     monkeypatch.setenv("OAM_WEB_ACCESS_KEY", uuid4().hex)
     monkeypatch.delenv("OAM_BOOTSTRAP_OUTPUT", raising=False)
-    monkeypatch.setenv("TEST_OPERATOR_DSN", empty_auth_database)
-    monkeypatch.setenv("OAM_API_DSN", make_conninfo(empty_auth_database, options="-c role=oam_api"))
+    if not single_owner:
+        monkeypatch.setenv("TEST_OPERATOR_DSN", empty_auth_database)
+        monkeypatch.setenv(
+            "OAM_API_DSN", make_conninfo(empty_auth_database, options="-c role=oam_api")
+        )
     for _ in range(2):
         app = create_app(path, bind_host="0.0.0.0")
         async with (
@@ -204,11 +210,13 @@ async def _indexing_worker(config, models):
 
 
 @pytest.mark.parametrize("mode", ["none", "shared_key", "api_key"])
-@pytest.mark.parametrize("require_rls", [False, True], ids=["root-dsn", "restricted-dsn"])
+@pytest.mark.parametrize("deployment", ["root-dsn", "restricted-dsn", "single-owner"])
 async def test_runtime_isolation_with_and_without_rls(
-    isolated_auth_database, monkeypatch, tmp_path, mode, require_rls
+    request, synthetic_model_environment, monkeypatch, tmp_path, mode, deployment
 ):
-    dsn = isolated_auth_database
+    require_rls = deployment == "restricted-dsn"
+    single_owner = deployment == "single-owner"
+    dsn = request.getfixturevalue("managed_database" if single_owner else "isolated_auth_database")
     path = tmp_path / "oam.yaml"
     path.write_text(
         yaml.safe_dump(
@@ -227,13 +235,15 @@ async def test_runtime_isolation_with_and_without_rls(
         root = f"test-root-{uuid4().hex}"
         roots = [root]
         monkeypatch.setenv("OAM_ROOT_API_KEY", root)
-    monkeypatch.setenv("OAM_MIGRATION_DSN", dsn)
+    if not single_owner:
+        monkeypatch.setenv("OAM_MIGRATION_DSN", dsn)
     assert migrate_from_environment(path) == 0
     if mode != "none":
         roots.append(_create_tenant(dsn)[1])
     runtime_dsn = _runtime_login(dsn) if require_rls else dsn
-    for name in ("OAM_API_DSN", "OAM_WORKER_QUEUE_DSN", "OAM_WORKER_CONTENT_DSN"):
-        monkeypatch.setenv(name, runtime_dsn)
+    if not single_owner:
+        for name in ("OAM_API_DSN", "OAM_WORKER_QUEUE_DSN", "OAM_WORKER_CONTENT_DSN"):
+            monkeypatch.setenv(name, runtime_dsn)
     with psycopg.connect(runtime_dsn) as connection:
         assert connection.execute("SELECT row_security_active('public.memories')").fetchone() == (
             require_rls,
