@@ -33,11 +33,11 @@ For either image, configure a generation endpoint that accepts text and image in
 Run from the repository root. For an existing installation, [keep your credentials and data volume](#upgrade-an-existing-deployment). For a first installation, pull the runtime image and copy the settings template.
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.12
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.13
 cp -n deploy/docker/.env.example deploy/docker/.env
 ```
 
-Compose uses `ghcr.io/rocke2020/open-agent-memory:0.3.12` by default. Set `OAM_IMAGE` to use a mirror or another image that supports [deployment environment overrides](../../configs/README.md#deployment-environment-overrides). For 0.3.9, use the [versioned Compose guide](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy).
+Compose uses `ghcr.io/rocke2020/open-agent-memory:0.3.13` by default. Set `OAM_IMAGE` to use a mirror or another image that supports [deployment environment overrides](../../configs/README.md#deployment-environment-overrides). For 0.3.9, use the [versioned Compose guide](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy).
 
 Fill `deploy/docker/.env` with independent random hexadecimal database passwords, a random root API key, and the configured generation/embedding endpoint, credential and model triplets. Generate each secret separately, for example with `openssl rand -hex 24`. Hexadecimal passwords avoid URI-escaping ambiguity in the example DSNs. The file is ignored by Git; keep it private. The root key manages users and cannot directly access their personal memory. Runtime services receive separate non-superuser API, queue and content credentials, not the database administrator password.
 
@@ -77,7 +77,7 @@ When a container stops, the worker stops claiming jobs and waits up to 90 second
 
 ### Upgrade an existing deployment
 
-Keep the existing PostgreSQL volume and Compose project name. If your private settings are still in `deploy/.env`, move that file to `deploy/docker/.env` or pass its existing path to `--env-file`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.12` in your private environment file, or remove a previous `OAM_IMAGE` override to use the new default. If you previously customized `oam.yaml`, carry those settings over as environment variables or mount the operator file through a Compose override. Preserve your existing embedding dimensions. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../../docs/operations.md#upgrading-an-operator-yaml).
+Keep the existing PostgreSQL volume and Compose project name. If your private settings are still in `deploy/.env`, move that file to `deploy/docker/.env` or pass its existing path to `--env-file`. Set `OAM_IMAGE=ghcr.io/rocke2020/open-agent-memory:0.3.13` in your private environment file, or remove a previous `OAM_IMAGE` override to use the new default. If you previously customized `oam.yaml`, carry those settings over as environment variables or mount the operator file through a Compose override. Preserve your existing embedding dimensions. If upgrading from v0.2.0, also apply the [shared recall configuration changes](../../docs/operations.md#upgrading-an-operator-yaml).
 
 Back up the database before upgrading. Use PostgreSQL 16 or later with pgvector for external databases. If you used identity headers, `dev` or `trusted`, verify collection ownership using the [authentication upgrade instructions](../../docs/operations.md#3-bootstrap-and-credentials). Let the old plugins and service finish delivering tenant-specific queued turns before removing tenant settings.
 
@@ -112,8 +112,8 @@ Keep at least one healthy API and worker available during rolling replacement. S
 The Dockerfile pins its multi-architecture Python base by digest. Update that digest deliberately and rerun both architecture checks when changing the base. On a Mac with Docker emulation enabled:
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.12-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.12-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.13-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.13-amd64 .
 ```
 
 Record which checks ran natively or under emulation. The manual candidate workflow exports an OCI archive without publishing it. A local image ID, an OCI manifest digest and a published registry digest are different identities; record the one actually tested. Candidate evidence and the opt-in public HTTP probe are described in [release evidence](../../docs/release-evidence.md). Source visibility, release uploads, registry publication and release-triggering pushes remain manual release actions after content review.
@@ -125,14 +125,14 @@ The `open-agent-memory-standalone` build bundles PostgreSQL 18 with pgvector, Em
 To build locally, you need Docker and a checkout of this repository. Build the standard base and standalone image from the same checkout, then copy the settings template.
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.12 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.12 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.12 .
+docker build --target runtime -t open-agent-memory:0.3.13 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.13 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.13 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
 Source builds select the PostgreSQL 18 minor version available from the configured package repository. The build accepts `DEBIAN_MIRROR` and `POSTGRESQL_APT_MIRROR` for mirrors of the same signed repositories and `GEMMA_ONNX` for a mirror of the checksum-pinned model files.
 
-Fill in your generation provider settings. For the default local setup, leave `OAM_ROOT_API_KEY` unset. To enable authentication on a fresh database, generate `OAM_ROOT_API_KEY` with `openssl rand -hex 24` before the first startup. Keep this key with the administrator or a trusted application that enforces collection access. It can open any collection in its tenant. For each personal agent, [issue a user key](../../docs/api.md#2-administration) with `POST /v1/users` for a new user or `POST /v1/credentials` with `user_id` for an existing user. Existing keyed databases retain API authentication. You can also set [a separate Inspector web key](../../docs/authentication.md#separate-inspector-sign-in) to let trusted users open all collections in the tenant without sharing the root key. Images built from the current source also let them create empty collections.
+Fill in your generation provider settings. For the default local setup, leave `OAM_ROOT_API_KEY` unset. To enable authentication on a fresh database, generate `OAM_ROOT_API_KEY` with `openssl rand -hex 24` before the first startup. Keep this key with the administrator or a trusted application that enforces collection access. It can open any collection in its tenant. For each personal agent, [issue a user key](../../docs/api.md#2-administration) with `POST /v1/users` for a new user or `POST /v1/credentials` with `user_id` for an existing user. Existing keyed databases retain API authentication. You can also set [a separate Inspector web key](../../docs/authentication.md#separate-inspector-sign-in) to let trusted users open all collections in the tenant without sharing the root key. They can also create empty collections.
 
 The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision graphs offline with ONNX Runtime on CPU. It returns normalized 768-dimensional vectors for text and PNG inputs and loads the vision graph when it first receives an image. Image Resource and PDF page indexing require the `image_embeddings` capability. The generation endpoint still handles generation and any configured vision extraction. [Pinned ONNX export](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
@@ -140,7 +140,7 @@ The bundled endpoint `embeddinggemma-2-onnx-q4` runs the 4-bit text and vision g
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.12
+  open-agent-memory-standalone:0.3.13
 ```
 
 The 120-second Docker timeout covers the entire container. The standalone entrypoint waits up to 90 seconds for the API and embedded worker together before stopping the remaining services. Drain work before replacing the container.

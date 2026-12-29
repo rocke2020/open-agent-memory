@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.12 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.12.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.13 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.13.md)。
 
 ## 1. 全局路由
 
@@ -29,7 +29,7 @@ HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户�
 
 OAM 忽略 `X-OAM-Tenant`、`X-OAM-User` 和 `X-OAM-Role`。例如，甲乙两家公司都可以有用户 `1001`。采用共享密钥时，应用须根据已认证的企业选择对应凭据，再根据会话权限设置路径或正文中的用户 ID。根密钥只保存在服务端。持有根密钥的个人可以选择该租户的其他用户。
 
-**尚未发布。** `POST /v1/collections` 接收 `{"user_id":"test-bank"}`，支持无密钥模式、共享根密钥和 Inspector 网页会话。它在调用方所属租户中创建带默认用户权限的空集合，返回 HTTP 201 和仅含 `user_id` 的响应，不签发凭据。ID 已存在时返回 HTTP 409（`CollectionAlreadyExists`）。ID 不能为空，最多 256 个字符，须能作为单个 URL 路径段使用。请避开斜杠、反斜杠、控制字符、`.`、`..` 和 Inspector 静态文件名。个人密钥和 `api_key` 部署无法使用此接口。
+`POST /v1/collections` 接收 `{"user_id":"test-bank"}`，支持无密钥模式、共享根密钥和 Inspector 网页会话。它在调用方所属租户中创建带默认用户权限的空集合，返回 HTTP 201 和仅含 `user_id` 的响应，不签发凭据。ID 已存在时返回 HTTP 409（`CollectionAlreadyExists`）。ID 不能为空，最多 256 个字符，须能作为单个 URL 路径段使用。请避开斜杠、反斜杠、控制字符、`.`、`..` 和 Inspector 静态文件名。个人密钥和 `api_key` 部署无法使用此接口。
 
 `POST /v1/users` 接收租户管理员的 `{"user_id":"lin"}`，原子创建个人集合、绑定用户主体、权限和首个用户密钥。提交后返回 `user_id`、`credential_id` 及仅返回一次的密钥。在 `api_key` 模式下，创建用户不会赋予管理员个人内容访问权。在 `none` 模式下，该接口返回 `503 CapabilityUnavailable`，首次接收会话或资源时也可注册该用户。用户密钥只可保存、召回和查看对应用户的操作。
 

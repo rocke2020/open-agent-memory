@@ -33,11 +33,11 @@
 在仓库根目录执行命令。已有部署请[保留原凭据和数据卷](#升级现有部署)。首次安装先拉取运行镜像，再复制配置模板。
 
 ```bash
-docker pull ghcr.io/rocke2020/open-agent-memory:0.3.12
+docker pull ghcr.io/rocke2020/open-agent-memory:0.3.13
 cp -n deploy/docker/.env.example deploy/docker/.env
 ```
 
-Compose 默认使用 `ghcr.io/rocke2020/open-agent-memory:0.3.12`。也可通过 `OAM_IMAGE` 指定镜像站地址或其他支持[部署环境变量覆盖](../../configs/README_CN.md#部署环境变量覆盖)的镜像。使用 0.3.9 时请参阅[对应版本的 Compose 指南](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy)。
+Compose 默认使用 `ghcr.io/rocke2020/open-agent-memory:0.3.13`。也可通过 `OAM_IMAGE` 指定镜像站地址或其他支持[部署环境变量覆盖](../../configs/README_CN.md#部署环境变量覆盖)的镜像。使用 0.3.9 时请参阅[对应版本的 Compose 指南](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy)。
 
 编辑 `deploy/docker/.env`，分别设置独立的随机十六进制数据库密码、随机的管理员 API 密钥，以及生成和向量端点各自的端点地址、访问凭据和模型名称。可逐个用 `openssl rand -hex 24` 生成密钥。十六进制密码无需在示例 DSN 中额外转义。该文件由 Git 忽略，请妥善保管。管理员密钥负责用户管理。个人记忆使用独立的用户授权。运行期的 API、队列和内容各使用单独的非超级用户数据库凭据。
 
@@ -77,7 +77,7 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml --pro
 
 ### 升级现有部署
 
-保留原有 PostgreSQL 卷和 Compose 项目名。如果私有配置仍在 `deploy/.env`，将该文件移至 `deploy/docker/.env`，或用 `--env-file` 指定原路径。将私有环境文件中的 `OAM_IMAGE` 设为 `ghcr.io/rocke2020/open-agent-memory:0.3.12`，或移除原有的 `OAM_IMAGE` 覆盖以使用新默认值。如已自定义 `oam.yaml`，可用环境变量保留相关设置，或通过 Compose 覆盖文件挂载该文件。保留数据库现有的向量维数。从 v0.2.0 升级时，还需按[配置升级](../../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
+保留原有 PostgreSQL 卷和 Compose 项目名。如果私有配置仍在 `deploy/.env`，将该文件移至 `deploy/docker/.env`，或用 `--env-file` 指定原路径。将私有环境文件中的 `OAM_IMAGE` 设为 `ghcr.io/rocke2020/open-agent-memory:0.3.13`，或移除原有的 `OAM_IMAGE` 覆盖以使用新默认值。如已自定义 `oam.yaml`，可用环境变量保留相关设置，或通过 Compose 覆盖文件挂载该文件。保留数据库现有的向量维数。从 v0.2.0 升级时，还需按[配置升级](../../docs/zh/operations.md#升级运维-yaml)调整共享召回设置。
 
 升级前请备份数据库。外部数据库需使用 PostgreSQL 16 或更新版本及 pgvector。若曾使用身份请求头、`dev` 或 `trusted` 模式，请先按[认证升级说明](../../docs/zh/operations.md#3-初始化与凭据)确认集合归属。在旧插件和服务中发送完队列中按租户保存的对话，再移除租户配置。
 
@@ -112,8 +112,8 @@ docker compose --env-file deploy/docker/.env -f deploy/docker/compose.yaml -f de
 Dockerfile 通过摘要固定多架构 Python 基础镜像。更新摘要后要重新检查两个架构。Mac 启用 Docker 模拟时可运行以下命令。
 
 ```bash
-docker buildx build --platform linux/arm64 --load -t oam:0.3.12-arm64 .
-docker buildx build --platform linux/amd64 --load -t oam:0.3.12-amd64 .
+docker buildx build --platform linux/arm64 --load -t oam:0.3.13-arm64 .
+docker buildx build --platform linux/amd64 --load -t oam:0.3.13-amd64 .
 ```
 
 记录每项检查运行于原生架构还是模拟环境。手动候选版本工作流导出 OCI 归档，发布是之后的独立操作。记录实际测试的产物标识，区分本地镜像 ID、OCI 清单摘要和已发布的仓库摘要。[候选版本验证记录（英文）](../../docs/release-evidence.md)介绍证据和可选的公开 HTTP 探测。源码可见性变更、发布文件上传、镜像发布和触发发布的推送都在审查后手动执行。
@@ -125,14 +125,14 @@ docker buildx build --platform linux/amd64 --load -t oam:0.3.12-amd64 .
 本地构建需要 Docker 和本仓库的源码。从同一源码检出构建标准基础镜像和独立镜像，然后复制配置模板。
 
 ```bash
-docker build --target runtime -t open-agent-memory:0.3.12 .
-docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.12 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.12 .
+docker build --target runtime -t open-agent-memory:0.3.13 .
+docker build --build-arg OAM_IMAGE=open-agent-memory:0.3.13 -f deploy/standalone/Dockerfile -t open-agent-memory-standalone:0.3.13 .
 cp deploy/standalone/.env.example deploy/standalone/.env
 ```
 
 源码构建选用配置的软件包仓库中可用的 PostgreSQL 18 小版本。构建参数 `DEBIAN_MIRROR` 和 `POSTGRESQL_APT_MIRROR` 可选择同一签名仓库的镜像地址，`GEMMA_ONNX` 可选择使用校验和固定的模型文件镜像。
 
-填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需启用认证，请在新数据库首次启动前用 `openssl rand -hex 24` 生成密钥并设为 `OAM_ROOT_API_KEY`。此密钥可访问租户内的任意集合，只应由管理员或核验集合访问权限的可信应用保管。请为个人 Agent [签发用户密钥](../../docs/zh/api.md#2-管理)。新用户使用 `POST /v1/users`，已有用户使用 `POST /v1/credentials` 并指定 `user_id`。已有密钥的数据库继续进行 API 认证。还可[单独设置 Inspector 网页访问密钥](../../docs/zh/authentication.md#单独设置-inspector-登录密钥)，让可信用户访问租户内的所有集合，无需共享根密钥。使用当前源码构建的镜像时，网页用户还可以创建空集合。
+填写生成模型服务的配置。默认本地部署不设 `OAM_ROOT_API_KEY`。如需启用认证，请在新数据库首次启动前用 `openssl rand -hex 24` 生成密钥并设为 `OAM_ROOT_API_KEY`。此密钥可访问租户内的任意集合，只应由管理员或核验集合访问权限的可信应用保管。请为个人 Agent [签发用户密钥](../../docs/zh/api.md#2-管理)。新用户使用 `POST /v1/users`，已有用户使用 `POST /v1/credentials` 并指定 `user_id`。已有密钥的数据库继续进行 API 认证。还可[单独设置 Inspector 网页访问密钥](../../docs/zh/authentication.md#单独设置-inspector-登录密钥)，让可信用户访问租户内的所有集合，无需共享根密钥。网页用户还可以创建空集合。
 
 内置服务 `embeddinggemma-2-onnx-q4` 通过 ONNX Runtime 在 CPU 上离线运行 4 位文本和视觉模型图，为文本和 PNG 输入返回归一化的 768 维向量。首次收到图像时加载视觉模型图。图像资源和 PDF 页面索引需要 `image_embeddings` 能力。生成端点继续负责内容生成和所配置的视觉提取。[固定版本的 ONNX 模型](https://huggingface.co/onnx-community/embeddinggemma-2-ONNX/tree/daa72c51243991dfcaf9f9137d2c573d8f7790c0)
 
@@ -140,7 +140,7 @@ cp deploy/standalone/.env.example deploy/standalone/.env
 docker run -d --name oam-standalone --stop-timeout 120 \
   --env-file deploy/standalone/.env \
   -p 127.0.0.1:17333:17333 -v oam-standalone-data:/var/lib/postgresql \
-  open-agent-memory-standalone:0.3.12
+  open-agent-memory-standalone:0.3.13
 ```
 
 Docker 的 120 秒停止超时覆盖整个容器。独立镜像的入口脚本最多等待 90 秒让 API 和内嵌工作进程一起退出，再停止其余服务。替换容器前请排空任务。

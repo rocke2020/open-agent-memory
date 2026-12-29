@@ -25,7 +25,7 @@
 
 ### 部署环境变量覆盖
 
-OAM 0.3.12 支持以下部署环境变量。使用 0.3.9 时请参阅[对应版本的配置参考](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs)。
+OAM 0.3.13 支持以下部署环境变量。使用 0.3.9 时请参阅[对应版本的配置参考](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/configs)。
 
 | 环境变量 | 配置字段 | 取值或示例 |
 | --- | --- | --- |
@@ -403,7 +403,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 ### `auth` 字段
 
-在 `shared_key` 模式下，可为 [Inspector 单独设置登录密钥](../docs/zh/authentication.md#单独设置-inspector-登录密钥)。在每个 API 副本中同时提供有效的根密钥和 `OAM_WEB_ACCESS_KEY`。网页访问密钥可访问该租户的所有集合。使用当前源码构建的服务时，网页用户还可以创建空集合。
+在 `shared_key` 模式下，可为 [Inspector 单独设置登录密钥](../docs/zh/authentication.md#单独设置-inspector-登录密钥)。在每个 API 副本中同时提供有效的根密钥和 `OAM_WEB_ACCESS_KEY`。网页访问密钥可访问该租户的所有集合。网页用户还可以创建空集合。
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
