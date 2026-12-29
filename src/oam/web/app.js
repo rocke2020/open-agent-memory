@@ -48,10 +48,7 @@
   const enumLabel = (value) => enumValues.has(value) ? msg(value) : value;
   const recallLabels = { fast: "Fast", normal: "Normal", deep: "Deep" };
   const indexingLabels = { light: "Light", generative: "Generative" };
-  const retrievalMethods = {
-    dense: "Semantic", lexical: "Lexical", graph: "Graph", temporal: "Temporal",
-    resource_page_dense: "Resource Semantic", resource_page_lexical: "Resource Lexical",
-  };
+  const rankingLabels = { dense: "Semantic", lexical: "Lexical", graph: "Graph", temporal: "Temporal" };
   const configFields = {
     default_recall_level: "Default recall mode",
     fast_context_max_tokens: "Fast context budget (tokens)",
@@ -421,6 +418,11 @@
 
   function invalidateAfterRemoval() {
     browseCache.clear();
+    const row = byId("collection-picker-items").querySelector('li:has([aria-current="true"])');
+    if (row) {
+      pendingCounts.get(row)?.abort();
+      delete row.dataset.countAt;
+    }
     state.linkRequest = null;
     if (state.view === "home") loadHome();
   }
@@ -512,6 +514,7 @@
     byId("scope-label").hidden = false;
     setText(byId("scope-label"), "");
     setText(byId("switch-collection-label"), "");
+    byId("switch-collection").removeAttribute("title");
     byId("scope-label").removeAttribute("title");
   }
 
@@ -753,7 +756,7 @@
     for (const [key, value] of Object.entries({ ...baseline, ...overrides })) {
       const field = key.split(".").at(-1);
       if (field === "personal_evidence_candidates" || field === "personal_evidence") continue;
-      const labelKey = key.startsWith("normal_arm_weights.") ? retrievalMethods[field] : configFields[key.replace(".", "_")];
+      const labelKey = key.startsWith("normal_arm_weights.") ? rankingLabels[field] : configFields[key.replace(".", "_")];
       const title = labelKey ? msg(labelKey) : msg(field.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())
         .replace(/^Rrf k$/, "RRF k").replace(/^Fts rank weights$/, "FTS rank weights (D, C, B, A)"));
       const boolean = typeof value === "boolean";
@@ -1022,6 +1025,11 @@
     state.credential = "";
     state.user = "";
     state.directory = null;
+    collectionObserver.disconnect();
+    visibleCollections.clear();
+    clearTimeout(ageTimer);
+    for (const request of pendingCounts.values()) request.abort();
+    pendingCounts.clear();
     state.operatorCredential = "";
     state.operatorSettings = null;
     state.operatorProfileChanges = {};
@@ -1162,16 +1170,139 @@
     }
   }
 
+  const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
+  const validCount = value => Number.isSafeInteger(value) && value >= 0;
+
+  function collectionAge(timestamp) {
+    const minutes = Math.max(0, (Date.now() - Date.parse(timestamp)) / 60_000);
+    const relative = new Intl.RelativeTimeFormat(language, { style: "narrow", numeric: "auto" });
+    if (minutes < 1) return relative.format(0, "second");
+    if (minutes < 60) return relative.format(-Math.floor(minutes), "minute");
+    if (minutes < 1440) return relative.format(-Math.floor(minutes / 60), "hour");
+    return relative.format(-Math.floor(minutes / 1440), "day");
+  }
+
+  // The directory has no totals. Read only aggregate statistics for rows in view.
+  const visibleCollections = new Set();
+  const pendingCounts = new Map();
+  const maxCollectionStatsRequests = 2;
+  const collectionObserver = new IntersectionObserver(entries => {
+    for (const { target: row, isIntersecting } of entries) {
+      if (!isIntersecting || !row.isConnected) {
+        visibleCollections.delete(row);
+        continue;
+      }
+      visibleCollections.add(row);
+      const basic = row.dataset.user === state.user && browseCache.get(basicPage);
+      if (fresh(basic) && validCount(basic.data.total)) {
+        pendingCounts.get(row)?.abort();
+        showCollectionCount(row, basic.data.total, basic.at);
+      }
+    }
+    refreshCollectionAges();
+    loadVisibleCounts();
+  });
+
+  let ageTimer;
+  function refreshCollectionAges() {
+    clearTimeout(ageTimer);
+    for (const row of visibleCollections) {
+      const time = row.querySelector("time");
+      if (time) setText(time, () => collectionAge(time.dateTime));
+    }
+    if (visibleCollections.size) ageTimer = setTimeout(refreshCollectionAges, 60_000);
+  }
+
+  function showCollectionCount(row, value, fetchedAt = Date.now()) {
+    const count = row.querySelector("data");
+    setText(count, () => formatCount(value));
+    setAttribute(count, "title", value == null ? "" : msg("{count} memories from messages", { count: () => formatCount(value) }));
+    row.dataset.countAt = fetchedAt;
+  }
+
+  function loadVisibleCounts() {
+    const directory = state.directory;
+    if (!directory || !collectionPickerActive()) return;
+    for (const row of visibleCollections) {
+      if (pendingCounts.size >= maxCollectionStatsRequests) break;
+      if (row.hidden || pendingCounts.has(row) ||
+          Date.now() - Number(row.dataset.countAt) < browseFreshMs) continue;
+      const controller = new AbortController();
+      pendingCounts.set(row, controller);
+      showCollectionCount(row, null);
+      const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
+      apiRequest(`/v1/users/${encodeURIComponent(row.dataset.user)}/${statsPath}?count_only=true`, {
+        headers, session: state.webLogin, signal: controller.signal,
+      }).then(response => response.json())
+        .then(({ memory_count }) => {
+          if (!controller.signal.aborted && validCount(memory_count)) showCollectionCount(row, memory_count);
+        })
+        .catch(() => { /* A missing statistic must not block switching. */ })
+        .finally(() => {
+          if (!controller.signal.aborted) row.dataset.countAt = Date.now();
+          pendingCounts.delete(row);
+          loadVisibleCounts();
+        });
+    }
+  }
+
   function collectionRow(item, directory) {
     const row = element("li");
     row.dataset.user = item.user_id;
-    row.append(button(item.user_id, () => selectCollection(item.user_id, directory)));
-    if (item.last_write_at) {
-      const time = element("time", () => displayTime(item.last_write_at));
-      time.dateTime = item.last_write_at;
-      row.append(time);
-    }
+    const choice = button(undefined, () => selectCollection(item.user_id, directory));
+    choice.title = item.user_id;
+    choice.setAttribute("aria-label", item.user_id);
+    choice.append(element("span", item.user_id));
+    const meta = element("small");
+    meta.id = `collection-meta-${encodeURIComponent(item.user_id)}`;
+    choice.setAttribute("aria-describedby", meta.id);
+    meta.append(element("data", "—"));
+    choice.append(meta);
+    row.append(choice);
+    if (item.last_write_at) setCollectionTime(row, item.last_write_at);
+    else showCollectionCount(row, 0);
+    collectionObserver.observe(row);
     return row;
+  }
+
+  function setCollectionTime(row, timestamp) {
+    const time = row.querySelector("time") || element("time");
+    time.dateTime = timestamp;
+    setText(time, () => collectionAge(timestamp));
+    setAttribute(time, "title", () => displayTime(timestamp));
+    if (!time.parentNode) row.querySelector("small").append(time);
+  }
+
+  function directoryPage(directory, offset, since) {
+    const params = new URLSearchParams({ limit: 50, offset });
+    if (since) params.set("last_write_at_gte", since);
+    const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
+    return apiRequest(`/v1/users?${params}`, { headers, session: state.webLogin }).then(response => response.json());
+  }
+
+  // Refresh accepted-input times without replacing loaded pages, focus or search results.
+  async function refreshCollectionTimes(directory) {
+    if (Date.now() - directory.timesAt < browseFreshMs) return;
+    directory.timesAt = Date.now();
+    const rows = new Map(Array.from(byId("collection-picker-items").children, row => [row.dataset.user, row]));
+    const since = new Date(directory.latestWrite).toISOString();
+    let latest = directory.latestWrite;
+    let offset = 0;
+    do {
+      const page = await directoryPage(directory, offset, since);
+      if (state.directory !== directory) return;
+      for (const item of page.items) {
+        if (!item.last_write_at) continue;
+        latest = Math.max(latest, Date.parse(item.last_write_at));
+        const row = rows.get(item.user_id);
+        if (row) setCollectionTime(row, item.last_write_at);
+      }
+      offset += page.items.length;
+      if (!page.items.length || offset >= page.total) {
+        directory.latestWrite = latest;
+        return;
+      }
+    } while (collectionPickerActive());
   }
 
   async function loadDirectory(directory, offset = 0, focusPage = false) {
@@ -1185,14 +1316,17 @@
     byId("new-collection").disabled = more.disabled = unlock.disabled = true;
     status(msg("Loading collections…"));
     try {
-      const headers = directory.credential ? { Authorization: `Bearer ${directory.credential}` } : {};
       do {
-        const page = await (await apiRequest(`/v1/users?limit=50&offset=${offset}`, { headers, session: state.webLogin })).json();
+        const page = await directoryPage(directory, offset);
         if (!current(generation) && state.directory !== directory) return;
         state.directory = directory;
         const nextOffset = page.offset + page.items.length;
         directory.nextOffset = page.items.length && nextOffset < page.total ? nextOffset : null;
-        if (!offset) list.replaceChildren();
+        if (!offset) {
+          directory.timesAt = Date.now();
+          directory.latestWrite = Math.max(0, ...page.items.map(item => Date.parse(item.last_write_at) || 0));
+          list.replaceChildren();
+        }
         // A newly created row can appear again or shift an earlier row onto this page.
         const shown = new Set(Array.from(list.children, row => row.dataset.user));
         const rows = page.items.filter(item => !shown.has(item.user_id)).map(item => collectionRow(item, directory));
@@ -1255,6 +1389,7 @@
     switcher.showPopover();
     toggle.setAttribute("aria-expanded", "true");
     byId("collection-search").focus();
+    refreshCollectionTimes(state.directory).catch(() => { /* Keep the last directory snapshot. */ });
   }
 
   function renderOperatorSettings(settings) {
@@ -1560,6 +1695,7 @@
       setAttribute(byId("switch-collection"), "aria-label", msg(state.directory ? "Switch collection" : "Switch user"));
       const toggle = byId("switch-collection");
       if (state.directory) {
+        toggle.title = user;
         toggle.setAttribute("aria-haspopup", "dialog");
         toggle.setAttribute("popovertarget", "collection-switcher");
       } else {
@@ -1890,8 +2026,6 @@
 
     function renderSummary(facts, insights, stats) {
       content.querySelector(".home-summary")?.remove();
-      const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
-      const validCount = value => Number.isSafeInteger(value) && value >= 0;
       const categories = ["fact", "preference", "experience"];
       const linkKinds = ["temporal", "semantic", "entity", "causal"];
       const countsFor = (group, keys) => keys.every(key => validCount(group?.[key])) ? keys.map(key => group[key]) : null;
@@ -5176,6 +5310,7 @@
           body: archive,
         });
         if (!form.isConnected) return;
+        if (state.directory) state.directory.timesAt = 0;
         invalidateLibrary(true);
         form.reset();
         uploadKey = undefined;
@@ -5336,6 +5471,7 @@
       try {
         const receipt = await json(path, { method: verb, headers, body });
         if (!current(generation)) return;
+        if (state.directory) state.directory.timesAt = 0;
         if (!profileData) invalidateLibrary(!existing);
         state.draftKey = null;
         status(msg("Accepted version {version}; operation {id}.", { version: receipt.revision, id: receipt.operation_id }));
@@ -5642,6 +5778,16 @@
     const timing = diagnostic.timing_ms || {};
     const budget = decisions.packing?.context_budget || diagnostic.context_budget || {};
     const recorded = decisions.arms || {};
+    const itemHint = msg("Ranks facts, insights, conversation passages and Library passages individually.");
+    const pageHint = msg("Ranks whole Library pages. The passage shown for each page may also appear in Memories.");
+    const retrievalMethods = {
+      dense: { label: "Semantic · Memories", hint: itemHint },
+      lexical: { label: "Keyword · Memories", hint: itemHint },
+      graph: { label: rankingLabels.graph },
+      temporal: { label: rankingLabels.temporal },
+      resource_page_dense: { label: "Semantic · Library", hint: pageHint },
+      resource_page_lexical: { label: "Keyword · Library", hint: pageHint },
+    };
     const arms = Object.keys(retrievalMethods).filter(name => Object.hasOwn(recorded, name))
       .map(name => [name, recorded[name]]);
     // An experimental pass can run without adding any new candidates.
@@ -5659,7 +5805,7 @@
       partial_match_without_local_witness: "Insufficient local evidence",
       insight_not_primary_seed: "Secondary insight",
     };
-    const method = name => msg(retrievalMethods[name] || name);
+    const method = name => msg(retrievalMethods[name]?.label || name);
     const score = value => Number(value.toPrecision(5));
     const ms = value => `${Number(value.toFixed(1))} ms`;
     const flow = element("div", undefined, "trace-flow");
@@ -5679,10 +5825,11 @@
     setAttribute(filter, "aria-label", msg("Find by text or unit ID"));
     flow.append(filter);
 
-    function stage(parent, title, count, subtitle, expanded = false) {
+    function stage(parent, title, count, subtitle, expanded = false, hint) {
       const section = element("details");
       section.open = expanded;
       const summary = element("summary");
+      if (hint) setAttribute(summary, "title", hint);
       const heading = element("span");
       heading.append(element("strong", title));
       if (subtitle != null) heading.append(element("small", subtitle));
@@ -5728,7 +5875,7 @@
     for (const [name, ids] of arms) {
       const duration = timing[name] != null ? ms(timing[name])
         : name === "lexical" && timing.fts != null ? `FTS ${ms(timing.fts)}` : null;
-      const lane = stage(methods, method(name), ids.length, duration, true);
+      const lane = stage(methods, method(name), ids.length, duration, true, retrievalMethods[name]?.hint);
       candidates(lane, ids, id => {
         const contribution = fusion.get(id)?.contributions?.find(vote => vote.arm === name);
         return contribution?.score == null ? null : `RRF +${score(contribution.score)}`;

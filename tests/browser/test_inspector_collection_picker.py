@@ -249,6 +249,215 @@ def test_empty_local_picker_explains_how_collections_appear(inspector):
     assert not page.get_by_role("button", name="Load more collections").is_visible()
 
 
+def test_switcher_fits_dated_collection_ids_on_one_line(inspector):
+    page, url = inspector
+    user = "default-1234567890123456789"
+    users = [
+        user,
+        "engineering-group-qa-west-collection-0001",
+        "engineering-group-qa-west-collection-0002",
+    ]
+    timestamp = "2026-11-12T08:30:00Z"
+    items = [{"user_id": name, "last_write_at": timestamp} for name in users]
+    page.clock.set_fixed_time("2026-11-12T10:35:00Z")
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=capabilities("none")))
+    page.route(
+        "**/v1/users?**",
+        lambda route: route.fulfill(json={"items": items, "total": 3, "limit": 50, "offset": 0}),
+    )
+    page.route(
+        "**/v1/users/*/**",
+        lambda route: route.fulfill(json={"items": [], "total": 12, "updated_at": timestamp}),
+    )
+    page.route(
+        "**/memory-stats?count_only=true",
+        lambda route: route.fulfill(json={"memory_count": 12}),
+    )
+    page.goto(url)
+    row = page.get_by_role("button", name=users[1], exact=True)
+    playwright.expect(row.locator("time")).to_have_text("2h ago")
+    row.get_by_text("12", exact=True).wait_for()
+    page.get_by_role("button", name=user, exact=True).click()
+    page.clock.set_fixed_time("2026-11-12T11:35:00Z")
+    picker = page.locator("#collection-switcher")
+    for width in (1280, 390, 320):
+        page.set_viewport_size({"width": width, "height": 720})
+        page.get_by_role("button", name="Switch collection").click()
+        if width >= 390:
+            assert page.locator("#switch-collection-label").evaluate(
+                "node => node.scrollWidth <= node.clientWidth"
+            )
+        updated = picker.locator("time").first
+        playwright.expect(updated).to_have_text("3h ago")
+        assert updated.get_attribute("datetime") == timestamp
+        assert "2026" in updated.get_attribute("title")
+        picker.get_by_role("button", name=user, exact=True).get_by_text("12", exact=True).wait_for()
+        for name in users if width >= 390 else [user]:
+            label = picker.get_by_text(name, exact=True)
+            assert label.evaluate("""node => {
+                const text = document.createRange();
+                text.selectNodeContents(node);
+                return text.getClientRects().length === 1 && node.scrollWidth <= node.clientWidth;
+            }"""), (width, name)
+        assert picker.evaluate("node => node.scrollWidth <= node.clientWidth")
+        page.keyboard.press("Escape")
+
+
+def test_directory_loads_only_visible_counts_and_keeps_search_usable(inspector):
+    page, url = inspector
+    page.set_viewport_size({"width": 1024, "height": 600})
+    page.clock.set_fixed_time("2026-11-12T08:52:00Z")
+    items = [{"user_id": f"user-{i}", "last_write_at": "2026-11-12T08:30:00Z"} for i in range(50)]
+    pending = []
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            return route.fulfill(json=capabilities("shared_key"))
+        assert route.request.headers.get("authorization") == "Bearer root-fixture"
+        if path == "/v1/users":
+            return route.fulfill(json={"items": items, "total": 50, "limit": 50, "offset": 0})
+        assert (
+            path.endswith("/memory-stats")
+            and urlparse(route.request.url).query == "count_only=true"
+        )
+        pending.append(route)
+        if path.endswith("/user-49/memory-stats"):
+            route.fulfill(json={"memory_count": 9})
+
+    page.route("**/v1/**", respond)
+    page.goto(url)
+    page.get_by_label("Shared API key").fill("root-fixture")
+    with page.expect_request("**/user-1/memory-stats?count_only=true"):
+        page.get_by_role("button", name="Unlock collections").click()
+    page.get_by_role("searchbox").fill("user-49")
+    last = page.get_by_role("button", name="user-49", exact=True)
+    last.get_by_text("22m ago").wait_for()
+    assert len(pending) == 2
+    with page.expect_request("**/user-49/memory-stats?count_only=true"):
+        pending[0].fulfill(status=503)
+    last.get_by_text("9", exact=True).wait_for()
+    assert len(pending) == 3
+    pending[1].fulfill(json={"memory_count": -1})
+    page.get_by_role("searchbox").fill("user-0")
+    page.get_by_role("button", name="user-0", exact=True).get_by_text("—").wait_for()
+
+
+def test_switcher_reuses_open_page_total_and_refreshes_initially_empty_rows(inspector):
+    page, url = inspector
+    page.clock.set_fixed_time("2026-11-12T08:52:00Z")
+    items = [
+        {"user_id": "alice", "last_write_at": "2026-11-12T08:30:00Z"},
+        {"user_id": "bob", "last_write_at": None},
+    ]
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=capabilities("none")))
+    page.route(
+        "**/v1/users?**",
+        lambda route: route.fulfill(json={"items": items, "total": 2, "limit": 50, "offset": 0}),
+    )
+    page.route("**/v1/users/*/**", lambda route: route.fulfill(json={"items": [], "total": 5}))
+    page.route(
+        "**/alice/memory-stats?count_only=true", lambda r: r.fulfill(json={"memory_count": 2})
+    )
+    page.route("**/bob/memory-stats?count_only=true", lambda r: r.fulfill(json={"memory_count": 3}))
+    page.goto(url)
+    alice = page.get_by_role("button", name="alice", exact=True)
+    bob = page.get_by_role("button", name="bob", exact=True)
+    alice.get_by_text("2", exact=True).wait_for()
+    bob.get_by_text("0", exact=True).wait_for()
+    page.clock.set_fixed_time("2026-11-12T08:54:00Z")
+    items[1]["last_write_at"] = "2026-11-12T08:53:00Z"
+    alice.click()
+    switch = page.get_by_role("button", name="Switch collection")
+    switch.wait_for()
+    page.clock.set_fixed_time("2026-11-12T08:54:55Z")
+    switch.click()
+    alice.get_by_text("5", exact=True).wait_for()
+    bob.get_by_text("3", exact=True).wait_for()
+    bob.get_by_text("1m ago", exact=True).wait_for()
+    page.keyboard.press("Escape")
+    page.clock.set_fixed_time("2026-11-12T08:55:05Z")
+    switch.click()
+    alice.get_by_text("2", exact=True).wait_for()
+
+
+def test_first_resource_shows_a_write_time_on_immediate_switch(inspector):
+    page, url = inspector
+    page.clock.set_fixed_time("2026-11-12T08:52:00Z")
+    item = {"user_id": "alice", "last_write_at": None}
+
+    def respond(route):
+        path = urlparse(route.request.url).path
+        if path == "/v1/capabilities":
+            return route.fulfill(json=capabilities("none"))
+        if path == "/v1/users":
+            return route.fulfill(json={"items": [item], "total": 1, "offset": 0, "limit": 50})
+        if path.endswith("/resources") and route.request.method == "POST":
+            item["last_write_at"] = "2026-11-12T08:51:58Z"
+            return route.fulfill(status=202, json={"operation_id": "op", "revision": 1})
+        if path.endswith("/library-settings"):
+            return route.fulfill(json={"effective": {"indexing_mode": "light"}})
+        route.fulfill(json={"items": [], "total": 0})
+
+    page.route("**/v1/**", respond)
+    page.goto(url)
+    alice = page.get_by_role("button", name="alice", exact=True)
+    alice.click()
+    page.locator('[data-view="resources"]').click()
+    page.get_by_role("button", name="Add Resource", exact=True).click()
+    page.get_by_role("combobox", name="Input", exact=True).select_option("text")
+    page.get_by_label("Original text", exact=True).fill("New notes")
+    page.locator(".resource-form button[type=submit]").click()
+    page.get_by_role("heading", name="Durable operation").wait_for()
+    page.get_by_role("button", name="Switch collection").click()
+    alice.get_by_text("now", exact=True).wait_for()
+    assert alice.locator("time").get_attribute("datetime") == item["last_write_at"]
+
+
+def test_picker_updates_after_removing_a_memory_from_a_filtered_list(inspector):
+    page, url = inspector
+    item = {"unit_id": "u1", "memory_id": "m1", "kind": "fact", "text": "Notebook", "citations": []}
+    total = 3
+
+    def respond(route):
+        nonlocal total
+        request = urlparse(route.request.url)
+        if request.path == "/v1/capabilities":
+            return route.fulfill(json=capabilities("none"))
+        if request.path == "/v1/users":
+            users = [{"user_id": "alice", "last_write_at": "2026-11-12T08:30:00Z"}]
+            return route.fulfill(json={"items": users, "total": 1, "offset": 0, "limit": 50})
+        if request.path.endswith("/memory-stats"):
+            return route.fulfill(json={"memory_count": total})
+        if request.path.endswith("/memories/m1"):
+            if route.request.method == "DELETE":
+                total = 2
+                return route.fulfill(json={"operation_id": "op1", "cleanup_status": "accepted"})
+            return route.fulfill(json=item)
+        if request.path.endswith("/memories") and "memory_type=basic" in request.query:
+            if "category=fact" in request.query:
+                return route.fulfill(
+                    json={"items": [item] if total == 3 else [], "total": total - 2}
+                )
+            return route.fulfill(json={"items": [item], "total": total})
+        route.fulfill(json={"items": []})
+
+    page.route("**/v1/**", respond)
+    page.goto(url)
+    alice = page.get_by_role("button", name="alice", exact=True)
+    alice.get_by_text("3", exact=True).wait_for()
+    alice.click()
+    page.locator('[data-view="memories"]').click()
+    page.locator('[data-category="fact"]').click()
+    page.get_by_text("1 of 1 shown", exact=True).wait_for()
+    page.locator("#item-list .list-item").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    with page.expect_response("**/memories?*category=fact*"):
+        page.get_by_role("button", name="Remove Memory Unit", exact=True).click()
+    page.get_by_role("button", name="Switch collection").click()
+    alice.get_by_text("2", exact=True).wait_for()
+
+
 def test_selecting_collection_navigates_to_user_home_url(inspector):
     page, url = inspector
 
@@ -934,4 +1143,4 @@ def test_new_collection_remains_available_across_directory_pages(inspector):
     page.get_by_role("button", name="bob", exact=True).wait_for()
     page.get_by_role("searchbox").fill("")
     page.get_by_role("button", name="Load more collections").wait_for(state="hidden")
-    assert sorted(page.locator("#collection-picker-items button").all_inner_texts()) == users
+    assert sorted(page.locator("#collection-picker-items button span").all_inner_texts()) == users

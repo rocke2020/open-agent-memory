@@ -533,9 +533,11 @@ def create_app(
         )
 
     @app.get("/v1/users/{user_id}/memory-stats", tags=["Inspection"])
-    def memory_stats(request: Request, user_id: str) -> dict:
+    def memory_stats(request: Request, user_id: str, count_only: bool = False) -> dict:
         return _content_call(
-            lambda: _require_runtime(runtime).memory_stats(request.state.actor, user_id)
+            lambda: _require_runtime(runtime).memory_stats(
+                request.state.actor, user_id, count_only=count_only
+            )
         )
 
     @app.post(

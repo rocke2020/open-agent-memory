@@ -2,7 +2,7 @@
 
 from psycopg.rows import dict_row
 
-from oam.db.eligibility import ELIGIBLE_UNITS
+from oam.db.eligibility import ELIGIBLE_UNITS, ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS
 from oam.db.entity_eligibility import (
     ENTITY_PROJECTIONS_FROM_FILTERED_FACTS,
     ENTITY_PROJECTIONS_FROM_SEED_ENTITIES,
@@ -68,9 +68,8 @@ def memory_links(connection, authority, *, unit_ids: list[str], enable_causal: b
     return {"edges": rows[:EDGE_LIMIT], "truncated": len(rows) > EDGE_LIMIT}
 
 
-def memory_stats(connection, authority, *, enable_causal: bool) -> dict:
-    """Count all current resources, basic memories and induced graph edges in one snapshot."""
-    query = (
+def _full_stats_query() -> str:
+    return (
         f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}),"
         "selected AS MATERIALIZED (SELECT * FROM eligible WHERE kind IN ('fact','insight')),"
         "filtered AS MATERIALIZED (SELECT * FROM selected WHERE kind='fact')"
@@ -117,10 +116,20 @@ def memory_stats(connection, authority, *, enable_causal: bool) -> dict:
              FROM stored_edges WHERE source<>target) AS link_types
         """
     )
+
+
+def memory_stats(connection, authority, *, enable_causal: bool, count_only: bool = False) -> dict:
+    """Use the same read and policy checks for the picker and full Home statistics."""
+    query = (
+        f"SELECT count(*) AS memory_count FROM ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) eligible "
+        "WHERE kind='fact'"
+        if count_only
+        else _full_stats_query()
+    )
     with connection.transaction():
         epoch = SourceInspector._admit(connection, authority)
         with connection.cursor(row_factory=dict_row) as cursor:
-            cursor.execute(query, {"causal": enable_causal})
+            cursor.execute(query, None if count_only else {"causal": enable_causal})
             result = cursor.fetchone()
         SourceInspector._check_policy(connection, authority, epoch)
     return result

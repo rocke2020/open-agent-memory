@@ -267,8 +267,10 @@ async def test_inspection_reads_current_resources_memories_and_original_bytes():
 
 async def test_home_stats_requires_bearer_and_returns_scoped_counts():
     class Runtime:
-        def memory_stats(self, actor, user_id):
+        def memory_stats(self, actor, user_id, *, count_only=False):
             assert user_id == "lin"
+            if count_only:
+                return {"memory_count": 8}
             return {
                 "memory_categories": {"fact": 5, "preference": 2, "experience": 1},
                 "link_types": {"semantic": 4, "temporal": 1, "entity": 3, "causal": 0},
@@ -281,10 +283,17 @@ async def test_home_stats_requires_bearer_and_returns_scoped_counts():
     ) as client:
         headers = {"Authorization": "Bearer synthetic"}
         stats = await client.get("/v1/users/lin/memory-stats", headers=headers)
+        fixture = ROOT / "conformance/fixtures/contracts/memory-count.json"
+        request = json.loads(fixture.read_text(encoding="utf-8"))
+        count = await client.request(
+            request["method"], request["path"], params=request["query"], headers=headers
+        )
+        assert (await client.get("/v1/users/lin/memory-stats?count_only=true")).status_code == 401
         unauthenticated = await client.get("/v1/users/lin/memory-stats")
 
     assert stats.status_code == 200
     assert stats.json()["memory_categories"]["preference"] == 2
+    assert count.json() == {"memory_count": 8}
     assert unauthenticated.status_code == 401
 
 

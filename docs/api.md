@@ -296,6 +296,8 @@ L1 list and detail records expose their stored `category` (`fact`, `preference`,
 
 `GET /v1/users/{user_id}/memory-stats` requires `memory:read` and counts the authenticated user's full eligible collection. It returns `resource_count` for active Evidence Resources, `memory_categories` with counts for `fact`, `preference` and `experience`, and `link_types` with counts for `temporal`, `semantic`, `entity` and `causal`. Links use the same eligibility and per-type edge identity as `memory-links`. Each type counts a pair once in its stored direction for semantic and causal links, or once per unordered pair for temporal and shared-entity links. The causal count is zero when causal indexing is disabled.
 
+With `?count_only=true`, the same endpoint returns only `{"memory_count": 8}` for a collection with eight current basic memories. The count covers facts, preferences and experiences with the same visibility rules as `GET /v1/users/{user_id}/memories?memory_type=basic`. This option skips Resource and graph statistics.
+
 `POST /v1/users/{user_id}/memory-links` accepts `{"unit_ids": ["unit-id"]}` with at most 200 IDs under `memory:read`. It returns up to 2,000 `edges` with `source`, `target`, and `kind` (`semantic`, `temporal`, `entity`, or `causal`), plus `truncated`. Both endpoints must be eligible records in the supplied set and authenticated user scope; the read makes no model calls.
 
 | List parameter | Contract |

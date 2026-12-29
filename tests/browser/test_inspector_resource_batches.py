@@ -50,7 +50,7 @@ class ResourceRuntime:
         self.check_scope(actor, user_id)
         return {"items": []}
 
-    def memory_stats(self, actor, user_id):
+    def memory_stats(self, actor, user_id, *, count_only=False):
         self.check_scope(actor, user_id)
         return {"resource_count": 2}
 

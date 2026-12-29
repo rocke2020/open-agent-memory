@@ -99,6 +99,8 @@ def test_retrieve_trace_follows_candidates_and_handles_unavailable_records(inspe
         assert not detail.locator("b").count()
         detail.get_by_text("Rank fusion (RRF)", exact=True).click()
         assert "0.032" in detail.inner_text()
+        assert "Semantic · Memories #2" in detail.inner_text()
+        assert "Keyword · Memories #1" in detail.inner_text()
         detail.get_by_text("Reranker scores", exact=True).click()
         assert "0.91" in detail.inner_text()
         assert "8 / 20" in detail.inner_text()
@@ -223,14 +225,33 @@ def test_config_keeps_personal_evidence_experimental_but_trace_reports_it(inspec
         headers = page.locator(".trace-methods summary span strong")
         playwright.expect(headers).to_have_text(
             [
-                "Semantic",
-                "Lexical",
+                "Semantic · Memories",
+                "Keyword · Memories",
                 "Graph",
                 "Temporal",
-                "Resource Semantic",
-                "Resource Lexical",
+                "Semantic · Library",
+                "Keyword · Library",
                 "personal_evidence",
             ],
             timeout=3000,
         )
+        methods = page.locator(".trace-methods > details")
+        for index, arm in [
+            (0, "dense"),
+            (1, "lexical"),
+            (4, "resource_page_dense"),
+            (5, "resource_page_lexical"),
+        ]:
+            method = methods.nth(index)
+            assert method.locator(".trace-preview").inner_text() == f"{arm}-hit"
+            hint = method.locator("summary").get_attribute("title")
+            if index < 2:
+                assert "Library passages" in hint
+            else:
+                assert "whole Library pages" in hint and "Memories" in hint
         assert "personal_evidence-hit" in page.locator("#detail").inner_text()
+        page.locator("#language").select_option("zh-CN")
+        assert headers.first.inner_text() == "语义 · 记忆"
+        assert headers.nth(5).inner_text() == "关键词 · 资料库"
+        assert "资料库片段" in methods.first.locator("summary").get_attribute("title")
+        assert "整页" in methods.nth(5).locator("summary").get_attribute("title")

@@ -197,10 +197,28 @@ def test_statistics_reject_stale_memories_and_invalid_memberships(stats_db):
     assert result["link_types"] == {"semantic": 0, "temporal": 0, "entity": 0, "causal": 0}
 
 
-def test_statistics_enforce_authority_and_policy_epoch(stats_db, monkeypatch):
+def test_picker_counts_current_basic_memories_without_reading_graph_tables(stats_db):
+    connection = stats_db.connection
+
+    def count():
+        return inspection_memory_links.memory_stats(
+            connection, stats_db.authority, enable_causal=True, count_only=True
+        )
+
+    connection.execute("ALTER TABLE pg_temp.unit_links RENAME TO inaccessible_links")
+    connection.execute("UPDATE memories SET lifecycle_state='excluded' WHERE memory_id='m67'")
+    assert count() == {"memory_count": 66}
+    connection.execute("UPDATE sources SET status='deleted' WHERE source_id='s'")
+    assert count() == {"memory_count": 0}
+
+
+@pytest.mark.parametrize("count_only", [False, True])
+def test_statistics_enforce_authority_and_policy_epoch(stats_db, monkeypatch, count_only):
     reader = AuthorizedUser("credential", "t", "principal", "u", frozenset())
     with pytest.raises(PermissionError):
-        inspection_memory_links.memory_stats(stats_db.connection, reader, enable_causal=True)
+        inspection_memory_links.memory_stats(
+            stats_db.connection, reader, enable_causal=True, count_only=count_only
+        )
     admit = inspection_memory_links.SourceInspector._admit
 
     def change_policy(connection, authority):
@@ -211,7 +229,7 @@ def test_statistics_enforce_authority_and_policy_epoch(stats_db, monkeypatch):
     monkeypatch.setattr(inspection_memory_links.SourceInspector, "_admit", change_policy)
     with pytest.raises(SourcePolicyChanged):
         inspection_memory_links.memory_stats(
-            stats_db.connection, stats_db.authority, enable_causal=True
+            stats_db.connection, stats_db.authority, enable_causal=True, count_only=count_only
         )
 
 
