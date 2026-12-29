@@ -2,6 +2,7 @@ from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
 
+from oam.contracts.profile import ProfileDataRequest
 from oam.profiles.resources import map_profile_data
 
 
@@ -103,3 +104,54 @@ def test_profile_resource_rejects_invalid_version() -> None:
 
     with pytest.raises(ValueError, match="resource_version"):
         map_profile_data(resource, resource_version=0)
+
+
+def test_structured_record_maps_each_top_level_value_with_versioned_support() -> None:
+    directory = {
+        "nickname": "小林",
+        "name": "",
+        "tags": ["步行"],
+        "family": [{"relationship": "父亲", "age": None, "area": "深圳"}],
+        "scores": [True, 2.5, 0],
+    }
+    body = ProfileDataRequest.model_validate(
+        {
+            "profile_data_id": "directory",
+            "subtype": "structured/v1",
+            "source_revision": "r2",
+            "as_of": "2026-09-19T09:00:00Z",
+            "content": {"user_info": directory, "notes": None},
+        }
+    )
+    fields = map_profile_data(body.model_dump(exclude_none=True), resource_version=3)
+    assert [(field.key, field.value, field.support.content_path) for field in fields] == [
+        ("notes", None, "content.notes"),
+        ("user_info", directory, "content.user_info"),
+    ]
+    for field in fields:
+        assert field.section == "main"
+        assert field.support.resource_id == "directory"
+        assert field.support.resource_version == 3
+        assert field.support.subtype == "structured/v1"
+        assert field.support.source_revision == "r2"
+        assert field.support.as_of == datetime(2026, 9, 19, 9, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        {},
+        {" ": 1},
+        {"user": [{"": True}]},
+        {"value": float("inf")},
+        {"value": object()},
+    ],
+)
+def test_structured_record_rejects_empty_content_blank_keys_and_non_json_values(
+    content: dict,
+) -> None:
+    with pytest.raises(ValueError, match="content"):
+        map_profile_data(
+            {"profile_data_id": "directory", "subtype": "structured/v1", "content": content},
+            resource_version=1,
+        )

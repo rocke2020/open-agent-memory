@@ -424,3 +424,115 @@ async def test_public_resource_delete_cleans_export_and_keeps_new_independent_so
             ).fetchone()[0]
             == 0
         )
+
+
+async def test_structured_profile_data_revision_reaches_generation_without_chat(core_database):
+    from oam.models.runtime import ModelResult, Usage
+    from oam.tokens import resolve_counter
+
+    dsn, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    user = {"name": "小林", "family": [{"relationship": "父亲", "name": "", "age": None}]}
+    record = {
+        "profile_data_id": "directory",
+        "subtype": "structured/v1",
+        "content": {"person": user},
+    }
+    revised = {**record, "content": {"person": {**user, "area": "深圳"}}}
+
+    class Models:
+        ingestion_counter = resolve_counter(config.tokenizer, {})
+
+        def generate(self, role, *, user, **kwargs):
+            payload = json.loads(user)
+            assert role == "profile" and payload["inputs"] == []
+            (field,) = payload["exact_fields"]
+            assert field["value"] == revised["content"]["person"]
+            assert field["supports"][0]["content_path"] == "content.person"
+            assert field["id"] == "profile_resource:directory:2"
+            return ModelResult(
+                content=json.dumps({"content": {"area": "深圳"}, "support_ids": [field["id"]]}),
+                usage=Usage(input_tokens=80, output_tokens=20),
+            )
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "lin")
+        client.base_url = "http://test/v1/users/lin/"
+        created = await client.post("profile-data", json=record, headers={"Idempotency-Key": "v1"})
+        assert created.status_code == 202, created.text
+        assert process_one(config, queue, content, models=object(), worker_id="directory-v1")
+        path = "profile-data/directory"
+        invalid = await client.put(
+            path,
+            content=json.dumps(record).replace('"age": null', '"age": 1e400'),
+            headers={
+                "Idempotency-Key": "invalid",
+                "If-Match": "1",
+                "Content-Type": "application/json",
+            },
+        )
+        assert invalid.status_code == 422, invalid.text
+        assert (await client.get(path + "/original")).json() == record
+        updated = await client.put(
+            path, json=revised, headers={"Idempotency-Key": "v2", "If-Match": "1"}
+        )
+        assert updated.status_code == 202, updated.text
+        assert process_one(config, queue, content, models=object(), worker_id="directory-v2")
+        operation = await client.get("operations/" + updated.json()["operation_id"])
+        assert operation.json()["status"] == "succeeded"
+        assert (await client.get(path + "/original")).json() == revised
+        (mapped,) = (await client.get(path)).json()["mapped_fields"]
+        assert mapped["value"] == revised["content"]["person"]
+        assert mapped["support"]["profile_data_version"] == 2
+        assert mapped["support"]["content_path"] == "content.person"
+        refresh = await client.post(
+            "profile/refresh",
+            json={
+                "instruction": "Return the user's area",
+                "response_schema": {"type": "object", "required": ["area"]},
+            },
+        )
+        assert refresh.status_code == 202, refresh.text
+        assert process_one(config, queue, content, models=Models(), worker_id="directory-profile")
+        profile = (await client.get("profile")).json()
+        assert profile["structured_output"] == {"area": "深圳"}
+        assert profile["references"][0]["profile_data_id"] == "directory"
+        assert profile["references"][0]["profile_data_version"] == 2
+
+
+async def test_structured_fields_keep_distinct_keys_and_values_in_default_profile(core_database):
+    dsn, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    fields = {"ID": "null", "id": None, "a\x00b": "one\nline\x00", "person": {"_sample": 1}}
+    record = {"profile_data_id": "directory", "subtype": "structured/v1", "content": fields}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "lin")
+        client.base_url = "http://test/v1/users/lin/"
+        created = await client.post("profile-data", json=record, headers={"Idempotency-Key": "v1"})
+        assert created.status_code == 202, created.text
+        assert process_one(config, queue, content, models=object(), worker_id="directory")
+        assert (await client.post("profile/refresh", json={})).status_code == 202
+        assert process_one(config, queue, content, models=object(), worker_id="default")
+        profile = (await client.get("profile")).json()
+        assert profile["freshness"] == "current"
+        assert '"ID": "null" [1]' in profile["content"]
+        assert '"id": null [1]' in profile["content"]
+        assert r'"a\u0000b": "one\nline\u0000" [1]' in profile["content"]
+        mapped = (await client.get("profile-data/directory")).json()["mapped_fields"]
+        assert {field["key"]: field["value"] for field in mapped} == fields

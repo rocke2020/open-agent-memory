@@ -100,6 +100,7 @@ from oam.contracts.profile import (
     ProfileHistoryPage,
     ProfilePolicyPatch,
     ProfileRefreshRequest,
+    SavedProfilePolicyPatch,
 )
 from oam.contracts.resources import (
     MAX_RESOURCE_LABELS,
@@ -158,7 +159,7 @@ from oam.profiles.generation import (
     ProfileGenerationDeadlineExceeded,
     ProfileGenerationUnavailable,
 )
-from oam.profiles.scheduling import ProfileAlreadyExists
+from oam.profiles.scheduling import ProfileAlreadyExists, ProfileRefreshInProgress
 from oam.profiles.service import ProfileInputsNotReady, ProfileNotFound, ProfileRefreshUnresolved
 from oam.resources.audio import AUDIO_CLIP_MS
 from oam.resources.pdf import PDF_READER_MAX_FIGURES
@@ -1939,7 +1940,7 @@ def _register_reserved_routes(
 
     @app.patch("/v1/users/{user_id}/profiles/{profile_id}/policy", tags=["User Profile"])
     def patch_named_profile_policy(
-        request: Request, user_id: str, profile_id: str, body: ProfilePolicyPatch
+        request: Request, user_id: str, profile_id: str, body: SavedProfilePolicyPatch
     ) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).patch_profile_policy(
@@ -2336,7 +2337,12 @@ def _content_call_inner(call):
         raise HTTPException(409, detail={"code": "ConversationTurnTransferred"}) from exc
     except ConversationMessageTooLarge as exc:
         raise HTTPException(422, detail={"code": "InputLimitExceeded", "retryable": False}) from exc
-    except (IdempotencyConflict, SourceVersionConflict, MemorySettingsConflict) as exc:
+    except (
+        IdempotencyConflict,
+        SourceVersionConflict,
+        MemorySettingsConflict,
+        ProfileRefreshInProgress,
+    ) as exc:
         raise HTTPException(409, detail={"code": type(exc).__name__}) from exc
     except (PdfPageOutOfRange, PdfFigureOutOfRange) as exc:
         raise HTTPException(422, detail={"code": type(exc).__name__}) from exc

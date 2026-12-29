@@ -20,6 +20,7 @@ from oam.operations.repository import (
     OperationNotCancellable,
     OperationRepository,
 )
+from oam.profiles.schema import schema_fingerprint
 from oam.profiles.service import ProfileNotFound, ProfileService
 
 logger = logging.getLogger(__name__)
@@ -93,6 +94,22 @@ def _policy_fields(settings: ProfileConfig) -> dict:
 
 class ProfileAlreadyExists(ValueError):
     pass
+
+
+class ProfileRefreshInProgress(RuntimeError):
+    """A refresh may still publish using the previous generation settings."""
+
+
+def _refresh_active(connection, key: tuple[str, str], profile_id: str) -> bool:
+    return (
+        connection.execute(
+            "SELECT 1 FROM operations o WHERE tenant_id=%s AND user_id=%s "
+            f"AND kind='refresh_profile' AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
+            "AND status IN ('accepted','running') LIMIT 1",
+            (*key, profile_id),
+        ).fetchone()
+        is not None
+    )
 
 
 class ProfilePolicyService:
@@ -229,7 +246,8 @@ class ProfilePolicyService:
                     raise PermissionError("User unavailable")
                 user_overrides = user["profile_refresh_overrides"]
                 cursor.execute(
-                    "SELECT overrides,paused,pending_mode,last_success_at,last_full_at "
+                    "SELECT overrides,paused,pending_mode,last_success_at,last_full_at,"
+                    "instruction,response_schema "
                     "FROM profile_refresh_policies WHERE tenant_id=%s "
                     "AND user_id=%s AND profile_id=%s",
                     (*key, profile_id if profile_id is not None else "user"),
@@ -238,6 +256,18 @@ class ProfilePolicyService:
                 if not row:
                     raise ProfileNotFound(profile_id)
                 overrides = dict(user_overrides if profile_id is None else row["overrides"])
+                instruction, schema = row["instruction"], row["response_schema"]
+                if patch is not None and profile_id is not None:
+                    patch = patch.copy()
+                    instruction = patch.pop("instruction", instruction)
+                    schema = patch.pop("response_schema", schema if instruction else None)
+                    if schema is not None and instruction is None:
+                        raise ValueError("response_schema requires an instruction")
+                    changed = instruction != row["instruction"] or schema_fingerprint(
+                        schema
+                    ) != schema_fingerprint(row["response_schema"])
+                    if changed and _refresh_active(connection, key, profile_id):
+                        raise ProfileRefreshInProgress(profile_id)
                 if patch is not None:
                     if patch.get("refresh_cron") and "refresh_after_consolidation" not in patch:
                         overrides.pop("refresh_after_consolidation", None)
@@ -261,11 +291,22 @@ class ProfilePolicyService:
                 elif patch is not None:
                     cursor.execute(
                         "UPDATE profile_refresh_policies SET overrides=%s,"
-                        "next_check_at=clock_timestamp() "
+                        "instruction=%s,response_schema=%s,next_check_at=clock_timestamp() "
                         "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
-                        (Jsonb(overrides), *key, profile_id),
+                        (
+                            Jsonb(overrides),
+                            instruction,
+                            Jsonb(schema) if schema is not None else None,
+                            *key,
+                            profile_id,
+                        ),
                     )
                 return {
+                    **(
+                        {"instruction": instruction, "response_schema": schema}
+                        if profile_id is not None
+                        else {}
+                    ),
                     "baseline": _policy_fields(parent),
                     "policy": _policy_fields(settings),
                     "overrides": overrides,
@@ -349,7 +390,8 @@ def admit_scheduled_profile(
         # Uncovered unchanged inputs do not cause repeated generation.
         changed = view["freshness"] in {"missing", "dirty", "stale"}
         mode = schedule_decision(settings, state, now, changed=changed, ready=ready)
-        if view["freshness"] == "missing" and not eligible:
+        # A stale default Profile can still clear retracted claims without generation.
+        if not eligible and (view["freshness"] != "stale" or view.get("instruction") is not None):
             mode = None
         if mode != state["pending_mode"]:
             connection.execute(
@@ -359,13 +401,7 @@ def admit_scheduled_profile(
             )
         if mode is None:
             return False
-        active = connection.execute(
-            "SELECT 1 FROM operations o WHERE tenant_id=%s AND user_id=%s "
-            f"AND kind='refresh_profile' AND {PROFILE_REFRESH_ID_SQL}=%s "  # noqa: S608
-            "AND status IN ('accepted','running') LIMIT 1",
-            (*key, profile_id),
-        ).fetchone()
-        if active or not ready:
+        if not ready or _refresh_active(connection, key, profile_id):
             return False
         outcome = service.refresh(authority, mode=mode, profile_id=profile_id)
         connection.execute(

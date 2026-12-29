@@ -1911,7 +1911,8 @@ class DatabaseRuntime:
             authority = self._authorize_intake(
                 connection, actor, user_id, "resource:write", new_source=expected_version is None
             )
-            resource = body.model_dump(mode="json", exclude_none=True)
+            # Preserve non-finite numbers for validation. JSON mode converts them to null.
+            resource = body.model_dump(exclude_none=True)
             # Exact fields are a deterministic read view of the active original.
             # Validate all mappings before atomic source-version activation.
             map_profile_data(resource, resource_version=1)

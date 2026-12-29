@@ -991,3 +991,127 @@ async def test_append_only_cancellation_cannot_read_profile_inputs(core_database
         receipt = await client.post(operation + "/cancel")
         assert receipt.status_code == 200 and receipt.json()["status"] == "cancelled"
         assert "Private" not in receipt.text
+
+
+async def test_profile_policy_saves_generation_settings_without_refresh(core_database, tmp_path):
+    from oam.models.runtime import ModelResult, Usage
+    from oam.tokens import resolve_counter
+
+    dsn, _, headers = core_database
+    selected = tmp_path / "policy.yaml"
+    selected.write_text("profile: {refresh_after_consolidation: false}\n")
+    config = load_config(selected).config
+    app = create_api_only_app(selected)
+    path = "/profiles/user/policy"
+    schedule = {"refresh_after_consolidation": True, "min_refresh_interval_seconds": 43200}
+    schema = {"type": "object", "required": ["year"]}
+    generation = {"instruction": "Return birth year", "response_schema": schema}
+
+    class Models:
+        ingestion_counter = resolve_counter(config.tokenizer, {})
+
+        def generate(self, role, *, user, system, **kwargs):
+            payload = json.loads(user)
+            assert payload["instruction"] == generation["instruction"]
+            assert payload["response_schema"] == schema
+            support = payload["exact_fields"][0]
+            assert support["value"] == "1990-05-10"
+            return ModelResult(
+                content=json.dumps({"content": {"year": 1990}, "support_ids": [support["id"]]}),
+                usage=Usage(input_tokens=100, output_tokens=30),
+            )
+
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        client.base_url = "http://test/v1/users/alice/"
+        assert (await client.post("/profiles", json={"profile_id": "work"})).status_code == 201
+        assert (await client.patch(path, json={"response_schema": schema})).status_code == 422
+        saved = await client.patch(path, json={**schedule, **generation})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["overrides"] == schedule
+        assert (await client.get(path)).json() == saved.json()
+        sibling = (await client.get("/profiles/work/policy")).json()
+        assert sibling["instruction"] is None and sibling["response_schema"] is None
+        assert not sibling["policy"]["refresh_after_consolidation"]
+        assert "instruction" not in (await client.get("/profile/policy")).json()
+        with ConnectionPool(queue) as jobs, ConnectionPool(content) as sources:
+            assert run_profile_schedule_tick(config, jobs, sources) == 0
+        assert "refresh_operation" not in (await client.get("/profile")).json()
+        data = await client.post(
+            "/profile-data",
+            json={
+                "profile_data_id": "basic",
+                "subtype": "basic-profile/v1",
+                "content": {"date_of_birth": "1990-05-10"},
+            },
+            headers={"Idempotency-Key": "basic"},
+        )
+        assert data.status_code == 202, data.text
+        assert process_one(config, queue, content, models=object(), worker_id="input")
+        assert (await client.patch(path, json=schedule)).status_code == 200
+        with ConnectionPool(queue) as jobs, ConnectionPool(content) as sources:
+            assert run_profile_schedule_tick(config, jobs, sources) == 1
+        assert (await client.patch(path, json=generation)).status_code == 200
+        pending = await client.patch(path, json={"instruction": "Other format"})
+        assert pending.status_code == 409
+        assert pending.json()["detail"]["code"] == "ProfileRefreshInProgress"
+        assert process_one(config, queue, content, models=Models(), worker_id="scheduled")
+        original = (await client.get("/profile")).json()
+        assert original["structured_output"] == {"year": 1990}
+        assert original["freshness"] == "current"
+        clock = (await client.get(path)).json()["last_success_at"]
+        assert clock is not None
+        changed = await client.patch(path, json={"instruction": "Extract the year"})
+        assert changed.json()["response_schema"] == schema
+        assert changed.json()["last_success_at"] == clock
+        assert changed.json()["overrides"] == schedule
+        current = (await client.get("/profile")).json()
+        assert current["freshness"] == "dirty"
+        assert current["profile_revision"] == original["profile_revision"]
+        assert current["refresh_operation"] == original["refresh_operation"]
+        with ConnectionPool(queue) as jobs, ConnectionPool(content) as sources:
+            assert run_profile_schedule_tick(config, jobs, sources) == 0
+        cleared = await client.patch(path, json={"response_schema": None})
+        assert cleared.json()["response_schema"] is None
+        assert cleared.json()["instruction"] == "Extract the year"
+        assert (await client.patch(path, json={"response_schema": schema})).status_code == 200
+        reset = await client.patch(path, json={"instruction": None})
+        assert reset.json()["response_schema"] is None and reset.json()["instruction"] is None
+
+
+async def test_saved_settings_wait_for_evidence_after_empty_publication(core_database, tmp_path):
+    dsn, _, headers = core_database
+    selected = tmp_path / "policy.yaml"
+    selected.write_text(
+        "profile: {refresh_after_consolidation: true, min_refresh_interval_seconds: 0}\n"
+    )
+    config = load_config(selected).config
+    app = create_api_only_app(selected)
+    queue = make_conninfo(dsn, options="-c role=oam_queue")
+    content = make_conninfo(dsn, options="-c role=oam_content")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "alice")
+        client.base_url = "http://test/v1/users/alice/"
+        assert (await client.post("profile/refresh", json={})).status_code == 202
+        assert process_one(config, queue, content, models=object(), worker_id="empty")
+        original = (await client.get("profile")).json()
+        assert original["freshness"] == "current" and not original["references"]
+        settings = {"instruction": "List events", "response_schema": {"type": "object"}}
+        assert (await client.patch("profiles/user/policy", json=settings)).status_code == 200
+        assert (await client.get("profile")).json()["freshness"] == "dirty"
+        with ConnectionPool(queue) as jobs, ConnectionPool(content) as sources:
+            assert run_profile_schedule_tick(config, jobs, sources) == 0
+        current = (await client.get("profile")).json()
+        assert current["refresh_operation"] == original["refresh_operation"]

@@ -305,3 +305,29 @@ async def test_unencodable_schema_values_return_client_error_without_echoing_inp
         )
         assert response.status_code == 422
         assert "response_schema" in response.text
+
+
+async def test_only_individual_profile_policy_accepts_generation_settings():
+    class Runtime:
+        def patch_profile_policy(self, actor, user_id, patch, profile_id=None):
+            return {"profile_id": profile_id, **patch}
+
+    app = create_app(ROOT / "configs/oam.yaml", runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test/v1/users/alice/",
+        headers={"Authorization": "Bearer synthetic"},
+    ) as client:
+        path = "profiles/user/policy"
+        body = {"instruction": "  Return birth year  ", "response_schema": {"type": "object"}}
+        result = await client.patch(path, json=body)
+        assert result.status_code == 200, result.text
+        assert result.json() == {**body, "profile_id": "user", "instruction": "Return birth year"}
+        assert (await client.patch("profile/policy", json=body)).status_code == 422
+        for invalid in (
+            {"instruction": "  "},
+            {"instruction": "a\x00b"},
+            {"response_schema": {"type": "array"}},
+            {"response_schema": {"type": "object", "$ref": "remote"}},
+        ):
+            assert (await client.patch(path, json=invalid)).status_code == 422

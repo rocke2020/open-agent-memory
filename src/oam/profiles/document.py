@@ -144,9 +144,14 @@ def build_profile_document(
         if identifier not in selected_ids:
             selected_ids.append(identifier)
             references.append(reference)
-        label = field["key"].replace("_", " ").capitalize()
         value = field["value"]
-        rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+        if field["supports"][0].get("subtype") == "structured/v1":
+            # Caller-defined keys and strings need lossless, single-line JSON spelling.
+            label = json.dumps(field["key"], ensure_ascii=False)
+            rendered = json.dumps(value, ensure_ascii=False)
+        else:
+            label = field["key"].replace("_", " ").capitalize()
+            rendered = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
         exact_lines.append(f"- {label}: {rendered} [{selected_ids.index(identifier) + 1}]")
     if instruction is None:
         if "## " in body:

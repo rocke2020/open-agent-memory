@@ -33,7 +33,7 @@ Saved Profile refresh and one-time generation both use complete Insight bodies w
 | `GET /profile/policy` | Read user-level policy and effective settings |
 | `PATCH /profile/policy` | Partially update user-level overrides |
 | `GET /profiles/{profile_id}/policy` | Read effective settings, explicit overrides and that Profile's status |
-| `PATCH /profiles/{profile_id}/policy` | Partially update Profile-level overrides |
+| `PATCH /profiles/{profile_id}/policy` | Save generation settings and schedule overrides for one Profile |
 
 A name can contain 1–128 Unicode characters. OAM trims surrounding whitespace and assigns a stable `profile_id` when you register by name. Names are case-sensitive and unique within a user, including canonically equivalent spellings and IDs used as labels by existing Profiles. A duplicate returns `409 ProfileAlreadyExists`. Use the ID returned by registration for subsequent reads, refreshes and policy changes.
 
@@ -41,7 +41,11 @@ In the Inspector, select a named Profile under **Profiles**, click **Remove Prof
 
 Automatic settings inherit from global `profile` configuration to user-level overrides to Profile-level overrides. Global ordinary mode is `profile.refresh_mode`, default `incremental`; the policy API uses `mode`. The packaged defaults enable settled-indexing refresh with `refresh_after_consolidation: true`, `refresh_mode: incremental` and `min_refresh_interval_seconds: 86400` (24 hours). User and Profile policies inherit these settings unless explicitly overridden. Both cron schedules default to `null`. Policy responses include effective `policy` and explicit `overrides`, plus applicable refresh status. Reading requires `memory:read`; updates require read and append authority.
 
-PATCH fields omitted from the request retain their explicit values; `null` clears an override and resumes inheritance. `false` and `0` are explicit values. An empty cron string disables an inherited schedule. Ordinary `refresh_cron` and `refresh_after_consolidation` are mutually exclusive: activating one at a narrower level takes precedence over the inherited alternative. The independent `full_refresh_cron` may accompany either ordinary trigger.
+To configure the built-in Profile without requesting generation, send `PATCH /profiles/user/policy` with `{"instruction":"List events","response_schema":{"type":"object","required":["events"]},"min_refresh_interval_seconds":43200}`. This sets a 12-hour minimum between automatic refreshes. The next eligible scheduled or explicit refresh uses the saved settings. Saving alone queues no generation and preserves the last successful publication time. With no eligible evidence, automatic generation waits.
+
+Per-Profile policy reads and updates return `instruction` and `response_schema` at the top level. Omitted fields keep their saved values. A schema requires a nonblank instruction. Send `"response_schema":null` to remove only the schema or `"instruction":null` to reset both. When a refresh is pending or running, changing generation settings returns `409 ProfileRefreshInProgress`. Wait for it to finish before changing them. The user-wide `/profile/policy` accepts only scheduling fields.
+
+Schedule fields omitted from the request retain their explicit values; `null` clears an override and resumes inheritance. `false` and `0` are explicit values. An empty cron string disables an inherited schedule. Ordinary `refresh_cron` and `refresh_after_consolidation` are mutually exclusive: activating one at a narrower level takes precedence over the inherited alternative. The independent `full_refresh_cron` may accompany either ordinary trigger.
 
 The packaged configuration requests incremental refresh of changed, ready inputs, with a minimum 24-hour automatic interval for inheriting Profiles. Profiles with custom instructions rebuild from the current evidence.
 

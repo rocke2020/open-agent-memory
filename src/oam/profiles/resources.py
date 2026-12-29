@@ -1,10 +1,13 @@
 """Deterministic mappings for registered structured Profile Data."""
 
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Literal
+
+from pydantic import JsonValue
 
 
 @dataclass(frozen=True)
@@ -21,7 +24,7 @@ class ResourceSupport:
 class MappedProfileField:
     section: Literal["main", "preferences"]
     key: str
-    value: str | int | list[str]
+    value: JsonValue
     qualifier: str | None
     support: ResourceSupport
     assertion_kind: Literal["stated"] = "stated"
@@ -56,6 +59,22 @@ def _as_of(value: Any) -> datetime | None:
     return parsed
 
 
+def _validate_structured_value(value: Any) -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError("content keys must be nonblank strings")
+            _validate_structured_value(item)
+    elif isinstance(value, list):
+        for item in value:
+            _validate_structured_value(item)
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError("content numbers must be finite")
+    elif value is not None and not isinstance(value, (str, int, bool)):
+        raise ValueError("content must contain JSON values")
+
+
 def map_profile_data(
     resource: Mapping[str, Any], *, resource_version: int
 ) -> tuple[MappedProfileField, ...]:
@@ -82,7 +101,7 @@ def map_profile_data(
             raise ValueError("resource_type must be profile")
         resource_id = _nonempty_string(resource["resource_id"], "resource_id")
     subtype = resource["subtype"]
-    if subtype not in {"basic-profile/v1", "preferences/v1"}:
+    if subtype not in {"basic-profile/v1", "preferences/v1", "structured/v1"}:
         raise ValueError("subtype is not registered")
     if type(resource_version) is not int or resource_version < 1:
         raise ValueError("resource_version must be a positive integer")
@@ -97,7 +116,7 @@ def map_profile_data(
     def field(
         section: Literal["main", "preferences"],
         key: str,
-        value: str | int | list[str],
+        value: JsonValue,
         qualifier: str | None = None,
     ) -> MappedProfileField:
         return MappedProfileField(
@@ -114,6 +133,12 @@ def map_profile_data(
                 content_path=f"content.{key}",
             ),
         )
+
+    if subtype == "structured/v1":
+        if not content:
+            raise ValueError("content must contain a field")
+        _validate_structured_value(content)
+        return tuple(field("main", key, content[key]) for key in sorted(content))
 
     if subtype == "preferences/v1":
         _check_keys(
@@ -152,7 +177,7 @@ def map_profile_data(
         value = content["interests"]
         if not isinstance(value, list) or not value:
             raise ValueError("content.interests must be a nonempty list of strings")
-        interests = [_nonempty_string(item, "content.interests") for item in value]
+        interests: list[JsonValue] = [_nonempty_string(item, "content.interests") for item in value]
         fields.append(field("preferences", "interests", interests))
     return tuple(fields)
 

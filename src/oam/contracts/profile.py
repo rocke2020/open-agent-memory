@@ -84,6 +84,17 @@ class ProfilePolicyPatch(FrozenContract):
         return value.strip() if value is not None else None
 
 
+class SavedProfilePolicyPatch(ProfilePolicyPatch, ProfileOutputRequest):
+    instruction: str | None = Field(
+        default=None, min_length=1, description="Send null to reset instruction and schema."
+    )
+
+    @field_validator("instruction")
+    @classmethod
+    def normalize_instruction(cls, value: str | None) -> str | None:
+        return ProfileRefreshRequest.normalize_instruction(value)
+
+
 class ProfileRefreshRequest(ProfileOutputRequest):
     mode: Literal["full", "incremental"] = "incremental"
     instruction: str | None = Field(default=None, min_length=1)
@@ -96,6 +107,8 @@ class ProfileRefreshRequest(ProfileOutputRequest):
             value = value.strip()
             if not value:
                 raise ValueError("instruction cannot be blank")
+            if "\x00" in value:
+                raise ValueError("instruction cannot contain a null character")
         return value
 
     @model_validator(mode="after")
@@ -132,7 +145,7 @@ class ProfileRefreshAccepted(FrozenContract):
 
 class ProfileDataRequest(FrozenContract):
     profile_data_id: str = Field(min_length=1, max_length=256)
-    subtype: Literal["basic-profile/v1", "preferences/v1"]
+    subtype: Literal["basic-profile/v1", "preferences/v1", "structured/v1"]
     source_revision: str | None = None
     as_of: str | None = None
     content: dict[str, Any]

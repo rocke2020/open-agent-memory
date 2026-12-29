@@ -33,7 +33,7 @@ OAM 支持为每个用户保存多份画像。内置的默认画像概述用户�
 | `GET /profile/policy` | 读取用户级策略和生效设置 |
 | `PATCH /profile/policy` | 部分更新用户级覆盖项 |
 | `GET /profiles/{profile_id}/policy` | 读取生效设置、显式覆盖项及该画像状态 |
-| `PATCH /profiles/{profile_id}/policy` | 部分更新画像级覆盖项 |
+| `PATCH /profiles/{profile_id}/policy` | 保存单份画像的生成设置和调度覆盖项 |
 
 名称可包含 1–128 个 Unicode 字符。OAM 清除首尾空白，并为按名称注册的画像分配稳定的 `profile_id`。名称区分大小写，在同一用户下唯一。Unicode 等价写法和作为已有画像标签的 ID 也参与重复判断。重复时返回 `409 ProfileAlreadyExists`。之后读取、刷新或修改策略时使用注册返回的 ID。
 
@@ -41,7 +41,11 @@ OAM 支持为每个用户保存多份画像。内置的默认画像概述用户�
 
 自动设置依次从全局 `profile` 配置继承到用户级覆盖，再到画像级覆盖。全局普通刷新模式为 `profile.refresh_mode`，默认 `incremental`；策略 API 使用 `mode`。打包默认配置启用索引稳定后刷新：`refresh_after_consolidation: true`、`refresh_mode: incremental`、`min_refresh_interval_seconds: 86400`（24 小时）。用户级和画像级策略在没有显式覆盖时继承这些设置。两个 cron 计划默认均为 `null`。策略响应包含生效的 `policy`、显式 `overrides` 及适用的刷新状态。读取需要 `memory:read`；更新需要读取和追加权限。
 
-PATCH 未指定的字段保留显式值；`null` 清除覆盖并恢复继承。`false` 和 `0` 是显式值。空 cron 字符串关闭继承的计划。普通 `refresh_cron` 和 `refresh_after_consolidation` 互斥：较窄层级启用其中一项时，优先于继承的另一项。独立的 `full_refresh_cron` 可与任一普通触发共存。
+要单独配置内置画像，可向 `PATCH /profiles/user/policy` 提交 `{"instruction":"列出事件","response_schema":{"type":"object","required":["events"]},"min_refresh_interval_seconds":43200}`。该示例将自动刷新最短间隔设为 12 小时。下一次符合条件的自动刷新或手动刷新会使用已保存的设置。保存时不会提交生成任务，也不改变上次成功发布时间。没有合格证据时，自动生成会等待。
+
+单份画像的策略读取和更新响应在顶层返回 `instruction` 和 `response_schema`。省略字段时保留已保存的值。结构定义要求指令非空。提交 `"response_schema":null` 仅移除结构定义，提交 `"instruction":null` 同时重置指令和结构定义。若刷新正在排队或执行，修改生成设置会返回 `409 ProfileRefreshInProgress`，请等刷新结束后再修改。用户级 `/profile/policy` 只接受调度字段。
+
+PATCH 未指定的调度字段保留显式值；`null` 清除覆盖并恢复继承。`false` 和 `0` 是显式值。空 cron 字符串关闭继承的计划。普通 `refresh_cron` 和 `refresh_after_consolidation` 互斥：较窄层级启用其中一项时，优先于继承的另一项。独立的 `full_refresh_cron` 可与任一普通触发共存。
 
 打包配置对变化且已就绪的输入请求增量刷新，继承该配置的画像自动刷新最短间隔为 24 小时。带自定义指令的画像使用当前证据重新生成。
 
