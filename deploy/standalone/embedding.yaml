@@ -6,7 +6,6 @@ models:
   embedding:
     api_key_env: null
     capabilities: [embeddings, image_embeddings]
-    query_prefix: "task: search result | query: "
     tokenizer:
       type: tokenizer_json
       file_env: OAM_BUNDLED_EMBEDDING_TOKENIZER

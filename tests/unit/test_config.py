@@ -7,6 +7,7 @@ import pytest
 import yaml
 
 from oam.config import ConfigurationError, ModelCapability, load_config
+from oam.models.embedding_text import query_prefix
 
 REPOSITORY_ROOT = Path(__file__).parents[2]
 
@@ -24,6 +25,19 @@ def test_standalone_embedding_config_enables_image_indexing():
 
     assert config.resource_page_embeddings_enabled is True
     assert config.resource.library_modalities == ("text", "image")
+
+
+@pytest.mark.parametrize(
+    ("model", "expected"),
+    [
+        ("embeddinggemma-2-onnx-q4", "task: search result | query: "),
+        ("kinfra-vl-embedding-2b", ""),
+    ],
+)
+def test_standalone_query_prefix_follows_selected_model(model, expected):
+    env = {"OAM_EMBEDDING_MODEL": model}
+    path = REPOSITORY_ROOT / "deploy" / "standalone" / "embedding.yaml"
+    assert query_prefix(load_config(path, environment=env).config, env) == expected
 
 
 def test_native_kubernetes_api_and_worker_resolve_the_shared_environment():

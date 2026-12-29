@@ -5,7 +5,7 @@ from contextlib import contextmanager
 
 import httpx
 import pytest
-from test_query_time_recall import CONFIG, DatedRepository
+from test_query_time_recall import CONFIG, DatedRepository, DatedService
 
 from oam.config import ConfigurationError, load_config
 from oam.contracts.search import SearchRequest
@@ -86,10 +86,13 @@ CONFIG_PATH = default_config_path()
     ("model", "request_override", "expected"),
     [
         ("google/embeddinggemma-2", {}, "task: search result | query: "),
+        ("embeddinggemma-2", {}, "task: search result | query: "),
+        ("embeddinggemma-2-onnx-q4", {}, "task: search result | query: "),
         ("google/embeddinggemma-2", {"query_prefix": None}, "task: search result | query: "),
         ("google/embeddinggemma-2", {"query_prefix": ""}, ""),
         ("google/embeddinggemma-2", {"query_prefix": "lookup: "}, "lookup: "),
         ("Qwen/Qwen3-Embedding-0.6B", {}, ""),
+        ("custom-embedding", {}, ""),
     ],
 )
 def test_model_default_and_request_override_reach_only_query_embedding(
@@ -125,6 +128,32 @@ def test_model_default_and_request_override_reach_only_query_embedding(
         result = service.search(object(), SearchRequest(query=query, **request_override))
     assert sent == [expected + query]
     assert "Apple harvest was good." in result["context"]
+
+
+@pytest.mark.parametrize("mode", ["fast", "normal", "deep"])
+def test_kinfra_recall_sends_raw_query_by_default(mode):
+    env = {
+        "OAM_EMBEDDING_MODEL": "kinfra-vl-embedding-2b",
+        "OAM_EMBEDDING_PROTOCOL": "kinfra_multimodal",
+        "OAM_EMBEDDING_DIMENSIONS": "2048",
+        "OAM_EMBEDDING_URL": "https://embedding.test/v1",
+        "OAM_EMBEDDING_KEY": "fixture",
+    }
+    config = load_config(CONFIG_PATH, environment=env).config
+    sent = []
+
+    def respond(request):
+        assert request.url.path == "/v1/embeddings/multimodal"
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [{"index": 0, "embedding": [1.0] * 2048}]})
+
+    with httpx.Client(transport=httpx.MockTransport(respond)) as http:
+        models = RuntimeModels(config, env, http)
+        service = DatedService(config, None, models, generation_id="generation")
+        service.search(object(), SearchRequest(query="科技", recall_level=mode))
+    assert sent == [
+        {"model": "kinfra-vl-embedding-2b", "input": [{"type": "text", "text": "科技"}]}
+    ]
 
 
 @pytest.mark.parametrize("mode", ["fast", "normal"])

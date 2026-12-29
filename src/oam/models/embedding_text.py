@@ -9,21 +9,21 @@ GEMMA_SEARCH_PREFIX = "task: search result | query: "
 GEMMA_DOCUMENT_PREFIX = "title: none | text: "
 BUNDLED_GEMMA_MODEL = "embeddinggemma-2-onnx-q4"
 GEMMA_MODELS = frozenset({"google/embeddinggemma-2", "embeddinggemma-2", BUNDLED_GEMMA_MODEL})
+_DEFAULT_QUERY_PREFIXES = dict.fromkeys(GEMMA_MODELS, GEMMA_SEARCH_PREFIX)
 
 
-def _uses_gemma_format(config: OAMConfig, environment: Mapping[str, str]) -> bool:
+def _model_id(config: OAMConfig, environment: Mapping[str, str]) -> str:
     binding = config.models.embedding
     if binding is None:
-        return False
-    model = binding.model or environment.get(binding.model_env or "", "").strip()
-    return model in GEMMA_MODELS
+        return ""
+    return binding.model or environment.get(binding.model_env or "", "").strip()
 
 
 def query_prefix(config: OAMConfig, environment: Mapping[str, str] = os.environ) -> str:
     binding = config.models.embedding
     if binding is not None and binding.query_prefix is not None:
         return binding.query_prefix
-    return GEMMA_SEARCH_PREFIX if _uses_gemma_format(config, environment) else ""
+    return _DEFAULT_QUERY_PREFIXES.get(_model_id(config, environment), "")
 
 
 def passage_prefix(
@@ -35,7 +35,7 @@ def passage_prefix(
     binding = config.models.embedding
     if binding is not None and binding.passage_prefix is not None:
         return binding.passage_prefix
-    if not title_aware_resource and _uses_gemma_format(config, environment):
+    if not title_aware_resource and _model_id(config, environment) in GEMMA_MODELS:
         return GEMMA_DOCUMENT_PREFIX
     return None
 

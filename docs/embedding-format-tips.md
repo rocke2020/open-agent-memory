@@ -2,7 +2,7 @@
 
 ## Overview
 
-An embedding prefix is text added to a query or passage before encoding. Use the format documented for your embedding model and endpoint. Check whether the serving layer applies that format before setting literal prefixes in OAM.
+An embedding prefix is text added to a query or passage before encoding. OAM adds the search prefix by default for `google/embeddinggemma-2`, `embeddinggemma-2` and the bundled `embeddinggemma-2-onnx-q4`. All other model IDs, including `kinfra-vl-embedding-2b`, default to an empty query prefix. Check whether the serving layer applies its own instructions before setting a literal prefix in OAM.
 
 ## 1. EmbeddingGemma 2
 
@@ -33,3 +33,13 @@ models:
 Send `query_prefix` with a recall or search request. Send `passage_prefix` with a retain request or in the metadata of a Resource upload. Each replaces the effective prefix for its own input. Omit the field or send null to inherit. Send `""` for raw text. A supplied string is concatenated literally, including trailing spaces. [Request examples and routes](api.md)
 
 A query override takes effect on that search. A passage override applies when OAM encodes that retained source. Using a different passage format can leave old and new vectors encoded under different conventions. Re-embed existing content when you need a consistent passage format across the index.
+
+## 4. Test the query prefix with KinFRA
+
+The [opt-in comparison](../tests/integration/test_kinfra_query_prefix.py) ranks the same 12 raw synthetic Chinese passages for 16 queries with and without the Gemma search prefix. It uses `kinfra-vl-embedding-2b` and makes 44 potentially billable embedding requests. Export the matching `OAM_EMBEDDING_URL` and `OAM_EMBEDDING_KEY` in your shell using the [TokenHub settings](operations.md#vector-index-policy).
+
+```bash
+OAM_TEST_LIVE_KINFRA=1 uv run pytest -q -s tests/integration/test_kinfra_query_prefix.py::test_live_kinfra_query_prefix
+```
+
+Compare the target passage's rank and cosine similarity margin over its closest competitor. A positive margin means the target ranked first. Ties count against the target. These measurements cover dense similarity only. The test leaves the database and OAM defaults unchanged.
