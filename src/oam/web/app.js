@@ -5695,6 +5695,11 @@
     }));
   }
 
+  function searchStatus(degraded) {
+    if (!Array.isArray(degraded)) return msg("Status unknown");
+    return degraded.length ? msg("Degraded ({stages})", { stages: degraded.join(", ") }) : msg("Completed");
+  }
+
   function showRetrieval({ result, query, mode, duration }) {
     const detail = byId("detail");
     detail.replaceChildren(
@@ -5703,10 +5708,9 @@
       labelValue(msg("Mode"), mode ? enumLabel(mode) : msg("Unavailable")),
       labelValue(msg("Elapsed"), msg("{seconds}s", { seconds: duration })),
       labelValue(msg("Estimated context tokens"), result.context_tokens),
-      labelValue(msg("Coverage"), result.diagnostics?.partial ? msg("Partial") : msg("Complete")),
+      labelValue(msg("Search status"), searchStatus(result.diagnostics?.degraded)),
       element("pre", result.context || msg("No matching current evidence."), "source-text"),
     );
-    if (result.diagnostics?.partial) detail.append(element("p", msg("Some indexing or retrieval stages are incomplete."), "form-note"));
     byId("retrieval-views").hidden = state.view !== "retrieve" || !result.trace_id;
     selectRetrievalView("context");
     if (isMemoryCollection() && result.trace_id) {
@@ -5813,12 +5817,11 @@
     if (mode) stats.append(element("strong", enumLabel(mode)));
     if (timing.total != null) stats.append(element("span", msg("Server time {time}", { time: ms(timing.total) })));
     stats.append(element("span", msg("{count} unique candidates", { count: new Set(hits).size })));
-    if (diagnostic.partial) stats.append(element("strong", msg("Partial"), "trace-warning"));
+    stats.append(element("strong", searchStatus(diagnostic.degraded), diagnostic.degraded?.length ? "trace-warning" : ""));
     flow.append(stats);
     if (diagnostic.search_config?.personal_evidence_candidates > 0 && !recorded.personal_evidence && timing.personal_evidence == null) {
       flow.append(labelValue("personal_evidence", msg("Not run")));
     }
-    if (diagnostic.degraded?.length) flow.append(labelValue(msg("Degraded"), diagnostic.degraded.join(", ")));
     const filter = element("input");
     filter.type = "search";
     setAttribute(filter, "placeholder", msg("Find by text or unit ID"));

@@ -86,6 +86,7 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
     pending_traces = []
     fail_retrieval = False
     retrievals = []
+    diagnostics = {"partial": True, "readiness": "partial", "degraded": []}
 
     def respond(route):
         parsed = urlparse(route.request.url)
@@ -103,14 +104,14 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 "items": [fact, insight],
                 "context": "Alice joined Atlas [1].",
                 "context_tokens": 8,
-                "diagnostics": {"partial": True},
+                "diagnostics": diagnostics,
                 "trace_id": "trace-one",
             }
         elif parsed.path.endswith("/debug/traces/trace-one"):
             if pause_trace:
                 pending_traces.append(route)
                 return
-            data = {"status": "complete", "decisions": {}}
+            data = {"status": "recorded", "decisions": {"diagnostics": diagnostics}}
         elif parsed.path.endswith("/memories"):
             items = [insight] if query.get("memory_type") == ["insight"] else [fact, peer]
             data = {"items": items, "next_after": None}
@@ -289,7 +290,15 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                         "allow_partial": True,
                     }
                 ]
-                assert page.locator("#detail").get_by_text("Partial", exact=True).is_visible()
+                search_status = page.locator("#detail .detail-row").filter(has_text="Search status")
+                assert search_status.get_by_text("Completed", exact=True).is_visible()
+                assert "Partial" not in page.locator("#detail").inner_text()
+                assert "Some indexing" not in page.locator("#detail").inner_text()
+                page.get_by_role("button", name="Trace", exact=True).click()
+                stats = page.locator("#detail .trace-stats")
+                stats.get_by_text("Completed", exact=True).wait_for()
+                assert "Partial" not in stats.inner_text()
+                page.get_by_role("button", name="Context", exact=True).click()
                 retrieved_items = page.locator("#item-list").inner_text()
                 retrieved_summary = page.locator("#list-summary").inner_text()
                 assert re.fullmatch(r"2 shown · \d+\.\d{2}s", retrieved_summary)
@@ -362,9 +371,14 @@ def test_insights_entities_and_memory_connections(tmp_path, recall_level):
                 )
                 page.locator("#language").select_option("en")
                 fail_retrieval = False
+                diagnostics = {"partial": True, "readiness": "ready", "degraded": ["dense"]}
+                pause_trace = False
                 page.locator("#search-form button").click()
                 playwright.expect(page.locator("#status")).to_have_text("2 cited items returned.")
                 assert page.locator("#item-list .list-item").count() == 2
+                assert search_status.get_by_text("Degraded (dense)", exact=True).is_visible()
+                page.get_by_role("button", name="Trace", exact=True).click()
+                stats.get_by_text("Degraded (dense)", exact=True).wait_for()
                 assert not errors
                 page.set_viewport_size({"width": 1440, "height": 900})
                 page.get_by_role("button", name="Memories", exact=True).click()
