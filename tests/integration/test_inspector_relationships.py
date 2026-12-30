@@ -1,5 +1,7 @@
 """Inspector connections expose stored evidence under current memory policy."""
 
+from datetime import UTC, datetime
+
 import pytest
 from test_core_http import core_database as core_database
 from test_entity_graph import alias_history
@@ -9,6 +11,35 @@ from test_recall_repository import recall_database as recall_database
 from oam.db.inspection import SourceInspector
 
 pytestmark = pytest.mark.integration
+
+
+def test_memory_list_and_detail_separate_events_from_mentions_and_references(recall_database):
+    connection, authority = recall_database
+    key = (authority.tenant_id, authority.user_id)
+    add_fact(connection, authority, "visit", "Visited twice.")
+    add_fact(connection, authority, "note", "An undated note.")
+    connection.execute(
+        "UPDATE search_units SET mentioned_at='2026-12-01T12:00Z' "
+        "WHERE tenant_id=%s AND user_id=%s AND unit_id='visit'",
+        key,
+    )
+    connection.execute(
+        "INSERT INTO unit_times VALUES "
+        "(%s,%s,'a','visit','event','[2026-05-01T00:00Z,2026-05-02T00:00Z)','{}'),"
+        "(%s,%s,'b','visit','event','[2026-03-01T00:00Z,2026-03-02T00:00Z)','{}'),"
+        "(%s,%s,'c','visit','date_reference','[2025-01-01T00:00Z,2025-01-02T00:00Z)','{}')",
+        key * 3,
+    )
+    inspector = SourceInspector()
+    page = inspector.list_memories(connection, authority, after=None, memory_type="basic")
+    records = {item["memory_id"]: item for item in page["items"]}
+    detail = inspector.get_memory(connection, authority, "visit", kind="fact")
+    assert detail is not None
+    for item in (records["visit"], detail):
+        assert item["occurred_start"] == datetime(2026, 3, 1, tzinfo=UTC)
+        assert item["mentioned_at"] == datetime(2026, 12, 1, 12, tzinfo=UTC)
+    assert records["note"]["occurred_start"] is None
+    assert records["note"]["mentioned_at"] is None
 
 
 def test_detail_exposes_entities_direction_and_temporal_basis(recall_database):

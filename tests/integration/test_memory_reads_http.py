@@ -2,6 +2,7 @@
 
 import json
 import logging
+from datetime import datetime
 
 import pytest
 from psycopg.types.json import Jsonb
@@ -87,6 +88,51 @@ async def test_insight_title_upgrade_preserves_content_and_reaches_inspection_an
         }
         assert exported[INSIGHT] == label[:120]
         assert exported[INDEPENDENT_INSIGHT] == "Stable subject"
+
+
+async def test_memory_times_survive_backfill_in_list_and_detail(removal_database):
+    database = removal_database
+    message = "2026-12-29T16:21:53+08:00"
+    supplied = "2026-12-29T16:22:00+08:00"
+    received = "2026-12-29T16:23:00+08:00"
+    indexed = "2026-12-30T02:03:29+08:00"
+    with _content(database.dsn, database.tenant) as connection:
+        connection.execute(
+            "UPDATE sources SET created_at=%s WHERE source_id=%s", (received, SOURCE)
+        )
+        connection.execute("UPDATE search_units SET created_at=%s", (indexed,))
+        connection.execute(
+            "UPDATE search_units SET source_created_at=%s WHERE memory_id=ANY(%s)",
+            (supplied, [SURVIVING_MEMORY, OTHER_MEMORIES[0]]),
+        )
+        connection.execute(
+            "UPDATE search_units SET mentioned_at=%s WHERE memory_id=%s",
+            (message, SURVIVING_MEMORY),
+        )
+    path = f"/v1/users/{USER}/memories"
+    async with _client(database.headers) as client:
+        page = (await client.get(path)).json()
+        units = {row["memory_id"] or row["insight_id"]: row for row in page["items"]}
+        for identity, kind, display, mention, source in (
+            (SURVIVING_MEMORY, "basic", message, message, supplied),
+            (OTHER_MEMORIES[0], "basic", supplied, None, supplied),
+            (OTHER_MEMORIES[1], "basic", received, None, received),
+            (INSIGHT, "insight", indexed, None, None),
+        ):
+            detail = (await client.get(f"{path}/{identity}", params={"memory_type": kind})).json()
+            for item in (units[identity], detail):
+                for field, expected in (
+                    ("display_time", display),
+                    ("mentioned_at", mention),
+                    ("source_created_at", source),
+                    ("created_at", indexed),
+                ):
+                    if expected is None:
+                        assert item[field] is None
+                    else:
+                        assert datetime.fromisoformat(item[field]) == datetime.fromisoformat(
+                            expected
+                        )
 
 
 async def test_memory_offset_pages_cover_each_layer_without_duplicates(removal_database):

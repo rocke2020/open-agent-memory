@@ -10,7 +10,7 @@ from test_inspector_languages import inspector_browser as inspector_browser
 def collection(inspector_browser, request):
     causal_enabled = getattr(request, "param", False)
     browser, url = inspector_browser
-    context = browser.new_context(locale="en-US")
+    context = browser.new_context(locale="en-US", timezone_id="UTC")
     page = context.new_page()
     page.set_default_timeout(3500)
     fact = {
@@ -18,7 +18,11 @@ def collection(inspector_browser, request):
         "memory_id": "m1",
         "kind": "fact",
         "origin": "chat",
-        "created_at": "2026-12-02T12:00:00Z",
+        "occurred_start": "2025-11-02T00:00:00Z",
+        "mentioned_at": "2026-12-29T16:21:53Z",
+        "source_created_at": "2026-12-29T16:22:00Z",
+        "display_time": "2026-12-29T16:21:53Z",
+        "created_at": "2026-12-30T02:03:29Z",
         "text": "Assistant: A red notebook",
         "locator": {"role": "assistant"},
         "citations": [{"source_id": "meeting", "passage_id": "p1"}],
@@ -32,6 +36,10 @@ def collection(inspector_browser, request):
         **fact,
         "unit_id": "u2",
         "memory_id": "m2",
+        "occurred_start": None,
+        "mentioned_at": None,
+        "source_created_at": "2026-12-28T16:00:00Z",
+        "display_time": "2026-12-28T16:00:00Z",
         "text": "A blue folder",
         "locator": {"role": "user"},
         "citations": [],
@@ -45,6 +53,10 @@ def collection(inspector_browser, request):
         "memory_id": None,
         "insight_id": "i1",
         "kind": "insight",
+        "occurred_start": None,
+        "mentioned_at": None,
+        "source_created_at": None,
+        "display_time": fact["created_at"],
         "title": "Office supplies",
         "text": "Keeps paper records.",
     }
@@ -181,8 +193,6 @@ def test_desktop_details_open_in_the_largest_right_pane_and_restore_the_list(col
     initial_box = items.bounding_box()
     assert navigation.bounding_box()["x"] < controls.bounding_box()["x"] < initial_box["x"]
     assert abs(initial_box["y"] - controls.bounding_box()["y"]) <= 4
-    columns = items.get_by_role("columnheader").all_text_contents()
-    assert columns == ["Memory", "Entities", "Indexed"]
     scroll = items.evaluate("list => list.scrollTop")
     assert scroll > 0
 
@@ -294,6 +304,48 @@ def test_memory_layout_choices_follow_message_role(collection, width):
     assert layout["x"] + layout["width"] <= width
 
 
+def test_memory_table_separates_event_mention_and_index_dates(collection):
+    page = collection
+    page.set_viewport_size({"width": 1720, "height": 900})
+    table = page.get_by_role("table")
+    table.wait_for()
+    headers = table.get_by_role("columnheader")
+    assert headers.all_text_contents() == ["Memory", "Entities", "Occurred", "Mentioned"]
+    assert headers.nth(1).bounding_box()["width"] <= table.bounding_box()["width"] * 0.18
+    rows = table.locator("tbody tr")
+    assert rows.first.locator("td").all_inner_texts()[2:] == ["Nov 2, 2025", "Dec 29, 2026"]
+    mention = rows.first.locator("time").last
+    assert mention.get_attribute("datetime") == "2026-12-29T16:21:53Z"
+    assert "Indexed at" in mention.get_attribute("title")
+    assert "12/30/2026" in mention.get_attribute("title")
+    assert rows.last.locator("td").nth(2).inner_text() == "—"
+    assert rows.last.get_by_text("Source created", exact=True).is_visible()
+    assert rows.last.locator("time").inner_text() == "Dec 28, 2026"
+    page.locator("#language").select_option("zh-CN")
+    assert headers.all_text_contents()[2:] == ["发生时间", "提及时间"]
+    assert "索引时间" in mention.get_attribute("title")
+    page.locator('[data-collection="insights"]').click()
+    page.get_by_text("Office supplies", exact=True).first.wait_for()
+    assert headers.all_text_contents() == ["记忆", "时间"]
+    assert table.locator("time").get_attribute("datetime") == "2026-12-30T02:03:29Z"
+
+
+def test_backfilled_memory_keeps_its_original_day_and_exposes_index_time(collection):
+    page = collection
+    page.get_by_role("button", name="Timeline", exact=True).click()
+    items = page.locator("#item-list")
+    assert items.locator("h3").all_inner_texts() == ["December 29, 2026", "December 28, 2026"]
+    assert items.locator(".collection-event time").first.get_attribute("datetime") == (
+        "2026-12-29T16:21:53Z"
+    )
+    items.get_by_role("button", name="A red notebook").click()
+    details = page.locator("#detail .detail-row")
+    original = details.filter(has_text="Original time")
+    assert original.locator("span").inner_text() == "12/29/2026, 4:21:53 PM"
+    indexed = details.filter(has_text="Indexed at")
+    assert indexed.locator("span").inner_text() == "12/30/2026, 2:03:29 AM"
+
+
 def test_memory_table_shows_related_entities_inline(collection):
     page = collection
     page.set_viewport_size({"width": 390, "height": 900})
@@ -307,6 +359,15 @@ def test_memory_table_shows_related_entities_inline(collection):
     folder = table.get_by_role("row").filter(has_text="A blue folder")
     assert folder.get_by_text("Notebook", exact=True).count() == 0
     assert table.bounding_box()["width"] < 390
+    assert table.evaluate("table => table.scrollWidth <= table.clientWidth")
+    assert notebook.locator("time").all_inner_texts() == [
+        "Nov 2, 2025",
+        "Dec 29, 2026",
+    ]
+    page.set_viewport_size({"width": 320, "height": 844})
+    page.locator("#language").select_option("zh-CN")
+    for date in notebook.locator("time").all():
+        assert date.evaluate("date => date.getClientRects().length === 1")
 
 
 def test_source_id_filters_memories_across_pages_and_can_be_cleared(collection):

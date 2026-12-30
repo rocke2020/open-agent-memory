@@ -378,7 +378,7 @@ def test_inspector_lists_supported_memory_until_source_deletion(source_database)
     assert inspector.list_memories(connection, authority, after=None)["items"] == []
 
 
-def test_inspector_lists_newest_added_memories_across_pages(source_database, monkeypatch):
+def test_inspector_pages_by_message_time_across_a_tie_and_late_indexing(source_database):
     connection, authority = source_database
     SourceRepository().accept(connection, authority, command())
     connection.execute(
@@ -391,14 +391,14 @@ def test_inspector_lists_newest_added_memories_across_pages(source_database, mon
         "VALUES (%s,%s,'passage','evidence1',1,'{}','Supported text','generation',1)",
         (authority.tenant_id, authority.user_id),
     )
-    added = [
-        ("z-old", "2026-01-01T00:00:00Z"),
-        ("a-middle", "2026-01-02T00:00:00Z"),
-        ("b-new", "2026-01-03T00:00:00Z"),
-        ("m-new", "2026-01-03T00:00:00Z"),
+    times = [
+        ("z-old", "2026-01-01T00:00:00Z", "2026-01-05T00:00:00Z"),
+        ("a-middle", "2026-01-02T00:00:00Z", "2026-01-04T00:00:00Z"),
+        ("b-middle", "2026-01-02T00:00:00Z", "2026-01-02T10:00:00Z"),
+        ("m-new", "2026-01-03T00:00:00Z", "2026-01-03T10:00:00Z"),
     ]
     vector = str([1.0] + [0.0] * 1023)
-    for memory_id, created_at in added:
+    for memory_id, mentioned_at, created_at in times:
         connection.execute(
             "INSERT INTO memories(tenant_id,user_id,memory_id,canonical_claim,"
             "assertion_kind,generation_id,visible_from) "
@@ -413,18 +413,31 @@ def test_inspector_lists_newest_added_memories_across_pages(source_database, mon
         connection.execute(
             "INSERT INTO search_units(tenant_id,user_id,unit_id,source_id,source_version,"
             "evidence_id,memory_id,kind,origin,content_text,generation_id,embedding,"
-            "lexical_text,locator,created_at) VALUES (%s,%s,%s,'source',1,'evidence1',%s,"
+            "lexical_text,locator,mentioned_at,created_at) "
+            "VALUES (%s,%s,%s,'source',1,'evidence1',%s,"
             "'fact','memory','Supported text','generation',%s::vector,'Supported text',"
-            "'{}',%s)",
-            (authority.tenant_id, authority.user_id, memory_id, memory_id, vector, created_at),
+            "'{}',%s,%s)",
+            (
+                authority.tenant_id,
+                authority.user_id,
+                memory_id,
+                memory_id,
+                vector,
+                mentioned_at,
+                created_at,
+            ),
         )
-    monkeypatch.setattr("oam.db.inspection.INSPECTION_PAGE_SIZE", 2)
 
-    first = SourceInspector().list_memories(connection, authority, after=None)
-    second = SourceInspector().list_memories(connection, authority, after=first["next_after"])
-    assert [item["unit_id"] for item in first["items"]] == ["m-new", "b-new"]
+    inspector = SourceInspector()
+    first = inspector.list_memories(connection, authority, after=None, limit=2)
+    assert [item["unit_id"] for item in first["items"]] == ["m-new", "b-middle"]
+    assert first["next_after"] == "b-middle" and first["next_offset"] == 2
+    second = inspector.list_memories(connection, authority, after=first["next_after"], limit=2)
+    offset = inspector.list_memories(connection, authority, after=None, limit=2, offset=2)
     assert [item["unit_id"] for item in second["items"]] == ["a-middle", "z-old"]
-    assert second["next_after"] is None
+    assert second["items"] == offset["items"]
+    assert second["next_after"] is offset["next_offset"] is None
+    assert first["updated_at"] == second["updated_at"] == second["items"][-1]["created_at"]
 
 
 def document_command(version=1, **changes):

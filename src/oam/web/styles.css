@@ -1832,6 +1832,7 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
 .collection-view #list-summary { margin: .5rem 0 0; font-variant-numeric: tabular-nums; }
 #memory-results {
   grid-area: 1 / 2;
+  container-type: inline-size;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -1851,8 +1852,10 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
   color: var(--muted);
   background: var(--background);
 }
-.collection-table th:last-child { width: 8rem; }
-.collection-table .collection-entities-column { width: 28%; }
+.collection-table th:last-child, .message-table th:nth-child(n+3) { width: 8rem; overflow-wrap: anywhere; }
+.message-table th:nth-child(2) { width: 15%; }
+.collection-date-label { display: none; }
+.collection-date-source { display: block; font-size: .72rem; overflow-wrap: anywhere; }
 .collection-table td:first-child { padding: 0; }
 .collection-table td:not(:first-child) { color: var(--muted); font-size: .8rem; }
 .collection-entity-chips { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
@@ -1873,6 +1876,17 @@ body:has(.entity-drawer:popover-open) .entity-graph:fullscreen { width: calc(100
 }
 .collection-view .list-item[aria-current="true"] { box-shadow: inset 3px 0 var(--accent); border: 0; }
 .collection-table tr:hover td, .collection-table tr:has([aria-current="true"]) td { background: var(--selected); }
+/* Keep the dates below the preview when the reader or screen narrows the list. */
+@container (width < 36rem) {
+  .message-table, .message-table thead, .message-table tbody { display: block; }
+  .message-table thead { position: sticky; top: 0; z-index: 1; }
+  .message-table tr { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); }
+  .message-table th:nth-child(2) { width: auto; }
+  .message-table th:nth-child(n+3) { display: none; }
+  .message-table td:nth-child(-n+2) { border: 0; }
+  .message-table td:nth-child(n+3) { padding: .25rem .5rem .55rem; overflow-wrap: anywhere; }
+  .collection-date-label, .collection-date-source { display: block; font-size: .72rem; font-weight: 600; }
+}
 .collection-body > h3 { margin: .9rem 0 .25rem; font-size: .95rem; color: var(--accent); }
 .collection-event { display: grid; grid-template-columns: minmax(4.5rem, auto) 1fr; align-items: center; gap: .75rem; }
 .collection-event > :first-child { color: var(--muted); font-size: .78rem; font-variant-numeric: tabular-nums; }

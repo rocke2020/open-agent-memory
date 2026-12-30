@@ -251,10 +251,12 @@
 
   function memoryDisplayItem(item) {
     const prefix = "Assistant: ";
-    if (item.kind === "fact" && item.locator?.role === "assistant" && item.text?.startsWith(prefix)) {
-      return { ...item, text: item.text.slice(prefix.length) };
-    }
-    return item;
+    const stripPrefix = item.kind === "fact" && item.locator?.role === "assistant" && item.text?.startsWith(prefix);
+    return {
+      ...item,
+      text: stripPrefix ? item.text.slice(prefix.length) : item.text,
+      display_time: item.display_time || item.mentioned_at || item.source_created_at || item.created_at,
+    };
   }
 
   function errorMessage(error) {
@@ -2038,7 +2040,7 @@
         mapCard.append(element("h3", msg("Source map")), graph);
         drawMemoryConstellation(graph, recentItems, {
           element, msg, setAttribute, onSelect: selectRecord,
-          description: msg("Lines show sources cited by the most recently indexed memories from messages and insights (up to {limit} of each).", { limit: homePreviewLimit }),
+          description: msg("Lines show sources cited by recent memories from messages and insights (up to {limit} of each).", { limit: homePreviewLimit }),
         });
         overview.append(mapCard);
       }
@@ -2712,10 +2714,13 @@
     return view === "memories" || view === "insights" || view === "originals";
   }
 
-  function collectionDate(item, options) {
-    if (!item.created_at || !Number.isFinite(Date.parse(item.created_at))) return element("span", msg("Unavailable"));
-    const time = element("time", () => new Intl.DateTimeFormat(language, options).format(new Date(item.created_at)));
-    time.dateTime = item.created_at;
+  function collectionDate(value, options, missing = msg("Unavailable"), indexedAt) {
+    if (!value || !Number.isFinite(Date.parse(value))) return element("span", missing);
+    const time = element("time", () => new Intl.DateTimeFormat(language, options).format(new Date(value)));
+    time.dateTime = value;
+    setAttribute(time, "title", () => indexedAt
+      ? `${displayTime(value)}\n${translate(msg("Indexed at"))} ${displayTime(indexedAt)}`
+      : displayTime(value));
     return time;
   }
 
@@ -2740,7 +2745,7 @@
       inspectSource(item.source_id, item);
     }, "list-item");
     const meta = element("small");
-    meta.append(element("span", msg("Added")), " ", collectionDate(item, { dateStyle: "medium", timeStyle: "short" }), " · ",
+    meta.append(element("span", msg("Added")), " ", collectionDate(item.created_at, { dateStyle: "medium", timeStyle: "short" }), " · ",
       element("span", enumLabel(item.role) || msg("Unavailable")));
     open.append(meta, element("span", item.preview, "item-title"));
     row.append(open);
@@ -2920,15 +2925,16 @@
       updateGraphSelection(graph);
       return;
     }
-    const showEntities = state.view === "memories";
+    const fromMessages = state.view === "memories";
     let rows;
     if (layout === "table") {
       const table = element("table", undefined, "collection-table");
+      if (fromMessages) table.classList.add("message-table");
       const header = table.createTHead().insertRow();
-      for (const key of showEntities ? ["Memory", "Entities", "Indexed"] : ["Memory", "Indexed"]) {
+      const columns = fromMessages ? ["Memory", "Entities", "Occurred", "Mentioned"] : ["Memory", "Time"];
+      for (const key of columns) {
         const th = element("th", msg(key));
         th.scope = "col";
-        if (key === "Entities") th.className = "collection-entities-column";
         header.append(th);
       }
       rows = table.createTBody();
@@ -2948,7 +2954,7 @@
         row.addEventListener("click", event => {
           if (!event.target.closest("button")) openItem(item);
         });
-        if (showEntities) {
+        if (fromMessages) {
           const cell = row.insertCell();
           const entities = item.entities || [];
           const chips = element("div", undefined, "collection-entity-chips");
@@ -2958,18 +2964,26 @@
           }
           if (entities.length > previewCount) chips.append(element("span", `+${entities.length - previewCount}`));
           cell.append(entities.length ? chips : "—");
+          row.insertCell().append(element("span", msg("Occurred"), "collection-date-label"),
+            collectionDate(item.occurred_start, { dateStyle: "medium" }, "—"));
         }
-        row.insertCell().append(collectionDate(item, { dateStyle: "medium" }));
+        const date = row.insertCell();
+        if (fromMessages) {
+          const fallback = !item.mentioned_at && item.display_time;
+          const label = fallback ? (item.source_created_at ? "Source created" : "Indexed at") : "Mentioned";
+          date.append(element("span", msg(label), fallback ? "collection-date-source" : "collection-date-label"));
+        }
+        date.append(collectionDate(item.display_time, { dateStyle: "medium" }, "—", item.created_at));
       } else {
-        const day = item.created_at ? new Date(item.created_at).toDateString() : "";
+        const day = item.display_time ? new Date(item.display_time).toDateString() : "";
         if (day !== previousDay) {
           const heading = element("h3");
-          heading.append(collectionDate(item, { dateStyle: "long" }));
+          heading.append(collectionDate(item.display_time, { dateStyle: "long" }));
           body.append(heading);
           previousDay = day;
         }
         const entry = element("div", undefined, "collection-event");
-        entry.append(collectionDate(item, { timeStyle: "short" }), control);
+        entry.append(collectionDate(item.display_time, { timeStyle: "short" }, "—", item.created_at), control);
         body.append(entry);
       }
     }
@@ -3476,7 +3490,7 @@
             }
             const entry = element("div", undefined, "entity-timeline-entry");
             const paragraph = highlightedChunk(chunk.text, chunk.mentions || [], [chunk.quote], { spans: chunk.mention_spans });
-            entry.append(element("small", () => displayTime(memory.mention_time || memory.created_at)), paragraph,
+            entry.append(element("small", () => displayTime(memory.mention_time || memory.source_created_at || memory.created_at)), paragraph,
               element("small", msg("Source {source} · chunk {passage}", { source: chunk.source_id, passage: chunk.passage_id }), "form-note"),
               button(msg("Open learned memory"), () => { closeEntity(); openMemory(memory.memory_id); }, "secondary"));
             memories.append(entry);
@@ -3845,6 +3859,8 @@
       heading,
       element("h4", msg(memoryTitle)),
       element("p", item.text, "source-text"),
+      labelValue(msg("Original time"), () => displayTime(item.display_time)),
+      labelValue(msg("Indexed at"), () => displayTime(item.created_at)),
       citedEvidence,
       memoryConnections(item),
       labelValue(msg("Origin"), enumLabel(item.origin)),
@@ -3986,7 +4002,7 @@
         const block = element("section", undefined, "original-message");
         const meta = element("div", undefined, "original-meta");
         meta.append(element("strong", enumLabel(message.role)));
-        if (message.event_time) meta.append(collectionDate({ created_at: message.event_time }, { dateStyle: "medium", timeStyle: "short" }));
+        if (message.event_time) meta.append(collectionDate(message.event_time, { dateStyle: "medium", timeStyle: "short" }));
         if (message.learning_eligible === false) meta.append(element("span", msg("Context only"), "badge"));
         block.append(meta, element("p", message.content, "source-text"));
         if (position === index) {

@@ -114,10 +114,19 @@ LEFT JOIN counts ON counts.source_id=page.source_id
 ORDER BY page.created_at DESC,page.source_id DESC
 """
 
+# Use the same time for backfilled records, cursor boundaries and displayed rows.
+_MEMORY_SOURCE_JOIN = "LEFT JOIN sources s USING (tenant_id,user_id,source_id)"
+_MEMORY_SOURCE_TIME = "COALESCE(u.source_created_at,s.created_at)"
+_MEMORY_DISPLAY_TIME = f"COALESCE(u.mentioned_at,{_MEMORY_SOURCE_TIME},u.created_at)"
+
 _MEMORY_ITEMS = f"""
 SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
        i.subtype,m.category,u.origin,u.content_text AS text,
-       u.locator - 'related_existing_ids' - 'name_change' AS locator,u.created_at,
+       u.locator - 'related_existing_ids' - 'name_change' AS locator,u.created_at,u.mentioned_at,
+       {_MEMORY_SOURCE_TIME} AS source_created_at,{_MEMORY_DISPLAY_TIME} AS display_time,
+       (SELECT min(lower(t.time_span)) FROM unit_times t
+        WHERE (t.tenant_id,t.user_id,t.unit_id)=(u.tenant_id,u.user_id,u.unit_id)
+          AND t.role='event') AS occurred_start,
        COALESCE((SELECT jsonb_agg({SUPPORT_CITATION_FIELDS} || jsonb_build_object(
            'source_id',e.source_id,'source_version',e.source_version,
            'evidence_id',sp.evidence_id,'passage_id',sp.passage_id,'span',sp.span)
@@ -142,7 +151,8 @@ SELECT u.unit_id,u.kind,u.memory_id,u.insight_id,u.insight_revision,
              WHERE isp.tenant_id=u.tenant_id AND isp.user_id=u.user_id
              AND isp.memory_id=u.memory_id AND parent.kind='insight'
              ORDER BY isp.insight_id) AS affected_insight_ids
-FROM selected u LEFT JOIN memories m ON
+FROM selected u {_MEMORY_SOURCE_JOIN}
+LEFT JOIN memories m ON
     (m.tenant_id,m.user_id,m.memory_id)=(u.tenant_id,u.user_id,u.memory_id)
 LEFT JOIN insights i ON
     (i.tenant_id,i.user_id,i.insight_id,i.revision)=
@@ -575,8 +585,8 @@ class SourceInspector:
             cursor_time = None
             if after:
                 cursor_row = connection.execute(
-                    "SELECT created_at FROM search_units WHERE tenant_id=%s AND user_id=%s "
-                    "AND unit_id=%s",
+                    f"SELECT {_MEMORY_DISPLAY_TIME} FROM search_units u {_MEMORY_SOURCE_JOIN} "
+                    "WHERE u.tenant_id=%s AND u.user_id=%s AND u.unit_id=%s",
                     (authority.tenant_id, authority.user_id, after),
                 ).fetchone()
                 if cursor_row is None:
@@ -585,29 +595,30 @@ class SourceInspector:
             with connection.cursor(row_factory=dict_row) as cursor:
                 cursor.execute(
                     f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
-                    ",filtered AS MATERIALIZED (SELECT tenant_id,user_id,unit_id,created_at "
-                    "FROM eligible "
-                    "WHERE kind IN ('fact','insight') AND (%s::text IS NULL OR kind=%s) "
-                    "AND (%s::text IS NULL OR (kind='fact' AND locator->>'role'=%s)) "
+                    ",filtered AS MATERIALIZED ("
+                    "SELECT u.tenant_id,u.user_id,u.unit_id,u.created_at,"
+                    f"{_MEMORY_DISPLAY_TIME} AS display_time FROM eligible u {_MEMORY_SOURCE_JOIN} "
+                    "WHERE u.kind IN ('fact','insight') AND (%s::text IS NULL OR u.kind=%s) "
+                    "AND (%s::text IS NULL OR (u.kind='fact' AND u.locator->>'role'=%s)) "
                     "AND (%s::text IS NULL OR EXISTS (SELECT 1 FROM memories m "
                     "WHERE (m.tenant_id,m.user_id,m.memory_id)="
-                    "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
+                    "(u.tenant_id,u.user_id,u.memory_id) "
                     "AND m.category=%s)) "
-                    "AND (%s::text IS NULL OR (kind='fact' AND EXISTS ("
+                    "AND (%s::text IS NULL OR (u.kind='fact' AND EXISTS ("
                     f"SELECT 1 FROM ({ELIGIBLE_SUPPORT}) support WHERE "
                     "(support.tenant_id,support.user_id,support.memory_id)="
-                    "(eligible.tenant_id,eligible.user_id,eligible.memory_id) "
+                    "(u.tenant_id,u.user_id,u.memory_id) "
                     "AND support.source_id=%s)))),"
                     "page AS (SELECT tenant_id,user_id,unit_id FROM filtered "
                     "WHERE (%s::timestamptz IS NULL OR "
-                    "(created_at,unit_id)<(%s::timestamptz,%s)) "
-                    "ORDER BY created_at DESC,unit_id DESC LIMIT %s OFFSET %s),"
+                    "(display_time,unit_id)<(%s::timestamptz,%s)) "
+                    "ORDER BY display_time DESC,unit_id DESC LIMIT %s OFFSET %s),"
                     "selected AS (SELECT u.* FROM page JOIN search_units u "
                     "USING(tenant_id,user_id,unit_id)) "
                     "SELECT totals.total,totals.updated_at,item.* FROM "
                     "(SELECT count(*) AS total,max(created_at) AS updated_at FROM filtered) "
                     f"totals LEFT JOIN LATERAL ({_MEMORY_ITEMS}) item ON true "
-                    "ORDER BY item.created_at DESC,item.unit_id DESC",
+                    "ORDER BY item.display_time DESC,item.unit_id DESC",
                     (
                         kind,
                         kind,
