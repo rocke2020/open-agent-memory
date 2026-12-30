@@ -1,5 +1,7 @@
 """Local selection and native Markdown readers. No repository configuration is loaded."""
 
+from __future__ import annotations
+
 import errno
 import fcntl
 import hashlib
@@ -153,7 +155,7 @@ class Note:
 
 
 def directory_stat(root):
-    info = root.stat(follow_symlinks=False)
+    info = root.lstat()
     if not stat.S_ISDIR(info.st_mode) or root.resolve(strict=True) != root:
         raise Stop("unavailable store")
     return info

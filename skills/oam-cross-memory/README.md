@@ -6,7 +6,7 @@ Use `oam-cross-memory` to ask one coding agent about a decision or experiment th
 
 ## 1. Link the skill
 
-Use a trusted checkout on macOS or Linux with Python 3.10 or later on both agents’ paths. The helper uses the Python standard library and a standalone OAM service on loopback. Run these commands from the repository root.
+Use a trusted checkout on macOS or Linux with Python 3.10 or later for setup. The installed launcher uses the host’s `python3` and also works with macOS Python 3.9. The helper uses the Python standard library and a standalone OAM service on loopback. Run these commands from the repository root.
 
 ```sh
 setup="$PWD/skills/oam-cross-memory/configure.py"
@@ -33,7 +33,9 @@ New global selections use `<prefix>-claude` and `<prefix>-codex`. The prefix is 
 
 ## 3. Use the skill
 
-Start a fresh session. In Claude Code, ask “What did Codex find about the import failure?” In Codex, ask “Which fix did Claude Code try, and what did it measure?” The host chooses whether to invoke the skill. An initial lookup may report pending indexing. When the worker finishes, repeating the question reuses unchanged notes.
+Start a fresh session and ask an ordinary project question such as “Which worker count should we use for the importer?” If past measurements could affect the decision, the host should consult the other agent’s approved notes alongside native memory, even when it already remembers a plausible answer. You can also ask explicitly what the other agent found. Skip lookup for self-contained tasks, source or sync restrictions and messages containing secrets or credentials, including examples.
+
+The model decides when to invoke the skill. For more consistent discovery, name `oam-cross-memory` in both hosts’ global instructions with the same trigger. No hook loads the archive at startup. An initial lookup may report pending indexing. When the worker finishes, repeating the question reuses unchanged notes.
 
 For a manual check use the installed host path. The launcher uses that path to identify the caller. Calling the repository’s `run` directly cannot identify a host.
 

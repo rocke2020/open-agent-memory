@@ -14,6 +14,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+import yaml
 
 HERE = Path(__file__).resolve().parents[2] / "skills" / "oam-cross-memory"
 THREAD = "bf11c450-ccff-47e2-9218-3988f0475346"
@@ -298,6 +299,37 @@ def item(text="Rejected bronze.", revision=1, source="res_0"):
         "text": text,
         "citations": [{"source_id": source, "source_version": revision, "block": "text:0"}],
     }
+
+
+def test_skill_advertises_proactive_history_and_its_boundaries():
+    # Automatic selection depends on the discovery metadata, before the body is read.
+    _, header, _ = (HERE / "SKILL.md").read_text().split("---", 2)
+    metadata = yaml.safe_load(header)
+    assert metadata["name"] == HERE.name
+    assert not metadata.get("disable-model-invocation", False)
+    description = metadata["description"].lower()
+    for cue in ("proactively", "decisions", "experiments", "preferences", "native memory"):
+        assert cue in description
+    assert "self-contained" in description and "approved" in description
+    assert "secrets" in description and "credentials" in description
+
+
+@pytest.mark.parametrize(
+    ("caller", "author", "detail"),
+    [("codex", "claude", "Rejected bronze."), ("claude", "codex", "Rejected ocean after 53 ms.")],
+)
+def test_ordinary_coding_question_uses_one_opposite_author_relevance_query(
+    pilot, caller, author, detail
+):
+    p = pilot
+    p.select("--global")
+    question = "Recommend a queue for our importer.\nExplain the performance tradeoff."
+    p.items = [item(detail)]
+    output = p.run(caller, "lookup", stdin=question + "\n")
+    user = json.loads((p.state / "selection.json").read_bytes())["users"][author]
+    assert set(p.reads) == {user}
+    assert p.queries == [{"user_id": user, "query": question, "include": {"chunks": True}}]
+    assert detail in output and f"[{author} ·" in output
 
 
 def test_both_launchers_keep_their_own_store_and_collection_out(pilot):
