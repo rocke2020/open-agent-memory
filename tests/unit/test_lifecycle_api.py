@@ -219,8 +219,15 @@ async def test_stale_revision_rejects_before_upload_body_is_consumed():
 
 async def test_inspection_reads_current_resources_memories_and_original_bytes():
     class Runtime:
-        def list_resources(self, actor, user_id, *, after, labels, query):
-            assert (user_id, after, labels, query) == ("lin", None, [], "")
+        def list_resources(self, actor, user_id, *, after, labels, query, file_type, status):
+            assert (user_id, after, labels, query, file_type, status) == (
+                "lin",
+                None,
+                [],
+                "",
+                None,
+                None,
+            )
             return {"items": [{"resource_id": "report", "active_version": 2}], "next_after": None}
 
         def get_resource(self, actor, user_id, resource_id, *, page=None, include_page_count=False):

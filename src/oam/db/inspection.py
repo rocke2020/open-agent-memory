@@ -56,6 +56,20 @@ _RESOURCE_METADATA = f"""
       AND {RESOURCE_METADATA_EVIDENCE}
     ORDER BY e.evidence_id LIMIT 1"""
 
+_RESOURCE_PASSAGES = """
+    FROM passages passage JOIN evidence e USING(tenant_id,user_id,evidence_id)
+    WHERE (e.tenant_id,e.user_id,e.source_id,e.source_version)=
+          ({row}.tenant_id,{row}.user_id,{row}.resource_id,{row}.active_version)
+      AND e.status='active' AND passage.visible_to IS NULL"""
+
+_LATEST_RESOURCE_OPERATION = """
+    SELECT operation_id,status,stage_state FROM operations
+    WHERE (tenant_id,user_id,source_id,source_version)=
+          ({row}.tenant_id,{row}.user_id,{row}.resource_id,{row}.active_version)
+      AND kind=CASE WHEN {row}.input_role='profile_resource' THEN 'index_profile_resource'
+                    ELSE 'index_resource' END
+    ORDER BY created_at DESC,operation_id DESC LIMIT 1"""
+
 EVIDENCE_PREVIEW_CHARS = 240
 _EVIDENCE_PAGE = f"""
 WITH candidates AS (
@@ -200,6 +214,8 @@ class SourceInspector:
         input_role: str = "evidence_resource",
         labels: list[str] | None = None,
         query: str | None = None,
+        file_type: str | None = None,
+        status: str | None = None,
     ) -> dict:
         query = query.strip() or None if query is not None else None
         newest_first = input_role == "evidence_resource"
@@ -235,34 +251,44 @@ class SourceInspector:
                     "WHERE s.tenant_id=%s AND s.user_id=%s AND s.status='active' "
                     f"AND s.input_role=%s AND v.status='active' AND {RESOURCE_ORIGINAL_VERSION}),"
                     "filtered AS (SELECT a.* FROM available a WHERE a.labels @> %s::text[] "
+                    "AND (%s::text IS NULL OR %s=CASE "
+                    "WHEN a.media_type='application/pdf' THEN 'pdf' "
+                    "WHEN starts_with(a.media_type,'text/') THEN 'text' "
+                    "WHEN starts_with(a.media_type,'image/') THEN 'image' "
+                    "WHEN starts_with(a.media_type,'audio/') THEN 'audio' ELSE 'other' END) "
+                    "AND (%s::text IS NULL OR %s=(SELECT status FROM "
+                    f"({_LATEST_RESOURCE_OPERATION.format(row='a')}) latest)) "
                     "AND (%s::text IS NULL OR strpos(lower(a.title),lower(%s))>0 "
                     f"OR strpos(lower(({_RESOURCE_METADATA.format(row='a')})->>'filename'),"
                     "lower(%s))>0 "
-                    "OR EXISTS (SELECT 1 FROM passages p "
-                    "JOIN evidence e USING(tenant_id,user_id,evidence_id) "
-                    "WHERE e.tenant_id=a.tenant_id AND e.user_id=a.user_id "
-                    "AND e.source_id=a.resource_id AND e.source_version=a.active_version "
-                    "AND e.status='active' AND p.visible_to IS NULL "
-                    "AND (p.passage_id=%s OR strpos(lower(p.normalized_text),lower(%s))>0)))),"
-                    f"page AS (SELECT * FROM filtered WHERE {boundary} ORDER BY {order} LIMIT %s) "
+                    f"OR EXISTS (SELECT 1 {_RESOURCE_PASSAGES.format(row='a')} "
+                    "AND (passage.passage_id=%s OR "
+                    "strpos(lower(passage.normalized_text),lower(%s))>0)))),"
+                    # Look ahead by one ID, then fetch passage counts only for the returned page.
+                    f"matches AS (SELECT * FROM filtered WHERE {boundary} "
+                    f"ORDER BY {order} LIMIT %s),"
+                    f"page AS (SELECT *,lead(resource_id) OVER (ORDER BY {order}) AS next_id "
+                    f"FROM matches ORDER BY {order} LIMIT %s) "
                     "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
+                    "p.added_at,p.next_id,CASE WHEN p.input_role='evidence_resource' THEN "
+                    f"(SELECT count(*) {_RESOURCE_PASSAGES.format(row='p')}) END AS passage_count,"
                     "p.media_type,p.byte_length,p.sha256,p.labels,p.title,"
                     "CASE WHEN p.title IS NULL AND p.input_role='evidence_resource' THEN ("
                     f"{_RESOURCE_METADATA.format(row='p')}) END AS metadata,"
                     "o.operation_id,o.status AS operation_status,o.stage_state "
                     "FROM (SELECT max(received_at) AS updated_at FROM available) totals "
                     "LEFT JOIN page p ON true "
-                    "LEFT JOIN LATERAL (SELECT operation_id,status,stage_state FROM operations "
-                    "WHERE tenant_id=p.tenant_id AND user_id=p.user_id AND source_id=p.resource_id "
-                    "AND source_version=p.active_version "
-                    "AND kind IN ('index_resource','index_profile_resource') "
-                    "ORDER BY created_at DESC,operation_id DESC LIMIT 1) o ON true "
+                    f"LEFT JOIN LATERAL ({_LATEST_RESOURCE_OPERATION.format(row='p')}) o ON true "
                     f"ORDER BY {order}",
                     (
                         authority.tenant_id,
                         authority.user_id,
                         input_role,
                         labels or [],
+                        file_type,
+                        file_type,
+                        status,
+                        status,
                         query,
                         query,
                         query,
@@ -270,27 +296,23 @@ class SourceInspector:
                         query,
                         *((cursor_time, cursor_time, after) if newest_first else (after or "",)),
                         INSPECTION_PAGE_SIZE + 1,
+                        INSPECTION_PAGE_SIZE,
                     ),
                 )
                 rows = cursor.fetchall()
-            records = [
-                {k: v for k, v in row.items() if k != "updated_at"}
-                for row in rows
-                if row["resource_id"] is not None
-            ]
-            items = [
-                self._collection_row(self._resource_row(row), input_role, row["metadata"])
-                for row in records[:INSPECTION_PAGE_SIZE]
-            ]
+            items = []
+            for row in rows:
+                if row["resource_id"] is None:
+                    continue
+                item = self._collection_row(self._resource_row(row), input_role, row["metadata"])
+                if input_role == "evidence_resource":
+                    item.update(added_at=row["added_at"], passage_count=row["passage_count"])
+                items.append(item)
             self._check_policy(connection, authority, epoch)
             return {
                 "items": items,
                 "updated_at": rows[0]["updated_at"],
-                "next_after": items[-1][
-                    "profile_data_id" if input_role == "profile_resource" else "resource_id"
-                ]
-                if len(records) > INSPECTION_PAGE_SIZE
-                else None,
+                "next_after": rows[-1]["resource_id"] if rows[-1]["next_id"] is not None else None,
                 "policy_epoch": epoch,
             }
 

@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 from dataclasses import replace
+from datetime import UTC, datetime
 from uuid import uuid4
 
 import psycopg
@@ -452,6 +453,8 @@ def test_resource_detail_orders_text_blocks_numerically_before_limit(source_data
     detail = SourceInspector().get_resource(connection, authority, "source")
     assert [row["text"] for row in detail["passages"]] == ["text:0", "text:2"]
     assert detail["passages_truncated"]
+    listing = SourceInspector().list_resources(connection, authority, after=None, query="text:2")
+    assert listing["items"][0]["passage_count"] == 3
 
 
 def test_inspector_lists_resources_by_first_added_time_across_pages(source_database, monkeypatch):
@@ -483,6 +486,12 @@ def test_inspector_lists_resources_by_first_added_time_across_pages(source_datab
         authority,
         document_command(2, source_id="z-old", expected_active_version=1),
     )
+    connection.execute(
+        "INSERT INTO operations(tenant_id,user_id,operation_id,principal_id,source_id,"
+        "source_version,kind,schema_version,status) "
+        "VALUES (%s,%s,'late-retry','writer','z-old',1,'index_resource',1,'cancelled')",
+        (authority.tenant_id, authority.user_id),
+    )
     monkeypatch.setattr("oam.db.inspection.INSPECTION_PAGE_SIZE", 2)
     inspector = SourceInspector()
 
@@ -495,6 +504,76 @@ def test_inspector_lists_resources_by_first_added_time_across_pages(source_datab
         ("z-old", 2),
     ]
     assert second["next_after"] is None
+    assert second["items"][1]["added_at"] == datetime(2026, 1, 1, tzinfo=UTC)
+    assert second["items"][1]["passage_count"] == 0
+    assert second["items"][1]["operation_id"] == "operation2"
+    assert not inspector.list_resources(connection, authority, after=None, status="cancelled")[
+        "items"
+    ]
+
+
+def test_resource_filters_apply_before_cursor_pagination(source_database, monkeypatch):
+    connection, authority = source_database
+    repository = SourceRepository()
+    for resource_id, media_type in (
+        ("first", "text/plain"),
+        ("paper", "application/pdf"),
+        ("second", "text/csv"),
+        ("recording", "audio/mpeg"),
+        ("picture", "image/png"),
+        ("letter", "application/msword"),
+        ("retry", "text/html"),
+    ):
+        repository.accept(
+            connection,
+            authority,
+            document_command(
+                source_id=resource_id,
+                media_type=media_type,
+                title="Notes",
+                labels=["project", "research"],
+                evidence_id=f"evidence-{resource_id}",
+                operation_id=f"operation-{resource_id}",
+                idempotency_key=f"request-{resource_id}",
+                work_unit_id=f"work-{resource_id}",
+            ),
+        )
+    connection.execute(
+        "INSERT INTO operations(tenant_id,user_id,operation_id,principal_id,source_id,"
+        "source_version,kind,schema_version,status) "
+        "VALUES (%s,%s,'retry-2','writer','retry',1,'index_resource',1,'running')",
+        (authority.tenant_id, authority.user_id),
+    )
+    monkeypatch.setattr("oam.db.inspection.INSPECTION_PAGE_SIZE", 1)
+    inspector = SourceInspector()
+
+    def page(file_type, status="accepted", after=None):
+        return inspector.list_resources(
+            connection,
+            authority,
+            after=after,
+            labels=["project", "research"],
+            query="notes",
+            file_type=file_type,
+            status=status,
+        )
+
+    first = page("text")
+    assert [r["resource_id"] for r in first["items"]] == ["second"]
+    assert first["next_after"] == "second"
+    second = page("text", after=first["next_after"])
+    assert [r["resource_id"] for r in second["items"]] == ["first"]
+    assert second["next_after"] is None
+    assert page("text", "running")["items"][0]["operation_id"] == "retry-2"
+    for kind, expected in (
+        ("pdf", "paper"),
+        ("image", "picture"),
+        ("audio", "recording"),
+        ("other", "letter"),
+    ):
+        result = page(kind)
+        assert [r["resource_id"] for r in result["items"]] == [expected]
+        assert result["next_after"] is None
 
 
 def test_labels_survive_revision_and_can_be_cleared(source_database):
@@ -570,6 +649,10 @@ def test_content_filter_is_literal_and_ignores_withdrawn_passages(source_databas
         "UPDATE passages SET visible_to=2 WHERE tenant_id=%s", (authority.tenant_id,)
     )
     assert inspector.list_resources(connection, authority, after=None, query="mixed")["items"] == []
+    assert (
+        inspector.list_resources(connection, authority, after=None)["items"][0]["passage_count"]
+        == 0
+    )
 
 
 @pytest.mark.parametrize(

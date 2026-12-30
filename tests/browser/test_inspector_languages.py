@@ -252,6 +252,7 @@ def test_library_statuses_follow_language(inspector_browser, operation, abstract
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()
         page.locator('[data-view="resources"]').click()
+        page.locator("#item-list .list-item").click()
         values = page.locator("#detail .detail-row span")
         values.get_by_text(abstract, exact=True).wait_for()
         assert operation in values.all_inner_texts()

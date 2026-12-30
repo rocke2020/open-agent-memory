@@ -94,6 +94,7 @@ def test_browser_renames_and_clears_resource_title(core_database):
                     page.get_by_role("button", name="Library", exact=True).click()
                     row = page.locator("#item-list .list-item")
                     detail = page.locator("#detail")
+                    row.click()
                     detail.get_by_role("heading", name=original_title, exact=True).wait_for()
                     reads = []
                     buffered_lists = []
@@ -502,7 +503,9 @@ def test_browser_uploads_and_displays_relative_markdown_images(core_database, tm
                     (images[1], "Download original · figures/chart.jpg"),
                 ]:
                     with page.expect_download() as saved:
-                        page.get_by_role("button", name=label, exact=True).click()
+                        page.locator("#detail").get_by_role(
+                            "button", name=label, exact=True
+                        ).click()
                     assert saved.value.suggested_filename == file.name
                     assert saved.value.path().read_bytes() == file.read_bytes()
                 assert errors == []

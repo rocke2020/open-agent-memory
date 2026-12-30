@@ -15,6 +15,7 @@ def test_resource_labels_and_filters(inspector_browser):
     page_errors = []
     page.on("pageerror", lambda error: page_errors.append(str(error)))
     calls = []
+    pending_labels = []
     item = {
         "resource_id": "report",
         "title": "Annual   report",
@@ -35,6 +36,9 @@ def test_resource_labels_and_filters(inspector_browser):
             selected = later if parsed.path.endswith("/later/labels") else item
             selected["labels"] = request.post_data_json["labels"]
             body = {"labels": selected["labels"]}
+            if "weekly" in selected["labels"]:
+                pending_labels.append(route)
+                return
         elif parsed.path.endswith("/resources/later"):
             body = later
         elif parsed.path.endswith("/resources/report"):
@@ -64,13 +68,43 @@ def test_resource_labels_and_filters(inspector_browser):
         page.get_by_role("heading", name="Later report", exact=True).wait_for()
         page.get_by_label("Labels (comma-separated)", exact=True).fill("reading，笔记")
         page.get_by_role("button", name="Save labels").click()
-        page.locator('#item-list [data-unit-id="later"]').get_by_text(
-            "reading，笔记", exact=True
-        ).wait_for()
+        page.locator("#item-list").get_by_text("reading，笔记", exact=True).wait_for()
         assert later["labels"] == ["reading，笔记"]
         assert page.locator("#detail h3").inner_text() == "Later report"
         assert any(query.get("after") == ["cursor-1"] for _, _, query, _ in calls)
-        page.get_by_label("Filter labels (comma-separated)").fill("work，研究, annual")
+        # Keep the reader open while filtering. Editing a label can add its row back.
+        report = page.locator('#item-list [data-unit-id="report"]')
+        report.click()
+        label_filter = page.get_by_label("Filter labels (comma-separated)")
+        label_filter.fill("reviewed")
+        page.get_by_text("No documents match these filters.").wait_for()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill(
+            "work，研究, annual, reviewed"
+        )
+        page.get_by_role("button", name="Save labels").click()
+        playwright.expect(report).to_be_visible()
+        assert page.locator("#detail h3").inner_text() == "Annual   report"
+        # Going back during a save must still update membership without reopening Details.
+        label_filter.fill("weekly")
+        page.get_by_text("No documents match these filters.").wait_for()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill("work，研究, annual, weekly")
+        with page.expect_request("**/resources/report/labels"):
+            page.get_by_role("button", name="Save labels").click()
+        page.get_by_role("button", name="Back to Library").click()
+        pending_labels.pop().fulfill(json={"labels": item["labels"]})
+        playwright.expect(report).to_be_visible()
+        assert page.locator(".detail-panel").is_hidden()
+        # An update that keeps this row must preserve keyboard focus after Back.
+        report.click()
+        page.get_by_label("Labels (comma-separated)", exact=True).fill("weekly, annual, work，研究")
+        with page.expect_request("**/resources/report/labels"):
+            page.get_by_role("button", name="Save labels").click()
+        page.get_by_role("button", name="Back to Library").click()
+        playwright.expect(report).to_be_focused()
+        pending_labels.pop().fulfill(json={"labels": item["labels"]})
+        page.locator("#item-list").get_by_text("weekly", exact=True).wait_for()
+        playwright.expect(report).to_be_focused()
+        label_filter.fill("work，研究, annual")
         resource_filter = page.get_by_label("Content or filename", exact=True)
         resource_filter.fill("Revenue")
         page.get_by_role("button", name="Apply filters", exact=True).click()
@@ -87,13 +121,14 @@ def test_resource_labels_and_filters(inspector_browser):
             "label": ["work，研究", "annual"],
             "q": ["Annual report + appendix.pdf"],
         }
+        page.locator('#item-list [data-unit-id="report"]').click()
         page.get_by_label("Labels (comma-separated)", exact=True).wait_for()
         page.get_by_label("Labels (comma-separated)", exact=True).fill("reviewed, annual")
         with page.expect_response("**/resources/report/labels"):
             page.get_by_role("button", name="Save labels", exact=True).click()
         page.wait_for_timeout(150)
         assert item["labels"] == ["reviewed", "annual"]
-        page.locator("#detail").get_by_text("No current", exact=False).wait_for()
+        page.locator("#item-list").get_by_text("No documents match", exact=False).wait_for()
         assert page.locator("#item-list button").count() == 0
         page.locator("#language").select_option("zh-CN")
         assert page.get_by_label("筛选标签（逗号分隔）").input_value() == "work，研究, annual"
@@ -164,6 +199,7 @@ def test_label_save_during_filter_load_discards_the_old_page(inspector_browser):
         page.goto(url + "?view=resources")
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()
+        page.locator('#item-list [data-unit-id="a"]').click()
         page.get_by_label("Labels (comma-separated)", exact=True).fill("new")
         with page.expect_request("**/resources/a/labels"):
             page.get_by_role("button", name="Save labels").click()
@@ -219,6 +255,16 @@ def test_title_edit_rechecks_library_filter_membership(inspector_browser):
         report = page.locator('#item-list [data-unit-id="report"]')
         title_editor = page.locator("#detail .resource-title-editor")
 
+        report.click()
+        labels = page.get_by_label("Labels (comma-separated)", exact=True)
+        labels.fill("unsaved")
+        query.fill("unmatched")
+        page.get_by_text("No documents match these filters.").wait_for()
+        title_editor.get_by_text("Edit title", exact=True).click()
+        title_editor.get_by_label("Resource title").fill("Annual report 2026")
+        with page.expect_response("**/resources?q=unmatched"):
+            title_editor.get_by_role("button", name="Save title").click()
+        playwright.expect(labels).to_have_value("unsaved")
         query.fill("annual")
         query.press("Enter")
         report.click()

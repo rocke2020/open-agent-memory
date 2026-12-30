@@ -147,6 +147,10 @@ OAM 通过 `POST /v1/users/{user_id}/conversation-turns` 接收已完成轮次�
 
 资源列表和详情都返回 `labels`，无标签文档返回空数组。例如，`GET /v1/users/lin/resources?label=deep-learning&label=algorithm&q=attention` 匹配同时具有这两个标签、且标题、文件名或当前已发布段落中包含 “attention” 的文档。查询对这些字段进行不区分大小写的字面子串匹配，也可以精确匹配当前已发布段落的 ID。所有条件先组合筛选，再分页。上传成功后即可按标签和保存的文件名筛选，正文则随段落发布逐步可查。资料和画像数据的列表接口使用 PostgreSQL 16 或更高版本。
 
+还可以使用 `file_type` 和 `status` 筛选资源列表，例如 `GET /v1/users/lin/resources?file_type=pdf&status=succeeded`。`file_type` 按保存的媒体类型分为 `pdf`（`application/pdf`）、`text`（`text/*`）、`image`（`image/*`）、`audio`（`audio/*`）和 `other`（其余类型）。`status` 精确匹配当前活跃版本最近一次索引操作的 `operation_status`，取值为 `accepted`、`running`、`succeeded`、`partial_failed`、`failed_terminal` 或 `cancelled`。使用 `after` 翻页时请保留相同的筛选条件。
+
+资源列表的每一项都包含首次添加时间 `added_at` 和当前活跃版本的可见段落总数 `passage_count`。修订文档不会改变 `added_at`。即使详情响应截断了段落列表，或只有一个段落匹配 `q`，计数仍涵盖全部可见段落。
+
 持有 `resource:write` 权限的用户可向 `PUT /v1/users/lin/resources/{resource_id}/title` 提交 `{"title":"新标题"}` 来编辑显示标题，或提交 `{"title":""}` 清空。响应包含保存后的 `title`。OAM 去除首尾空白，接受最多 256 个字符。此操作保留资源 ID、原始字节、版本和索引。后台索引完成后，已清空的标题仍为空。如果编辑后工作进程才开始索引不超过 400 词的纯文本资源，则可复用原文作为摘要。
 
 文件以 `multipart/form-data` 提交到 `/v1/users/lin/resources`。在 `metadata` 中提供 `{"input_type":"document","title":"Report","update_mode":"replace"}`，在 `original` 中提供带文件名的完整文件。响应包含操作 ID，可轮询就绪状态，再执行普通召回。OAM 保存原始字节，修订会替换整个文件。DOCX 和 DOCM 按接受修订后的可见文本建立索引，保留制表符与换行。演示文稿按物理幻灯片合并文本，较长的幻灯片仍遵循常规分块限制。PowerPoint Open XML 格式保留软换行。将演示文稿重新上传为新版本可重建其段落。索引续跑时，已发布的文本块保留原有位置，精确指向文本块的标注也保留原有位置。

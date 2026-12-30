@@ -1284,7 +1284,8 @@ def test_pdf_return_survives_background_import_refresh(inspector_browser):
         page.locator("#load-more").click()
         source = page.locator('[data-unit-id="handbook"]')
         source.wait_for()
-        page.locator("#batch-upload").click()
+        page.get_by_role("button", name="Upload options", exact=True).click()
+        page.get_by_role("button", name="Batch upload", exact=True).click()
         page.get_by_label("ZIP archive").set_input_files(
             {"name": "test.zip", "mimeType": "application/zip", "buffer": b"fixture"}
         )
@@ -1293,6 +1294,7 @@ def test_pdf_return_survives_background_import_refresh(inspector_browser):
         source.press("Enter")
         page.get_by_text("Pages (4)").wait_for()
         refresh.pop().fulfill(json={"status": "succeeded", "members": []})
-        playwright.expect(page.locator("#resource-batch-upload button.secondary")).to_be_enabled()
+        refresh_status = page.locator("#resource-batch-upload").get_by_text("Refresh import status")
+        playwright.expect(refresh_status).to_be_enabled()
         page.get_by_role("button", name="Back to Library").click()
         playwright.expect(source).to_be_focused()

@@ -172,7 +172,15 @@ class APIRuntime(Protocol):
     ) -> tuple[bytes, str]: ...
 
     def list_resources(
-        self, actor: RequestActor, user_id: str, *, after: str | None, labels: list[str], query: str
+        self,
+        actor: RequestActor,
+        user_id: str,
+        *,
+        after: str | None,
+        labels: list[str],
+        query: str,
+        file_type: str | None = None,
+        status: str | None = None,
     ) -> dict: ...
 
     def set_resource_labels(
@@ -801,12 +809,26 @@ class DatabaseRuntime:
         return result
 
     def list_resources(
-        self, actor: RequestActor, user_id: str, *, after: str | None, labels: list[str], query: str
+        self,
+        actor: RequestActor,
+        user_id: str,
+        *,
+        after: str | None,
+        labels: list[str],
+        query: str,
+        file_type: str | None = None,
+        status: str | None = None,
     ) -> dict:
         with self.pool.connection() as connection:
             authority = self._authorize(connection, actor, user_id, "memory:read")
             return SourceInspector().list_resources(
-                connection, authority, after=after, labels=labels, query=query
+                connection,
+                authority,
+                after=after,
+                labels=labels,
+                query=query,
+                file_type=file_type,
+                status=status,
             )
 
     def set_resource_labels(

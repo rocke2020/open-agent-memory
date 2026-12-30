@@ -337,7 +337,11 @@
     detailRequest: 0,
     listRequest: 0,
     browsePath: null,
-    automaticResourceDetail: null,
+    libraryReturn: null,
+    resourceLabels: [],
+    resourceQuery: "",
+    resourceType: "",
+    resourceStatus: "",
     pendingListRequest: null,
     retrievalRequest: 0,
     defaultModeRequests: new WeakMap(),
@@ -456,7 +460,10 @@
     state.originalPosition = null;
     byId("original-search").reset();
     byId("memory-id-filter").reset();
+    clearTimeout(resourceFilterTimer);
     state.resourceLabels = []; state.resourceQuery = "";
+    state.resourceType = state.resourceStatus = "";
+    state.libraryReturn = null;
     state.resourceExport = null;
     byId("resource-batch-upload").replaceChildren();
     byId("resource-batch-upload").hidden = true;
@@ -1810,6 +1817,16 @@
 
   function setView(view, historyMode = "push", { category = "", sourceRole = "", sourceId = state.collectionSourceId, memoryId = "", refresh = false } = {}) {
     const originals = view === "originals";
+    const library = view === "resources";
+    clearTimeout(resourceFilterTimer);
+    state.libraryReturn = null;
+    byId("library-drop").hidden = true;
+    byId("resource-options").hidePopover();
+    byId("workspace-grid").classList.toggle("library-view", library);
+    if (library) {
+      byId("select-originals").before(byId("list-summary"));
+      readResourceFilters();
+    } else byId("memory-link-types").before(byId("list-summary"));
     const collection = isMemoryCollection(view);
     const returning = originals && state.view === "memories" ? state.originalReturn : null;
     if (view !== "memories" || sourceId !== state.originalReturn?.sourceId) state.originalReturn = null;
@@ -1820,8 +1837,9 @@
     byId("original-query").value = state.originalQuery;
     byId("original-search").hidden = !originals;
     byId("clear-originals").hidden = !state.originalQuery;
-    setText(byId("close-memory"), originals ? msg("Back") : "×");
-    setAttribute(byId("close-memory"), "aria-label", msg(originals ? "Back" : "Close details"));
+    const backLabel = library ? "Back to Library" : originals ? "Back" : "Close details";
+    setText(byId("close-memory"), originals || library ? msg(backLabel) : "×");
+    setAttribute(byId("close-memory"), "aria-label", msg(backLabel));
     byId("inspector-home").hidden = view !== "home";
     byId("workspace-grid").hidden = view === "home";
     const url = new URL(window.location.href);
@@ -1844,7 +1862,7 @@
     }
     byId("workspace-grid").classList.toggle("collection-view", collection);
     byId("memory-layouts").hidden = !collection || originals || Boolean(memoryId);
-    byId("close-memory").hidden = !collection;
+    byId("close-memory").hidden = !collection && !library;
     byId("memory-collections").hidden = !collection;
     const results = byId("memory-results");
     const listPanel = document.querySelector(".list-panel");
@@ -1896,8 +1914,10 @@
     byId("load-more").hidden = true;
     setText(byId("list-title"), view === "profiles" ? msg("Saved Profiles") : viewLabel(view, true));
     byId("new-resource").hidden = !["resources", "profile-data"].includes(view);
-    setText(byId("new-resource"), msg(view === "profile-data" ? "Add Profile Data" : "Add Resource"));
-    byId("batch-upload").hidden = view !== "resources";
+    const addLabel = msg(view === "profile-data" ? "Add Profile Data" : "Add Resource");
+    setText(byId("new-resource"), addLabel);
+    setAttribute(byId("new-resource"), "aria-label", addLabel);
+    byId("upload-options").hidden = !library;
     byId("select-originals").hidden = view !== "resources";
     if (view !== "resources") {
       byId("resource-batch-upload").hidden = true;
@@ -1915,7 +1935,7 @@
     byId("entity-description").hidden = view !== "entities";
     byId("entity-graph").hidden = view !== "entities" || state.entityLayout !== "relationships";
     byId("workspace-grid").classList.toggle("entities-view", view === "entities");
-    detailPanel.hidden = collection || ["entities", "request-logs"].includes(view);
+    detailPanel.hidden = collection || library || ["entities", "request-logs"].includes(view);
     if (collection) setText(byId("list-title"), msg("Memories"));
     if (view === "request-logs") setText(byId("list-title"), msg("Captured requests"));
     byId("workspace-grid").classList.toggle("logs-view", view === "request-logs");
@@ -2601,6 +2621,8 @@
     if (view === "resources") {
       for (const label of state.resourceLabels || []) params.append("label", label);
       if (state.resourceQuery) params.set("q", state.resourceQuery);
+      if (state.resourceType) params.set("file_type", state.resourceType);
+      if (state.resourceStatus) params.set("status", state.resourceStatus);
     }
     if (view === "entities") params.set("query", byId("entity-query").value.trim());
     if (view === "request-logs") {
@@ -2644,7 +2666,8 @@
       }
     } catch (error) {
       if (isCurrent()) {
-        if (updateDetail && detailRequest === state.detailRequest && !state.items.length) byId("detail").replaceChildren(element("p", errorMessage(error)));
+        if (view === "resources" && !state.items.length) byId("item-list").replaceChildren(element("li", errorMessage(error), "library-empty"));
+        else if (updateDetail && detailRequest === state.detailRequest && !state.items.length) byId("detail").replaceChildren(element("p", errorMessage(error)));
         throw error;
       }
     } finally {
@@ -2673,9 +2696,7 @@
         if (data.truncated || data.edges_truncated) byId("entity-graph").append(element("p", msg("Showing up to 500 entities and 5,000 co-occurrences. Search to narrow the graph."), "graph-bound-note"));
         if (!data.nodes.length) byId("entity-graph").append(element("p", msg("No entities found."), "graph-empty"));
       } else {
-        const followList = rechecking && view === "resources"
-          ? state.automaticResourceDetail === state.detailRequest
-          : updateDetail && detailRequest === state.detailRequest;
+        const followList = !(rechecking && view === "resources") && updateDetail && detailRequest === state.detailRequest;
         applyList(data, append, followList);
       }
       if (!background) status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
@@ -2968,11 +2989,175 @@
     state.originalPosition = null;
   }
 
+  const libraryStatuses = {
+    accepted: "Pending", running: "In progress", succeeded: "Completed",
+    partial_failed: "Partial failure", failed_terminal: "Failed", cancelled: "Cancelled",
+  };
+  const libraryIcons = {
+    search: "M17 17l4 4 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
+    clear: "M6 6l12 12 M18 6L6 18",
+    expand: "M6 9l6 6 6-6",
+    download: "M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5",
+    delete: "M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7",
+    document: "M14 2H5v20h14V7l-5-5v5h5 M9 12h6 M9 16h6",
+    text: "M4 7V4h16v3 M12 4v16m-4 0h8",
+    image: "M3 4h18v16H3z M3 17l5-5 4 4 4-5 5 5 M15 8h.3",
+    audio: "M3 10v4 M7 6v12 M12 3v18 M17 7v10 M21 10v4",
+  };
+
+  function libraryIcon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    path.setAttribute("d", libraryIcons[name]);
+    svg.append(path);
+    return svg;
+  }
+
+  function iconControl(control, icon, label) {
+    control.append(libraryIcon(icon));
+    setAttribute(control, "aria-label", msg(label));
+    setAttribute(control, "title", msg(label));
+    return control;
+  }
+
+  function librarySize(bytes) {
+    if (!validCount(bytes)) return "—";
+    const unit = bytes < 1024 ? 0 : bytes < 1024 ** 2 ? 1 : bytes < 1024 ** 3 ? 2 : 3;
+    const number = new Intl.NumberFormat(language, { maximumFractionDigits: 1 });
+    return number.format(bytes / 1024 ** unit) + " " + ["B", "KB", "MB", "GB"][unit];
+  }
+
+  function libraryLabels(labels) {
+    const cell = element("td", undefined, "library-labels");
+    if (!labels?.length) return cell;
+    const chips = element("div");
+    for (const label of labels) {
+      const chip = button(label, () => {
+        const field = byId("resource-filter-labels");
+        field.value = [...new Set([...parseLabels(field.value), label])].join(", ");
+        byId("resource-filters").requestSubmit();
+        field.focus();
+      }, "library-chip");
+      chip.title = label;
+      chips.append(chip);
+    }
+    if (labels.length > 2) {
+      const more = button("+" + (labels.length - 2), () => {
+        const open = chips.classList.toggle("expanded");
+        more.setAttribute("aria-expanded", String(open));
+        setText(more, open ? "−" : "+" + (labels.length - 2));
+        setAttribute(more, "aria-label", msg(open ? "Close" : "Show all labels"));
+      }, "library-overflow");
+      more.setAttribute("aria-expanded", "false");
+      setAttribute(more, "aria-label", msg("Show all labels"));
+      chips.append(more);
+    }
+    cell.append(chips);
+    return cell;
+  }
+
+  function libraryActions(item) {
+    const cell = element("td", undefined, "library-actions");
+    const download = button("", async () => {
+      download.disabled = true;
+      try { await downloadOriginal(item, null, { fromList: true }); }
+      finally { download.disabled = false; }
+    }, "library-icon");
+    const remove = button("", () => deleteSource(item.resource_id, "resources", resourceTitle(item), { fromRow: true }), "library-icon library-delete");
+    cell.append(iconControl(download, "download", "Download original"), iconControl(remove, "delete", "Delete Resource"));
+    for (const action of [download, remove]) action.setAttribute("aria-description", resourceTitle(item));
+    return cell;
+  }
+
+  function renderLibrary(list) {
+    const filtered = state.resourceLabels.length || state.resourceQuery || state.resourceType || state.resourceStatus;
+    byId("clear-resource-filters").hidden = !filtered;
+    if (!state.items.length) {
+      list.append(element("li", filtered ? msg("No documents match these filters.") :
+        msg("No current {view} are available.", { view: viewLabel("resources") }), "library-empty"));
+      return;
+    }
+    const table = element("table", undefined, "library-table");
+    table.setAttribute("aria-labelledby", "list-title");
+    const header = table.createTHead().insertRow();
+    for (const label of ["Document", "Passages", "Size", "Labels", "Added", "Actions"]) {
+      const heading = element("th", msg(label));
+      heading.scope = "col";
+      if (label === "Added") heading.setAttribute("aria-sort", "descending");
+      header.append(heading);
+    }
+    const body = table.createTBody();
+    for (const item of state.items) {
+      const row = body.insertRow();
+      const title = resourceTitle(item);
+      const name = element("div", undefined, "library-name");
+      const checkbox = element("input");
+      checkbox.type = "checkbox";
+      checkbox.dataset.resourceId = item.resource_id;
+      setAttribute(checkbox, "aria-label", msg("Select {title}", { title }));
+      checkbox.addEventListener("change", () => {
+        const selected = state.resourceExport.selected;
+        if (checkbox.checked) selected.add(item.resource_id);
+        else selected.delete(item.resource_id);
+        renderResourceExport();
+      });
+      const control = button("", () => openItem(item, control), "list-item");
+      control.dataset.unitId = item.resource_id;
+      control.setAttribute("aria-current", String(itemKey(item) === state.selectedItemKey));
+      const family = item.media_type?.split("/")[0];
+      const icon = libraryIcon(["text", "image", "audio"].includes(family) ? family : "document");
+      icon.dataset.kind = isPdfResource(item) ? "pdf" : family;
+      const text = element("span", undefined, "library-filename");
+      const heading = element("span", title, "resource-title");
+      heading.title = title;
+      text.append(heading);
+      if (title !== item.resource_id) {
+        const id = element("small", item.resource_id);
+        id.title = item.resource_id;
+        text.append(id);
+      }
+      control.append(icon, text);
+      name.append(checkbox, control);
+      if (item.operation_status && item.operation_status !== "succeeded") {
+        const status = element("span", msg(libraryStatuses[item.operation_status] || "Status unknown"), "library-status");
+        status.dataset.status = item.operation_status;
+        name.append(status);
+      }
+      row.insertCell().append(name);
+      const count = row.insertCell();
+      count.append(element("span", () => formatCount(item.passage_count)), element("span", msg("Passages"), "library-caption"));
+      if (typeof item.source_searchable === "boolean") {
+        setAttribute(count, "title", msg(item.source_searchable ? "Searchable" : "Not searchable"));
+      }
+      setText(row.insertCell(), () => librarySize(item.byte_length));
+      row.append(libraryLabels(item.labels));
+      const added = row.insertCell();
+      if (Number.isFinite(Date.parse(item.added_at))) {
+        const time = element("time", () => Date.now() - Date.parse(item.added_at) < 7 * 86400000
+          ? collectionAge(item.added_at) : new Date(item.added_at).toLocaleDateString(language, { dateStyle: "medium" }));
+        time.dateTime = item.added_at;
+        setAttribute(time, "title", () => displayTime(item.added_at));
+        added.append(time);
+      } else added.textContent = "—";
+      row.append(libraryActions(item));
+      row.addEventListener("click", event => {
+        if (!event.target.closest("button, input") && window.getSelection().isCollapsed) control.click();
+      });
+    }
+    const wrapper = element("li");
+    wrapper.append(table);
+    list.append(wrapper);
+  }
+
   function applyList(data, append, updateDetail = true) {
     state.linkRequest = null;
     state.items = append ? state.items.concat(data.items) : data.items;
     state.nextAfter = data.next_after;
     const list = byId("item-list");
+    // A pending save can redraw the list after Back restored focus to the document.
+    const focusedResource = state.view === "resources" && list.querySelector(".list-item:focus")?.dataset.unitId;
     list.replaceChildren();
     if (["entities", "request-logs"].includes(state.view)) {
       if (state.view === "request-logs") state.requestScope = data.scope;
@@ -2993,14 +3178,27 @@
       byId("load-more").hidden = !state.nextAfter;
       return;
     }
+    if (state.view === "resources") {
+      if (!append && updateDetail && state.selectedItemKey && !state.items.some(item => itemKey(item) === state.selectedItemKey)) {
+        closeLibraryDetail(false);
+      }
+      renderLibrary(list);
+      renderResourceExport();
+      if (focusedResource) {
+        list.querySelector(`[data-unit-id="${CSS.escape(focusedResource)}"]`)?.focus({ preventScroll: true });
+      }
+      byId("load-more").hidden = !state.nextAfter;
+      setText(byId("list-summary"), msg("{count} shown{support}", { count: state.items.length, support: "" }));
+      return;
+    }
     for (const item of state.items) {
-      const resource = ["resources", "profile-data"].includes(state.view);
+      const resource = state.view === "profile-data";
       const retrievedResource = state.view === "retrieve" && item.kind === "resource_passage";
       const citation = retrievedResource ? item.citations?.[0] : null;
       const image = citation?.asset ? citation : null;
       const id = resource ? item.profile_data_id || item.resource_id
         : item.kind === "insight" ? item.insight_id : item.memory_id || item.unit_id;
-      const kind = resource ? msg(state.view === "profile-data" ? "Profile Data" : "Resource")
+      const kind = resource ? msg("Profile Data")
         : item.kind === "insight" && item.subtype ? msg("{kind} · {subtype}", { kind: enumLabel(item.kind), subtype: enumLabel(item.subtype) }) : enumLabel(item.kind);
       const row = element("li");
       const title = resource ? resourceTitle(item)
@@ -3017,42 +3215,20 @@
       } else if (!retrievedResource) {
         control.append(element("small", resource ? msg("{kind} · {media} · version {version}", { kind, media: item.media_type, version: item.active_version }) : item.kind === "insight" ? kind : msg("{kind} · {id}", { kind, id })));
       }
-      if (state.view === "resources" && item.labels?.length) control.append(element("small", item.labels.join(", ")));
-      if (state.view === "resources") {
-        const checkbox = element("input");
-        checkbox.type = "checkbox";
-        checkbox.dataset.resourceId = item.resource_id;
-        setAttribute(checkbox, "aria-label", msg("Select {title}", { title }));
-        checkbox.addEventListener("change", () => {
-          const selected = state.resourceExport.selected;
-          if (checkbox.checked) selected.add(item.resource_id);
-          else selected.delete(item.resource_id);
-          renderResourceExport();
-        });
-        row.append(checkbox);
-      }
       row.append(control);
       list.append(row);
     }
-    if (state.view === "resources") renderResourceExport();
     byId("load-more").hidden = !state.nextAfter;
     setText(byId("list-summary"), msg(data.total == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count: state.items.length, total: data.total, support: state.view === "insights" ? msg(" · supported by memories") : "" }));
-    if (!append && updateDetail && ["resources", "profile-data"].includes(state.view)) {
+    if (!append && updateDetail && state.view === "profile-data") {
       if (!state.items.length) {
         state.detailRequest += 1;
         state.selectedItemKey = null;
         clearSourceMessages();
         byId("detail").replaceChildren(element("p", msg("No current {view} are available.", { view: viewLabel(state.view) })));
       } else if (!state.items.some(item => itemKey(item) === state.selectedItemKey)) {
-        // A PDF takes the workspace only after the user chooses a document.
-        if (isPdfResource(state.items[0])) {
-          clearSourceMessages();
-          state.detailRequest += 1;
-          state.selectedItemKey = null;
-          byId("detail").replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
-        } else openItem(state.items[0]);
-      } else return;
-      state.automaticResourceDetail = state.detailRequest;
+        openItem(state.items[0]);
+      }
     }
   }
 
@@ -3325,7 +3501,31 @@
     if (matchMedia("(max-width: 60rem)").matches) panel.scrollIntoView({ block: "start" });
   }
 
+  function openLibraryDetail(opener) {
+    const list = byId("item-list");
+    state.libraryReturn = { opener, listTop: list.scrollTop, windowTop: window.scrollY };
+    const panel = document.querySelector(".detail-panel");
+    panel.hidden = false;
+    panel.scrollTop = 0;
+    byId("close-memory").focus({ preventScroll: true });
+    if (matchMedia("(max-width: 64rem)").matches) panel.scrollIntoView({ block: "start" });
+  }
+
+  function closeLibraryDetail(restoreFocus = true) {
+    const position = state.libraryReturn;
+    const list = byId("item-list");
+    const control = position?.opener?.isConnected ? position.opener : list.querySelector('[aria-current="true"]');
+    state.libraryReturn = null;
+    closeCollectionDetail();
+    if (restoreFocus && position) {
+      (control || byId("resource-filter-query")).focus({ preventScroll: true });
+      list.scrollTop = position.listTop;
+      window.scrollTo(0, position.windowTop);
+    }
+  }
+
   function pdfReturnAction(opener) {
+    if (state.view === "resources") return () => closeLibraryDetail();
     const list = byId("item-list");
     const listTop = list.scrollTop, windowTop = window.scrollY;
     const trace = byId("detail").querySelector(".trace-record");
@@ -3354,7 +3554,8 @@
   async function openItem(item, opener) {
     const back = opener && (state.view === "resources" || item.kind === "resource_passage") && pdfReturnAction(opener);
     clearSourceMessages();
-    openCollectionReader();
+    if (state.view === "resources") openLibraryDetail(opener);
+    else openCollectionReader();
     if (state.view === "retrieve") selectRetrievalView(null);
     state.selectedItemKey = itemKey(item);
     updateGraphSelection(byId("item-list"));
@@ -3378,9 +3579,7 @@
         const suffix = view === "resources" ? "?include_page_count=true" : "";
         const detail = await readResourceDetail(item, suffix);
         if (!currentDetail(generation, view, requestId)) return;
-        if (isPdfResource(detail) && !back) {
-          byId("detail").replaceChildren(element("p", msg("Select an item to inspect its source and readiness.")));
-        } else showResource(detail, back);
+        showResource(detail, back);
       } else if (state.view === "retrieve" && item.kind === "resource_passage") {
         await showRetrievedResource(item, generation, view, requestId, back);
       } else if (state.view === "retrieve" && !["fact", "insight"].includes(item.kind)) {
@@ -4010,7 +4209,7 @@
           edit.focus();
         }
         if (state.resourceQuery) {
-          await loadList(false, currentDetail(generation, view, requestId));
+          await loadList(false, false);
           return;
         }
         const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, title: result.title } : row);
@@ -4098,14 +4297,20 @@
         save.disabled = true;
         try {
           const result = await json(route(`${resourcePath(item)}/labels`), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ labels: parseLabels(labels.value) }) });
-          if (current(generation)) invalidateLibrary();
-          if (!currentDetail(generation, view, requestId)) return;
-          if (state.resourceLabels.some(label => !result.labels.includes(label))) {
-            await loadList(false);
+          if (!current(generation)) return;
+          invalidateLibrary();
+          if (state.view !== view) return;
+          // Back can close the reader while the save is pending. The list still needs the result.
+          const matches = values => state.resourceLabels.every(label => values?.includes(label));
+          const membershipChanged = matches(item.labels) !== matches(result.labels);
+          if (currentDetail(generation, view, requestId)) {
+            item.labels = result.labels;
+            labels.value = result.labels.join(", ");
+          }
+          if (membershipChanged) {
+            await loadList(false, false);
             return;
           }
-          item.labels = result.labels;
-          labels.value = result.labels.join(", ");
           const rows = state.items.map(row => row.resource_id === item.resource_id ? { ...row, labels: result.labels } : row);
           applyList({ items: rows, next_after: state.nextAfter }, false, false);
         } catch (error) { if (currentDetail(generation, view, requestId)) showError(error); }
@@ -4113,7 +4318,10 @@
       });
       detail.append(form);
     }
-    if (!item.profile_data_id) detail.append(...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+    if (!item.profile_data_id) {
+      detail.append(labelValue(msg("Source ID"), item.resource_id), ...metadata, labelValue(msg("Abstract"), enumLabel(item.abstract_status)));
+      if (typeof item.source_searchable === "boolean") detail.append(labelValue(msg("Indexing"), msg(item.source_searchable ? "Searchable" : "Not searchable")));
+    }
     if (pdf) appendPdfReader(item, { details: detail, heading, back, cited, passages: pdfPassages });
   }
 
@@ -5028,16 +5236,20 @@
     return path?.split(/[\\/]/).at(-1) || "original";
   }
 
-  async function downloadOriginal(item, asset = null) {
-    const generation = state.generation;
-    const view = state.view;
-    const requestId = state.detailRequest;
+  async function downloadOriginal(item, asset = null, { fromList = false } = {}) {
+    const { generation, view, detailRequest } = state;
+    const active = () => current(generation) && state.view === view && (fromList || state.detailRequest === detailRequest);
     try {
-      const response = await request(route(originalPath(item, { asset })), {
-        shouldHandleUnauthorized: () => currentDetail(generation, view, requestId),
-      });
+      if (fromList) {
+        // The original filename can differ from the title. Only fetch it on demand.
+        const detail = await json(route(resourcePath(item)), { shouldHandleUnauthorized: active });
+        if (!active()) return;
+        if (detail.active_version !== item.active_version) throw new Error("ResourceUnavailable");
+        item = detail;
+      }
+      const response = await request(route(originalPath(item, { asset })), { shouldHandleUnauthorized: active });
       const blob = await response.blob();
-      if (!currentDetail(generation, view, requestId)) return;
+      if (!active()) return;
       const name = asset?.startsWith("markdown:") ? asset.slice("markdown:".length)
         : asset ? "figure.png" : item.metadata?.filename;
       const filename = filenameLeaf(name);
@@ -5046,7 +5258,12 @@
       const extensionless = name && !pastedText && filename.lastIndexOf(".") <= 0;
       saveDownload(extensionless ? blob.slice(0, blob.size, "application/octet-stream") : blob, filename);
       status(msg("Original download started."));
-    } catch (error) { if (currentDetail(generation, view, requestId)) originalReadFailed(item, error); }
+    } catch (error) {
+      if (active()) {
+        if (fromList) showError(error);
+        else originalReadFailed(item, error);
+      }
+    }
   }
 
   function saveDownload(blob, filename) {
@@ -5067,7 +5284,6 @@
       input.disabled = selection?.busy ?? false;
       input.checked = selection?.selected.has(input.dataset.resourceId) ?? false;
       if (input.checked) count += 1;
-      input.parentElement.classList.toggle("resource-export-row", !!selection);
     }
     byId("select-originals").setAttribute("aria-pressed", String(!!selection));
     byId("select-originals").disabled = selection?.busy ?? false;
@@ -5334,7 +5550,13 @@
         file.disabled = mode.disabled = submit.disabled = false;
       }
     });
-    panel.append(form, notice, results);
+    const close = button(msg("Close"), () => {
+      showArchiveForm();
+      byId("upload-options").focus();
+    });
+    const heading = element("div", undefined, "panel-heading");
+    heading.append(element("strong", msg("Batch upload")), close);
+    panel.append(heading, form, notice, results);
     file.focus();
   }
 
@@ -5347,7 +5569,13 @@
     return signature === "\x89PNG\r\n\x1a\n" || signature.startsWith("\xff\xd8\xff");
   }
 
-  async function showResourceForm(existing = null) {
+  async function showResourceForm(existing = null, input = "file", dropped = null) {
+    if (state.view === "resources" && !existing) {
+      state.selectedItemKey = null;
+      byId("item-list").querySelector('[aria-current="true"]')?.setAttribute("aria-current", "false");
+      openLibraryDetail(byId("new-resource"));
+    }
+    state.draftKey = null;
     const requestId = ++state.detailRequest;
     const generation = state.generation;
     const view = state.view;
@@ -5423,6 +5651,8 @@
       form.append(field(msg("Labels (optional, comma-separated)"), labels));
       mode = appendIndexingMode(form, "resource-indexing-note", existing?.metadata?.indexing_mode);
     }
+    if (!existing) method.value = input;
+    if (dropped) file.files = dropped;
     update();
     const submit = element("button", existing ? msg("Create immutable revision") : msg(profileData ? "Create Profile Data" : "Create Resource"));
     submit.type = "submit";
@@ -5537,7 +5767,7 @@
     }
   }
 
-  async function deleteSource(sourceId, collection, displayName = sourceId) {
+  async function deleteSource(sourceId, collection, displayName = sourceId, { fromRow = false } = {}) {
     const type = collection === "profile-data" ? msg("Profile Data") : collection ? msg("Resource") : msg("chat source");
     const target = msg("{type} {id}", { type, id: displayName });
     const prompt = collection === "profile-data" ? "Delete {target}? All versions and dependent User Profile fields become unavailable immediately. Cleanup is tracked separately."
@@ -5552,17 +5782,27 @@
       const receipt = await json(route(endpoint), { method: "DELETE" });
       if (!current(generation)) return;
       invalidateAfterRemoval();
-      if (!currentDetail(generation, view, requestId)) return;
-      const deletionGeneration = ++state.generation;
+      if (state.view !== view || (!fromRow && requestId !== state.detailRequest)) return;
+      if (fromRow) {
+        // A row action can finish while a different document or draft is open.
+        if (state.selectedItemKey === itemKey({ resource_id: sourceId })) closeLibraryDetail(false);
+        state.resourceExport = null;
+        renderResourceExport();
+      } else state.generation += 1;
+      const deletionGeneration = state.generation;
       state.items = [];
       state.nextAfter = null;
       byId("item-list").replaceChildren();
       byId("load-more").hidden = true;
-      showReceipt(receipt.cleanup_operation_id, receipt);
+      const excluded = msg("{target} excluded. Cleanup operation {id} is {status}.", { target, id: receipt.cleanup_operation_id, status: enumLabel(receipt.cleanup_status) });
+      if (!fromRow) {
+        showReceipt(receipt.cleanup_operation_id, receipt);
+        status(excluded);
+      }
       const receiptRequest = state.detailRequest;
-      status(msg("{target} excluded. Cleanup operation {id} is {status}.", { target, id: receipt.cleanup_operation_id, status: enumLabel(receipt.cleanup_status) }));
       try {
         await loadList(false, false);
+        if (fromRow && currentDetail(deletionGeneration, view, receiptRequest)) status(excluded);
       } catch (error) {
         if (currentDetail(deletionGeneration, view, receiptRequest)) status(msg("{target} excluded; list refresh failed: {error}", { target, error: errorMessage(error) }), true);
         return;
@@ -5974,9 +6214,13 @@
     state.collectionLayout = control.dataset.layoutView;
     renderCollection();
   });
-  byId("close-memory").addEventListener("click", () => closeCollectionDetail(true));
+  function backToList() {
+    if (state.view === "resources") closeLibraryDetail();
+    else if (isMemoryCollection()) closeCollectionDetail(true);
+  }
+  byId("close-memory").addEventListener("click", backToList);
   document.querySelector(".detail-panel").addEventListener("keydown", event => {
-    if (isMemoryCollection() && event.key === "Escape") closeCollectionDetail(true);
+    if (event.key === "Escape" && !event.defaultPrevented && !event.isComposing) backToList();
   });
 
   initializeLanguage();
@@ -6081,10 +6325,13 @@
     }
   });
   byId("new-resource").addEventListener("click", () => showResourceForm());
-  byId("detail").addEventListener("input", event => {
-    if (event.target.closest(".resource-metadata-editor")) state.automaticResourceDetail = null;
+  byId("resource-options").addEventListener("click", event => {
+    const control = event.target.closest("button");
+    if (!control) return;
+    byId("resource-options").hidePopover();
+    if (control.id === "batch-upload") showArchiveForm();
+    else showResourceForm(null, control.dataset.input);
   });
-  byId("batch-upload").addEventListener("click", showArchiveForm);
   byId("select-originals").addEventListener("click", () => {
     state.resourceExport = state.resourceExport ? null : { selected: new Set(), busy: false };
     renderResourceExport();
@@ -6096,21 +6343,81 @@
   byId("export-originals").addEventListener("click", exportResourceOriginals);
   byId("search-form").addEventListener("submit", search);
   byId("reflect-form").addEventListener("submit", reflect);
-  byId("resource-filters").addEventListener("submit", event => {
-    event.preventDefault();
-    state.resourceExport = null;
-    renderResourceExport();
-    clearSourceMessages();
+  const resourceFilters = byId("resource-filters");
+  let resourceFilterTimer;
+  iconControl(resourceFilters.querySelector("button"), "search", "Apply filters");
+  iconControl(byId("clear-resource-filters"), "clear", "Clear filters");
+  iconControl(byId("upload-options"), "expand", "Upload options");
+  for (const [value, label] of Object.entries(libraryStatuses)) {
+    const option = element("option", msg(label));
+    option.value = value;
+    byId("resource-filter-status").append(option);
+  }
+
+  function readResourceFilters() {
     state.resourceLabels = parseLabels(byId("resource-filter-labels").value);
     state.resourceQuery = byId("resource-filter-query").value.trim();
+    state.resourceType = byId("resource-filter-type").value;
+    state.resourceStatus = byId("resource-filter-status").value;
+  }
+
+  function scheduleResourceFilter(event) {
+    clearTimeout(resourceFilterTimer);
+    if (!event.isComposing) resourceFilterTimer = setTimeout(() => resourceFilters.requestSubmit(), 250);
+  }
+  resourceFilters.addEventListener("input", event => {
+    if (event.target.tagName === "SELECT") resourceFilters.requestSubmit();
+    else scheduleResourceFilter(event);
+  });
+  resourceFilters.addEventListener("compositionstart", () => clearTimeout(resourceFilterTimer));
+  resourceFilters.addEventListener("compositionend", scheduleResourceFilter);
+  byId("clear-resource-filters").addEventListener("click", () => {
+    resourceFilters.reset();
+    resourceFilters.requestSubmit();
+    byId("resource-filter-query").focus();
+  });
+  resourceFilters.addEventListener("submit", event => {
+    event.preventDefault();
+    clearTimeout(resourceFilterTimer);
+    state.resourceExport = null;
+    renderResourceExport();
+    // Filtering replaces the list only. A reader or draft may have opened during the debounce.
+    readResourceFilters();
     state.nextAfter = null;
     state.items = [];
-    state.selectedItemKey = null;
-    state.detailRequest += 1;
     byId("item-list").replaceChildren();
-    byId("detail").replaceChildren();
+    setText(byId("list-summary"), "");
     byId("load-more").hidden = true;
-    loadList(false).catch(showError);
+    loadList(false, false).catch(showError);
+  });
+
+  const dropTarget = document.querySelector(".list-panel");
+  const dropHint = byId("library-drop");
+  dropTarget.addEventListener("dragover", event => {
+    if (state.view !== "resources" || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dropHint.hidden = false;
+  });
+  dropTarget.addEventListener("dragleave", event => {
+    if (!dropTarget.contains(event.relatedTarget)) dropHint.hidden = true;
+  });
+  dropTarget.addEventListener("drop", event => {
+    if (state.view !== "resources" || !event.dataTransfer.types.includes("Files")) return;
+    event.preventDefault();
+    dropHint.hidden = true;
+    const files = event.dataTransfer.files;
+    if (files.length !== 1) return status(msg("Drop one file or a ZIP archive at a time."), true);
+    if (!files[0].name.toLowerCase().endsWith(".zip")) {
+      showResourceForm(null, "file", files);
+      return;
+    }
+    const panel = byId("resource-batch-upload");
+    if (panel.hidden) showArchiveForm();
+    const archive = panel.querySelector('input[type="file"]');
+    if (archive.disabled) return;
+    archive.files = files;
+    archive.dispatchEvent(new Event("change", { bubbles: true }));
+    archive.focus();
   });
   for (const id of ["entity-search-form", "log-filter-form"]) {
     byId(id).addEventListener("submit", event => {

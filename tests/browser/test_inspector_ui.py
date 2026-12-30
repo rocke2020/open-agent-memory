@@ -178,7 +178,7 @@ def test_resource_receipt_preserves_newer_browse_intent(tmp_path, revise, destin
                     "resources": "Content for first.",
                     "profile-data": "No current Profile Data are available.",
                 }[destination]
-                if destination == "memories":
+                if destination in {"memories", "resources"}:
                     page.locator("#item-list .list-item").first.click()
                 detail.get_by_text(expected, exact=True).wait_for()
                 assert (
@@ -238,7 +238,9 @@ def test_delete_list_refresh_preserves_new_resource_draft(tmp_path):
                 page.locator("#item-list .list-item").first.click()
                 page.once("dialog", lambda dialog: dialog.accept())
                 with page.expect_request("**/resources"):
-                    page.get_by_role("button", name="Delete Resource", exact=True).click()
+                    page.locator("#detail").get_by_role(
+                        "button", name="Delete Resource", exact=True
+                    ).click()
                 page.get_by_role("button", name="Add Resource", exact=True).click()
                 draft = page.get_by_label("Title (optional)", exact=True)
                 draft.fill("unsaved-owner-input")

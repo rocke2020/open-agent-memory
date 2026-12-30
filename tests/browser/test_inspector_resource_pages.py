@@ -217,6 +217,7 @@ def test_canceled_image_preview_does_not_lock_shared_collection(inspector_browse
         page.get_by_role("button", name="Unlock collections", exact=True).click()
         page.get_by_role("button", name="alice", exact=True).click()
         page.get_by_role("button", name="Library", exact=True).click()
+        page.locator("#item-list .list-item").click()
         page.wait_for_function("window.previewReadingError === true")
         page.locator('[data-view="memories"]').click()
         page.wait_for_function("window.previewAborted === true")
@@ -256,6 +257,7 @@ def test_markdown_reader_keeps_inline_assets_when_pdf_crops_are_supported(inspec
         page.locator("#user").fill("alice")
         page.locator("#connect-form button").click()
         page.locator('[data-view="resources"]').click()
+        page.locator("#item-list .list-item").click()
         detail = page.locator("#detail")
         playwright.expect(detail.get_by_text("Supporting prose.", exact=True)).to_be_visible()
         playwright.expect(detail.get_by_alt_text("Diagram", exact=True)).to_have_js_property(
@@ -400,7 +402,7 @@ def test_markdown_reader_shows_retained_images_in_source_order_only(inspector_br
         page.locator("#credential").fill("test")
         page.get_by_role("button", name="Connect", exact=True).click()
         page.locator('[data-view="resources"]').click()
-        # The Library automatically opens its first item. Count one reader session.
+        page.locator("#item-list .list-item").click()
         detail = page.locator("#detail")
         # Images load as the reader enters the viewport on narrow screens.
         detail.get_by_role("article").scroll_into_view_if_needed()

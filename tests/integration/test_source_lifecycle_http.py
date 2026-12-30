@@ -52,7 +52,7 @@ async def test_profile_data_collection_crud_and_resource_boundary(core_database,
         listing = await client.get("/v1/users/lin/profile-data")
         assert listing.status_code == 200, listing.text
         assert [item["profile_data_id"] for item in listing.json()["items"]] == ["basic"]
-        assert "resource_type" not in listing.json()["items"][0]
+        assert {"resource_type", "added_at", "passage_count"}.isdisjoint(listing.json()["items"][0])
         resources = await client.get("/v1/users/lin/resources")
         assert [item["resource_id"] for item in resources.json()["items"]] == [document_id]
         detail = await client.get("/v1/users/lin/profile-data/basic")

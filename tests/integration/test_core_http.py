@@ -4037,6 +4037,11 @@ async def test_resource_labels_survive_replay_and_filter_indexed_file_content(co
             worker_id="labels-test",
         )
         filters = [("label", label) for label in labels] + [("q", "WEIGHTS ARE 25%")]
+        for name, value in (("file_type", "pdf"), ("status", "accepted")):
+            excluded = await client.get(path, params=[*filters, (name, value)])
+            assert excluded.json()["items"] == []
+            assert (await client.get(path, params={name: "invalid"})).status_code == 422
+        filters.extend([("file_type", "text"), ("status", "succeeded")])
         assert [
             r["resource_id"] for r in (await client.get(path, params=filters)).json()["items"]
         ] == [resource_id]

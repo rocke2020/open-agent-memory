@@ -12,7 +12,7 @@ from importlib.resources import files
 from ipaddress import ip_address
 from pathlib import Path
 from time import monotonic
-from typing import Annotated, Any, TypeVar
+from typing import Annotated, Any, Literal, TypeVar
 from uuid import uuid4
 
 import psycopg
@@ -1377,10 +1377,26 @@ def _register_reserved_routes(
         after: str | None = None,
         label: Annotated[list[ResourceLabel] | None, Query(max_length=MAX_RESOURCE_LABELS)] = None,
         q: Annotated[str, Query(max_length=1024, pattern=r"^[^\x00]*$")] = "",
+        file_type: Literal["pdf", "text", "image", "audio", "other"] | None = None,
+        status: Literal[
+            StoredOperationStatus.ACCEPTED,
+            StoredOperationStatus.RUNNING,
+            StoredOperationStatus.SUCCEEDED,
+            StoredOperationStatus.PARTIAL_FAILED,
+            StoredOperationStatus.FAILED_TERMINAL,
+            StoredOperationStatus.CANCELLED,
+        ]
+        | None = None,
     ) -> dict:
         return _content_call(
             lambda: _require_runtime(runtime).list_resources(
-                request.state.actor, user_id, after=after, labels=label or [], query=q.strip()
+                request.state.actor,
+                user_id,
+                after=after,
+                labels=label or [],
+                query=q.strip(),
+                file_type=file_type,
+                status=status,
             )
         )
 

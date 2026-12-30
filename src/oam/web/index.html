@@ -187,6 +187,7 @@
                 <button id="entity-relations" type="button" class="secondary" aria-pressed="false" data-i18n="Relationships">Relationships</button>
                 <button id="entity-list" type="button" class="secondary" aria-pressed="true" data-i18n="List">List</button>
               </div>
+              <button id="select-originals" type="button" class="secondary" aria-pressed="false" hidden data-i18n="Select originals">Select originals</button>
               <button id="refresh-list" type="button" class="secondary" data-i18n="Refresh">Refresh</button>
               <button id="add-profile" type="button" hidden data-i18n="Add Profile">Add Profile</button>
               <button id="remove-profile" type="button" class="secondary" hidden data-i18n="Remove Profile">Remove Profile</button>
@@ -253,18 +254,39 @@
               <textarea id="reflect-instruction" rows="4" required></textarea>
               <button type="submit" data-i18n="Reflect">Reflect</button>
             </form>
-            <div class="actions">
-              <button id="new-resource" type="button" class="secondary" hidden data-i18n="Add Resource">Add Resource</button>
-              <button id="batch-upload" type="button" class="secondary" aria-expanded="false" aria-controls="resource-batch-upload" hidden data-i18n="Batch upload">Batch upload</button>
-              <button id="select-originals" type="button" class="secondary" aria-pressed="false" hidden data-i18n="Select originals">Select originals</button>
+            <div id="resource-toolbar">
+              <form id="resource-filters" hidden>
+                <div class="library-search">
+                  <button type="submit" class="library-icon" aria-label="Apply filters" data-i18n-aria-label="Apply filters"></button>
+                  <input id="resource-filter-query" type="search" autocomplete="off" maxlength="1024" aria-label="Content or filename" data-i18n-aria-label="Content or filename" placeholder="Search by title, filename or content" data-i18n-placeholder="Search by title, filename or content">
+                </div>
+                <select id="resource-filter-type" aria-label="All types" data-i18n-aria-label="All types">
+                  <option value="" data-i18n="All types">All types</option>
+                  <option value="pdf">PDF</option>
+                  <option value="text" data-i18n="Text">Text</option>
+                  <option value="image" data-i18n="Image">Image</option>
+                  <option value="audio" data-i18n="Audio">Audio</option>
+                  <option value="other" data-i18n="Other">Other</option>
+                </select>
+                <select id="resource-filter-status" aria-label="All statuses" data-i18n-aria-label="All statuses">
+                  <option value="" data-i18n="All statuses">All statuses</option>
+                </select>
+                <input id="resource-filter-labels" autocomplete="off" aria-label="Filter labels (comma-separated)" data-i18n-aria-label="Filter labels (comma-separated)" placeholder="Labels" data-i18n-placeholder="Labels">
+                <button id="clear-resource-filters" class="library-icon" type="button" aria-label="Clear filters" data-i18n-aria-label="Clear filters" hidden></button>
+              </form>
+              <div class="resource-add">
+                <button id="new-resource" type="button" class="secondary" hidden data-i18n="Add Resource">Add Resource</button>
+                <button id="upload-options" type="button" aria-label="Upload options" data-i18n-aria-label="Upload options" popovertarget="resource-options" hidden></button>
+                <div id="resource-options" class="library-menu" popover>
+                  <button type="button" data-input="file" data-i18n="Upload file">Upload file</button>
+                  <button type="button" data-input="text" data-i18n="Text">Text</button>
+                  <button type="button" data-input="url" data-i18n="HTTPS URL">HTTPS URL</button>
+                  <button id="batch-upload" type="button" aria-expanded="false" aria-controls="resource-batch-upload" data-i18n="Batch upload">Batch upload</button>
+                </div>
+              </div>
             </div>
+            <div id="library-drop" hidden data-i18n="Drop a file or ZIP archive here">Drop a file or ZIP archive here</div>
             <div id="resource-batch-upload" hidden></div>
-            <form id="resource-filters" class="search-form" hidden>
-              <label for="resource-filter-labels" data-i18n="Filter labels (comma-separated)">Filter labels (comma-separated)</label>
-              <input id="resource-filter-labels" autocomplete="off">
-              <label for="resource-filter-query" data-i18n="Content or filename">Content or filename</label>
-              <div class="inline-fields"><input id="resource-filter-query" maxlength="1024"><button type="submit" data-i18n="Apply filters">Apply filters</button></div>
-            </form>
             <div id="resource-export-actions" class="actions" hidden>
               <button id="select-shown-resources" type="button" class="secondary" data-i18n="Select shown">Select shown</button>
               <button id="export-originals" type="button" disabled></button>

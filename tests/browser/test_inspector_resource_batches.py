@@ -160,12 +160,17 @@ def resources_page(tmp_path, monkeypatch):
             thread.join(timeout=5)
 
 
+def toggle_zip(page):
+    page.get_by_role("button", name="Upload options", exact=True).click()
+    page.get_by_role("button", name="Batch upload", exact=True).click()
+
+
 def choose_zip(page, files):
     archive = BytesIO()
     with ZipFile(archive, "w") as zipped:
         for name, content in files.items():
             zipped.writestr(name, content)
-    page.get_by_role("button", name="Batch upload", exact=True).click()
+    toggle_zip(page)
     page.get_by_label("ZIP archive", exact=True).set_input_files(
         {"name": "project.zip", "mimeType": "application/zip", "buffer": archive.getvalue()}
     )
@@ -250,12 +255,11 @@ def test_reopened_zip_ignores_older_default_mode(resources_page):
     pending = []
     settings = "**/library-settings"
     page.route(settings, pending.append)
-    toggle = page.get_by_role("button", name="Batch upload", exact=True)
     with page.expect_request(settings):
-        toggle.click()
-    toggle.click()
+        toggle_zip(page)
+    toggle_zip(page)
     with page.expect_request(settings):
-        toggle.click()
+        toggle_zip(page)
     mode = page.get_by_label("Indexing mode")
     inherited = mode.locator("option").first
     pending.pop().fulfill(json={"effective": {"indexing_mode": "generative"}})
@@ -316,8 +320,8 @@ def test_batch_upload_sends_zip_and_displays_member_outcomes(resources_page):
         "project/b.bin": b"\0unsupported",
     }
     page.get_by_role("button", name="First resource", exact=False).click()
-    page.get_by_role("button", name="Batch upload", exact=True).click()
-    page.get_by_role("button", name="Batch upload", exact=True).click()
+    toggle_zip(page)
+    toggle_zip(page)
     page.get_by_role("button", name="Refresh import status", exact=True).click()
     page.get_by_text("project/a.txt", exact=False).wait_for()
     assert page.get_by_role("button", name="Export ZIP (2)", exact=True).is_enabled()
@@ -335,7 +339,7 @@ def test_zip_import_still_shows_receipt_after_resource_deletion(resources_page):
     )
     page.once("dialog", lambda dialog: dialog.accept())
     with page.expect_response("**/resources"):
-        page.get_by_role("button", name="Delete Resource", exact=True).click()
+        page.locator("#detail").get_by_role("button", name="Delete Resource", exact=True).click()
     page.get_by_role("button", name="Upload ZIP", exact=True).click()
     page.get_by_text("after.txt", exact=False).wait_for()
     runtime.import_status = "partial_failed"
@@ -344,9 +348,12 @@ def test_zip_import_still_shows_receipt_after_resource_deletion(resources_page):
 
 
 @pytest.mark.parametrize("trigger", ["tab_return", "navigation"])
-def test_library_recheck_preserves_edits_to_automatic_detail(resources_page, trigger):
+def test_library_recheck_preserves_edits_to_open_detail(resources_page, trigger):
     page, runtime = resources_page
     pending = []
+    if trigger == "tab_return":
+        page.locator("#item-list .list-item").click()
+        page.get_by_text("Edit title", exact=True).wait_for()
     page.route("**/users/alice/resources", pending.append)
     page.clock.set_fixed_time("2030-01-01T00:00:00Z")
     with page.expect_request("**/users/alice/resources"):
@@ -355,6 +362,8 @@ def test_library_recheck_preserves_edits_to_automatic_detail(resources_page, tri
             page.locator('[data-view="resources"]').click()
         else:
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    if trigger == "navigation":
+        page.locator("#item-list .list-item").click()
     title = page.get_by_label("Resource title", exact=True)
     page.get_by_text("Edit title", exact=True).click()
     title.fill("My draft title")
@@ -366,18 +375,18 @@ def test_library_recheck_preserves_edits_to_automatic_detail(resources_page, tri
     assert title.input_value() == "My draft title"
 
 
-def test_empty_library_rechecks_automatic_detail_on_tab_return(resources_page):
+def test_empty_library_rechecks_list_on_tab_return(resources_page):
     page, _ = resources_page
     page.route("**/users/alice/resources", lambda r: r.fulfill(json={"items": []}), times=1)
     page.locator("#refresh-list").click()
-    page.locator("#detail").get_by_text("No current resources are available.").wait_for()
+    page.locator("#item-list").get_by_text("No current resources are available.").wait_for()
     page.clock.set_fixed_time("2030-01-01T00:00:00Z")
     page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     page.locator("#item-list").get_by_text("First resource", exact=True).wait_for()
-    page.locator("#detail").get_by_role("heading", name="First resource", exact=True).wait_for()
+    assert page.locator(".detail-panel").is_hidden()
 
 
-def test_stale_library_reconciles_automatic_detail_after_refresh(resources_page):
+def test_stale_library_reconciles_rows_without_opening_detail(resources_page):
     page, runtime = resources_page
     page.locator('[data-view="memories"]').click()
     page.clock.set_fixed_time("2030-01-01T00:00:00Z")
@@ -387,7 +396,7 @@ def test_stale_library_reconciles_automatic_detail_after_refresh(resources_page)
     page.locator("#item-list").get_by_text("First resource", exact=True).wait_for()
     pending.pop().fulfill(json={"items": [runtime.item("second")]})
     page.locator("#item-list").get_by_text("Second resource", exact=True).wait_for()
-    page.locator("#detail").get_by_role("heading", name="Second resource", exact=True).wait_for()
+    assert page.locator(".detail-panel").is_hidden()
 
 
 @pytest.mark.parametrize("obsolete_status", [200, 503])
@@ -425,7 +434,6 @@ def test_refresh_does_not_select_a_revised_original_for_export(resources_page):
     revised = {**runtime.item("first"), "active_version": 3}
     page.route("**/resources", lambda route: route.fulfill(json={"items": [revised]}))
     page.locator("#refresh-list").click()
-    page.locator("#item-list").get_by_text("version 3", exact=False).wait_for()
     playwright.expect(selected).not_to_be_checked()
     playwright.expect(page.locator("#export-originals")).to_be_disabled()
 
@@ -488,7 +496,7 @@ def test_library_download_is_a_quiet_action_beside_edit_title(resources_page):
     page, _ = resources_page
     page.get_by_role("button", name="First resource", exact=False).click()
     edit = page.get_by_text("Edit title", exact=True)
-    download = page.get_by_role("button", name="Download original", exact=True)
+    download = page.locator("#detail").get_by_role("button", name="Download original", exact=True)
     edit_box, button_box = edit.bounding_box(), download.bounding_box()
     assert button_box["x"] >= edit_box["x"] + edit_box["width"]
     assert (
@@ -517,7 +525,7 @@ def test_library_download_preserves_uploaded_names_and_pasted_text(
     runtime.metadata = metadata
     page.get_by_role("button", name="First resource", exact=False).click()
     with page.expect_download() as saved:
-        page.get_by_role("button", name="Download original", exact=True).click()
+        page.locator("#detail").get_by_role("button", name="Download original", exact=True).click()
     assert saved.value.suggested_filename == expected
     assert saved.value.path().read_bytes() == ORIGINALS["first"]
 
