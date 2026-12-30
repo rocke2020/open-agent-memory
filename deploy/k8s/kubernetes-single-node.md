@@ -76,7 +76,7 @@ Save this as `oam-single-node.yaml` inside `$config_dir`. Setting `secrets.inspe
 
 ```yaml
 image:
-  reference: ghcr.io/rocke2020/open-agent-memory:0.3.13
+  reference: ghcr.io/rocke2020/open-agent-memory:0.3.14
 secrets:
   migration: oam-secrets
   apiDatabase: oam-secrets
@@ -107,7 +107,7 @@ Remove the obsolete `database.caConfigMap` value. To keep `sslmode=verify-full`,
 (
   set -euo pipefail
   values="$config_dir/oam-single-node.yaml"
-  migration_job=oam-single-migrate-0313-1
+  migration_job=oam-single-migrate-0314-1
   helm lint --strict deploy/helm -f "$values"
   helm template oam deploy/helm --namespace oam-single -f "$values" \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \

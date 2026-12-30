@@ -18,7 +18,7 @@ spec:
       terminationGracePeriodSeconds: 120
       containers:
         - name: worker
-          image: ghcr.io/rocke2020/open-agent-memory:0.3.13
+          image: ghcr.io/rocke2020/open-agent-memory:0.3.14
           args: [worker]
           envFrom:
             - secretRef: {name: oam-worker-db}

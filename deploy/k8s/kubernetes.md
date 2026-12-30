@@ -6,7 +6,7 @@ Deploy the standard OAM image as two API pods and two worker pods. The API serve
 
 **API and worker pods can start in either order or in parallel** once PostgreSQL is ready, migrations have completed and runtime roles are configured. The chart disables the embedded worker, so queued jobs wait until a worker pod is available.
 
-For a console deployment with automatic migration during API startup, use the [0.3.13 native Kubernetes manifests](README.md). Helm runs migrations in a separate Job.
+For a console deployment with automatic migration during API startup, use the [0.3.14 native Kubernetes manifests](README.md). Helm runs migrations in a separate Job.
 
 For one API and one worker on the same node with a shared API key and separate Inspector sign-in, use the [single-node deployment example](kubernetes-single-node.md).
 
@@ -63,7 +63,7 @@ For this manual path, leave `migration.hooks` off. Run the migration separately 
 ```bash
 (
   set -euo pipefail
-  migration_job=oam-migrate-0313-1
+  migration_job=oam-migrate-0314-1
   helm template oam deploy/helm --namespace oam -f "$HOME/oam-values.yaml" --set migration.hooks=false \
     --set-string migration.jobName="$migration_job" --show-only templates/migration.yaml \
     | kubectl -n oam create -f -
