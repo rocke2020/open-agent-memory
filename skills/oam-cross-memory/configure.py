@@ -134,7 +134,7 @@ def selection(args):
     warnings = set()
     samples: list[dict[str, str]] = []
     for host in HOSTS:
-        notes, errors = scan(config, host, preview=True)
+        notes, errors, _ = scan(config, host, preview=True)
         if errors and not args.global_notes:
             raise Stop(", ".join(sorted(errors)))
         warnings.update(errors)
@@ -150,6 +150,7 @@ def selection(args):
         if args.global_notes:
             print("Global sharing covers current and future notes across all projects.")
         print("All listed files include future edits. Directory grants include eligible new notes.")
+        print("Lookups remove matching OAM Resources when approved files are deleted.")
         print("Check Claude /memory, local embedding endpoint and both roles before sharing.")
         print("Evidence goes to the receiving model. OAM retains uploaded copies after disable.")
         print("To replace the selection, repeat the same command with --approve", token)

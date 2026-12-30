@@ -4,6 +4,7 @@ import http.client
 import json
 import os
 import re
+import secrets
 import stat
 import sys
 import time
@@ -16,10 +17,13 @@ from notes import (  # noqa: E402
     Stop,
     current,
     digest,
+    directory_id,
     lock,
+    permitted,
     save,
     scan,
     source_time,
+    stores,
     validate_checkout,
 )
 
@@ -152,7 +156,14 @@ class Client:
             if saved.get("labels") != labels:
                 raise Stop("project label update unconfirmed")
 
-    def searchable_notes(self):
+    def label(self, key):
+        return "xmem-" + digest(f"{self.port}:{self.user}:{key}")
+
+    @property
+    def established(self):
+        return STATE / f"collection-{self.port}-{self.user}"
+
+    def resources(self):
         # One paged list replaces a Resource and operation request per unchanged note.
         result = {}
         url = self.base + "/resources"
@@ -161,14 +172,8 @@ class Client:
             page = self.request("GET", url, first=not seen)
             for row in page["items"]:
                 for label in row["labels"]:
-                    if (
-                        label in result
-                        or row["operation_status"] != "succeeded"
-                        or row["source_searchable"] is not True
-                    ):
-                        result[label] = None
-                    else:
-                        result[label] = row
+                    if re.fullmatch(r"xmem-[0-9a-f]{64}", label):
+                        result[label] = None if label in result else row
             after = page.get("next_after")
             if not after:
                 return result
@@ -251,7 +256,7 @@ class Client:
         return result
 
 
-def publication(client, label, note, previous, pending=None):
+def publication(client, label, note, previous, pending, generation):
     revision = previous.get("revision", 0)
     body = {
         "title": note.path.name,
@@ -264,6 +269,9 @@ def publication(client, label, note, previous, pending=None):
     if revision:
         body["user_id"] = client.user
     key = "cross-" + digest(f"{label}:{revision}:{note.sha}:{note.path.name}")
+    if generation:
+        # OAM remembers writes to excluded sources, even after local receipt loss.
+        key = "cross-" + digest(f"{key}:{generation}")
     # Rebuild a pre-upgrade pending request exactly, even after disable erased its body.
     if note.source_updated_at and not (pending and pending["key"] == key):
         body["source_updated_at"] = note.source_updated_at
@@ -280,58 +288,90 @@ def publication(client, label, note, previous, pending=None):
     }
 
 
-def sync(client, label, note, searchable):
+def matches_pending(remote, accepted, pending):
+    return (
+        pending
+        and remote
+        and remote["sha256"] == pending["sha256"]
+        and remote["revision"] == pending["revision"]
+        and (not accepted or remote["source_id"] == accepted["source_id"])
+    )
+
+
+def sync(client, label, note, searchable, native):
     # Keep reconciliation, submission and local acceptance under the same note lock.
     path = STATE / f"note-{label}.json"
     with lock(path.with_suffix(".lock")):
         record = json.loads(path.read_bytes()) if path.exists() else {}
         accepted = record.get("accepted", {})
         pending = record.get("pending")
+        prior = record.get("native")
+        if prior and prior.get("codex_scope") == native["codex_scope"]:
+            # A temporarily unavailable second store cannot revoke a known copy.
+            native["copies"] = {**prior.get("copies", {}), **native["copies"]}
+
+        def persist(**fields):
+            save(path, {"native": native, **fields})
+
         dated = note.source_updated_at
         time_matches = not dated or record.get("source_updated_at") == dated
         if (
             not pending
+            and not record.get("deleting")
             and accepted.get("sha256") == note.sha
             and accepted == searchable
             and time_matches
         ):
+            if record.get("native") != native:
+                if not current(note):
+                    raise Stop("note changed, refresh required")
+                persist(accepted=accepted, source_updated_at=dated)
             return accepted, False, True
-        established = STATE / f"collection-{client.port}-{client.user}"
-        remote = client.remote(label, first=not accepted and not established.exists())
-        if remote and not established.exists():
-            established.touch()
+        remote = client.remote(label, first=not accepted and not client.established.exists())
+        if remote and not client.established.exists():
+            client.established.touch()
         if not current(note):
             raise Stop("note changed, refresh required")
+        if record.get("deleting") and not remote:
+            # DELETE may have succeeded even if its reply was lost.
+            accepted = {}
+            pending = None
         if remote != accepted:
-            recovered = (
-                pending
-                and remote
-                and remote["sha256"] == pending["sha256"]
-                and remote["revision"] == pending["revision"]
-                and (not accepted or remote["source_id"] == accepted["source_id"])
-            )
+            recovered = matches_pending(remote, accepted, pending)
             if not recovered and (record or remote.get("sha256") != note.sha):
                 raise Stop("resource mapping conflict, reconcile before writing")
             accepted = remote
             time_matches = not dated
-            save(path, {"accepted": accepted})
+            persist(accepted=accepted)
             pending = None
         if not pending and accepted.get("sha256") == note.sha:
             if time_matches:
+                if record.get("native") != native or record.get("deleting"):
+                    persist(accepted=accepted, source_updated_at=dated)
                 return accepted, False, False
             if client.has_source_time(accepted, dated):
-                save(path, {"accepted": accepted, "source_updated_at": dated})
+                persist(accepted=accepted, source_updated_at=dated)
                 return accepted, False, True
             if not current(note):
                 raise Stop("note changed, refresh required")
-        request = publication(client, label, note, accepted, pending)
+        # Only a saved pending request may replay a create. Retain legacy keys
+        # (no generation) and bind new replacements to their actual source.
+        generation = (
+            record.get("generation")
+            if pending
+            else accepted.get("source_id") or secrets.token_hex(16)
+        )
+        request = publication(client, label, note, accepted, pending, generation)
         if pending and (
             pending["key"] != request["key"] or ("body" in pending and pending != request)
         ):
             pending.pop("body", None)
             save(path, record)
             raise Stop("unresolved upload conflict, reconcile before writing")
-        save(path, {"accepted": accepted, "pending": request})
+        persist(accepted=accepted, pending=request, generation=generation)
+        # An interrupted first create may be the only note in the collection.
+        if not client.established.exists():
+            client.established.with_suffix(".pending").touch()
         url = client.base + "/resources"
         headers = {"Idempotency-Key": request["key"]}
         if accepted:
@@ -342,7 +382,7 @@ def sync(client, label, note, searchable):
             data = client.request("PUT" if accepted else "POST", url, request["body"], headers)
         except Rejected:
             if accepted:
-                save(path, {"accepted": accepted})
+                persist(accepted=accepted)
             else:
                 path.unlink()
             raise
@@ -354,14 +394,97 @@ def sync(client, label, note, searchable):
             or (accepted and data["source_id"] != accepted["source_id"])
         ):
             raise Stop("invalid acceptance receipt")
-        established.touch()
+        client.established.touch()
+        client.established.with_suffix(".pending").unlink(missing_ok=True)
         receipt = {k: data[k] for k in ("source_id", "operation_id", "revision")}
         receipt["sha256"] = note.sha
-        save(
-            path,
-            {"accepted": receipt, "source_updated_at": request["body"].get("source_updated_at")},
-        )
+        persist(accepted=receipt, source_updated_at=request["body"].get("source_updated_at"))
         return receipt, True, False
+
+
+def approved_paths(client, author, roots, label, row, native):
+    # Older receipts have no locations. Only a verified Claude path label or
+    # an explicitly selected key can establish ownership from these records.
+    if not native:
+        paths = []
+        for root, (_, named, future, global_notes) in roots.items():
+            for name, key in named.items():
+                if client.label(key) == label:
+                    paths.append(root / name)
+            name = row.get("title")
+            if (
+                author == "claude"
+                and future
+                and name
+                and permitted(name, author, global_notes)
+                and client.label(str(root / name)) == label
+            ):
+                paths.append(root / name)
+        return paths
+    if client.label(native["key"]) != label:
+        return []
+    copies = native.get("copies") or {native["path"]: native["directory"]}
+    paths = []
+    for filename, directory in copies.items():
+        path = Path(filename)
+        grant = roots.get(path.parent)
+        if not grant or grant[0] != directory:
+            return []
+        _, named, future, global_notes = grant
+        if not permitted(path.name, author, global_notes or path.name in named):
+            return []
+        if not future and named.get(path.name) != native["key"]:
+            return []
+        paths.append(path)
+    return paths
+
+
+def remove_missing(client, author, roots, label, row, series, codex_scope):
+    path = STATE / f"note-{label}.json"
+    if not path.exists():
+        return
+    with lock(path.with_suffix(".lock")):
+        if not path.exists():
+            return
+        record = json.loads(path.read_bytes())
+        native = record.get("native")
+        if native and native.get("codex_scope") != codex_scope:
+            return
+        if series and (not native or native["series"] != series):
+            return
+        paths = approved_paths(client, author, roots, label, row, native)
+        if not paths:
+            return
+        receipt = client.receipt(row)
+        if receipt != record.get("accepted") and not matches_pending(
+            receipt, record.get("accepted"), record.get("pending")
+        ):
+            raise Stop("resource version conflict, removal skipped")
+        if client.remote(label, False) != receipt:
+            raise Stop("resource mapping conflict, removal skipped")
+        for source in paths:
+            try:
+                source.lstat()  # Even a broken link or invalid copy still exists.
+                return
+            except FileNotFoundError:
+                pass
+            if directory_id(source.parent) != roots[source.parent][0]:
+                raise Stop("native directory changed, removal skipped")
+        # Leave enough identity to recover a lost DELETE reply, never a pending body.
+        record.pop("pending", None)
+        save(path, {**record, "accepted": receipt, "deleting": True})
+        rid = receipt["source_id"]
+        client.stats["writes"] += 1
+        result = client.request("DELETE", client.base + "/resources/" + quote(rid, safe=""))
+        if (
+            result.get("source_id") != rid
+            or result.get("status") != "excluded"
+            or max(result.get("excluded_versions", []), default=None) != receipt["revision"]
+            or not result.get("cleanup_operation_id")
+        ):
+            raise Stop("resource removal unconfirmed")
+        client.stats.setdefault("removals", []).append(result["cleanup_operation_id"])
+        path.unlink()
 
 
 def eligible(item, ready):
@@ -457,15 +580,51 @@ def format_results(author, result, ready, errors, series):
     return "\n\n".join(passages)
 
 
-def lookup(client, author, notes, errors, question, global_notes, series):
+def lookup(client, author, notes, errors, question, inventory, series, config):
     ready = {}
+    main = config.get("project", {}).get("main")
+    roots = inventory.roots
+    codex_scope = None
+    if author == "codex" and main:
+        # A temporarily offline store does not change the approved project grant.
+        grants = {
+            str(root): (config["directories"][store], named, future, False)
+            for store, root, named, future in stores(config, author)
+        }
+        codex_scope = digest(json.dumps([grants, config["trees"]], sort_keys=True))
     deadline = time.monotonic() + WAIT_SECONDS
-    searchable = client.searchable_notes() if series or (global_notes and len(notes) > 1) else {}
+    resources = client.resources()
+    if inventory.complete:
+        live = {client.label(key) for key in inventory.copies}
+        for label, row in resources.items():
+            if row and label not in live:
+                try:
+                    remove_missing(client, author, roots, label, row, series, codex_scope)
+                except Stop as error:
+                    errors.add(str(error))
+    if not notes:
+        if errors - {"missing or ineligible note"}:
+            raise Stop(", ".join(sorted(errors)))
+        return "No shared note is available in the selection yet."
+    reuse_list = series or (not main and len(notes) > 1)
     for label, note in notes.items():
         try:
-            row = searchable.get(label)
-            previous = client.receipt(row) if row else None
-            receipt, new, verified = sync(client, label, note, previous)
+            row = resources.get(label)
+            previous = None
+            if (
+                reuse_list
+                and row
+                and row["operation_status"] == "succeeded"
+                and row["source_searchable"] is True
+            ):
+                previous = client.receipt(row)
+            native = {
+                "key": note.key,
+                "copies": inventory.copies[note.key],
+                "series": "series:" + digest(main or note.project),
+                "codex_scope": codex_scope,
+            }
+            receipt, new, verified = sync(client, label, note, previous, native)
             if not verified:
                 client.ready(receipt, deadline, new)
             if series and (previous != receipt or series not in row["labels"]):
@@ -532,15 +691,21 @@ def run(host, command, arg, stats, latest):
     config = json.loads(config_path.read_bytes())
     if "global_homes" not in config:
         validate_checkout(config)
-    found, errors = scan(config, author)
+    found, errors, inventory = scan(config, author)
+    client = Client(config["port"], config["users"][author])
     series = None
     if latest is not None:
         if errors:
             raise Stop("incomplete selection: " + ", ".join(sorted(errors)))
         found, series = project_notes(config, found, latest)
     stats.update(author=author, selected=len(found))
-    if not found:
-        if errors and errors != {"missing or ineligible note"}:
+    if not found and (
+        command != "lookup"
+        or not inventory.roots
+        or not inventory.complete
+        or not (client.established.exists() or client.established.with_suffix(".pending").exists())
+    ):
+        if errors - {"missing or ineligible note"}:
             raise Stop(", ".join(sorted(errors)))
         if command != "lookup":
             raise Stop("no approved note")
@@ -550,7 +715,6 @@ def run(host, command, arg, stats, latest):
         if len(matches) != 1 or not current(matches[0]):
             raise Stop("missing or ambiguous file")
         return f"Direct read · {author} · {matches[0].path.as_uri()}\n{matches[0].text}"
-    client = Client(config["port"], config["users"][author])
     try:
         if client.identity(require_order=bool(series)) != config["service"]:
             raise Stop("service configuration changed, renew selection")
@@ -559,10 +723,10 @@ def run(host, command, arg, stats, latest):
             if not file:
                 raise Stop("renew selection with a personal key for each origin")
             client.use_personal_key(file)
-        notes = {"xmem-" + digest(f"{client.port}:{client.user}:{k}"): n for k, n in found.items()}
+        notes = {client.label(k): n for k, n in found.items()}
         if command == "open":
             return expand(client, author, notes, arg)
-        return lookup(client, author, notes, errors, arg, "global_homes" in config, series)
+        return lookup(client, author, notes, errors, arg, inventory, series, config)
     finally:
         stats.update(client.stats)
 

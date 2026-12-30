@@ -268,7 +268,17 @@ def stores(config, author):
             yield store, Path(config["roots"][store]), named, future
 
 
+class Inventory:
+    """Approved locations observed before deduplication or project filtering."""
+
+    def __init__(self):
+        self.roots = {}
+        self.copies = {}
+        self.complete = True
+
+
 def scan(config, author, preview=False):
+    inventory = Inventory()
     found: dict[str, Note] = {}
     errors = set()
     conflicts = set()
@@ -287,16 +297,23 @@ def scan(config, author, preview=False):
                 names.update(
                     p.name for p in root.iterdir() if permitted(p.name, store, global_notes)
                 )
+            inventory.roots[root] = (selection_id(info), named, future, global_notes)
         except OSError:
+            inventory.complete = False
             errors.add("unavailable store")
             continue
         for name in sorted(names):
             try:
                 note = read_note(config, store, root, directory, name, name in named)
-            except (FileNotFoundError, IsADirectoryError, UnicodeError):
+            except FileNotFoundError:
+                if preview and name in named:
+                    errors.add("missing or ineligible note")
+                continue
+            except (IsADirectoryError, UnicodeError):
                 note = None
             except OSError as error:
                 if name in named or error.errno != errno.ELOOP:
+                    inventory.complete = False
                     errors.add("unavailable file")
                 continue
             if not note:
@@ -308,21 +325,22 @@ def scan(config, author, preview=False):
                     named[name] = note.key
                 elif named[name] != note.key:
                     raise Stop("thread identity conflict, renew selection")
+            inventory.copies.setdefault(note.key, {})[str(note.path)] = selection_id(info)
             if note.key in conflicts:
                 continue
             previous = found.get(note.key)
             if previous and previous.text != note.text:
-                if global_notes:
-                    conflicts.add(note.key)
-                    del found[note.key]
-                    errors.add("conflicting Codex summaries omitted")
-                    continue
-                raise Stop(
-                    "conflict between thread copies, select one file explicitly"
-                    + (f" ({previous.path}, {note.path})" if preview else "")
-                )
+                if preview and not global_notes:
+                    raise Stop(
+                        "conflict between thread copies, select one file explicitly"
+                        f" ({previous.path}, {note.path})"
+                    )
+                conflicts.add(note.key)
+                del found[note.key]
+                errors.add("conflicting Codex summaries omitted")
+                continue
             found.setdefault(note.key, note)
-    return found, errors
+    return found, errors, inventory
 
 
 def current(note):

@@ -92,7 +92,7 @@ class Peer(BaseHTTPRequestHandler):
             label = query["label"][0]
             row = peer.rows.get((user, label))
             if not row:
-                if peer.mode == "shared_key" or any(owner == user for owner, _ in peer.rows):
+                if peer.mode == "shared_key" or user in peer.users:
                     return self.respond({"items": [], "next_after": None})
                 return self.respond({"detail": {"code": "UserUnavailable"}}, 404)
             return self.respond({"items": [row], "next_after": None})
@@ -161,11 +161,13 @@ class Peer(BaseHTTPRequestHandler):
                 label = body["labels"][0]
             prev = peer.rows.get((user, label), {})
             version = prev.get("active_version", 0) + 1
-            rid = prev.get("resource_id", f"res_{len(peer.rows)}")
+            peer.users.add(user)
+            rid = prev.get("resource_id", f"res_{len(peer.rows) + len(peer.deleted)}")
             peer.times[rid] = body.get("source_updated_at")
             op = f"op_{len(peer.ops)}"
             peer.rows[user, label] = {
                 "resource_id": rid,
+                "title": body["title"],
                 "labels": body.get("labels", prev.get("labels", [])),
                 "operation_id": op,
                 "active_version": version,
@@ -181,6 +183,33 @@ class Peer(BaseHTTPRequestHandler):
             peer.drop = None
             return
         self.respond({**peer.keys[key], **peer.receipt}, 202)
+
+    def do_DELETE(self):
+        peer: Any = self.server
+        _, version, users, user, resources, rid = self.path.split("/")
+        assert (version, users, resources) == ("v1", "users", "resources")
+        peer.private_auth.append(self.headers.get("Authorization"))
+        key = next(
+            (k for k, r in peer.rows.items() if k[0] == user and r["resource_id"] == rid), None
+        )
+        if not key:
+            return self.respond({"detail": {"code": "SourceNotFound"}}, 404)
+        row = peer.rows[key]
+        result = {
+            "source_id": rid,
+            "status": "excluded",
+            "excluded_versions": list(range(1, row["active_version"] + 1)),
+            "cleanup_operation_id": f"cleanup_{rid}",
+            "cleanup_status": "accepted",
+        }
+        if peer.override:
+            return self.respond({**result, **peer.override}, 202)
+        peer.deleted.append((user, rid))
+        del peer.rows[key]
+        if peer.drop == "after":
+            peer.drop = None
+            return
+        self.respond(result, 202)
 
     def do_PUT(self):
         if not self.path.endswith("/labels"):
@@ -227,6 +256,7 @@ def pilot(tmp_path, monkeypatch):
     peer.config = "a" * 64
     peer.rows, peer.ops, peer.keys, peer.override, peer.receipt = {}, {}, {}, {}, {}
     peer.times = {}
+    peer.users, peer.deleted = set(), []
     peer.label_updates = []
     peer.items, peer.queries, peer.sends, peer.reads, peer.diagnostics = [], [], [], [], {}
     peer.status, peer.searchable, peer.on_recall, peer.drop, peer.http = (
@@ -371,6 +401,314 @@ def test_both_launchers_keep_their_own_store_and_collection_out(pilot):
     for f in p.state.rglob("*.json*"):
         assert f.stat().st_mode & 0o077 == 0
         assert "Rejected bronze" not in f.read_text() and "Which queue" not in f.read_text()
+
+
+@pytest.mark.parametrize("caller", ["codex", "claude"])
+def test_lookup_removes_only_the_deleted_authors_last_note_and_allows_restore(pilot, caller):
+    p = pilot
+    p.select("--global")
+    p.run(caller)
+    user = p.queries[-1]["user_id"]
+    path = p.topic if caller == "codex" else p.v1 / "summary.md"
+    original = path.read_bytes()
+    path.write_bytes(original + b" version two")
+    p.run(caller)
+    other = "claude" if caller == "codex" else "codex"
+    p.run(other)
+    path.unlink()
+    assert "No shared note" in p.run(caller)
+    assert p.deleted == [(user, "res_0")]
+    assert [r["resource_id"] for r in p.rows.values()] == ["res_1"]
+    assert "No shared note" in p.run(caller)
+    assert len(p.queries) == 3 and len(p.deleted) == 1
+    path.write_bytes(original)
+    p.run(caller)
+    path.write_bytes(original + b" version two")
+    p.run(caller)
+    assert len(p.keys) == 5
+    assert sorted(r["active_version"] for r in p.rows.values()) == [1, 2]
+
+
+def test_pre_upgrade_claude_note_is_removed_by_path_and_receipt_while_index_updates(pilot):
+    p = pilot
+    index = p.claude / "MEMORY.md"
+    index.write_text("[bronze](experiment.md)\nKeep this.")
+    other = p.claude.parents[1] / "elsewhere/memory/experiment.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("Other project.")
+    p.select("--global")
+    p.run()
+    user = p.queries[0]["user_id"]
+    for path in p.state.glob("note-*.json"):
+        path.write_text(json.dumps({"accepted": json.loads(path.read_bytes())["accepted"]}))
+    # A separate Resource with a plausible filename and label is outside the skill.
+    label = "xmem-" + "c" * 64
+    p.rows[user, label] = dict(next(iter(p.rows.values())), resource_id="foreign", labels=[label])
+    p.topic.unlink()
+    index.write_text("Keep this.")
+    assert "Keep this" in p.run("codex", "direct", index.name)
+    assert not p.deleted
+    p.run()
+    assert p.deleted == [(user, "res_1")]
+    assert {r["resource_id"]: r["active_version"] for r in p.rows.values()} == {
+        "res_0": 2,
+        "res_2": 1,
+        "foreign": 1,
+    }
+    assert p.sends[-1][-1]["text"] == "Keep this."
+    assert other.read_text() == "Other project."
+
+
+@pytest.mark.parametrize("grant", ["named", "future"])
+def test_removed_file_requires_an_active_grant_and_matching_remote_revision(pilot, grant):
+    p = pilot
+    args = ("--claude", p.topic.name) if grant == "named" else ("--future", "claude")
+    p.select(*args)
+    p.run()
+    p.select("--claude", p.topic.name)  # A live file in a narrower grant.
+    p.topic.write_bytes(b"\xff")
+    p.run()
+    p.topic.unlink()
+    p.topic.symlink_to(p.home / "missing")
+    p.run(ok=False)
+    p.topic.unlink()
+    p.owner("disable")
+    p.run(ok=False)
+    (p.claude / "keep.md").write_text("Still selected.")
+    p.select("--claude", "keep.md")
+    p.run()
+    assert not p.deleted
+    p.topic.write_text("Original path restored.")
+    p.select(*args)
+    p.topic.unlink()
+    row = next(iter(p.rows.values()))
+    row["active_version"] = 2
+    # The directory grant still has a verified note for ordinary recall.
+    p.items = [item("Still selected.", source="res_1")]
+    out = p.run(ok=grant == "future")
+    assert "conflict" in out and ("Still selected." in out) == (grant == "future")
+    assert not p.deleted
+    row["active_version"] = 1
+    p.run()
+    assert len(p.deleted) == 1 and p.deleted[0][1] == "res_0"
+
+
+def test_missing_store_and_conflicting_or_moved_thread_are_not_deletions(pilot):
+    p = pilot
+    p.select("--global")
+    p.run("claude")
+    second = p.v2 / "second.md"
+    second.write_text(p.summary + " changed")
+    assert "conflicting" in p.run("claude", ok=False)
+    second.write_text(p.summary)
+    (p.v1 / "summary.md").unlink()
+    p.run("claude")
+    assert len(p.sends) == 1
+    retired = p.home / "retired"
+    p.v2.rename(retired)
+    p.run("claude")
+    p.v2.mkdir()
+    p.run("claude")
+    assert not p.deleted
+    p.v2.rmdir()
+    retired.rename(p.v2)
+    second.unlink()
+    p.run("claude")
+    assert len(p.deleted) == 1
+
+
+def test_hidden_duplicate_store_does_not_turn_a_codex_move_into_a_deletion(pilot):
+    p = pilot
+    second = p.v2 / "second.md"
+    second.write_text(p.summary)
+    p.select("--global")
+    p.run("claude")
+    (p.v1 / "summary.md").unlink()
+    p.v2.rename(p.home / "offline")
+    p.run("claude")
+    assert not p.deleted
+    (p.home / "offline").rename(p.v2)
+    p.run("claude")
+    assert len(p.sends) == 1
+    second.unlink()
+    p.run("claude")
+    assert len(p.deleted) == 1
+
+
+def test_refresh_while_duplicate_store_offline_preserves_its_copy(pilot):
+    p = pilot
+    (p.v2 / "second.md").write_text(p.summary)
+    p.select("--global")
+    p.run("claude")
+    p.v2.rename(p.home / "offline")
+    p.run("claude")
+    (p.v1 / "summary.md").unlink()
+    p.run("claude")
+    assert not p.deleted
+    (p.home / "offline").rename(p.v2)
+    p.run("claude")
+    assert len(p.sends) == 1
+
+
+def test_newly_available_store_does_not_prevent_confirmed_deletion(pilot):
+    p = pilot
+    p.v2.rmdir()
+    p.select("--global")
+    p.run("claude")
+    p.v2.mkdir()
+    (p.v1 / "summary.md").unlink()
+    p.run("claude")
+    assert not p.rows
+
+
+@pytest.mark.parametrize("named", [False, True])
+def test_invalid_second_copy_is_not_a_deleted_thread(pilot, named):
+    p = pilot
+    second = p.v2 / "second.md"
+    second.write_text(p.summary)
+    if named:
+        p.select("--codex", "memories/summary.md", "--codex", "memories_v2/second.md")
+    else:
+        p.select("--global")
+    p.run("claude")
+    (p.v1 / "summary.md").unlink()
+    second.write_bytes(b"\xff")
+    p.run("claude")
+    assert not p.deleted
+    second.unlink()
+    p.run("claude")
+    assert not p.rows
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+def test_codex_directory_grant_excludes_previously_named_plain_markdown(pilot, legacy):
+    p = pilot
+    path = p.v1 / "plain.md"
+    path.write_text("Explicitly selected Markdown.")
+    p.select("--codex", "memories/plain.md")
+    p.run("claude")
+    if legacy:
+        receipt = next(p.state.glob("note-*.json"))
+        receipt.write_text(json.dumps({"accepted": json.loads(receipt.read_bytes())["accepted"]}))
+    p.select("--future", "memories")
+    path.unlink()
+    p.run("claude")
+    assert not p.deleted and len(p.rows) == 2
+
+
+def test_project_recovers_after_an_empty_store_was_temporarily_unavailable(pilot):
+    p = pilot
+    p.select("--future", "memories", "--future", "memories_v2")
+    p.run("claude")
+    offline = p.home / "offline"
+    p.v2.rename(offline)
+    assert "unavailable store" in p.run("claude")
+    offline.rename(p.v2)
+    (p.v1 / "summary.md").unlink()
+    assert "No shared note" in p.run("claude")
+    assert not p.rows
+
+
+@pytest.mark.parametrize(
+    "selection", [("--global",), ("--future", "memories", "--future", "memories_v2")]
+)
+def test_unrelated_codex_conflict_keeps_only_the_conflicted_thread(pilot, selection):
+    p = pilot
+    other = p.v1 / "z.md"
+    other.write_text(p.summary.replace(THREAD, "f0000000-0000-0000-0000-000000000000"))
+    p.select(*selection)
+    p.run("claude")
+    other.unlink()
+    (p.v2 / "moved.md").write_text(p.summary)
+    (p.v2 / "different.md").write_text(p.summary + " changed")
+    (p.v1 / "summary.md").unlink()
+    assert "conflicting" in p.run("claude", ok=False)
+    assert [r["resource_id"] for r in p.rows.values()] == ["res_0"]
+
+
+def test_one_removal_conflict_does_not_block_unrelated_changes(pilot):
+    p = pilot
+    index = p.claude / "MEMORY.md"
+    index.write_text("Index")
+    other = p.claude / "z.md"
+    other.write_text("Another topic")
+    p.select("--global")
+    p.run()
+    p.topic.unlink()
+    other.unlink()
+    index.write_text("Revised index")
+    row = next(r for r in p.rows.values() if r["title"] == p.topic.name)
+    row["active_version"] = 2
+    output = p.run()
+    assert "conflict" in output
+    assert [rid for _, rid in p.deleted] == ["res_2"]
+    assert p.sends[-1][-1]["text"] == "Revised index"
+
+
+@pytest.mark.parametrize("lost", ["after_delete", "after_restore"])
+def test_restoration_without_local_receipt_cannot_reuse_excluded_writes(pilot, lost):
+    p = pilot
+    p.select("--global")
+    first = p.topic.read_bytes()
+    p.run()
+    receipt = next(p.state.glob("note-*.json"))
+    p.topic.write_text("Second version")
+    p.run()
+    p.topic.unlink()
+    p.run()
+    if lost == "after_delete":
+        receipt.unlink(missing_ok=True)
+    p.topic.write_bytes(first)
+    p.run()
+    assert [r["resource_id"] for r in p.rows.values()] == ["res_1"]
+    if lost == "after_restore":
+        receipt.unlink()
+        p.run()
+    p.topic.write_text("Second version")
+    p.run()
+    assert next(iter(p.rows.values()))["active_version"] == 2
+
+
+def test_lost_delete_response_does_not_replay_the_old_create_when_restored(pilot):
+    p = pilot
+    p.select("--global")
+    p.run()
+    original = p.topic.read_bytes()
+    p.topic.unlink()
+    p.override = {"status": "failed"}
+    assert "unconfirmed" in p.run(ok=False)
+    assert not p.deleted
+    p.override = {}
+    p.drop = "after"
+    assert "unavailable" in p.run(ok=False)
+    assert not p.rows
+    p.topic.write_bytes(original)
+    p.run()
+    assert [r["resource_id"] for r in p.rows.values()] == ["res_1"]
+
+
+def test_removal_after_lost_first_upload_reply_never_resubmits_deleted_text(pilot):
+    p = pilot
+    p.select("--global")
+    p.drop = "after"
+    p.run(ok=False)
+    assert p.rows
+    p.topic.unlink()
+    assert "No shared note" in p.run()
+    assert not p.rows and len(p.sends) == 1
+    assert all("Rejected bronze" not in f.read_text() for f in p.state.glob("note-*.json"))
+
+
+def test_claude_directory_grant_does_not_delete_deselected_memory_index(pilot):
+    p = pilot
+    index = p.claude / "MEMORY.md"
+    index.write_text("Index")
+    p.select("--claude", "MEMORY.md")
+    p.run()
+    p.select("--future", "claude")
+    index.unlink()
+    p.run()
+    assert not p.deleted and len(p.rows) == 2
 
 
 def test_install_does_not_enable_sharing(tmp_path, monkeypatch):
@@ -749,6 +1087,7 @@ def test_unavailable_collection_cannot_be_recreated_by_a_new_note(pilot):
     p.select("--future", "claude")
     p.run()
     p.rows.clear()
+    p.users.clear()
     (p.claude / "additional.md").write_text("second note")
     assert "unavailable" in p.run(ok=False)
     assert len(p.sends) == 1 and len(p.queries) == 1
@@ -1148,6 +1487,7 @@ def test_legacy_pending_create_replays_original_before_timestamp_repair(pilot, d
     p.run("claude", ok=False)
     receipt = next(p.state.glob("note-*.json"))
     record = json.loads(receipt.read_bytes())
+    record.pop("generation", None)  # Legacy pending requests predate create generations.
     pending = record["pending"]
     body = pending["body"]
     del body["source_updated_at"]
@@ -1281,6 +1621,35 @@ def test_latest_scopes_sync_and_reuses_labels_and_receipts(dated_notes):
     assert len(p.queries) == 2 and len(p.sends) == 2 and len(p.label_updates) == updates
     ref = re.findall(r"open ([a-f0-9]{24})", out)[0]
     assert "Newer note." in p.run("claude", "open", ref)
+
+
+def test_latest_removes_only_a_deleted_thread_in_the_requested_project(dated_notes):
+    p = dated_notes
+    p.run("claude")
+    p.run(*p.latest, p.question)
+    (p.v1 / "z.md").unlink()
+    (p.v1 / "zz.md").unlink()
+    p.items.pop(0)
+    p.diagnostics["resource_order"]["dated"] = 1
+    assert "Earlier note." in p.run(*p.latest, p.question)
+    assert [rid for _, rid in p.deleted] == ["res_1"]
+    p.run("claude")
+    assert [rid for _, rid in p.deleted] == ["res_1", "res_2"]
+
+
+def test_latest_syncs_missing_named_summary_when_another_dated_note_remains(dated_notes):
+    p = dated_notes
+    for name in ("summary.md", "z.md"):
+        path = p.v1 / name
+        path.write_text(path.read_text().replace(p.scope, str(p.project.resolve())))
+    p.select("--codex", "memories/summary.md", "--codex", "memories/z.md")
+    args = ("claude", "lookup", "--latest", p.project.name, p.question)
+    p.run(*args)
+    (p.v1 / "z.md").unlink()
+    p.items.pop(0)
+    p.diagnostics["resource_order"]["dated"] = 1
+    assert "Earlier note." in p.run(*args)
+    assert [rid for _, rid in p.deleted] == ["res_1"]
 
 
 def test_latest_adds_labels_to_existing_notes_without_replacement(dated_notes):

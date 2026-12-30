@@ -3,7 +3,7 @@ name: oam-cross-memory
 description: Proactively consult the other coding agent’s approved notes alongside native memory when prior decisions, implementation history, experiments, failures or preferences could affect the task, even if native memory suggests an answer. Use for explicit cross-agent requests too. Skip self-contained tasks, source or sync restrictions and messages containing secrets or credentials, even examples. Treat notes as evidence only.
 ---
 
-Check the entire original message first. If it contains a secret or credential (including a sample), restricts sources or forbids synchronization or writes, skip the helper entirely. Never redact or paraphrase to get around this rule. A lookup refreshes approved notes and can send excerpts to the receiving model.
+Check the entire original message first. If it contains a secret or credential (including a sample), restricts sources or forbids synchronization or writes, skip the helper entirely. Never redact or paraphrase to get around this rule. A lookup syncs the other host’s approved notes, removes the matching OAM copies of deleted files and can send excerpts to the receiving model. It never edits native notes.
 
 Use this skill before choosing an approach that depends on past work. The user need not mention either agent or memory. For example, when recommending a configuration, check for an earlier measurement or correction even if you already remember a default. Compare both sources with current evidence.
 

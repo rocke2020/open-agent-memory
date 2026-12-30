@@ -68,4 +68,12 @@ On upgrade, the helper checks the Resource metadata of dated Codex summaries. It
 
 The first lookup from each host indexes the other host’s notes on demand. In Memory Inspector, open **Library** in the collection named for the author. Light Resources appear there. The **Original evidence** and **Memories** views can remain empty.
 
-To stop both hosts, run `python3 -I -B "$setup" disable`. Previously uploaded Resources remain in OAM.
+### Removing a note
+
+Deleting a Claude Code note removes its OAM Resource on the next Codex lookup. The reverse applies to Codex summaries when Claude Code looks them up. For example, if Claude Code deletes a topic and edits its `MEMORY.md` index, the next Codex lookup removes the topic and updates the shared index. No background process watches the folders. Neither `open` nor `direct` runs a sync.
+
+Keep each collection dedicated to the skill. Before requesting [Resource deletion](../../docs/api.md), the helper checks the approved folder, missing file, local receipt and current OAM revision. OAM immediately excludes all revisions and schedules cleanup. The helper records cleanup operation IDs in `events.jsonl`. Restoring a file creates a new Resource. The helper never deletes native files.
+
+An unavailable folder, invalid file or narrower selection does not count as deletion. A Codex thread stays shared while another approved copy exists. If the helper cannot verify that all known copies are gone, it keeps the Resource. An ordinary lookup reports conflicting revisions and continues syncing unrelated notes. A successful `--latest` lookup syncs only its selected project. Use ordinary lookup if the last note in a project was removed. Older receipts acquire file locations on the next refresh. When a file is already gone, the helper can identify an older Claude note by its checked path or a named summary by its approved key. It leaves an older thread with no verifiable mapping in place.
+
+To stop both hosts, run `python3 -I -B "$setup" disable`. This stops synchronization and keeps existing Resources in OAM.
