@@ -412,17 +412,22 @@
     }
     if (countChanged) {
       browseCache.delete(statsPath);
+      invalidateCollectionCount();
       if (state.view === "home") loadHome();
     }
   }
 
-  function invalidateAfterRemoval() {
-    browseCache.clear();
+  function invalidateCollectionCount() {
     const row = byId("collection-picker-items").querySelector('li:has([aria-current="true"])');
     if (row) {
       pendingCounts.get(row)?.abort();
       delete row.dataset.countAt;
     }
+  }
+
+  function invalidateAfterRemoval() {
+    browseCache.clear();
+    invalidateCollectionCount();
     state.linkRequest = null;
     if (state.view === "home") loadHome();
   }
@@ -1172,6 +1177,8 @@
 
   const formatCount = value => value == null ? "—" : new Intl.NumberFormat(language).format(value);
   const validCount = value => Number.isSafeInteger(value) && value >= 0;
+  const validCollectionCounts = (memories, resources) =>
+    validCount(memories) && validCount(resources) && validCount(memories + resources);
 
   function collectionAge(timestamp) {
     const minutes = Math.max(0, (Date.now() - Date.parse(timestamp)) / 60_000);
@@ -1193,10 +1200,12 @@
         continue;
       }
       visibleCollections.add(row);
-      const basic = row.dataset.user === state.user && browseCache.get(basicPage);
-      if (fresh(basic) && validCount(basic.data.total)) {
+      if (row.dataset.user !== state.user) continue;
+      const basic = browseCache.get(basicPage);
+      const stats = browseCache.get(statsPath);
+      if (fresh(basic) && fresh(stats) && validCollectionCounts(basic.data.total, stats.data.resource_count)) {
         pendingCounts.get(row)?.abort();
-        showCollectionCount(row, basic.data.total, basic.at);
+        showCollectionCount(row, basic.data.total, stats.data.resource_count, Math.min(basic.at, stats.at));
       }
     }
     refreshCollectionAges();
@@ -1213,10 +1222,11 @@
     if (visibleCollections.size) ageTimer = setTimeout(refreshCollectionAges, 60_000);
   }
 
-  function showCollectionCount(row, value, fetchedAt = Date.now()) {
+  function showCollectionCount(row, memories, resources, fetchedAt = Date.now()) {
     const count = row.querySelector("data");
-    setText(count, () => formatCount(value));
-    setAttribute(count, "title", value == null ? "" : msg("{count} memories from messages", { count: () => formatCount(value) }));
+    setText(count, () => formatCount(memories == null ? null : memories + resources));
+    setAttribute(count, "title", memories == null ? "" : () =>
+      `${translate(msg("Memories from messages"))} ${formatCount(memories)} + ${translate(msg("Library"))} ${formatCount(resources)}`);
     row.dataset.countAt = fetchedAt;
   }
 
@@ -1234,8 +1244,10 @@
       apiRequest(`/v1/users/${encodeURIComponent(row.dataset.user)}/${statsPath}?count_only=true`, {
         headers, session: state.webLogin, signal: controller.signal,
       }).then(response => response.json())
-        .then(({ memory_count }) => {
-          if (!controller.signal.aborted && validCount(memory_count)) showCollectionCount(row, memory_count);
+        .then(({ memory_count, resource_count }) => {
+          if (!controller.signal.aborted && validCollectionCounts(memory_count, resource_count)) {
+            showCollectionCount(row, memory_count, resource_count);
+          }
         })
         .catch(() => { /* A missing statistic must not block switching. */ })
         .finally(() => {
@@ -1260,7 +1272,7 @@
     choice.append(meta);
     row.append(choice);
     if (item.last_write_at) setCollectionTime(row, item.last_write_at);
-    else showCollectionCount(row, 0);
+    else showCollectionCount(row, 0, 0);
     collectionObserver.observe(row);
     return row;
   }

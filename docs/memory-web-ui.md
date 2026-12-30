@@ -27,7 +27,9 @@ The sign-in form has no Tenant field. How you choose a collection depends on the
 | Standalone, keyless or shared key | Select a user from the directory. If prompted for a **Web access key**, sign in with the [separate Inspector key](authentication.md#separate-inspector-sign-in). A **Shared API key** prompt uses the tenant's root key. | Select the current collection in the header to choose another user from the same authorized directory. |
 | Personal `api_key` | Enter the user ID and its **user key**. The key identifies the tenant. A root administrator key cannot open personal memory. | Choose **Switch user** and sign in with the other user's ID and key. |
 
-The directory and header switcher show the number of current Memories from messages and how long ago the collection last received an interaction, Evidence Resource or Profile Data update. Hover over the time for the exact timestamp. Counts load as rows come into view. A dash means the count is pending or unavailable.
+The directory and header switcher show the sum of **Memories from messages** and **Library** items in each collection. Hover over the total to see both counts. Insights and Profile Data are excluded. Counts load as rows come into view. A dash means the count is pending or unavailable.
+
+The time shows how long ago the collection last received an interaction, Evidence Resource or Profile Data update. Hover over it for the exact timestamp.
 
 You can start with an empty collection. Choose **New collection** beside the search box in the directory or the header switcher. Enter a unique **Collection ID (user_id)** such as `test-bank` and choose **Create**. The Inspector opens its Home view. Choose **Library → Add Resource** to add test material. The collection persists in your tenant and is visible to others with directory access. Creation issues no personal key.
 

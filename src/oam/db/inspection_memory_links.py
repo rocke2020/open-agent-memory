@@ -11,6 +11,17 @@ from oam.db.inspection import RESOURCE_ORIGINAL_VERSION, SourceInspector
 
 EDGE_LIMIT = 2000
 
+_RESOURCE_COUNT = f"""
+    (SELECT count(*) FROM sources s JOIN source_versions v ON
+        (v.tenant_id,v.user_id,v.source_id,v.source_version)=
+        (s.tenant_id,s.user_id,s.source_id,s.active_version)
+     WHERE s.tenant_id=current_setting('oam.tenant_id',true)
+       AND s.user_id=current_setting('oam.user_id',true)
+       AND s.status='active' AND v.status='active'
+       AND s.input_role='evidence_resource'
+       AND {RESOURCE_ORIGINAL_VERSION}) AS resource_count
+"""
+
 _STORED_EDGES = """
             SELECT l.source_id AS source,l.target_id AS target,
                    CASE WHEN l.kind='caused_by' THEN 'causal' ELSE 'semantic' END AS kind
@@ -94,14 +105,7 @@ def _full_stats_query() -> str:
             WHERE a.entities<=b.entities AND a.entities&&b.entities
         )
         SELECT
-            (SELECT count(*) FROM sources s JOIN source_versions v ON
-                (v.tenant_id,v.user_id,v.source_id,v.source_version)=
-                (s.tenant_id,s.user_id,s.source_id,s.active_version)
-             WHERE s.tenant_id=current_setting('oam.tenant_id',true)
-               AND s.user_id=current_setting('oam.user_id',true)
-               AND s.status='active' AND v.status='active'
-               AND s.input_role='evidence_resource'
-               AND {RESOURCE_ORIGINAL_VERSION}) AS resource_count,
+            {_RESOURCE_COUNT},
             (SELECT jsonb_build_object(
                 'fact',count(*) FILTER (WHERE m.category='fact'),
                 'preference',count(*) FILTER (WHERE m.category='preference'),
@@ -121,8 +125,8 @@ def _full_stats_query() -> str:
 def memory_stats(connection, authority, *, enable_causal: bool, count_only: bool = False) -> dict:
     """Use the same read and policy checks for the picker and full Home statistics."""
     query = (
-        f"SELECT count(*) AS memory_count FROM ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) eligible "
-        "WHERE kind='fact'"
+        f"SELECT count(*) AS memory_count, {_RESOURCE_COUNT} "
+        f"FROM ({ELIGIBLE_UNITS_CANDIDATE_NO_INSIGHTS}) eligible WHERE kind='fact'"
         if count_only
         else _full_stats_query()
     )

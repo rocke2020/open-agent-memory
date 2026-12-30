@@ -197,7 +197,7 @@ def test_statistics_reject_stale_memories_and_invalid_memberships(stats_db):
     assert result["link_types"] == {"semantic": 0, "temporal": 0, "entity": 0, "causal": 0}
 
 
-def test_picker_counts_current_basic_memories_without_reading_graph_tables(stats_db):
+def test_picker_counts_basic_memories_and_library_items_without_reading_graph_tables(stats_db):
     connection = stats_db.connection
 
     def count():
@@ -207,9 +207,11 @@ def test_picker_counts_current_basic_memories_without_reading_graph_tables(stats
 
     connection.execute("ALTER TABLE pg_temp.unit_links RENAME TO inaccessible_links")
     connection.execute("UPDATE memories SET lifecycle_state='excluded' WHERE memory_id='m67'")
-    assert count() == {"memory_count": 66}
+    assert count() == {"memory_count": 66, "resource_count": 1}
     connection.execute("UPDATE sources SET status='deleted' WHERE source_id='s'")
-    assert count() == {"memory_count": 0}
+    assert count() == {"memory_count": 0, "resource_count": 1}
+    connection.execute("INSERT INTO operations VALUES ('t','u','r',1,'import_collection')")
+    assert count() == {"memory_count": 0, "resource_count": 0}
 
 
 @pytest.mark.parametrize("count_only", [False, True])

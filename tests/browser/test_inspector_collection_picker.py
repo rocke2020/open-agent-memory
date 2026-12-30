@@ -271,7 +271,7 @@ def test_switcher_fits_dated_collection_ids_on_one_line(inspector):
     )
     page.route(
         "**/memory-stats?count_only=true",
-        lambda route: route.fulfill(json={"memory_count": 12}),
+        lambda route: route.fulfill(json={"memory_count": 12, "resource_count": 0}),
     )
     page.goto(url)
     row = page.get_by_role("button", name=users[1], exact=True)
@@ -323,7 +323,7 @@ def test_directory_loads_only_visible_counts_and_keeps_search_usable(inspector):
         )
         pending.append(route)
         if path.endswith("/user-49/memory-stats"):
-            route.fulfill(json={"memory_count": 9})
+            route.fulfill(json={"memory_count": 0, "resource_count": 9})
 
     page.route("**/v1/**", respond)
     page.goto(url)
@@ -335,15 +335,17 @@ def test_directory_loads_only_visible_counts_and_keeps_search_usable(inspector):
     last.get_by_text("22m ago").wait_for()
     assert len(pending) == 2
     with page.expect_request("**/user-49/memory-stats?count_only=true"):
-        pending[0].fulfill(status=503)
+        pending[0].fulfill(json={"memory_count": 2, "resource_count": -1})
     last.get_by_text("9", exact=True).wait_for()
     assert len(pending) == 3
-    pending[1].fulfill(json={"memory_count": -1})
-    page.get_by_role("searchbox").fill("user-0")
-    page.get_by_role("button", name="user-0", exact=True).get_by_text("—").wait_for()
+    pending[1].fulfill(status=503)
+    page.get_by_role("searchbox").fill("")
+    for user in ("user-0", "user-1"):
+        row = page.get_by_role("button", name=user, exact=True)
+        playwright.expect(row.locator("data")).to_have_text("—")
 
 
-def test_switcher_reuses_open_page_total_and_refreshes_initially_empty_rows(inspector):
+def test_switcher_sums_cached_memories_and_library_and_refreshes_initially_empty_rows(inspector):
     page, url = inspector
     page.clock.set_fixed_time("2026-11-12T08:52:00Z")
     items = [
@@ -356,14 +358,20 @@ def test_switcher_reuses_open_page_total_and_refreshes_initially_empty_rows(insp
         lambda route: route.fulfill(json={"items": items, "total": 2, "limit": 50, "offset": 0}),
     )
     page.route("**/v1/users/*/**", lambda route: route.fulfill(json={"items": [], "total": 5}))
+    page.route("**/alice/memory-stats", lambda r: r.fulfill(json={"resource_count": 7}))
     page.route(
-        "**/alice/memory-stats?count_only=true", lambda r: r.fulfill(json={"memory_count": 2})
+        "**/alice/memory-stats?count_only=true",
+        lambda r: r.fulfill(json={"memory_count": 2, "resource_count": 4}),
     )
-    page.route("**/bob/memory-stats?count_only=true", lambda r: r.fulfill(json={"memory_count": 3}))
+    page.route(
+        "**/bob/memory-stats?count_only=true",
+        lambda r: r.fulfill(json={"memory_count": 0, "resource_count": 3}),
+    )
     page.goto(url)
     alice = page.get_by_role("button", name="alice", exact=True)
     bob = page.get_by_role("button", name="bob", exact=True)
-    alice.get_by_text("2", exact=True).wait_for()
+    playwright.expect(alice.locator("data")).to_have_text("6")
+    assert alice.locator("data").get_attribute("title") == "Memories from messages 2 + Library 4"
     bob.get_by_text("0", exact=True).wait_for()
     page.clock.set_fixed_time("2026-11-12T08:54:00Z")
     items[1]["last_write_at"] = "2026-11-12T08:53:00Z"
@@ -372,16 +380,17 @@ def test_switcher_reuses_open_page_total_and_refreshes_initially_empty_rows(insp
     switch.wait_for()
     page.clock.set_fixed_time("2026-11-12T08:54:55Z")
     switch.click()
-    alice.get_by_text("5", exact=True).wait_for()
+    playwright.expect(alice.locator("data")).to_have_text("12")
+    assert alice.locator("data").get_attribute("title") == "Memories from messages 5 + Library 7"
     bob.get_by_text("3", exact=True).wait_for()
     bob.get_by_text("1m ago", exact=True).wait_for()
     page.keyboard.press("Escape")
     page.clock.set_fixed_time("2026-11-12T08:55:05Z")
     switch.click()
-    alice.get_by_text("2", exact=True).wait_for()
+    playwright.expect(alice.locator("data")).to_have_text("6")
 
 
-def test_first_resource_shows_a_write_time_on_immediate_switch(inspector):
+def test_first_resource_updates_count_and_write_time_on_immediate_switch(inspector):
     page, url = inspector
     page.clock.set_fixed_time("2026-11-12T08:52:00Z")
     item = {"user_id": "alice", "last_write_at": None}
@@ -395,6 +404,11 @@ def test_first_resource_shows_a_write_time_on_immediate_switch(inspector):
         if path.endswith("/resources") and route.request.method == "POST":
             item["last_write_at"] = "2026-11-12T08:51:58Z"
             return route.fulfill(status=202, json={"operation_id": "op", "revision": 1})
+        if path.endswith("/memory-stats"):
+            counts = {"resource_count": int(item["last_write_at"] is not None)}
+            if urlparse(route.request.url).query == "count_only=true":
+                counts["memory_count"] = 0
+            return route.fulfill(json=counts)
         if path.endswith("/library-settings"):
             return route.fulfill(json={"effective": {"indexing_mode": "light"}})
         route.fulfill(json={"items": [], "total": 0})
@@ -411,6 +425,7 @@ def test_first_resource_shows_a_write_time_on_immediate_switch(inspector):
     page.get_by_role("heading", name="Durable operation").wait_for()
     page.get_by_role("button", name="Switch collection").click()
     alice.get_by_text("now", exact=True).wait_for()
+    playwright.expect(alice.locator("data")).to_have_text("1")
     assert alice.locator("time").get_attribute("datetime") == item["last_write_at"]
 
 
@@ -428,7 +443,7 @@ def test_picker_updates_after_removing_a_memory_from_a_filtered_list(inspector):
             users = [{"user_id": "alice", "last_write_at": "2026-11-12T08:30:00Z"}]
             return route.fulfill(json={"items": users, "total": 1, "offset": 0, "limit": 50})
         if request.path.endswith("/memory-stats"):
-            return route.fulfill(json={"memory_count": total})
+            return route.fulfill(json={"memory_count": total, "resource_count": 4})
         if request.path.endswith("/memories/m1"):
             if route.request.method == "DELETE":
                 total = 2
@@ -445,7 +460,7 @@ def test_picker_updates_after_removing_a_memory_from_a_filtered_list(inspector):
     page.route("**/v1/**", respond)
     page.goto(url)
     alice = page.get_by_role("button", name="alice", exact=True)
-    alice.get_by_text("3", exact=True).wait_for()
+    alice.get_by_text("7", exact=True).wait_for()
     alice.click()
     page.locator('[data-view="memories"]').click()
     page.locator('[data-category="fact"]').click()
@@ -455,7 +470,7 @@ def test_picker_updates_after_removing_a_memory_from_a_filtered_list(inspector):
     with page.expect_response("**/memories?*category=fact*"):
         page.get_by_role("button", name="Remove Memory Unit", exact=True).click()
     page.get_by_role("button", name="Switch collection").click()
-    alice.get_by_text("2", exact=True).wait_for()
+    alice.get_by_text("6", exact=True).wait_for()
 
 
 def test_selecting_collection_navigates_to_user_home_url(inspector):

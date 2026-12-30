@@ -270,7 +270,7 @@ async def test_home_stats_requires_bearer_and_returns_scoped_counts():
         def memory_stats(self, actor, user_id, *, count_only=False):
             assert user_id == "lin"
             if count_only:
-                return {"memory_count": 8}
+                return {"memory_count": 8, "resource_count": 2}
             return {
                 "memory_categories": {"fact": 5, "preference": 2, "experience": 1},
                 "link_types": {"semantic": 4, "temporal": 1, "entity": 3, "causal": 0},
@@ -293,7 +293,7 @@ async def test_home_stats_requires_bearer_and_returns_scoped_counts():
 
     assert stats.status_code == 200
     assert stats.json()["memory_categories"]["preference"] == 2
-    assert count.json() == {"memory_count": 8}
+    assert count.json() == {"memory_count": 8, "resource_count": 2}
     assert unauthenticated.status_code == 401
 
 

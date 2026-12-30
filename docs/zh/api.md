@@ -296,7 +296,7 @@ L1 列表及详情返回已存储的 `category`（`fact`、`preference` 或 `exp
 
 `GET /v1/users/{user_id}/memory-stats` 需要 `memory:read` 权限，统计当前授权用户的全部合格记录。`resource_count` 为活跃证据资源数，`memory_categories` 包含 `fact`、`preference`、`experience` 各类别的记忆数，`link_types` 包含 `temporal`、`semantic`、`entity`、`causal` 各类关联数。关联采用与 `memory-links` 相同的资格判定和去重方式。语义和因果关联按存储方向对记录对计数，时间关联和共享实体关联按无序记录对计数，每对在同类型中计一次。关闭因果索引时，因果关联数为零。
 
-同一接口加上 `?count_only=true` 时仅返回当前基础记忆条数。例如，集合中有八条基础记忆时，响应为 `{"memory_count": 8}`。计数涵盖事实、偏好和经历，可见性规则与 `GET /v1/users/{user_id}/memories?memory_type=basic` 相同。该选项跳过资料和图谱统计。
+同一接口加上 `?count_only=true` 时返回[集合选择器](memory-web-ui.md#2-连接到你的记忆)使用的两项计数，跳过图谱统计。例如，响应为 `{"memory_count": 8, "resource_count": 2}` 时，集合共 10 项。`memory_count` 统计通过 `GET /v1/users/{user_id}/memories?memory_type=basic` 可见的事实、偏好和经历。`resource_count` 统计资料库中的活跃资料，每份资料只计一次，与页数和段落数无关。
 
 `POST /v1/users/{user_id}/memory-links` 在 `memory:read` 权限下接收 `{"unit_ids": ["unit-id"]}`，最多 200 个 ID。返回最多 2,000 条 `edges`，含 `source`、`target`、`kind`（`semantic`、`temporal`、`entity` 或 `causal`），以及 `truncated`。两端须为传入集合中、当前认证用户范围内的合格记录；读取不调用模型。
 
