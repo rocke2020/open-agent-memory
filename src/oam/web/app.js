@@ -2664,7 +2664,8 @@
         }
       } else {
         const data = memoryId ? await lookupMemory(memoryId) : await json(route(path));
-        if (isCurrent()) display(data);
+        if (!isCurrent()) return;
+        display(data);
       }
     } catch (error) {
       if (isCurrent()) {
@@ -2676,6 +2677,7 @@
       if (state.pendingListRequest === requestId) state.pendingListRequest = null;
       if (pendingResourceListTitles === savedTitles) pendingResourceListTitles = null;
     }
+    if (view === "resources" && append) return refreshStaleLibrary();
 
     function display(data, rechecking = false) {
       // A replacement page can omit selected rows or contain newer versions.
@@ -2700,8 +2702,13 @@
       } else {
         const followList = !(rechecking && view === "resources") && updateDetail && detailRequest === state.detailRequest;
         applyList(data, append, followList);
+        if (view === "resources") {
+          state.collectionTotal = data.total;
+          setText(byId("list-summary"), listSummary(staleLibraryTotal() ? null : data.total));
+        }
       }
-      if (!background) status(msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
+      if (!background) status(view === "resources" && staleLibraryTotal() ? ""
+        : msg("{count} current {view} shown.", { count: state.items.length, view: viewLabel(view) }));
     }
   }
 
@@ -2888,6 +2895,12 @@
     }
   }
 
+  function listSummary(total, support = "") {
+    return msg(total == null ? "{count} shown{support}" : "{count} of {total} shown{support}", {
+      count: state.items.length, total, support,
+    });
+  }
+
   function renderCollection() {
     const list = byId("item-list");
     list.replaceChildren();
@@ -2900,9 +2913,8 @@
     for (const control of byId("memory-layouts").children) {
       control.setAttribute("aria-pressed", String(control.dataset.layoutView === layout));
     }
-    const count = state.items.length;
-    setText(byId("list-summary"), query ? msg("{count} matching · {loaded} loaded", { count: items.length, loaded: count })
-      : msg(state.collectionTotal == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count, total: state.collectionTotal, support: "" }));
+    setText(byId("list-summary"), query ? msg("{count} matching · {loaded} loaded", { count: items.length, loaded: state.items.length })
+      : listSummary(state.collectionTotal));
     const body = element("li", undefined, "collection-body");
     list.append(body);
     if (!items.length) {
@@ -3085,6 +3097,15 @@
     return cell;
   }
 
+  // Documents can leave a status filter between pages. Keep selections until export mode ends.
+  function staleLibraryTotal() {
+    return state.collectionTotal != null && state.items.length > state.collectionTotal;
+  }
+
+  async function refreshStaleLibrary() {
+    if (!state.resourceExport && staleLibraryTotal()) await loadList(false, false, { background: true });
+  }
+
   function renderLibrary(list) {
     const filtered = state.resourceLabels.length || state.resourceQuery || state.resourceType || state.resourceStatus;
     byId("clear-resource-filters").hidden = !filtered;
@@ -3202,7 +3223,6 @@
         list.querySelector(`[data-unit-id="${CSS.escape(focusedResource)}"]`)?.focus({ preventScroll: true });
       }
       byId("load-more").hidden = !state.nextAfter;
-      setText(byId("list-summary"), msg("{count} shown{support}", { count: state.items.length, support: "" }));
       return;
     }
     for (const item of state.items) {
@@ -3233,7 +3253,7 @@
       list.append(row);
     }
     byId("load-more").hidden = !state.nextAfter;
-    setText(byId("list-summary"), msg(data.total == null ? "{count} shown{support}" : "{count} of {total} shown{support}", { count: state.items.length, total: data.total, support: state.view === "insights" ? msg(" · supported by memories") : "" }));
+    setText(byId("list-summary"), listSummary(data.total, state.view === "insights" ? msg(" · supported by memories") : ""));
     if (!append && updateDetail && state.view === "profile-data") {
       if (!state.items.length) {
         state.detailRequest += 1;
@@ -6351,6 +6371,7 @@
   byId("select-originals").addEventListener("click", () => {
     state.resourceExport = state.resourceExport ? null : { selected: new Set(), busy: false };
     renderResourceExport();
+    refreshStaleLibrary().catch(showError);
   });
   byId("select-shown-resources").addEventListener("click", () => {
     state.resourceExport.selected = new Set(state.items.map(item => item.resource_id));

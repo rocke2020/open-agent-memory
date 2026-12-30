@@ -509,6 +509,7 @@ def test_inspector_lists_resources_by_first_added_time_across_pages(source_datab
     inspector = SourceInspector()
 
     first = inspector.list_resources(connection, authority, after=None)
+    assert first["total"] == 4
     assert [item["resource_id"] for item in first["items"]] == ["b-new", "m-tied"]
     assert first["next_after"] == "m-tied"
     second = inspector.list_resources(connection, authority, after=first["next_after"])
@@ -520,9 +521,10 @@ def test_inspector_lists_resources_by_first_added_time_across_pages(source_datab
     assert second["items"][1]["added_at"] == datetime(2026, 1, 1, tzinfo=UTC)
     assert second["items"][1]["passage_count"] == 0
     assert second["items"][1]["operation_id"] == "operation2"
-    assert not inspector.list_resources(connection, authority, after=None, status="cancelled")[
-        "items"
-    ]
+    cancelled = inspector.list_resources(connection, authority, after=None, status="cancelled")
+    assert cancelled["items"] == []
+    assert cancelled["total"] == 0
+    assert cancelled["updated_at"] == first["updated_at"]
 
 
 def test_resource_filters_apply_before_cursor_pagination(source_database, monkeypatch):
@@ -575,6 +577,7 @@ def test_resource_filters_apply_before_cursor_pagination(source_database, monkey
     assert [r["resource_id"] for r in first["items"]] == ["second"]
     assert first["next_after"] == "second"
     second = page("text", after=first["next_after"])
+    assert first["total"] == second["total"] == 2
     assert [r["resource_id"] for r in second["items"]] == ["first"]
     assert second["next_after"] is None
     assert page("text", "running")["items"][0]["operation_id"] == "retry-2"

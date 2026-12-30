@@ -149,7 +149,9 @@ Resource list and detail responses include `labels`, with an empty array for unl
 
 Use `file_type` and `status` to narrow the Resource list further, for example `GET /v1/users/lin/resources?file_type=pdf&status=succeeded`. The `file_type` filter groups stored media types into `pdf` (`application/pdf`), `text` (`text/*`), `image` (`image/*`), `audio` (`audio/*`) and `other` (all remaining types). The `status` filter matches the active version’s latest indexing operation by its exact `operation_status` value of `accepted`, `running`, `succeeded`, `partial_failed`, `failed_terminal` or `cancelled`. Repeat the same filters with `after` to continue.
 
-Each Resource list item includes `added_at`, the time the document was first added, and `passage_count`, the total number of currently visible passages in the active version. Revising a document preserves `added_at`. The count includes all visible passages even when the detail response truncates its list or only one passage matches `q`.
+Each Resource list response includes `total`, the number of documents matching the current filters across all pages. The `after` cursor only affects which items appear on the page.
+
+Each Resource list item includes `added_at`, the time the document was first added, and `passage_count`, the total number of currently visible passages in the active version. Revising a document preserves `added_at`. The passage count includes all visible passages even when the detail response truncates its list or only one passage matches `q`.
 
 To edit the display title, send `PUT /v1/users/lin/resources/{resource_id}/title` with `{"title":"New title"}` under `resource:write` authority. Send `{"title":""}` to clear it. The response contains the saved `title`. OAM trims surrounding whitespace and accepts up to 256 characters. The edit keeps the Resource ID, original bytes, revision and index. A cleared title remains empty when background indexing completes. If the worker starts indexing a plain-text Resource of up to 400 words after either edit, it can reuse the original text as the abstract.
 

@@ -279,7 +279,8 @@ class SourceInspector:
                     f"ORDER BY {order} LIMIT %s),"
                     f"page AS (SELECT *,lead(resource_id) OVER (ORDER BY {order}) AS next_id "
                     f"FROM matches ORDER BY {order} LIMIT %s) "
-                    "SELECT totals.updated_at,p.resource_id,p.resource_type,p.active_version,"
+                    "SELECT totals.updated_at,(SELECT count(*) FROM filtered) AS total,"
+                    "p.resource_id,p.resource_type,p.active_version,"
                     "p.added_at,p.next_id,CASE WHEN p.input_role='evidence_resource' THEN "
                     f"(SELECT count(*) {_RESOURCE_PASSAGES.format(row='p')}) END AS passage_count,"
                     "p.media_type,p.byte_length,p.sha256,p.labels,p.title,"
@@ -321,6 +322,7 @@ class SourceInspector:
             self._check_policy(connection, authority, epoch)
             return {
                 "items": items,
+                **({"total": rows[0]["total"]} if input_role == "evidence_resource" else {}),
                 "updated_at": rows[0]["updated_at"],
                 "next_after": rows[-1]["resource_id"] if rows[-1]["next_id"] is not None else None,
                 "policy_epoch": epoch,

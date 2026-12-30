@@ -30,7 +30,7 @@ def library(inspector_browser):
                 "source_searchable": True,
                 "labels": ["research", "source:upload", "~opaque:" + "z" * 80, "archived"],
             }
-            for i in range(6)
+            for i in range(7)
         ]
         rows[1]["title"] = "Revision notes.txt"
 
@@ -39,8 +39,15 @@ def library(inspector_browser):
             reads.append(req.path)
             if req.path.endswith("/resources"):
                 filters = parse_qs(req.query)
+                after = filters.pop("after", None)
                 items = rows if not filters else [] if filters.get("q") == ["absent"] else rows[1:2]
-                route.fulfill(json={"items": items, "next_after": None})
+                route.fulfill(
+                    json={
+                        "items": items[6:] if after else items[:6],
+                        "next_after": "sample-5" if not after and len(items) > 6 else None,
+                        "total": len(items),
+                    }
+                )
             elif req.path.endswith("/sample-1/original"):
                 route.fulfill(body="original", content_type="text/plain")
             elif req.path.endswith("/sample-1"):
@@ -85,6 +92,61 @@ def test_library_uses_the_workspace_and_opens_only_selected_documents(library):
     assert page.locator(".detail-panel").is_hidden()
 
 
+def test_library_summary_counts_loaded_documents_and_all_matches(library):
+    page, _ = library
+    summary = page.locator("#list-summary")
+    assert summary.inner_text() == "6 of 7 shown"
+    page.locator("#load-more").click()
+    playwright.expect(summary).to_have_text("7 of 7 shown")
+    page.get_by_role("combobox", name="All types").select_option("text")
+    playwright.expect(summary).to_have_text("1 of 1 shown")
+
+
+def test_library_refreshes_when_matches_disappear_between_pages(library):
+    page, _ = library
+    page.route(
+        "**/resources*",
+        lambda route: route.fulfill(json={"items": [], "next_after": None, "total": 0}),
+    )
+    page.locator("#load-more").click()
+    playwright.expect(page.locator("#list-summary")).to_have_text("0 of 0 shown")
+    assert page.locator("#item-list .list-item").count() == 0
+    assert "6 current resources shown" not in page.locator("#status").inner_text()
+
+
+@pytest.mark.parametrize("select_during_refresh", [False, True])
+def test_changed_library_total_waits_for_export_selection_to_end(library, select_during_refresh):
+    page, _ = library
+    toggle = page.locator("#select-originals")
+    pending = []
+    page.route("**/resources", pending.append)
+    page.route(
+        "**/resources?after=*",
+        lambda route: route.fulfill(json={"items": [], "next_after": None, "total": 1}),
+    )
+    more = page.locator("#load-more")
+    if select_during_refresh:
+        with page.expect_request("**/resources"):
+            more.click()
+    toggle.click()
+    selected = page.locator('#item-list [data-resource-id="sample-1"]')
+    selected.check()
+    remaining = {"resource_id": "sample-1", "title": "Revision notes.txt", "active_version": 2}
+    current = {"items": [remaining], "next_after": None, "total": 1}
+    if select_during_refresh:
+        with page.expect_response("**/resources"):
+            pending.pop().fulfill(json=current)
+    else:
+        more.click()
+    playwright.expect(page.locator("#list-summary")).to_have_text("6 shown")
+    assert selected.is_checked()
+    with page.expect_request("**/resources"):
+        toggle.click()
+    pending.pop().fulfill(json=current)
+    playwright.expect(page.locator("#list-summary")).to_have_text("1 of 1 shown")
+    assert page.locator("#item-list .list-item").count() == 1
+
+
 def test_combined_filters_apply_without_submit_and_clear(library):
     page, _ = library
     page.get_by_role("combobox", name="All types").select_option("text")
@@ -100,8 +162,10 @@ def test_combined_filters_apply_without_submit_and_clear(library):
         "q": ["absent"],
     }
     page.get_by_text("No documents match these filters.").wait_for()
+    assert page.locator("#list-summary").inner_text() == "0 of 0 shown"
     page.get_by_role("button", name="Clear filters").click()
     playwright.expect(page.locator("#item-list .list-item")).to_have_count(6)
+    assert page.locator("#list-summary").inner_text() == "6 of 7 shown"
     assert query.input_value() == ""
 
 
