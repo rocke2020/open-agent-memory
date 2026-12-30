@@ -860,6 +860,149 @@ def test_legacy_text_page_generation_skips_projection_with_text_only_binding():
     assert store.stages["source_searchable"] is True
 
 
+@pytest.mark.parametrize(
+    "filename,expected",
+    [
+        ("folder/财报_2026.md", "财报 2026"),
+        (r"C:\documents\footstep-gravel_03.md", "footstep gravel 03"),
+        ("scan_003.md", "项目进展" * 10),
+        ("lb-0605.md", "项目进展" * 10),
+        ("document.md", "项目进展" * 10),
+        ("1007129816.md", "项目进展" * 10),
+        ("0002c6eafa154e8bb08ebafb715a8d46.md", "项目进展" * 10),
+        ("3f9a1c0b-ace0-4f7a-a91e-5c2b7d0e6f14.md", "项目进展" * 10),
+    ],
+)
+def test_light_plain_embedding_uses_bounded_hint_and_resumes_exact_inputs(filename, expected):
+    opening = "项目进展" * 45 + "\n"
+    body = "# Next\nShipping in June."
+    store = MemoryStore(content=(opening + body).encode())
+    metadata = store.resource_metadata().model_copy(
+        update={"filename": filename, "file_upload": True, "indexing_mode": "light"}
+    )
+    store.resource_metadata = lambda: metadata
+    store.source["stage_state"] = {
+        "indexing_settings": {"light_embedding_hint": True, "passage_prefix": None}
+    }
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert models.embedded == [expected + "\n\n" + text for text in (opening, body)]
+    assert [unit["text"] for unit in store.units] == [opening, body]
+    store.source["title"] = "Renamed while indexing"
+    resumed = LocalModels()
+    index_source._resource(store, resumed)
+    assert resumed.embedded == []
+
+
+def test_light_revised_text_uses_opening_instead_of_synthetic_resource_id():
+    opening = " ".join(["ship"] * 40)
+    text = opening + " after the first forty words."
+    store = MemoryStore(content=text.encode())
+    store.source["source_id"] = "res_0123456789abcdef0123456789abcdef"
+    saved = store.resource_metadata().model_copy(
+        update={"indexing_mode": "light", "filename": store.source["source_id"]}
+    )
+    store.resource_metadata = lambda: saved
+    store.source["stage_state"] = {
+        "indexing_settings": {"light_embedding_hint": True, "passage_prefix": None}
+    }
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert models.embedded == [opening + "\n\n" + text]
+
+
+@pytest.mark.parametrize(
+    "mode,settings", [("light", {}), ("generative", {"light_embedding_hint": True})]
+)
+def test_older_light_and_generative_passages_keep_their_accepted_input(mode, settings):
+    store = MemoryStore(content=b"Original words.")
+    saved = store.resource_metadata().model_copy(
+        update={"indexing_mode": mode, "filename": "annual-report.txt", "file_upload": True}
+    )
+    store.resource_metadata = lambda: saved
+    store.source["stage_state"] = {"indexing_settings": {"passage_prefix": None, **settings}}
+    models = LocalModels()
+    index_source._resource(store, models)
+    assert models.embedded == ["Original words."]
+
+
+def _bounded_light_models(store, bounds, *, title_text):
+    if title_text:
+        resource = store.config.resource.model_copy(
+            update={"passage_embedding_format": "title_text"}
+        )
+        store.config = store.config.model_copy(update={"resource": resource})
+    store.source["stage_state"] = {
+        "indexing_settings": {
+            "light_embedding_hint": True,
+            "passage_prefix": None if title_text else "title: none | text: ",
+        }
+    }
+    models = LocalModels()
+    models.embedding_admission = EmbeddingAdmission(
+        TokenCounter("character-fixture", len, lambda text, limit: text[:limit]),
+        *bounds,
+        2,
+        False,
+    )
+    return models
+
+
+def test_light_hint_preserves_title_text_passage_offsets_for_annotations():
+    from oam.contracts.resources import ResourceTemporalAnnotation
+
+    store = MemoryStore(content=b"Due June 5. Due June 6.")
+    annotation = ResourceTemporalAnnotation(
+        locator="file:0:11",
+        role="event",
+        quote="June 6",
+        start="2026-06-06T00:00:00Z",
+        end="2026-06-07T00:00:00Z",
+    )
+    metadata = store.resource_metadata().model_copy(
+        update={
+            "filename": "annual-report.txt",
+            "file_upload": True,
+            "indexing_mode": "light",
+            "temporal_annotations": [annotation],
+        }
+    )
+    store.resource_metadata = lambda: metadata
+    models = _bounded_light_models(store, (46, 200), title_text=True)
+    recorded = []
+    store.insert_annotation = lambda conn, key, value, **kwargs: recorded.append((key, value))
+    index_source._resource(store, models)
+    assert [unit["locator"]["block"] for unit in store.units] == ["file:0:0", "file:0:11"]
+    assert recorded == [(store.units[1]["unit_id"], annotation)]
+    assert models.embedded == [
+        "title: annual report | text: Due June 5.",
+        "title: annual report | text:  Due June 6.",
+    ]
+
+
+@pytest.mark.parametrize("bounds", [(36, 200), (200, 36), (200, 200)])
+@pytest.mark.parametrize("html", [False, True])
+def test_light_title_format_drops_only_the_hint_if_the_full_passage_would_not_fit(bounds, html):
+    # Fixed HTML blocks and Gemma's default text format both admit the same 16-character body.
+    store = (
+        MemoryStore(content=b"<p>Keep this whole.</p>", media_type="text/html")
+        if html
+        else MemoryStore(content=b"Keep this whole.")
+    )
+    metadata = store.resource_metadata().model_copy(
+        update={
+            "filename": "extended-name.html" if html else "extended-name.txt",
+            "file_upload": not html,
+            "indexing_mode": "light",
+        }
+    )
+    store.resource_metadata = lambda: metadata
+    models = _bounded_light_models(store, bounds, title_text=html)
+    index_source._resource(store, models)
+    title = "extended name" if min(bounds) == 200 else "none"
+    assert models.embedded == [f"title: {title} | text: Keep this whole."]
+
+
 @pytest.mark.parametrize("override", ["chunk: ", ""])
 def test_resource_passage_snapshot_overrides_title_format_without_changing_evidence(override):
     text = "Retain the sealed backup."

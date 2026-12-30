@@ -138,7 +138,7 @@ models:
 | `resource.audio_decode_timeout_seconds` | 整数 > 0 | `60` | 工作进程探测并解码单份音频原件的总超时秒数。 |
 | `resource.pdf_parser` | `builtin`、`mineru` | `builtin` | 选择新接收的 PDF 上传及 PDF URL 的页面内容抽取方式。 |
 | `resource.pdf_markdown_method` | `local`、`vlm`、`mineru` | `local` | 自动转换新接收 PDF 全部物理页的方法。可在上传时用 `pdf_markdown_method` 覆盖。Local 不调用模型，VLM 使用视觉提取模型，MinerU 要求工作进程安装本地 Basic 引擎。原件版本保留接收时的选择。 |
-| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | `title_text` 将 Resource 段落的向量输入格式设为 `title: FILENAME &#124; text: PASSAGE`，没有文件名时使用 `none`。请设置匹配的查询前缀。引用仍使用原始证据。 |
+| `resource.passage_embedding_format` | `plain`, `title_text` | `plain` | 新接收的轻量模式资料在输入长度允许时使用整理后的文件名或首段开头。`plain` 沿用模型格式，纯文本模型将提示单列在正文前。`title_text` 在切分段落时为原始文件名预留空间，随后使用 `title: TITLE &#124; text: PASSAGE`，无可用提示时使用 `none`。生成模式下 `title_text` 使用文件名。显式指定的前缀优先。 |
 | `resource.plain_text_embedding_opening` | 布尔值 | `false` | 在新索引代次中，若开头和段落正文合计符合向量输入限制，则在纯文本 Resource 段落的向量输入前加上原文开头最多 40 个词。 |
 | `resource.library_modalities` | `[text]` 或 `[text, image]` | `[text, image]` | 控制资料库网页和 API 的图像上传。`OAM_LIBRARY_MODALITIES` 优先生效。 |
 | `resource.pdf_layout_text_grouping` | 布尔值 | `false` | 按检测到的版面结构（如表格行）对 PDF 原生文本分组，并为整页图像生成向量。需要配置具备 `image_embeddings` 能力的绑定。新接收的 PDF 使用集合当前的索引代次。内置 PDF 解析器提供版面分组，无可用版面结构时可使用普通文本单元。 |
@@ -521,7 +521,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 切段目标大小不能超过最大值。每个预设的 `max_results` 和非 `null` 的 `rerank_candidates` 都不能超过 `fused_candidates`。四个 FTS 权重必须为 [0, 1] 区间内的有限数值，按 D/C/B/A 排列。各检索通道的权重必须为正值。通过开关禁用相应的图检索路径。
 
-使用 EmbeddingGemma 2 时，请配置兼容的 768 维索引。模型默认使用 `"task: search result | query: "` 编码查询，使用 `"title: none | text: "` 编码文本。将 `resource.passage_embedding_format` 设为 `title_text` 可将文件名纳入 Resource 段落格式。如需索引图像，请启用文本和图像两种嵌入能力。分词器和输入上限应与服务端模型一致。[向量格式建议](../docs/embedding-format-tips.md)
+使用 EmbeddingGemma 2 时，请配置兼容的 768 维索引。模型默认使用 `"task: search result | query: "` 编码查询，使用 `"title: none | text: "` 编码文本。新接收的轻量模式资料会在条件允许时自动填充段落向量输入中的标题。可设置 `passage_prefix: ""` 使用原始文本。如需索引图像，请启用文本和图像两种嵌入能力。分词器和输入上限应与服务端模型一致。[向量格式建议](../docs/embedding-format-tips.md)
 
 根据供应商支持的输入格式配置 `models.embedding.capabilities`。Resource 的 `text_image` 模式要求 DashScope 重排器，即使页面重排开关为 `false`。PDF 页面和版面单元的向量需要支持图像的向量模型。纯文本向量模型仍支持普通 PDF 段落检索。
 

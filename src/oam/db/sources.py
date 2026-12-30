@@ -499,6 +499,13 @@ class SourceRepository:
                     snapshot["resource_generate_abstract"] = (
                         indexing_config.resource.generate_abstract
                     )
+                    # Freeze eligibility separately from the resolved prefix. An explicit
+                    # literal may equal a model default, and older jobs keep their inputs.
+                    binding = indexing_config.models.embedding
+                    if command.passage_prefix is None and (
+                        binding is None or binding.passage_prefix is None
+                    ):
+                        snapshot["light_embedding_hint"] = True
                 resource_format = indexing_config.resource.passage_embedding_format
                 snapshot["passage_embedding_format"] = resource_format
                 if (

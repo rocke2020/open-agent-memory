@@ -71,7 +71,7 @@ from oam.indexing.store import (
 )
 from oam.indexing.weekdays import resolve_weekdays
 from oam.models.embedding_inputs import configured_embedding_admission
-from oam.models.embedding_text import document_prefix
+from oam.models.embedding_text import document_prefix, resource_title_hint
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError, RuntimeModels, retryable_model_http_error
 from oam.workers.claims import claim_one
@@ -1054,7 +1054,14 @@ def _resource_embedding_batch(store, models, batch):
 
 
 def _resource_passage_vectors(
-    store, models, passages, *, plain_text_source: str | None, prefix: str, require_full_text: bool
+    store,
+    models,
+    passages,
+    *,
+    plain_text_source: str | None,
+    prefix: str,
+    require_full_text: bool,
+    hinted_prefix: str = "",
 ):
     cached = {}
     for stage, digest, output in store.resource_embedding_checkpoints():
@@ -1094,7 +1101,9 @@ def _resource_passage_vectors(
                 opened = admission.counter.truncate(opened, input_limit)
             if opened[len(opening_prefix) :].strip():
                 text = prefix + opened if require_full_text else opened
-        if require_full_text:
+        if hinted_prefix and admission.fits(hinted := hinted_prefix + block.text):
+            text = hinted
+        elif require_full_text:
             admission.validate((text,))
         elif prefix:
             (text,) = admission.prepare_passages((text[len(prefix) :],), prefix)
@@ -1137,8 +1146,10 @@ def _resource(store, models):
     abstract_current = store.source.get("stage_state", {}).get("abstract_state") == "current"
     annotated_locators = {annotation.locator for annotation in metadata.temporal_annotations}
     title_aware = store.config.resource.passage_embedding_format == "title_text"
-    literal_prefix = _indexing_snapshot(store).get("passage_prefix")
+    snapshot = _indexing_snapshot(store)
+    literal_prefix = snapshot.get("passage_prefix")
     titles = literal_prefix is None and title_aware
+    # Keep the accepted format's split points. Annotations can name an exact block offset.
     prefix = document_prefix(metadata.filename) if titles else literal_prefix or ""
     fit = _embedding_fits(store.config, models, prefix)
 
@@ -1538,6 +1549,20 @@ def _resource(store, models):
     plain_text_source = source_text if original.media_type is ResourceMediaType.TEXT else None
     batch_text = original.media_type is not ResourceMediaType.HTML and not legacy_image
     text_passages = [(key, block) for key, block in passages if block.locator not in image_locators]
+    hinted_prefix = ""
+    source_opening = plain_text_source is not None and store.generation_id.startswith(
+        PLAIN_TEXT_OPENING_GENERATION_PREFIX
+    )
+    if light and snapshot.get("light_embedding_hint") and text_passages and not source_opening:
+        if titles:
+            prefix = document_prefix()
+        # Pasted revisions and URLs without a basename can carry a synthetic filename.
+        filename = "" if metadata.filename == metadata.resource_id else metadata.filename
+        hint = resource_title_hint(
+            filename, text_passages[0][1].text, single_passage=len(text_passages) == 1
+        )
+        if hint:
+            hinted_prefix = document_prefix(hint) if prefix else hint + "\n\n"
     batched_vectors = (
         _resource_passage_vectors(
             store,
@@ -1546,8 +1571,9 @@ def _resource(store, models):
             plain_text_source=plain_text_source,
             prefix=prefix,
             require_full_text=titles,
+            hinted_prefix=hinted_prefix,
         )
-        if batch_text or prefix
+        if batch_text or prefix or hinted_prefix
         else None
     )
     for ordinal, (passage_id, block) in enumerate(passages):

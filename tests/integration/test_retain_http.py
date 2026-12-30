@@ -193,6 +193,68 @@ async def test_concurrent_document_appends_and_retry_do_not_lose_or_duplicate_te
 
 
 @pytest.mark.parametrize(
+    "filename,override,configured,expected",
+    [
+        ("folder/annual-report_2026.md", None, None, "title: annual report 2026 | text: "),
+        ("IMG_4821.md", None, None, "title: # Policy Retention schedule. | text: "),
+        ("annual-report.md", "", None, ""),
+        ("annual-report.md", "title: none | text: ", None, "title: none | text: "),
+        ("annual-report.md", None, "p: ", "p: "),
+    ],
+)
+async def test_light_upload_embeds_document_context_without_rewriting_evidence(
+    core_database, monkeypatch, tmp_path, filename, override, configured, expected
+):
+    dsn, _, headers = core_database
+    monkeypatch.setenv("OAM_EMBEDDING_MODEL", "google/embeddinggemma-2")
+    path = tmp_path / "light.yaml"
+    path.write_text(json.dumps({"models": {"embedding": {"passage_prefix": configured}}}))
+    app = create_app(path)
+    models = SyntheticIndexModels()
+    opening = "# Policy\nRetention schedule.\n"
+    tail = "# Exceptions\nKeep the sealed backup for seven years."
+    content = (opening + tail).encode()
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "hints")
+        route = "/v1/users/hints/resources"
+        response = await client.post(
+            route,
+            headers={"Idempotency-Key": "upload"},
+            data={"metadata": json.dumps({"input_type": "document", "passage_prefix": override})},
+            files={"original": (filename, content, "text/markdown")},
+        )
+        assert response.status_code == 202, response.text
+        resource = f"{route}/{response.json()['source_id']}"
+        assert process_one(
+            load_config(path).config,
+            make_conninfo(dsn, options="-c role=oam_queue"),
+            make_conninfo(dsn, options="-c role=oam_content"),
+            models=models,
+            worker_id="hint-worker",
+        )
+        assert models.embedding_batches == [(expected + opening, expected + tail)]
+        assert models.generation_calls == []
+        detail = (await client.get(resource)).json()
+        assert detail["title"] == filename.split("/")[-1]
+        assert detail["labels"] == []
+        assert (await client.get(resource + "/original")).content == content
+        app.state.runtime.models = models
+        for level in ("fast", "normal"):
+            recalled = await client.post(
+                "/v1/recall",
+                json={"user_id": "hints", "query": "sealed backup", "recall_level": level},
+            )
+            assert recalled.status_code == 200, recalled.text
+            assert "Keep the sealed backup for seven years." in recalled.json()["context"]
+            assert " | text: " not in recalled.json()["context"]
+
+
+@pytest.mark.parametrize(
     ("passage_override", "expected"),
     [(None, "title: none | text: "), ("chunk: ", "chunk: "), ("", "")],
 )

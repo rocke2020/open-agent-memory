@@ -13,6 +13,8 @@ Query:   task: search result | query: {query}
 Passage: title: none | text: {passage}
 ```
 
+For a new Light Resource such as `annual-report_2026.md`, OAM embeds a passage as `title: annual report 2026 | text: {passage}`. For a generic name such as `scan_003.md`, the first text passage supplies up to 40 words, counting each Han character separately. Hints are limited to 256 characters. OAM skips an opening that would repeat a whole single passage and drops the hint if it would displace passage text. A literal passage prefix, including an empty string, disables automatic hints. [Resource indexing](indexing-retrieval.md)
+
 In two local dense-retrieval tests on synthetic English and Simplified Chinese text, the full pair put the labeled passage in the top three for 50/50 and 48/48 searches, tying for best coverage on both. The shortened `"title: "` passage prefix reached 49/50 and 48/48.
 
 ## 2. Qwen3-Embedding-0.6B

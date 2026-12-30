@@ -20,7 +20,7 @@ resource:
   pdf_parser: builtin
   # On a new generation, prepend up to 40 opening words to plain-text Resource embeddings when they fit.
   plain_text_embedding_opening: false
-  # title_text formats Resource passage text with the stored filename and a text prefix.
+  # Light uses a filename or opening hint when it fits. title_text forces the title and text format.
   passage_embedding_format: plain
   # Upload policy only. PDF pages and embedded figures follow models.embedding.capabilities.
   library_modalities: [text, image]
