@@ -1,0 +1,49 @@
+# Shared memory lookup for Codex and Claude Code
+
+## Overview
+
+Use `oam-cross-memory` to ask one coding agent about a decision or experiment the other saved. Both agents keep their own native memory. Codex searches Claude Code’s notes, and Claude Code searches Codex summaries. The helper submits the original question once to OAM and preserves the returned order. OAM resolves the retrieval settings. Search results can omit newer notes.
+
+## 1. Link the skill
+
+Use a trusted checkout on macOS or Linux with Python 3.10 or later on both agents’ paths. The helper uses the Python standard library and a standalone OAM service on loopback. Run these commands from the repository root.
+
+```sh
+setup="$PWD/skills/oam-cross-memory/configure.py"
+python3 -I -B "$setup" install
+```
+
+This links `~/.codex/skills/oam-cross-memory` and `~/.claude/skills/oam-cross-memory` to this directory. The installer honors `CODEX_HOME` and `CLAUDE_CONFIG_DIR`. It leaves existing unrelated files and directories untouched. Both hosts run code from this checkout, so changing branches or moving it affects both. Installation alone grants no access to notes.
+
+## 2. Choose what to share
+
+Start a [standalone OAM service](../../deploy/docker/README.md) with trusted embedding settings. The default port is 17333. Use `--port` to change it. OAM manages indexing retries. Preview a global selection locally.
+
+```sh
+python3 -I -B "$setup" select --global
+```
+
+Global sharing includes current and future Claude Code Markdown files under `projects/*/memory/` and Codex thread summaries under `memories/rollout_summaries/` and `memories_v2/rollout_summaries/`. It works outside Git. To share fewer notes, run `select` in a Git checkout with named files instead of `--global`. For example, use `--claude decisions.md --codex memories/example.md`. Run `select --help` for the options.
+
+New global selections use `<prefix>-claude` and `<prefix>-codex`. The prefix is the first 16 hexadecimal digits of a SHA-256 hash of the two resolved home paths. The suffix names the author. Projects and providers can change without affecting these IDs. Installing the skill preserves the saved selection. If a new preview shows different IDs, plan for new personal keys on a keyed service and reindexing on first use. Approving a selection leaves earlier collections in place.
+
+1. Review the files and destinations. A preview shows at most 600 characters per note. A lookup can submit the full notes to OAM as Light Evidence Resources and send returned evidence to the receiving model provider. Check the embedding endpoint and exclude sensitive material before enabling sharing.
+2. On a keyed standalone service, use the preview’s two `selection.users` IDs to [issue separate personal keys](../../docs/authentication.md#3-connect-an-agent-or-application). Save each in its own owner-only file outside the checkout and the note folders. Repeat the preview with `--from-claude-key-file /absolute/path/to/claude-notes.key --from-codex-key-file /absolute/path/to/codex-notes.key`. The names refer to the author. Keep the root key out of the skill. A keyless service offers no server-side isolation. Both tools run under the same OS account and can access files readable by that account.
+3. Repeat the preview command with the same arguments and append `--approve` followed by the displayed value. Each approval replaces the previous selection. State and receipts live in `~/.local/share/oam-cross-memory/`.
+
+## 3. Use the skill
+
+Start a fresh session. In Claude Code, ask “What did Codex find about the import failure?” In Codex, ask “Which fix did Claude Code try, and what did it measure?” The host chooses whether to invoke the skill. An initial lookup may report pending indexing. When the worker finishes, repeating the question reuses unchanged notes.
+
+For a manual check use the installed host path. The launcher uses that path to identify the caller. Calling the repository’s `run` directly cannot identify a host.
+
+```sh
+"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/oam-cross-memory/run" lookup 'What did Codex find?'
+"${CODEX_HOME:-$HOME/.codex}/skills/oam-cross-memory/run" lookup 'What did Claude Code try?'
+```
+
+Use `open HANDLE` through the same host to verify a citation and read the note. When OAM is offline, `direct FILE` reads a currently approved note locally. Use a unique filename or the exact absolute path from the selection when several notes share a name.
+
+The first lookup from each host indexes the other host’s notes on demand. In Memory Inspector, open **Library** in the collection named for the author. Light Resources appear there. The **Original evidence** and **Memories** views can remain empty.
+
+To stop both hosts, run `python3 -I -B "$setup" disable`. Previously uploaded Resources remain in OAM.

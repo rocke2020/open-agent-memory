@@ -1,0 +1,3 @@
+#!/bin/sh
+# Preserve the calling host's link path so the shared helper can select the other agent.
+exec python3 -I -B "${0%/*}/handoff.py" "$@"
