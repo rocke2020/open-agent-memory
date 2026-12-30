@@ -12,7 +12,16 @@ from typing import Any
 from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from notes import Stop, current, digest, lock, save, scan, validate_checkout  # noqa: E402
+from notes import (  # noqa: E402
+    Stop,
+    current,
+    digest,
+    lock,
+    save,
+    scan,
+    source_time,
+    validate_checkout,
+)
 
 HOME = Path.home().resolve()
 STATE = HOME / ".local/share/oam-cross-memory"
@@ -20,8 +29,6 @@ HOSTS = {
     "claude": Path(os.getenv("CLAUDE_CONFIG_DIR") or HOME / ".claude").resolve(),
     "codex": Path(os.getenv("CODEX_HOME") or HOME / ".codex").resolve(),
 }
-PREVIEW_CHARACTERS = 2_000
-MAX_PASSAGES = 3
 WAIT_SECONDS = 2.0
 COMMANDS = ("lookup", "open", "direct")
 OTHER = {"codex": "claude", "claude": "codex"}
@@ -110,20 +117,40 @@ class Client:
         # A standalone root key can also access the mapped collection.
         self.request("GET", "/v1/users?limit=1", require_denial=True)
 
-    def identity(self):
+    def identity(self, require_order=False):
         data = self.request("GET", "/v1/capabilities")
         if data["auth_mode"] not in ("none", "shared_key"):
             raise Stop("require standalone OAM")
+        if require_order and data.get("features", {}).get("resource_update_order") is not True:
+            raise Stop("latest lookup unsupported by this OAM service")
         return {k: data[k] for k in ("auth_mode", "config_sha256", "index_generation_id")}
 
-    def remote(self, label, first):
+    def remote_row(self, label, first):
         result = self.request("GET", self.base + "/resources?label=" + label, first=first)
         rows = result["items"]
         if not rows and not result.get("next_after"):
             return {}
         if len(rows) != 1 or result.get("next_after") or label not in rows[0]["labels"]:
             raise Stop("resource mapping conflict")
-        return self.receipt(rows[0])
+        return rows[0]
+
+    def remote(self, label, first, series=None):
+        row = self.remote_row(label, first)
+        if series and series not in row.get("labels", []):
+            raise Stop("project label missing, refresh required")
+        return self.receipt(row) if row else {}
+
+    def ensure_series(self, label, receipt, series):
+        row = self.remote_row(label, False)
+        if not row or self.receipt(row) != receipt:
+            raise Stop("resource version conflict, refresh required")
+        if series not in row["labels"]:
+            labels = [*row["labels"], series]
+            path = self.base + "/resources/" + quote(receipt["source_id"], safe="") + "/labels"
+            self.stats["writes"] += 1
+            saved = self.request("PUT", path, {"labels": labels})
+            if saved.get("labels") != labels:
+                raise Stop("project label update unconfirmed")
 
     def searchable_notes(self):
         # One paged list replaces a Resource and operation request per unchanged note.
@@ -141,7 +168,7 @@ class Client:
                     ):
                         result[label] = None
                     else:
-                        result[label] = self.receipt(row)
+                        result[label] = row
             after = page.get("next_after")
             if not after:
                 return result
@@ -158,6 +185,24 @@ class Client:
             "operation_id": row["operation_id"],
             "sha256": row["sha256"],
         }
+
+    def has_source_time(self, accepted, expected):
+        # List responses omit metadata. Only older or recovered receipts need this read.
+        url = self.base + "/resources/" + quote(accepted["source_id"], safe="")
+        row = self.request("GET", url)
+        if self.receipt(row) != accepted:
+            raise Stop("resource version conflict, refresh required")
+        if row["operation_status"] != "succeeded" or row["source_searchable"] is not True:
+            self.ready(accepted, 0, False)
+            raise Stop("resource changed, refresh required")
+        if not isinstance(row.get("metadata"), dict):
+            raise Stop("resource metadata unavailable")
+        value = row["metadata"].get("source_updated_at")
+        if value is None:
+            return False
+        if source_time(value) != expected:
+            raise Stop("resource timestamp conflict, reconcile before writing")
+        return True
 
     def ready(self, receipt, deadline, new):
         operation = receipt["operation_id"]
@@ -184,17 +229,17 @@ class Client:
             raise Stop("indexing pending")
         raise Stop("indexing failed or not searchable")
 
-    def recall(self, question):
+    def recall(self, question, series):
         self.stats["recalls"] += 1
-        result = self.request(
-            "POST",
-            "/v1/recall",
-            {
-                "user_id": self.user,
-                "query": question,
-                "include": {"chunks": True},
-            },
-        )
+        body = {"user_id": self.user, "query": question, "include": {"chunks": True}}
+        if series:
+            body.update(order_by="source_updated_at_desc", resource_labels=[series])
+        try:
+            result = self.request("POST", "/v1/recall", body)
+        except Rejected as error:
+            if series:
+                raise Stop(f"latest lookup unavailable: {error}") from None
+            raise
         diag = result["diagnostics"]
         self.stats.update(
             trace_id=result["trace_id"],
@@ -206,7 +251,7 @@ class Client:
         return result
 
 
-def publication(client, label, note, previous):
+def publication(client, label, note, previous, pending=None):
     revision = previous.get("revision", 0)
     body = {
         "title": note.path.name,
@@ -218,11 +263,20 @@ def publication(client, label, note, previous):
     }
     if revision:
         body["user_id"] = client.user
+    key = "cross-" + digest(f"{label}:{revision}:{note.sha}:{note.path.name}")
+    # Rebuild a pre-upgrade pending request exactly, even after disable erased its body.
+    if note.source_updated_at and not (pending and pending["key"] == key):
+        body["source_updated_at"] = note.source_updated_at
+        key = "cross-" + digest(f"{key}:{note.source_updated_at}")
+    if revision and not (pending and pending["key"] == key):
+        # OAM retains all existing labels on omission. Preserve older pending payloads verbatim.
+        del body["labels"]
+        key = "cross-" + digest(f"{key}:retain-labels")
     return {
         "body": body,
         "sha256": note.sha,
         "revision": revision + 1,
-        "key": "cross-" + digest(f"{label}:{revision}:{note.sha}:{note.path.name}"),
+        "key": key,
     }
 
 
@@ -233,7 +287,14 @@ def sync(client, label, note, searchable):
         record = json.loads(path.read_bytes()) if path.exists() else {}
         accepted = record.get("accepted", {})
         pending = record.get("pending")
-        if not pending and accepted.get("sha256") == note.sha and accepted == searchable:
+        dated = note.source_updated_at
+        time_matches = not dated or record.get("source_updated_at") == dated
+        if (
+            not pending
+            and accepted.get("sha256") == note.sha
+            and accepted == searchable
+            and time_matches
+        ):
             return accepted, False, True
         established = STATE / f"collection-{client.port}-{client.user}"
         remote = client.remote(label, first=not accepted and not established.exists())
@@ -252,11 +313,18 @@ def sync(client, label, note, searchable):
             if not recovered and (record or remote.get("sha256") != note.sha):
                 raise Stop("resource mapping conflict, reconcile before writing")
             accepted = remote
+            time_matches = not dated
             save(path, {"accepted": accepted})
             pending = None
         if not pending and accepted.get("sha256") == note.sha:
-            return accepted, False, False
-        request = publication(client, label, note, accepted)
+            if time_matches:
+                return accepted, False, False
+            if client.has_source_time(accepted, dated):
+                save(path, {"accepted": accepted, "source_updated_at": dated})
+                return accepted, False, True
+            if not current(note):
+                raise Stop("note changed, refresh required")
+        request = publication(client, label, note, accepted, pending)
         if pending and (
             pending["key"] != request["key"] or ("body" in pending and pending != request)
         ):
@@ -289,7 +357,10 @@ def sync(client, label, note, searchable):
         established.touch()
         receipt = {k: data[k] for k in ("source_id", "operation_id", "revision")}
         receipt["sha256"] = note.sha
-        save(path, {"accepted": receipt})
+        save(
+            path,
+            {"accepted": receipt, "source_updated_at": request["body"].get("source_updated_at")},
+        )
         return receipt, True, False
 
 
@@ -336,55 +407,76 @@ def citation_header(author, note, citation):
     return header, STATE / f"citation-{ref}.json"
 
 
-def preview(author, result, ready, errors):
+def format_results(author, result, ready, errors, series):
     diag = result["diagnostics"]
     budget = diag.get("context_budget", {})
-    entries = [entry for item in result["items"] if (entry := eligible(item, ready))]
-    if budget.get("omitted_ids") or budget.get("source_omitted_ids") or len(entries) > MAX_PASSAGES:
+    entries = []
+    if series:
+        order = diag.get("resource_order", {})
+        if order.get("status") == "budget":
+            raise Stop("latest note exceeds the context budget")
+        if (
+            not result["items"]
+            or order.get("status") != "ok"
+            or order.get("dated") != len(ready)
+            or order.get("undated") != 0
+            or diag.get("partial")
+            or diag.get("degraded")
+        ):
+            raise Stop("incomplete project recall, latest note unconfirmed")
+        if len(result["items"]) < len(ready):
+            errors.add("older evidence omitted")
+    for item in result["items"]:
+        entry = eligible(item, ready)
+        if series:
+            updates = [
+                source_time(t.get("at"))
+                for t in item.get("time_evidence", [])
+                if t.get("role") == "updated"
+            ]
+            if not entry or updates != [entry[0].source_updated_at]:
+                raise Stop("invalid dated evidence, latest note unconfirmed")
+            if not entries and updates[0] != max(n.source_updated_at for n, _, _ in ready.values()):
+                raise Stop("newest approved note missing")
+        if entry:
+            entries.append(entry)
+    if not series and (budget.get("omitted_ids") or budget.get("source_omitted_ids")):
         errors.add("evidence omitted")
     if diag.get("partial") or diag.get("degraded"):
         errors.add("partial retrieval")
     prefix = "\n".join(sorted(errors))
     if not entries:
         return prefix or "No supporting passage found in the approved selection."
-    out = prefix
-    for i, (note, citation, text) in enumerate(entries[:MAX_PASSAGES]):
+    passages = [prefix] if prefix else []
+    for note, citation, text in entries:
         header, path = citation_header(author, note, citation)
-        head = out + ("\n\n" if out else "") + header + "\n"
-        suffix = "\n[more evidence omitted]" if i + 1 < len(entries) else ""
-        available = PREVIEW_CHARACTERS - len(head) - len(suffix)
-        shortened = len(text) > available
-        if shortened:
-            if i:
-                return out + "\n[more evidence omitted]"
-            notice = "\n[shortened, open for details]"
-            available -= len(notice)
-            if available <= 0:
-                return "Evidence omitted because the citation exceeds the display budget."
-            text = text[:available] + notice + suffix
+        if series:
+            header += f" · updated {note.source_updated_at}"
         save(path, citation)
-        out = head + text
-        if shortened:
-            break
-    return out
+        passages.append(f"{header}\n{text}")
+    return "\n\n".join(passages)
 
 
-def lookup(client, author, notes, errors, question, global_notes):
+def lookup(client, author, notes, errors, question, global_notes, series):
     ready = {}
     deadline = time.monotonic() + WAIT_SECONDS
-    searchable = client.searchable_notes() if global_notes and len(notes) > 1 else {}
+    searchable = client.searchable_notes() if series or (global_notes and len(notes) > 1) else {}
     for label, note in notes.items():
         try:
-            receipt, new, verified = sync(client, label, note, searchable.get(label))
+            row = searchable.get(label)
+            previous = client.receipt(row) if row else None
+            receipt, new, verified = sync(client, label, note, previous)
             if not verified:
                 client.ready(receipt, deadline, new)
+            if series and (previous != receipt or series not in row["labels"]):
+                client.ensure_series(label, receipt, series)
             ready[receipt["source_id"]] = (note, receipt, label)
         except Stop as error:
             errors.add(str(error))
-    if not ready:
+    if not ready or (series and errors):
         raise Stop(", ".join(sorted(errors)))
     client.stats["refresh_ms"] = round(1000 * (time.monotonic() - deadline + WAIT_SECONDS))
-    result = client.recall(question)
+    result = client.recall(question, series)
     checked = set()
     for item in result["items"]:
         if item.get("kind") != "resource_passage":
@@ -393,10 +485,10 @@ def lookup(client, author, notes, errors, question, global_notes):
             source = citation.get("source_id")
             if source in ready and source not in checked:
                 _, receipt, label = ready[source]
-                if client.remote(label, False) != receipt:
+                if client.remote(label, False, series) != receipt:
                     raise Stop("resource version conflict, refresh required")
                 checked.add(source)
-    return preview(author, result, ready, errors)
+    return format_results(author, result, ready, errors, series)
 
 
 def expand(client, author, notes, ref):
@@ -414,7 +506,23 @@ def expand(client, author, notes, ref):
     return title(author, note, receipt["revision"]) + "\n" + note.text
 
 
-def run(host, command, arg, stats):
+def project_notes(config, found, project):
+    # A checkout grant identifies a single Git project. Global Codex notes carry native cwd.
+    main = config.get("project", {}).get("main")
+    paths = {main or n.project for n in found.values()}
+    matches = {p for p in paths if project in (p, Path(p).name)}
+    if not project or len(matches) != 1:
+        raise Stop("missing or ambiguous approved project")
+    path = matches.pop()
+    notes = {k: n for k, n in found.items() if (main or n.project) == path}
+    if any(not n.source_updated_at for n in notes.values()):
+        raise Stop("undated project notes, latest note unconfirmed")
+    if not Path(path).is_absolute():
+        raise Stop("missing project directory")
+    return notes, "series:" + digest(path)
+
+
+def run(host, command, arg, stats, latest):
     author = OTHER.get(host)
     if not author or command not in COMMANDS or not arg.strip():
         raise Stop("unknown caller or invalid command")
@@ -425,6 +533,11 @@ def run(host, command, arg, stats):
     if "global_homes" not in config:
         validate_checkout(config)
     found, errors = scan(config, author)
+    series = None
+    if latest is not None:
+        if errors:
+            raise Stop("incomplete selection: " + ", ".join(sorted(errors)))
+        found, series = project_notes(config, found, latest)
     stats.update(author=author, selected=len(found))
     if not found:
         if errors and errors != {"missing or ineligible note"}:
@@ -439,7 +552,7 @@ def run(host, command, arg, stats):
         return f"Direct read · {author} · {matches[0].path.as_uri()}\n{matches[0].text}"
     client = Client(config["port"], config["users"][author])
     try:
-        if client.identity() != config["service"]:
+        if client.identity(require_order=bool(series)) != config["service"]:
             raise Stop("service configuration changed, renew selection")
         if config["service"]["auth_mode"] == "shared_key":
             file = config.get("key_files", {}).get(author)
@@ -449,7 +562,7 @@ def run(host, command, arg, stats):
         notes = {"xmem-" + digest(f"{client.port}:{client.user}:{k}"): n for k, n in found.items()}
         if command == "open":
             return expand(client, author, notes, arg)
-        return lookup(client, author, notes, errors, arg, "global_homes" in config)
+        return lookup(client, author, notes, errors, arg, "global_homes" in config, series)
     finally:
         stats.update(client.stats)
 
@@ -457,6 +570,10 @@ def run(host, command, arg, stats):
 def main():
     os.umask(0o077)
     args = sys.argv[1:]
+    latest = None
+    if args[:2] == ["lookup", "--latest"]:
+        latest = args[2] if len(args) > 2 else ""
+        del args[1:3]
     if args == ["lookup"] and not sys.stdin.isatty():
         args.append(sys.stdin.read().removesuffix("\n"))
     if not STATE.is_dir():
@@ -467,12 +584,12 @@ def main():
     }
     with lock(STATE / "selection.lock", shared=True):
         try:
-            if len(args) != 2:
-                raise Stop("expected lookup QUESTION, open HANDLE or direct FILE")
+            if len(args) != 2 or latest == "":
+                raise Stop("use lookup [--latest PROJECT] QUESTION, open HANDLE or direct FILE")
             entry = Path(sys.argv[0]).absolute().parent
             link = entry.parent.resolve() / entry.name
             host = next((host for host, path in skill_links().items() if path == link), None)
-            out = run(host, args[0], args[1], stats)
+            out = run(host, args[0], args[1], stats, latest)
             stats.update(characters=len(out), status="ok")
             print(out, end="")
             return 0

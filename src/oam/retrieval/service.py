@@ -724,6 +724,22 @@ class RecallService:
             raise TimeoutError("recall SQL deadline exceeded") from error
         diagnostics = result["diagnostics"]
         budget = diagnostics["context_budget"]
+        if ordered := diagnostics.get("resource_order"):
+            logging.getLogger(__name__).info(
+                "oam.recall trace_id=%s mode=%s order_by=%s outcome=%s dated=%d undated=%d "
+                "originals=%d context_tokens=%d/%d duration_ms=%.1f",
+                result["trace_id"],
+                diagnostics["recall_level"],
+                ordered["order_by"],
+                ordered["status"],
+                ordered["dated"],
+                ordered["undated"],
+                len(result["items"]),
+                result["context_tokens"],
+                budget["limit"],
+                (time.monotonic() - started) * 1000,
+            )
+            return result
         local = diagnostics["local_context"]
         logging.getLogger(__name__).info(
             "oam.recall trace_id=%s mode=%s graph=%s causal_graph=%s arms=%s outcome=%s "
@@ -768,6 +784,98 @@ class RecallService:
         )
         return result
 
+    def _ordered_resources(
+        self, authority, request: RecallRequest, tier, deadline, trace_id, started
+    ):
+        order = request.order_by
+        limit = request.context_limit(self.config)
+        labels = request.resource_labels or []
+        with self._repository(authority, request, deadline) as repo:
+            state = repo.user_state(resource_labels=labels)
+            if state["parse_partial"] and not request.allow_partial:
+                raise RecallUnavailable(
+                    "Resource parse is incomplete; set allow_partial to read it"
+                )
+            generation = state["index_generation_id"] or self.generation_id
+            rows, dated, undated = repo.resources_by_update(generation, labels, tier.max_results)
+            fetched = time.monotonic()
+            # Only a prefix is valid. Skipping a large first item would misidentify the latest.
+            items: list[dict] = []
+            context, tokens = "", 0
+            for row in rows:
+                _remaining(deadline)
+                candidate = render_context([*items, row])
+                size = context_token_count(candidate)
+                if size > limit:
+                    break
+                items.append(row)
+                context, tokens = candidate, size
+            ids = [r["unit_id"] for r in rows]
+            selected, omitted = ids[: len(items)], ids[len(items) :]
+            budget = {
+                "limit": limit,
+                "used": tokens,
+                "include_chunks": True,
+                "original_count": len(items),
+                "learned_count": 0,
+                "oversized_single_fact": False,
+                "overrun_tokens": 0,
+                "omitted_ids": omitted,
+                "source_omitted_ids": [],
+                "omission_reasons": dict.fromkeys(omitted, "context_or_result_limit"),
+            }
+            diagnostics = {
+                "recall_level": request.recall_level.value,
+                "search_config": tier.model_dump(mode="json"),
+                "resource_order": {
+                    "order_by": order,
+                    "dated": dated,
+                    "undated": undated,
+                    "status": "ok" if items else "budget" if dated else "empty",
+                    "omitted": dated - len(items),
+                },
+                "generation_id": generation,
+                "executed_arms": [order],
+                "executed_stages": [order, "context_packing"],
+                "degraded": [],
+                "readiness": state["readiness"],
+                "partial": state["parse_partial"] or state["readiness"] != "ready",
+                "generative_calls": 0,
+                "usage": {},
+                "context_budget": budget,
+                "timing_ms": {
+                    order: (fetched - started) * 1000,
+                    "context_packing": (time.monotonic() - fetched) * 1000,
+                    "total": (time.monotonic() - started) * 1000,
+                },
+            }
+            result = {
+                "items": items,
+                "context": context,
+                "context_tokens": tokens,
+                "tokenizer": CONTEXT_TOKENIZER,
+                "diagnostics": diagnostics,
+            }
+            decisions = {
+                "query_hash": hashlib.sha256(request.query.encode()).hexdigest(),
+                "options": request.model_dump(mode="json", exclude={"query"}),
+                "generation_id": generation,
+                "arms": {order: ids},
+                "fusion": [],
+                "result_ids": selected,
+                "diagnostics": diagnostics,
+                "packing": {
+                    "context_budget": budget,
+                    "selected_ids": selected,
+                    "budget_omissions": omitted,
+                    "hydration_omissions": [],
+                },
+            }
+            _remaining(deadline)
+            if not repo.record_trace(trace_id, state["policy_epoch"], decisions, result):
+                raise RecallUnavailable("source policy changed before trace publication")
+        return {**result, "trace_id": trace_id}
+
     def _search(self, authority, request, *, deadline_at, sql_phase: ExitStack) -> dict:
         request = request.resolve_defaults(self.config)
         request.validate_limits(self.config)
@@ -788,6 +896,8 @@ class RecallService:
             if deadline_at.utcoffset() is None:
                 raise ValueError("caller deadline must include an explicit offset")
             deadline = min(deadline, started + (deadline_at - datetime.now(UTC)).total_seconds())
+        if isinstance(request, RecallRequest) and request.order_by == "source_updated_at_desc":
+            return self._ordered_resources(authority, request, tier, deadline, trace_id, started)
         executed, degraded, timing = [], [], {}
         usage, paths, arms = {}, {}, {}
         passage_seed = None

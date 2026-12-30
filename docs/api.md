@@ -220,6 +220,22 @@ Experimental `ranked_deduplicated` uses ranked admission and replaces an ordinar
 
 The minimal body is `{"user_id":"lin","query":"How should I summarize the checkup?"}`. This request uses the collection default. To pin a mode for one request, send `"recall_level":"fast"`, `"recall_level":"normal"` or `"recall_level":"deep"`. Each mode owns one ceiling for the complete rendered context. Fast defaults to 8,000 tokens, Normal to 12,000 and Deep to 16,000 through the corresponding `search.<mode>.context_max_tokens` values. The total includes learned text, full original bodies, citation quotes, aliases, dates, labels and separators; it excludes the JSON response envelope. A request can override the selected context ceiling through `overrides.context_max_tokens`.
 
+**Source update order (in development).** When `GET /v1/capabilities` advertises `features.resource_update_order`, direct `POST /v1/recall` can browse dated Evidence Resources. Omit `order_by` or set it to `relevance` for ordinary search. Use this form to ask for the latest document in a known scope.
+
+```json
+{
+  "user_id": "lin",
+  "query": "Which build report was updated most recently?",
+  "order_by": "source_updated_at_desc",
+  "resource_labels": ["series:build-reports"],
+  "include": {"chunks": true}
+}
+```
+
+All supplied `resource_labels` must match exactly. Omit them to browse the whole authorized collection. Set `source_updated_at` on document ingestion using a timezone-aware timestamp. The service compares updates across eligible active Resources before applying limits, breaks ties by ascending source ID and returns each document’s first eligible passage with its citation and UTC time. The query is required for trace identity and does not filter the ordered set by topic. This path makes no embedding, reranker or generation requests.
+
+`diagnostics.resource_order` reports `dated`, `undated`, the number of dated documents `omitted`, and `status`. An empty dated set gives `empty`. If the newest opening cannot fit the context budget, `budget` returns no items. Otherwise `ok` returns the newest prefix that fits. Readiness and file parsing checks cover active Evidence Resources matching all supplied labels, including pending documents. If a matching file was only partially parsed, `allow_partial: true` permits the read and `diagnostics.partial` is true. Consider `partial`, readiness and undated counts before describing coverage. The option requires chunks, excludes ranked pages and calendar constraints, and is available only on direct recall. Labels require this order. The usual preset budgets and deadlines apply.
+
 An optional top-level `query_prefix` replaces the embedding query prefix for this request, including each child of batch or planned search. Omission or null inherits. An empty string sends the raw query. Lexical search, time inference and query planning use the original text. If the full formatted query exceeds the embedding limit, search skips dense retrieval and reports embedding degradation. [Embedding format tips](embedding-format-tips.md)
 
 Full original chunks are included by default. Omitting `include`, sending `"include": {}`, or sending `"include": {"chunks": true}` has the same effect. `"include": {"chunks": false}` omits every full chunk-body item and context block, including Insight source bodies, while retaining eligible learned items and their citations. Fast and Normal can return an Insight with its complete structured support list and only the supporting facts that fit. Deep requires the full set of supporting facts. Genuine persisted support and alias quotes remain, even when a quote happens to equal a short original. Sources and support are validated under both options. `include: null`, nonboolean `chunks` values and the old chunk-options object are rejected, as are removed recall fields `max_tokens`, `fact_max_tokens` and `max_context_tokens`. Direct, batch and planned search share this contract. Recall never reads or injects the stored Profile. `allow_partial` defaults to false; `include_profile` is rejected. Applications that need personalization separately read `GET /v1/users/{user_id}/profile` and compose inputs under their own model budget.

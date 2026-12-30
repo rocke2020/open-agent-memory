@@ -11,6 +11,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import UUID
 
@@ -111,15 +112,30 @@ def permitted(name, author, named):
     )
 
 
+def source_time(value):
+    if not isinstance(value, str):
+        return None
+    try:
+        # Python 3.10 requires a numeric UTC offset.
+        stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+        if stamp.tzinfo is not None:
+            return stamp.astimezone(timezone.utc).isoformat()  # noqa: UP017 - Python 3.10
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
 def header(raw):
     lines = re.split(rb"\r?\n\r?\n", raw, maxsplit=1)[0].decode("utf-8")
     ids = re.findall(r"^thread_id:[ \t]*(.*)$", lines, re.MULTILINE)
     paths = re.findall(r"^cwd:[ \t]*(.*)$", lines, re.MULTILINE)
+    updates = re.findall(r"^updated_at:[ \t]*(.*)$", lines, re.MULTILINE)
     try:
         thread = str(UUID(ids[0].strip())) if len(ids) == 1 else None
     except ValueError:
         thread = None
-    return thread, paths[0].strip() if len(paths) == 1 else None
+    updated = source_time(updates[0].strip()) if len(updates) == 1 else None
+    return thread, paths[0].strip() if len(paths) == 1 else None, updated
 
 
 @dataclass(frozen=True)
@@ -129,6 +145,7 @@ class Note:
     text: str
     directory: list[int]
     project: str
+    source_updated_at: str | None = None
 
     @property
     def sha(self):
@@ -189,6 +206,7 @@ def read_note(config, store, root, directory, name, named):
             ):
                 raise Stop("keep the key file separate from selected notes")
         key = str(path)
+        updated = None
         if store != "claude":
             # Stop at the native header. Never resolve a rollout_path or open a transcript.
             prefix = b""
@@ -197,11 +215,13 @@ def read_note(config, store, root, directory, name, named):
                 prefix += line
                 if line in (b"", b"\n", b"\r\n"):
                     break
-            thread, cwd = header(prefix)
+            thread, cwd, updated = header(prefix)
+            complete_header = thread and line in (b"\n", b"\r\n")
+            if not complete_header:
+                # A named file may be plain Markdown with no native metadata.
+                updated = None
             if not named and not (
-                thread
-                and line in (b"\n", b"\r\n")
-                and (global_notes or (cwd and Path(cwd).is_absolute()))
+                complete_header and (global_notes or (cwd and Path(cwd).is_absolute()))
             ):
                 return None
             if global_notes:
@@ -221,7 +241,7 @@ def read_note(config, store, root, directory, name, named):
         text = f.read().decode("utf-8")
     if not text.strip() or "\x00" in text:
         return None
-    return Note(path, key, text, directory, origin)
+    return Note(path, key, text, directory, origin, updated)
 
 
 def stores(config, author):

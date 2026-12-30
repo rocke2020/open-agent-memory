@@ -8,6 +8,7 @@ import time
 from collections import defaultdict
 from collections.abc import Sequence
 from contextlib import nullcontext
+from datetime import UTC
 
 from psycopg import Pipeline
 from psycopg.rows import dict_row
@@ -419,7 +420,9 @@ class RecallRepository:
             if linked_ids
             else ""
         )
-        reference_ids = decisions.get("ranked_page_unit_ids", ())
+        reference_ids = decisions.get("ranked_page_unit_ids", ()) or decisions.get("arms", {}).get(
+            "source_updated_at_desc", ()
+        )
         reference_check = (
             f"AND (SELECT count(*) FROM ({ELIGIBLE_PASSAGE_UNITS}) p "
             "WHERE p.unit_id=ANY(%s) AND p.kind='resource_passage' "
@@ -452,7 +455,13 @@ class RecallRepository:
         )
         return bool(rows)
 
-    def user_state(self) -> dict:
+    def user_state(self, *, resource_labels: Sequence[str] | None = None) -> dict:
+        # Readiness includes pending sources that have no eligible passage yet.
+        scope = "s.input_role IN ('interaction','evidence_resource')"
+        params: tuple = (self.authority.tenant_id, self.authority.user_id)
+        if resource_labels is not None:
+            scope = "s.input_role='evidence_resource' AND s.labels @> %s::text[]"
+            params += (list(resource_labels),)
         rows = self._execute(
             "WITH active_user AS MATERIALIZED ("
             "SELECT tenant_id,user_id,index_generation_id,policy_epoch,accepted_seq FROM users "
@@ -461,7 +470,7 @@ class RecallRepository:
             "SELECT s.tenant_id,s.user_id,s.source_id,s.active_version "
             "FROM active_user sc JOIN sources s ON "
             "(s.tenant_id,s.user_id)=(sc.tenant_id,sc.user_id) "
-            "WHERE s.status='active' AND s.input_role IN ('interaction','evidence_resource')), "
+            f"WHERE s.status='active' AND {scope}), "
             "current_operations AS MATERIALIZED ("
             "SELECT DISTINCT o.tenant_id,o.user_id,o.operation_id,o.source_id,"
             "o.source_version,o.status,o.stage_state,o.created_at "
@@ -497,7 +506,7 @@ class RecallRepository:
             "(base.tenant_id,base.user_id,base.source_id,base.source_version)="
             "(s.tenant_id,s.user_id,s.source_id,s.active_version) "
             "GROUP BY sc.index_generation_id,sc.policy_epoch,sc.accepted_seq",
-            (self.authority.tenant_id, self.authority.user_id),
+            params,
         )
         if not rows:
             raise PermissionError("active user is unavailable")
@@ -1059,6 +1068,54 @@ class RecallRepository:
             configure_ann=True,
         )
         return rows[0] if rows else None
+
+    def resources_by_update(self, generation: str, labels: Sequence[str], limit: int):
+        """Count, order and hydrate one opening per eligible document in the same snapshot."""
+        rows = self._execute(
+            f"""
+            WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_PASSAGE_UNITS}),
+            openings AS MATERIALIZED (
+                SELECT DISTINCT ON (u.source_id) u.source_id, u.unit_id, u.source_updated_at
+                FROM eligible u JOIN sources s USING (tenant_id,user_id,source_id)
+                WHERE u.kind='resource_passage' AND u.origin='evidence'
+                  AND u.generation_id=%(generation)s AND u.source_version=s.active_version
+                  AND s.input_role='evidence_resource' AND s.status='active'
+                  AND s.labels @> %(labels)s::text[]
+                ORDER BY u.source_id,u.ordinal,u.unit_id
+            ), page AS (
+                SELECT * FROM openings WHERE source_updated_at IS NOT NULL
+                ORDER BY source_updated_at DESC,source_id LIMIT %(limit)s
+            ), totals AS (
+                SELECT count(source_updated_at) AS dated,
+                       count(*) - count(source_updated_at) AS undated FROM openings
+            )
+            SELECT totals.*,u.unit_id,u.content_text AS text,u.locator,p.source_updated_at
+            FROM totals LEFT JOIN page p ON true
+            LEFT JOIN search_units u ON (u.tenant_id,u.user_id,u.unit_id)=
+                (%(ann_tenant)s,%(ann_user)s,p.unit_id)
+            ORDER BY p.source_updated_at DESC,p.source_id
+            """,
+            {"generation": generation, "labels": list(labels), "limit": limit},
+        )
+        items = [
+            {
+                "unit_id": row["unit_id"],
+                "kind": "resource_passage",
+                "origin": "evidence",
+                "memory_id": None,
+                "insight_id": None,
+                "insight_revision": None,
+                "text": row["text"],
+                "citations": [row["locator"]],
+                "paths": [],
+                "time_evidence": [
+                    {"role": "updated", "at": row["source_updated_at"].astimezone(UTC).isoformat()}
+                ],
+            }
+            for row in rows
+            if row["unit_id"] is not None
+        ]
+        return items, rows[0]["dated"], rows[0]["undated"]
 
     def hydrate(self, unit_ids: Sequence[str]) -> list[dict]:
         # Start with requested support keys. A memory ID alone still lets the

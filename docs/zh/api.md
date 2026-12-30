@@ -220,6 +220,22 @@ Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，�
 
 最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用集合默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、12,000 和 16,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
 
+**按源更新时间排序（开发中）。** 当 `GET /v1/capabilities` 声明 `features.resource_update_order` 时，直接调用 `POST /v1/recall` 可以浏览有更新时间的证据资源。省略 `order_by` 或指定 `relevance` 继续使用常规相关性检索。查询指定范围内最新更新的文档时，可使用以下请求。
+
+```json
+{
+  "user_id": "lin",
+  "query": "Which build report was updated most recently?",
+  "order_by": "source_updated_at_desc",
+  "resource_labels": ["series:build-reports"],
+  "include": {"chunks": true}
+}
+```
+
+资源必须同时精确匹配全部 `resource_labels`。省略该字段时，范围为当前授权集合。写入文档时，用带时区的时间戳填写 `source_updated_at`。服务先在符合条件的有效资源中比较源更新时间，再应用数量和上下文限制。时间相同时按源 ID 升序排列。每份文档返回首个符合条件的段落、引用和 UTC 时间。必填的 `query` 用于追踪请求，不参与主题筛选。此路径无需调用嵌入、重排或生成模型。
+
+`diagnostics.resource_order` 返回有时间的文档数 `dated`、无时间的文档数 `undated`、已省略的有时间文档数 `omitted` 和 `status`。无可用日期时状态为 `empty`。最新文档的首段超出上下文预算时，状态为 `budget`，结果为空。其余情况为 `ok`，按时间降序依次返回能放入预算的文档，遇到放不下的段落即停止。就绪状态和文件解析完整性检查只涵盖同时匹配全部指定标签的有效证据资源，包括仍在索引中的文档。若匹配的文件只完成部分解析，设置 `allow_partial: true` 可读取结果，此时 `diagnostics.partial` 为 true。判断覆盖范围时还需检查 `partial`、就绪状态和无时间的文档数。此选项仅用于直接召回，要求包含原文段落，不能与页面排名或日历条件组合。标签过滤仅适用于该排序。预设的预算和超时仍然生效。
+
 可用顶层字段 `query_prefix` 覆盖本次请求的查询嵌入前缀，批量或规划检索的各个子请求也沿用该设置。省略该字段或传入 `null` 会继承默认配置。传入 `""` 会直接对原始查询生成嵌入。词法检索、时间推断和查询规划使用原始查询文本。如果格式化后的完整查询超出嵌入模型的输入上限，检索会跳过稠密向量检索，并报告嵌入降级。[嵌入格式指南（英文）](../embedding-format-tips.md)
 
 省略 `include`，发送 `"include": {}` 或 `"include": {"chunks": true}`，都会包含合格原文。`"include": {"chunks": false}` 排除所有完整正文项和正文块，包括洞察的支持原文，同时保留合格的学习条目及其引用。Fast 和 Normal 可返回洞察、完整的结构化支持列表及预算内的支持事实。Deep 要求纳入全部支持事实。已保存的支持和别名引用仍保留，即使短原文与引用完全相同。两种选项均校验来源及支持。`include: null`、非布尔 `chunks`、旧对象式 chunks 以及移除的 `max_tokens`、`fact_max_tokens`、`max_context_tokens` 都会被拒绝。直接、批量和规划召回均遵循此契约。召回不会读取或注入已保存的画像。`allow_partial` 默认 false，`include_profile` 不受支持。个性化应用可另行读取 `GET /v1/users/{user_id}/profile`，并自行合并输入预算。

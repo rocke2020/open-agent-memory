@@ -281,3 +281,31 @@ def test_chunks_default_true_and_accepts_only_json_booleans(request_type):
             request_type(**query, include={"chunks": chunks})
     with pytest.raises(ValidationError):
         request_type(**query, include=None)
+
+
+def test_chronological_resource_order_is_explicit_and_scoped_to_direct_recall():
+    body = {"user_id": "u", "query": "Most recent report"}
+    assert RecallRequest(**body).order_by == "relevance"
+    options = {"order_by": "source_updated_at_desc", "resource_labels": ["series:a", "report"]}
+    request = RecallRequest(**body, **options)
+    assert request.resource_labels == ["series:a", "report"]
+    assert request.order_by == "source_updated_at_desc"
+    for extra in (
+        {"resource_labels": ["series:a"]},
+        {"order_by": "latest"},
+        {**options, "include": {"chunks": False}},
+        {**options, "include": {"ranked_pages": True}},
+        {**options, "resource_labels": []},
+        {**options, "resource_labels": [" "]},
+        {**options, "resource_labels": ["a,b"]},
+        {**options, "resource_labels": ["a"] * 33},
+        {
+            **options,
+            "time_basis": "updated",
+            "time_window": {"start": "2026-02-01T00:00:00Z", "end": "2026-03-01T00:00:00Z"},
+        },
+    ):
+        with pytest.raises(ValidationError):
+            RecallRequest(**body, **extra)
+    with pytest.raises(ValidationError):
+        SearchManyRequest(queries=["example"], **options)

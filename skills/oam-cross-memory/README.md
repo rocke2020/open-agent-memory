@@ -2,7 +2,7 @@
 
 ## Overview
 
-Use `oam-cross-memory` to ask one coding agent about a decision or experiment the other saved. Both agents keep their own native memory. Codex searches Claude Code’s notes, and Claude Code searches Codex summaries. The helper submits the original question once to OAM and preserves the returned order. OAM resolves the retrieval settings. Search results can omit newer notes.
+Use `oam-cross-memory` to ask one coding agent about a decision or experiment the other saved. Both agents keep their own native memory. Codex searches Claude Code’s notes, and Claude Code searches Codex summaries. The helper submits the original question once and returns every verified passage in full, in OAM’s order. OAM sets the retrieval budget. Longer results can increase host token usage, and the host may limit tool output. A ranked search can omit newer notes.
 
 ## 1. Link the skill
 
@@ -43,6 +43,26 @@ For a manual check use the installed host path. The launcher uses that path to i
 ```
 
 Use `open HANDLE` through the same host to verify a citation and read the note. When OAM is offline, `direct FILE` reads a currently approved note locally. Use a unique filename or the exact absolute path from the selection when several notes share a name.
+
+### Latest project note
+
+In Claude Code, use `lookup --latest PROJECT` when you want the most recently updated Codex note for one approved project. Continue using ordinary `lookup` for a decision, incident or other topic. The host chooses the intent and sends the original question once.
+
+```sh
+"${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills/oam-cross-memory/run" lookup --latest 'open-agent-memory' <<'END_OAM_QUESTION'
+what's the recent codex memory on open-agent-memory
+END_OAM_QUESTION
+```
+
+Use the exact absolute directory or a unique basename. Global sharing uses the summary’s native `cwd`. A checkout selection uses the approved Git main directory. Ambiguous or unknown projects stop the lookup. The service must advertise `features.resource_update_order` before the helper can sync this project. The helper adds a shared `series:` label derived from the full directory’s SHA-256 hash. Adding a label preserves the per-note label, other existing labels and the indexed revision.
+
+OAM returns the newest eligible note first. The helper checks the leading timestamp against the approved summaries and verifies citations before displaying passages. It reports omitted older notes. Pending indexing, undated notes, incomplete coverage or a first passage too large for the context budget prevent a latest result. Claude Code notes have no trusted update time for this lookup.
+
+### Indexing and updates
+
+The helper sends a Codex summary’s timezone-aware `updated_at` header as `source_updated_at` in UTC. Missing, duplicate or invalid dates stay unknown. It never uses a file’s modification time or guesses from the note body. Claude Code notes are unchanged.
+
+On upgrade, the helper checks the Resource metadata of dated Codex summaries. It replaces an otherwise unchanged revision only when the stored timestamp is missing. An interrupted older submission keeps its original payload and key, so the following lookup may finish the date repair. This one-time repair preserves the text and source ID, can incur indexing costs and invalidates earlier citation handles for those revisions. A new lookup supplies fresh handles. A conflicting stored date requires reconciliation.
 
 The first lookup from each host indexes the other host’s notes on demand. In Memory Inspector, open **Library** in the collection named for the author. Light Resources appear there. The **Original evidence** and **Memories** views can remain empty.
 

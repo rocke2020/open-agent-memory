@@ -17,8 +17,10 @@ from oam.contracts.evidence import (
 )
 from oam.contracts.resources import (
     AUDIO_ALIASES,
+    MAX_RESOURCE_LABELS,
     CloudSource,
     DocumentLabels,
+    ResourceLabel,
     ResourceMediaType,
     ResourceTemporalAnnotation,
     ResourceTitle,
@@ -133,6 +135,27 @@ class RecallIncludeOptions(SearchIncludeOptions):
 class RecallRequest(SearchRequest):
     user_id: NonBlank = Field(max_length=256)
     include: RecallIncludeOptions = Field(default_factory=RecallIncludeOptions)
+    order_by: Literal["relevance", "source_updated_at_desc"] = Field(
+        default="relevance",
+        description="Choose relevance search or browse dated Evidence Resources newest first.",
+    )
+    resource_labels: list[ResourceLabel] | None = Field(
+        default=None,
+        min_length=1,
+        max_length=MAX_RESOURCE_LABELS,
+        description="Require every listed label when ordering Resources by source update time.",
+    )
+
+    @model_validator(mode="after")
+    def validate_resource_order(self) -> "RecallRequest":
+        if self.order_by == "relevance":
+            if self.resource_labels is not None:
+                raise ValueError("resource_labels requires source_updated_at_desc")
+        elif not self.include.chunks or self.include.ranked_pages:
+            raise ValueError("source_updated_at_desc requires chunks without ranked pages")
+        elif self.time_window or self.reference_time or self.reference_timezone:
+            raise ValueError("source_updated_at_desc cannot be combined with calendar options")
+        return self
 
     def validate_limits(self, config: OAMConfig) -> None:
         super().validate_limits(config)

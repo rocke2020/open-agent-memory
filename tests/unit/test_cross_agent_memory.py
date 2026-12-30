@@ -44,6 +44,7 @@ class Peer(BaseHTTPRequestHandler):
                     "auth_mode": peer.mode,
                     "index_generation_id": "gen_test",
                     "limits": {"retry": {"max_attempts": peer.attempts}},
+                    "features": {"resource_update_order": True} if peer.ordered else {},
                 }
             )
         peer.private_auth.append(self.headers.get("Authorization"))
@@ -95,6 +96,21 @@ class Peer(BaseHTTPRequestHandler):
                 return self.respond({"detail": {"code": "UserUnavailable"}}, 404)
             return self.respond({"items": [row], "next_after": None})
         op = url.path.split("/")[-1]
+        if "/resources/" in url.path:
+            row = next(
+                row
+                for (owner, _), row in peer.rows.items()
+                if owner == user and row["resource_id"] == op
+            )
+            return self.respond(
+                {
+                    **row,
+                    "metadata": {"source_updated_at": peer.times[op]},
+                    "operation_status": peer.status,
+                    "source_searchable": peer.searchable,
+                    **peer.override,
+                }
+            )
         return self.respond(
             {
                 **peer.ops[op],
@@ -119,7 +135,7 @@ class Peer(BaseHTTPRequestHandler):
                     "trace_id": "tr_123",
                     "diagnostics": {
                         "generative_calls": 0,
-                        "context_budget": {"omitted_ids": peer.omitted},
+                        **peer.diagnostics,
                     },
                 },
                 peer.http,
@@ -133,14 +149,23 @@ class Peer(BaseHTTPRequestHandler):
             peer.drop = None
             return
         if key not in peer.keys:
-            label = body["labels"][0]
+            if self.command == "PUT":
+                rid = self.path.split("/")[-1]
+                label = next(
+                    lb
+                    for (owner, lb), row in peer.rows.items()
+                    if owner == user and row["resource_id"] == rid
+                )
+            else:
+                label = body["labels"][0]
             prev = peer.rows.get((user, label), {})
             version = prev.get("active_version", 0) + 1
             rid = prev.get("resource_id", f"res_{len(peer.rows)}")
+            peer.times[rid] = body.get("source_updated_at")
             op = f"op_{len(peer.ops)}"
             peer.rows[user, label] = {
                 "resource_id": rid,
-                "labels": [label],
+                "labels": body.get("labels", prev.get("labels", [])),
                 "operation_id": op,
                 "active_version": version,
                 "sha256": hashlib.sha256(body["text"].encode()).hexdigest(),
@@ -156,7 +181,18 @@ class Peer(BaseHTTPRequestHandler):
             return
         self.respond({**peer.keys[key], **peer.receipt}, 202)
 
-    do_PUT = do_POST
+    def do_PUT(self):
+        if not self.path.endswith("/labels"):
+            return self.do_POST()
+        peer: Any = self.server
+        labels = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["labels"]
+        user, rid = self.path.split("/")[3:6:2]
+        row = next(
+            r for (owner, _), r in peer.rows.items() if owner == user and r["resource_id"] == rid
+        )
+        peer.label_updates.append((rid, labels))
+        row["labels"] = labels
+        self.respond({"labels": labels, **peer.override})
 
 
 @pytest.fixture
@@ -185,10 +221,13 @@ def pilot(tmp_path, monkeypatch):
     peer.rejection = None
     peer.mode = "none"
     peer.attempts = 4
+    peer.ordered = True
     peer.public_auth, peer.private_auth = [], []
     peer.config = "a" * 64
     peer.rows, peer.ops, peer.keys, peer.override, peer.receipt = {}, {}, {}, {}, {}
-    peer.items, peer.queries, peer.sends, peer.reads, peer.omitted = [], [], [], [], []
+    peer.times = {}
+    peer.label_updates = []
+    peer.items, peer.queries, peer.sends, peer.reads, peer.diagnostics = [], [], [], [], {}
     peer.status, peer.searchable, peer.on_recall, peer.drop, peer.http = (
         "succeeded",
         True,
@@ -211,8 +250,10 @@ def pilot(tmp_path, monkeypatch):
     peer.summary = f"thread_id: {THREAD}\ncwd: {project.resolve()}\n\n# Rejected ocean after 53 ms."
     (peer.v1 / "summary.md").write_text(peer.summary)
 
-    def execute(*args, ok=True, cwd=project):
-        result = subprocess.run(args, capture_output=True, text=True, cwd=cwd, timeout=20)
+    def execute(*args, ok=True, cwd=project, stdin=None):
+        result = subprocess.run(
+            args, capture_output=True, text=True, cwd=cwd, timeout=20, input=stdin
+        )
         assert (result.returncode == 0) == ok, (
             result.returncode,
             result.stdout,
@@ -469,13 +510,11 @@ def test_concurrent_and_lost_receipt(pilot):
     assert len(p.sends) == 1
 
 
-def test_preview_fits_exact_character_limit_without_site_packages(pilot):
+def test_lookup_preserves_long_unicode_passages_without_site_packages(pilot):
     p = pilot
-    p.topic.write_text("界" * 2001)
+    text = "界" * 3000 + " final measurement"
+    p.topic.write_text(text)
     p.select("--claude", p.topic.name)
-    p.items = [item("界")]
-    header = p.run().removesuffix("界")
-    text = "界" * (2000 - len(header))
     p.items = [item(text)]
     result = subprocess.check_output(
         [
@@ -488,13 +527,10 @@ def test_preview_fits_exact_character_limit_without_site_packages(pilot):
         ],
         text=True,
     )
-    assert result == header + text
-    p.items = [item(text + "界")]
-    out = p.run()
-    assert len(out) == 2000 and out.endswith("[shortened, open for details]")
+    assert result.endswith("\n" + text)
 
 
-def test_preview_is_bounded_and_fails_closed(pilot):
+def test_full_passages_still_require_current_approved_citations(pilot):
     p = pilot
     p.topic.write_text("测试🐈" * 1000 + " end")
     p.select("--claude", p.topic.name)
@@ -502,14 +538,14 @@ def test_preview_is_bounded_and_fails_closed(pilot):
     mixed["citations"] += item(source="wrong")["citations"]
     p.items = [mixed, item(p.topic.read_text()), item("end")]
     out = p.run()
-    assert len(out) == 2000 and "shortened" in out and "more evidence omitted" in out
+    assert p.topic.read_text() in out and out.endswith("\nend")
     event = json.loads((p.state / "events.jsonl").read_text().splitlines()[-1])
     assert event["characters"] == len(out) and "tokens" not in event
     ref = re.search(r"open ([a-f0-9]{24})", out)[1]
     assert p.topic.read_text() in p.run("codex", "open", ref)
     assert "unrelated" not in out
     p.items = [item("outside"), dict(item("UNWANTED"), citations=[])]
-    p.omitted = ["p1"]
+    p.diagnostics = {"context_budget": {"omitted_ids": ["p1"]}}
     out = p.run()
     assert "omitted" in out and "outside" not in out and "UNWANTED" not in out
     p.items = [item("end")]
@@ -632,9 +668,29 @@ def test_rank_order_and_multiple_citations(pilot):
     valid["citations"].append({"block": "text:1", "source_id": "res_0", "source_version": 1})
     p.items = [mixed, valid, item("one"), item("four"), item("three four")]
     out = p.run()
-    assert out.count(" · open ") == 3 and "one two" not in out
+    assert out.count(" · open ") == 4 and "one two" not in out
     assert out.index("two\n\nthree") < out.index("\none") < out.index("\nfour")
-    assert "omitted" in out and "three four" not in out
+    assert "omitted" not in out and out.endswith("\nthree four")
+
+
+def test_claude_receives_all_five_codex_passages_after_long_first_result(pilot):
+    p = pilot
+    parts = ["A" * 7191, "Initial run", "Other findings", "Later review", "Last result"]
+    (p.v1 / "summary.md").write_text(p.summary + "\n" + "\n".join(parts))
+    p.select("--global")
+    p.items = [dict(item(text), unit_id=f"passage_{i}") for i, text in enumerate(parts)]
+    p.diagnostics = {
+        "context_budget": {"source_omitted_ids": ["outside-server-budget"]},
+        "partial": True,
+    }
+    out = p.run("claude", "lookup", QUESTION)
+    assert out.startswith("evidence omitted\npartial retrieval")
+    entries = out.split("\n\n")[1:]
+    assert [entry.split("\n", 1)[-1] for entry in entries] == parts
+    handles = re.findall(r" · open ([a-f0-9]{24})", out)
+    assert len(set(handles)) == 5
+    assert "Later review" in p.run("claude", "open", handles[3])
+    assert len(p.queries) == 1 and p.queries[0]["query"] == QUESTION
 
 
 def test_changed_pending_request_never_replays_an_old_body(pilot):
@@ -967,6 +1023,117 @@ runpy.run_path(sys.argv[0], run_name="__main__")
     assert len(p.sends) == len(p.queries) == 1
 
 
+def test_codex_document_keeps_native_time_and_text_across_revisions(pilot):
+    p = pilot
+    path = p.v1 / "summary.md"
+    original = p.summary.replace("cwd:", "updated_at: 2026-12-29T14:39:20.123456+08:00\ncwd:")
+    path.write_bytes(original.replace("\n", "\r\n").encode())
+    p.select("--global")
+    p.run("claude")
+    assert p.sends[0][0] == "POST"
+    assert p.sends[0][-1]["source_updated_at"] == "2026-12-29T06:39:20.123456+00:00"
+    assert p.sends[0][-1]["text"].encode() == path.read_bytes()
+    path.write_text(original.replace("14:39:20.123456+08:00", "07:00:00Z"))
+    p.run("claude")
+    assert p.sends[1][0] == "PUT" and p.sends[1][3] == "1"
+    assert p.sends[1][-1]["source_updated_at"] == "2026-12-29T07:00:00+00:00"
+    p.run("claude")
+    assert len(p.sends) == 2
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "",
+        "updated_at: yesterday\n",
+        "updated_at: 2026-12-29T06:39:20\n",
+        "updated_at: 2026-12-29T06:39:20Z\nupdated_at: 2026-12-30T06:39:20Z\n",
+    ],
+)
+def test_unknown_source_time_never_uses_body_file_clock_or_claude_text(pilot, header):
+    p = pilot
+    body = "\nupdated_at: 2026-12-28T01:02:03Z\n"
+    (p.v1 / "summary.md").write_text(header + p.summary + body)
+    p.topic.write_text(body + "\nClaude experiment")
+    p.select("--global")
+    p.run("claude")
+    p.run("codex")
+    assert len(p.sends) == 2
+    assert all("source_updated_at" not in send[-1] for send in p.sends)
+
+
+@pytest.mark.parametrize("prefix", ["# Example\n", f"thread_id: {THREAD}\n"])
+def test_named_markdown_without_a_complete_codex_header_has_no_source_time(pilot, prefix):
+    p = pilot
+    text = prefix + "updated_at: 2026-12-29T07:00:00Z\n"
+    (p.v1 / "summary.md").write_text(text)
+    p.select("--codex", "memories/summary.md")
+    p.run("claude")
+    assert p.sends[0][-1]["text"] == text
+    assert "source_updated_at" not in p.sends[0][-1]
+
+
+def test_legacy_codex_source_gets_one_conditional_timestamp_repair(pilot):
+    p = pilot
+    path = p.v1 / "summary.md"
+    path.write_text("updated_at: 2026-12-29T06:39:20Z\n" + p.summary)
+    p.select("--global")
+    p.run("claude")
+    # Simulate a pre-upgrade receipt and the same bytes indexed without metadata.
+    receipt = next(p.state.glob("note-*.json"))
+    accepted = json.loads(receipt.read_bytes())["accepted"]
+    receipt.write_text(json.dumps({"accepted": accepted}))
+    p.times["res_0"] = None
+    p.override = {"active_version": 2}
+    assert "conflict" in p.run("claude", ok=False)
+    p.override = {"metadata": {"source_updated_at": "2026-12-30T00:00:00Z"}}
+    assert "conflict" in p.run("claude", ok=False)
+    p.override = {}
+    p.status = "processing"
+    assert "pending" in p.run("claude", ok=False)
+    p.status = "succeeded"
+    assert len(p.sends) == 1
+    p.drop = "after"
+    p.run("claude", ok=False)
+    assert p.sends[-1][0] == "PUT" and p.sends[-1][3] == "1"
+    assert p.sends[-1][-1]["text"] == path.read_text()
+    assert p.times["res_0"] == "2026-12-29T06:39:20+00:00"
+    p.run("claude")
+    receipt.unlink()
+    p.times["res_0"] = "2026-12-29T06:39:20Z"
+    p.run("claude")
+    p.run("claude")
+    assert len(p.sends) == 2
+
+
+@pytest.mark.parametrize("disable", [False, True])
+def test_legacy_pending_create_replays_original_before_timestamp_repair(pilot, disable):
+    p = pilot
+    path = p.v1 / "summary.md"
+    path.write_text("updated_at: 2026-12-29T06:39:20Z\n" + p.summary)
+    p.select("--global")
+    p.drop = "before"
+    p.run("claude", ok=False)
+    receipt = next(p.state.glob("note-*.json"))
+    record = json.loads(receipt.read_bytes())
+    pending = record["pending"]
+    body = pending["body"]
+    del body["source_updated_at"]
+    legacy = f"{body['labels'][0]}:0:{pending['sha256']}:{path.name}"
+    pending["key"] = "cross-" + hashlib.sha256(legacy.encode()).hexdigest()
+    assert p.sends[0][2] != pending["key"]
+    receipt.write_text(json.dumps(record))
+    if disable:
+        p.owner("disable")
+        p.select("--global")
+    p.run("claude")
+    assert p.sends[-1][2:] == (pending["key"], None, body)
+    p.run("claude")
+    assert p.sends[-1][0] == "PUT" and p.sends[-1][3] == "1"
+    assert p.times["res_0"] == "2026-12-29T06:39:20+00:00"
+    assert len(p.ops) == 2
+
+
 def test_recent_question_uses_default_recall_and_preserves_server_order(pilot):
     p = pilot
     p.select("--global")
@@ -984,6 +1151,11 @@ def test_recent_question_uses_default_recall_and_preserves_server_order(pilot):
     user = p.sends[0][1].split("/")[3]
     assert re.fullmatch(r"[0-9a-f]{16}-codex", user)
     assert p.queries == [{"user_id": user, "query": question, "include": {"chunks": True}}]
+    p.reads.clear()
+    assert p.run("claude", "lookup", question) == out
+    assert len(p.sends) == 2 and len(p.reads) == 3  # One list and two citation rechecks.
+    handle = re.findall(r"open ([a-f0-9]{24})", out)[-1]
+    assert "Newer note." in p.run("claude", "open", handle)
 
 
 def test_retired_recent_command_never_reads_or_writes_oam(pilot):
@@ -1025,3 +1197,167 @@ def test_global_direct_disambiguates_only_exact_approved_paths(pilot):
         assert "ambiguous" in p.run("codex", "direct", str(denied), ok=False)
     assert "ambiguous" in p.run("claude", "direct", str(second), ok=False)
     assert not p.public_auth and not p.reads and not p.sends and not p.queries
+
+
+@pytest.fixture
+def dated_notes(pilot):
+    p = pilot
+    p.scope = "/library/open-agent-memory"
+    p.question = "what's the recent codex memory on open-agent-memory"
+    p.latest = ("claude", "lookup", "--latest", "open-agent-memory")
+    p.select("--global")
+    for name, number, cwd, day, text in (
+        ("summary", 1, p.scope, 27, "Earlier note."),
+        ("z", 2, p.scope, 29, "Newer note."),
+        ("zz", 3, "/library/another", 30, "Different project."),
+    ):
+        (p.v1 / f"{name}.md").write_text(
+            f"thread_id: 65e1070d-0427-4a29-97f2-c68e9606392{number}\n"
+            f"updated_at: 2026-12-{day}T12:00:00Z\ncwd: {cwd}\n\n{text}"
+        )
+    p.diagnostics = {"resource_order": {"status": "ok", "dated": 2, "undated": 0}}
+    p.items = [
+        dict(
+            item(text, source=rid),
+            time_evidence=[{"role": "updated", "at": f"2026-12-{day}T12:00:00Z"}],
+        )
+        for rid, text, day in (("res_1", "Newer note.", 29), ("res_0", "Earlier note.", 27))
+    ]
+    return p
+
+
+def test_latest_scopes_sync_and_reuses_labels_and_receipts(dated_notes):
+    p = dated_notes
+    out = p.run(*p.latest, stdin=p.question + "\n")
+    assert out.index("Newer note.") < out.index("Earlier note.")
+    assert "2026-12-29T12:00:00+00:00" in out and p.scope in out
+    assert len(p.sends) == 2 and all(p.scope in s[-1]["text"] for s in p.sends)
+    series = "series:" + hashlib.sha256(p.scope.encode()).hexdigest()
+    user = p.sends[0][1].split("/")[3]
+    assert p.queries == [
+        {
+            "user_id": user,
+            "query": p.question,
+            "include": {"chunks": True},
+            "order_by": "source_updated_at_desc",
+            "resource_labels": [series],
+        }
+    ]
+    assert all(series in row["labels"] for row in p.rows.values())
+    updates = len(p.label_updates)
+    assert p.run(*p.latest, p.question) == out
+    assert len(p.queries) == 2 and len(p.sends) == 2 and len(p.label_updates) == updates
+    ref = re.findall(r"open ([a-f0-9]{24})", out)[0]
+    assert "Newer note." in p.run("claude", "open", ref)
+
+
+def test_latest_adds_labels_to_existing_notes_without_replacement(dated_notes):
+    p = dated_notes
+    p.run("claude")
+    row = next(iter(p.rows.values()))
+    row["labels"].append("keep")
+    before = row["labels"].copy()
+    p.override = {"labels": before}
+    assert "label" in p.run(*p.latest, p.question, ok=False)
+    assert len(p.queries) == 1
+    p.override = {}
+    assert "Newer note." in p.run(*p.latest, p.question)
+    assert row["labels"] == [*before, "series:" + hashlib.sha256(p.scope.encode()).hexdigest()]
+    assert len(p.ops) == len(p.sends) == 3
+
+
+def test_replacing_a_dated_note_keeps_project_and_unrelated_labels(dated_notes):
+    p = dated_notes
+    p.run(*p.latest, p.question)
+    key = next(k for k, row in p.rows.items() if row["resource_id"] == "res_1")
+    p.rows[key]["labels"].append("keep")
+    before = p.rows[key]["labels"].copy()
+    path = p.v1 / "z.md"
+    path.write_text(path.read_text() + " Revised.")
+    p.items[0]["citations"][0]["source_version"] = 2
+    p.run("claude")
+    assert p.rows[key]["active_version"] == 2
+    assert p.rows[key]["labels"] == before
+    assert "Newer note." in p.run(*p.latest, p.question)
+    assert p.rows[key]["labels"] == before
+
+
+def test_latest_requires_exact_unique_project_and_known_dates(dated_notes):
+    p = dated_notes
+    path = p.v1 / "zz.md"
+    path.write_text(path.read_text().replace("/library/another", "/other/open-agent-memory"))
+    for name in ("open-agent-memory", "open-agent", "/library/../library/open-agent-memory"):
+        assert "project" in p.run("claude", "lookup", "--latest", name, p.question, ok=False)
+    assert "undated" in p.run(
+        "codex", "lookup", "--latest", p.claude.parent.name, QUESTION, ok=False
+    )
+    assert not p.sends and not p.queries
+    assert "Newer note." in p.run("claude", "lookup", "--latest", p.scope, p.question)
+    path = p.v1 / "z.md"
+    path.write_text(path.read_text().replace("updated_at:", "unknown:"))
+    assert "undated" in p.run("claude", "lookup", "--latest", p.scope, p.question, ok=False)
+    assert len(p.queries) == 1
+
+
+@pytest.mark.parametrize(
+    "failure", ["older", "invalid", "date", "missing", "partial", "budget", "pending", "stale"]
+)
+def test_latest_never_promotes_an_older_passage(dated_notes, failure):
+    p = dated_notes
+    if failure == "older":
+        p.items.reverse()
+    elif failure == "invalid":
+        p.items[0]["text"] = "Unapproved."
+    elif failure == "date":
+        p.items[0]["time_evidence"] = []
+    elif failure == "missing":
+        p.diagnostics["resource_order"]["dated"] = 1
+    elif failure == "partial":
+        p.diagnostics["partial"] = True
+    elif failure == "budget":
+        p.diagnostics["resource_order"]["status"] = "budget"
+        p.items = []
+    elif failure == "pending":
+        p.status = "processing"
+    elif failure == "stale":
+
+        def change():
+            next(row for row in p.rows.values() if row["resource_id"] == "res_1")[
+                "active_version"
+            ] = 2
+
+        p.on_recall = change
+    out = p.run(*p.latest, p.question, ok=False)
+    assert "Earlier note." not in out and "Newer note." not in out
+    assert len(p.queries) == (0 if failure == "pending" else 1)
+
+
+def test_latest_refuses_unsupported_server_before_any_write(dated_notes):
+    p = dated_notes
+    p.ordered = False
+    assert "unsupported" in p.run(*p.latest, p.question, ok=False)
+    assert not (p.sends or p.label_updates or p.queries)
+    assert "Newer note." in p.run("claude")
+    assert len(p.queries) == 1 and "order_by" not in p.queries[0]
+
+
+def test_latest_rejection_never_falls_back_to_ranked_search(dated_notes):
+    p = dated_notes
+    p.http = 422
+    assert "unavailable" in p.run(*p.latest, p.question, ok=False)
+    assert len(p.queries) == 1 and p.queries[0]["query"] == p.question
+
+
+def test_latest_reports_only_older_omissions_and_checks_label_after_recall(dated_notes):
+    p = dated_notes
+    p.items.pop()
+    p.diagnostics["context_budget"] = {"omitted_ids": ["older"]}
+    out = p.run(*p.latest, p.question)
+    assert "Newer note." in out and out.count("omitted") == 1
+
+    def revoke():
+        row = next(row for row in p.rows.values() if row["resource_id"] == "res_1")
+        row["labels"] = [row["labels"][0]]
+
+    p.on_recall = revoke
+    assert "label" in p.run(*p.latest, p.question, ok=False)

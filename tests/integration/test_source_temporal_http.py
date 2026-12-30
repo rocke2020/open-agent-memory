@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 
 import httpx
 import psycopg
@@ -438,3 +439,190 @@ async def test_public_failure_records_only_safe_owned_model_error_text(
     else:
         assert "error_detail" not in stage
         assert "private-http-credential" not in result.text
+
+
+async def test_source_update_order_precedes_limits_and_preserves_the_first_document(
+    temporal_client,
+):
+    client, app, config, dsn, _ = temporal_client
+    models = SyntheticIndexModels()
+    app.state.runtime.models = models
+    labels = ["series:builds", "report"]
+    features = (await client.get("/v1/capabilities")).json()["features"]
+    assert features["resource_update_order"] is True
+
+    async def publish(key, text, stamp, tags=labels, previous=None):
+        doc = {
+            "input_type": "document",
+            "indexing_mode": "light",
+            "title": key,
+            "text": text,
+            "labels": tags,
+            "source_updated_at": stamp,
+        }
+        path = "/v1/users/scope/resources"
+        headers = {"Idempotency-Key": key}
+        if previous:
+            doc["user_id"] = "scope"
+            headers["If-Match"] = "1"
+            response = await client.put(f"{path}/{previous}", json=doc, headers=headers)
+        else:
+            response = await client.post(path, json=doc, headers=headers)
+        assert response.status_code == 202, response.text
+        assert process(config, dsn, models)
+        return response.json()["source_id"]
+
+    winner = await publish("winner", "Iris verified " + "jade " * 200, "2026-12-29T14:39:20+08:00")
+    other = await publish("earlier", "Report earlier review.", "2026-12-29T06:08:20Z")
+    await publish("tie", "Report also earlier.", "2026-12-29T06:08:20Z")
+    await publish(
+        "wrong-label", "Latest report outside series.", "2026-12-31T12:00:00Z", ["report"]
+    )
+    await publish("no-report", "Other series member.", "2026-12-30T00:00:00Z", ["series:builds"])
+    await publish("undated", "Undated report.", None)
+    withdrawn = await publish("prior", "Obsolete report.", "2027-01-01T00:00:00Z")
+    await publish("revised", "Revised report.", "2026-12-01T01:00:00Z", previous=withdrawn)
+    body = {
+        "user_id": "scope",
+        "query": "Latest report",
+        "order_by": "source_updated_at_desc",
+        "resource_labels": labels,
+    }
+    previous_batches = len(models.embedding_batches)
+    for mode in ("fast", "normal", "deep"):
+        response = await client.post(
+            "/v1/recall",
+            json={
+                **body,
+                "recall_level": mode,
+                "overrides": {"channel_candidates": 1, "max_results": 1},
+            },
+        )
+        assert response.status_code == 200, response.text
+        result = response.json()
+        (first,) = result["items"]
+        assert first["citations"][0]["source_id"] == winner
+        assert "Iris verified" in result["context"] and "Obsolete" not in result["context"]
+        assert result["diagnostics"]["resource_order"]["dated"] == 4
+        assert result["diagnostics"]["resource_order"]["undated"] == 1
+        assert result["diagnostics"]["generative_calls"] == 0
+
+        (updated,) = (t["at"] for t in first["time_evidence"] if t["role"] == "updated")
+        assert datetime.fromisoformat(updated) == datetime.fromisoformat("2026-12-29T06:39:20Z")
+        assert "2026-12-29T06:39:20" in result["context"]
+    ordered = (await client.post("/v1/recall", json=body)).json()
+    ids = [item["citations"][0]["source_id"] for item in ordered["items"]]
+    assert ids[0] == winner and ids[1:3] == sorted(ids[1:3]) and other in ids[1:3]
+    assert len(ids) == len(set(ids)) == 4 and ids[-1] == withdrawn
+    assert ordered["items"][-1]["citations"][0]["source_version"] == 2
+    trace = await client.get(f"/v1/users/scope/debug/traces/{ordered['trace_id']}")
+    assert trace.status_code == 200, trace.text
+    assert trace.json()["result"]["items"] == ordered["items"]
+    assert trace.json()["decisions"]["result_ids"][0] == ordered["items"][0]["unit_id"]
+    replay = await client.post(
+        "/v1/users/scope/replays",
+        json={"trace_id": ordered["trace_id"], "mode": "reassemble_recorded"},
+    )
+    assert replay.json()["status"] == "exact"
+    for extra, reason in (
+        ({"resource_labels": ["missing"]}, "empty"),
+        ({"overrides": {"context_max_tokens": 90}}, "budget"),
+    ):
+        response = await client.post("/v1/recall", json={**body, **extra})
+        assert response.status_code == 200, response.text
+        result = response.json()
+        assert result["items"] == [] and result["context"] == ""
+        assert result["diagnostics"]["resource_order"]["status"] == reason
+    assert len(models.embedding_batches) == previous_batches
+    denied = await client.post("/v1/recall", json={**body, "user_id": "someone-else"})
+    assert denied.status_code == 404
+
+
+async def test_ordered_readiness_only_counts_resources_in_the_requested_scope(temporal_client):
+    client, app, config, dsn, _ = temporal_client
+    models = SyntheticIndexModels()
+    app.state.runtime.models = models
+    body = {
+        "user_id": "scope",
+        "query": "Latest build",
+        "order_by": "source_updated_at_desc",
+    }
+
+    async def readiness(labels=None):
+        extra = {"resource_labels": labels} if labels else {}
+        result = await client.post("/v1/recall", json={**body, **extra})
+        assert result.status_code == 200, result.text
+        return result.json()["diagnostics"]
+
+    async def publish(key, labels):
+        result = await client.post(
+            "/v1/users/scope/resources",
+            headers={"Idempotency-Key": key},
+            json={
+                "input_type": "document",
+                "indexing_mode": "light",
+                "title": key,
+                "text": key,
+                "labels": labels,
+                "source_updated_at": "2026-12-29T01:00:00Z",
+            },
+        )
+        assert result.status_code == 202, result.text
+
+    await publish("Ready build", ["build", "stable"])
+    assert process(config, dsn, models)
+    pending = await client.post(
+        "/v1/retain", json=interaction(), headers={"Idempotency-Key": "history"}
+    )
+    assert pending.status_code == 202, pending.text
+    assert (await readiness())["readiness"] == "ready"
+    await publish("Pending build", ["build"])
+    assert (await readiness())["readiness"] == "pending"
+    assert (await readiness(["build"]))["partial"] is True
+    scoped = await readiness(["build", "stable"])
+    assert scoped["resource_order"]["dated"] == 1
+    assert scoped["readiness"] == "ready"
+    assert scoped["partial"] is False
+
+
+async def test_ordered_partial_file_is_visible_only_in_matching_scope(temporal_client):
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    client, app, config, dsn, _ = temporal_client
+    models = SyntheticIndexModels()
+    app.state.runtime.models = models
+    original = BytesIO()
+    media = "application/vnd.oasis.opendocument.graphics"
+    with ZipFile(original, "w") as archive:
+        archive.writestr("mimetype", media)
+        archive.writestr(
+            "content.xml",
+            '<root xmlns:d="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0">'
+            "<d:page><d:rect/><p>Build notes</p></d:page></root>",
+        )
+    resource = await client.post(
+        "/v1/users/scope/resources",
+        headers={"Idempotency-Key": "drawing"},
+        data={
+            "metadata": json.dumps(
+                {
+                    "input_type": "document",
+                    "title": "Drawing",
+                    "indexing_mode": "light",
+                    "labels": ["drawing"],
+                    "source_updated_at": "2026-12-29T00:00:00Z",
+                }
+            )
+        },
+        files={"original": ("note.odg", original.getvalue(), media)},
+    )
+    assert resource.status_code == 202, resource.text
+    assert process(config, dsn, models)
+    body = {"user_id": "scope", "query": "Latest notes", "order_by": "source_updated_at_desc"}
+    other = await client.post("/v1/recall", json={**body, "resource_labels": ["other"]})
+    assert other.status_code == 200 and other.json()["diagnostics"]["partial"] is False
+    assert (await client.post("/v1/recall", json=body)).status_code == 503
+    result = await client.post("/v1/recall", json={**body, "allow_partial": True})
+    assert result.status_code == 200 and "Build notes" in result.json()["context"]
+    assert result.json()["diagnostics"]["partial"] is True
