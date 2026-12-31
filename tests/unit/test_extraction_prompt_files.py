@@ -30,6 +30,11 @@ def test_grouped_extraction_instructions_and_claims(causal):
         extraction_system(config, with_references=True),
         group_system(config),
     ):
+        # The assistant record uses the quote, whereas user records use the claim.
+        assert "each fact" in instructions.lower() and "name or relationship" in instructions
+        assert "speaker" in instructions and "subject and claim" in instructions
+        assert "verbatim and contiguous" in instructions
+        assert "Assistant facts store only the quote" in instructions
         # Multiple newly named subjects can appear before any prior facts exist.
         assert instructions.count("TWO entity_aliases") == 1
         assert "separate handles per pair" in instructions

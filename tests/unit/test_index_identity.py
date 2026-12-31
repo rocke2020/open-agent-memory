@@ -455,6 +455,8 @@ def test_selective_extraction_with_aliases_invalidates_prior_checkpoints(monkeyp
         "oam-source-fact-insight-v91",
         "oam-source-fact-insight-v92",
         "oam-source-fact-insight-v93",
+        "oam-source-fact-insight-v94",
+        "oam-source-fact-insight-v95",
     ):
         monkeypatch.setattr(identity, "INDEX_RECIPE", previous)
         assert identity.index_generation(config, {}) != current
