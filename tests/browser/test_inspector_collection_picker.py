@@ -10,7 +10,8 @@ from test_inspector_ui import WEB, QuietHandler, playwright
 
 
 @pytest.fixture
-def inspector(tmp_path):
+def inspector(tmp_path, request):
+    browser_args = getattr(request, "param", [])
     (tmp_path / "ui").symlink_to(WEB, target_is_directory=True)
     with ThreadingHTTPServer(
         ("127.0.0.1", 0), partial(QuietHandler, directory=str(tmp_path))
@@ -18,7 +19,10 @@ def inspector(tmp_path):
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            with playwright.sync_playwright() as api, api.chromium.launch(headless=True) as browser:
+            with (
+                playwright.sync_playwright() as api,
+                api.chromium.launch(headless=True, args=browser_args) as browser,
+            ):
                 page = browser.new_page(locale="en-US")
                 page.set_default_timeout(2000)
                 # The API serves the Inspector shell at bookmarked collection URLs too.
@@ -247,6 +251,65 @@ def test_empty_local_picker_explains_how_collections_appear(inspector):
     page.goto(url)
     page.get_by_text("No memory collections yet.", exact=True).wait_for()
     assert not page.get_by_role("button", name="Load more collections").is_visible()
+
+
+@pytest.mark.parametrize(
+    ("inspector", "initial_opacity"),
+    [
+        pytest.param([], "0", id="mouse"),
+        # Blink pointer types 6 = coarse (2) and fine (4), with a mouse as the primary pointer.
+        pytest.param(["--blink-settings=availablePointerTypes=6"], "1", id="hybrid"),
+    ],
+    indirect=["inspector"],
+)
+def test_copy_full_collection_name_keeps_picker_and_selection(inspector, initial_opacity):
+    page, url = inspector
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    name = "project-" + "0123456789" * 8 + "-end"
+    items = [{"user_id": user, "last_write_at": None} for user in ("alice", name)]
+    page.route("**/v1/capabilities", lambda route: route.fulfill(json=capabilities("none")))
+    page.route(
+        "**/v1/users?**",
+        lambda route: route.fulfill(json={"items": items, "total": 2, "limit": 50, "offset": 0}),
+    )
+    page.route("**/v1/users/*/**", lambda route: route.fulfill(json={"items": [], "total": 0}))
+    page.goto(url)
+    alice = page.get_by_role("button", name="alice", exact=True)
+    row = page.get_by_role("listitem").filter(has=alice)
+    copy = row.get_by_role("button", name="Copy name", exact=True)
+    playwright.expect(copy).to_have_css("opacity", initial_opacity)
+    alice.hover()
+    playwright.expect(copy).to_have_css("opacity", "1")
+    playwright.expect(copy).to_have_attribute("title", "Copy name")
+    copy.click()
+    row.get_by_text("Copied", exact=True).wait_for()
+    assert page.evaluate("navigator.clipboard.readText()") == "alice"
+    assert page.url == url
+
+    alice.click()
+    page.locator("#switch-collection").wait_for()
+    page.locator("#language").select_option("zh-CN")
+    page.locator("#switch-collection").click()
+    search = page.get_by_role("searchbox")
+    search.fill("project")
+    target = page.get_by_role("button", name=name, exact=True)
+    assert target.locator("span").evaluate("node => node.scrollWidth > node.clientWidth")
+    target.press("Tab")
+    copy = page.get_by_role("button", name="复制名称", exact=True)
+    playwright.expect(copy).to_be_focused()
+    playwright.expect(copy).to_have_css("opacity", "1")
+    assert copy.get_attribute("title") == "复制名称"
+    copy.press("Enter")
+    copy.get_by_text("已复制", exact=True).wait_for()
+    assert page.evaluate("navigator.clipboard.readText()") == name
+    assert search.input_value() == "project"
+    assert urlparse(page.url).path == "/ui/alice"
+
+    page.evaluate("Object.defineProperty(navigator, 'clipboard', {value: undefined})")
+    copy.click()
+    copy.get_by_text("复制失败", exact=True).wait_for()
+    assert search.is_visible()
+    assert page.locator("#switch-collection-label").inner_text() == "alice"
 
 
 def test_switcher_fits_dated_collection_ids_on_one_line(inspector):

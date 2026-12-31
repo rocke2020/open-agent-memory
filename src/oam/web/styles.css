@@ -194,7 +194,7 @@ a:focus-visible {
 }
 
 #collection-switcher {
-  --switcher-width: min(27rem, 100vw - 1.5rem);
+  --switcher-width: min(29rem, 100vw - 1.5rem);
   position: fixed;
   inset: var(--switcher-top, 4rem) auto auto clamp(0.75rem, var(--switcher-left, 0.75rem), calc(100vw - var(--switcher-width) - 0.75rem));
   width: var(--switcher-width);
@@ -384,6 +384,7 @@ main:has(> #workspace:not([hidden])) {
 }
 
 #collection-picker-items {
+  container-type: inline-size;
   list-style: none;
   margin: 0;
   padding: 0;
@@ -394,12 +395,19 @@ main:has(> #workspace:not([hidden])) {
   overflow-y: auto;
 }
 
-#collection-picker-items button {
-  position: relative;
-  display: flex;
+#collection-picker-items li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 1.625rem auto;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 0 0.5rem;
+  column-gap: 0.375rem;
+}
+
+#collection-picker-items .collection-choice {
+  position: relative;
+  grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: subgrid;
+  align-items: center;
   width: 100%;
   min-height: 2.5rem;
   padding: 0.35rem 0.5rem 0.35rem 1.75rem;
@@ -410,11 +418,57 @@ main:has(> #workspace:not([hidden])) {
   outline-offset: -3px;
 }
 
-#collection-picker-items button span {
-  flex: auto;
+#collection-picker-items .collection-copy {
+  position: relative;
+  grid-area: 1 / 2;
+  display: grid;
+  place-items: center;
+  min-height: 1.625rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  outline-offset: -1px;
 }
 
-#collection-picker-items button:is(:hover, :focus-visible) {
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  #collection-picker-items li:not(:hover, :focus-within) .collection-copy {
+    opacity: 0;
+  }
+}
+
+#collection-picker-items .collection-copy:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--text);
+}
+
+.collection-copy output {
+  position: absolute;
+  inset-inline-end: calc(100% + 0.25rem);
+  pointer-events: none;
+}
+
+.collection-copy output:not(:empty) {
+  padding: 0.15rem 0.45rem;
+  border-radius: 0.3rem;
+  background: var(--text);
+  color: var(--surface);
+  white-space: nowrap;
+  font-size: 0.75rem;
+}
+
+@container (width < 27rem) {
+  #collection-picker-items .collection-choice {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 0.5rem;
+    padding-inline-start: 1.5rem;
+    padding-inline-end: 2.25rem;
+  }
+  #collection-picker-items button span { flex: auto; }
+}
+
+#collection-picker-items .collection-choice:is(:hover, :focus-visible) {
   background: var(--background);
   filter: none;
 }
@@ -437,6 +491,7 @@ main:has(> #workspace:not([hidden])) {
 }
 
 #collection-picker-items small {
+  grid-column: 3;
   display: flex;
   align-items: baseline;
   gap: 0.5rem;
@@ -1108,7 +1163,7 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
 .library-view #new-resource { border-radius: .55rem 0 0 .55rem; }
 .library-view #new-resource::before { content: "+"; font-weight: 400; margin-inline-end: .5rem; font-size: 1.12rem; line-height: 1; }
 .library-view #upload-options { border-radius: 0 .55rem .55rem 0; padding: .35rem .5rem; border-inline-start-color: #ffffff60; }
-.library-view svg {
+.library-view svg, .collection-copy svg {
   width: 1.15rem; height: 1.15rem; fill: none; stroke: currentColor; stroke-width: 1.8;
   stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; flex: none;
 }

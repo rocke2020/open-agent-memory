@@ -1267,19 +1267,41 @@
     }
   }
 
+  function copyCollectionName(user) {
+    const feedback = element("output");
+    let timer;
+    const copy = button(undefined, async () => {
+      try {
+        await navigator.clipboard.writeText(user);
+        setText(feedback, msg("Copied"));
+      } catch {
+        setText(feedback, msg("Copy failed"));
+      }
+      clearTimeout(timer);
+      timer = setTimeout(() => setText(feedback, ""), 1800);
+    }, "collection-copy");
+    iconControl(copy, "copy", "Copy name");
+    copy.append(feedback);
+    return copy;
+  }
+
   function collectionRow(item, directory) {
     const row = element("li");
     row.dataset.user = item.user_id;
-    const choice = button(undefined, () => selectCollection(item.user_id, directory));
+    const choice = button(undefined, () => selectCollection(item.user_id, directory), "secondary collection-choice");
     choice.title = item.user_id;
     choice.setAttribute("aria-label", item.user_id);
-    choice.append(element("span", item.user_id));
+    const name = element("span", item.user_id);
+    name.id = `collection-name-${encodeURIComponent(item.user_id)}`;
+    choice.append(name);
     const meta = element("small");
     meta.id = `collection-meta-${encodeURIComponent(item.user_id)}`;
     choice.setAttribute("aria-describedby", meta.id);
     meta.append(element("data", "—"));
     choice.append(meta);
-    row.append(choice);
+    const copy = copyCollectionName(item.user_id);
+    copy.setAttribute("aria-describedby", name.id);
+    row.append(choice, copy);
     if (item.last_write_at) setCollectionTime(row, item.last_write_at);
     else showCollectionCount(row, 0, 0);
     collectionObserver.observe(row);
@@ -3020,6 +3042,7 @@
     partial_failed: "Partial failure", failed_terminal: "Failed", cancelled: "Cancelled",
   };
   const libraryIcons = {
+    copy: "M8 10a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2z M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2",
     search: "M17 17l4 4 M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0",
     clear: "M6 6l12 12 M18 6L6 18",
     expand: "M6 9l6 6 6-6",

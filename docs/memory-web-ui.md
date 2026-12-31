@@ -29,6 +29,8 @@ The sign-in form has no Tenant field. How you choose a collection depends on the
 
 The directory and header switcher show the sum of **Memories from messages** and **Library** items in each collection. Hover over the total to see both counts. Insights and Profile Data are excluded. Counts load as rows come into view. A dash means the count is pending or unavailable.
 
+In either list, choose **Copy name** to copy the full collection ID (`user_id`) without switching collections. The icon appears when you hover over the row or focus it with the keyboard. It stays visible on touchscreens.
+
 The time shows how long ago the collection last received an interaction, Evidence Resource or Profile Data update. Hover over it for the exact timestamp.
 
 You can start with an empty collection. Choose **New collection** beside the search box in the directory or the header switcher. Enter a unique **Collection ID (user_id)** such as `test-bank` and choose **Create**. The Inspector opens its Home view. Choose **Library → Add Resource** to add test material. The collection persists in your tenant and is visible to others with directory access. Creation issues no personal key.
