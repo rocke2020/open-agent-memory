@@ -3492,24 +3492,51 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
         assert profile.json()["failed_inputs"] == (1 if insight_failure else 0)
         assert "brief" in profile.json()["content"]
         assert profile.json()["references"][0]["kind"] == ("fact" if insight_failure else "insight")
-        unchanged = await client.post("/v1/users/scope/profile/refresh", json={})
-        assert unchanged.status_code == 200, unchanged.text
-        assert unchanged.json()["status"] == "unchanged"
+        if not insight_failure:
+            unchanged = await client.post("/v1/users/scope/profile/refresh", json={})
+            assert unchanged.status_code == 200, unchanged.text
+            assert unchanged.json()["status"] == "unchanged"
         assert models.generation_calls.count("profile") == 1
 
         if insight_failure:
             models.fail_profile = True
             failed = await client.post("/v1/users/scope/profile/refresh", json={"mode": "full"})
             assert failed.status_code == 202, failed.text
-            with pytest.raises(ValueError, match="unsupported input"):
-                process_one(config, queue_dsn, content_dsn, models=models, worker_id="bad-profile")
-            profile_operation = f"/v1/users/scope/operations/{failed.json()['operation_id']}"
-            assert (await client.get(profile_operation)).json()["status"] == "partial"
-
             source_operation = await client.get(
                 f"/v1/users/scope/operations/{retained.json()['operation_id']}"
             )
             consolidation = source_operation.json()["stage_state"]["consolidation_operation_id"]
+            with psycopg.connect(dsn) as connection:
+                auto_retry = connection.execute(
+                    "SELECT o.operation_id,w.work_unit_id,w.attempts_remaining "
+                    "FROM operations o JOIN work_units w USING(tenant_id,user_id,operation_id) "
+                    "WHERE o.tenant_id=%s AND o.user_id='scope' "
+                    "AND o.retry_of_operation_id=%s",
+                    (tenant, consolidation),
+                ).fetchall()
+                assert len(auto_retry) == 1
+                auto_operation, auto_work, attempts = auto_retry[0]
+                assert auto_operation.startswith("op_profile_input_")
+                assert attempts == config.retry.max_attempts == 4
+                dependency = connection.execute(
+                    "SELECT dependency_ids FROM work_units WHERE tenant_id=%s AND user_id='scope' "
+                    "AND operation_id=%s AND stage='refresh_profile'",
+                    (tenant, failed.json()["operation_id"]),
+                ).fetchone()
+                assert dependency[0] == [auto_work]
+                connection.execute(
+                    "UPDATE work_units SET attempts_remaining=1 WHERE tenant_id=%s "
+                    "AND user_id='scope' AND work_unit_id=%s",
+                    (tenant, auto_work),
+                )
+            with pytest.raises(ValueError, match="output is not valid JSON"):
+                process_one(
+                    config, queue_dsn, content_dsn, models=models, worker_id="auto-retry-l2"
+                )
+            with pytest.raises(ValueError, match="unsupported input"):
+                process_one(config, queue_dsn, content_dsn, models=models, worker_id="bad-profile")
+            profile_operation = f"/v1/users/scope/operations/{failed.json()['operation_id']}"
+            assert (await client.get(profile_operation)).json()["status"] == "partial"
             recovery = await client.post(
                 f"/v1/users/scope/operations/{consolidation}/retry",
                 headers={"Idempotency-Key": "retry-insight-after-profile-failure"},
@@ -3530,6 +3557,190 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
             assert dirty["freshness"] == "dirty"
             assert dirty["profile_revision"] == profile.json()["profile_revision"]
             assert dirty["content"] == profile.json()["content"]
+
+
+@pytest.mark.parametrize(
+    ("capacity", "stale_batch"), [(1, False), (3, False), (4, False), (4, True)]
+)
+async def test_profile_refresh_retries_eligible_failed_insights_within_queue_limit(
+    core_database, capacity, stale_batch
+):
+    from oam.config import load_config
+    from oam.db.queue_admission import PENDING_ROOTS_SQL
+    from oam.models.runtime import ModelResult, Usage
+    from oam.workers.index_source import process_one
+
+    dsn, tenant, headers = core_database
+    config = load_config(ROOT / "configs/oam.yaml").config
+    queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
+    content_dsn = make_conninfo(dsn, options="-c role=oam_content")
+
+    class RetryModels(SyntheticIndexModels):
+        fail_insight = True
+
+        def generate(self, role, **kwargs):
+            if role == "insights" and self.fail_insight:
+                self.generation_calls.append(role)
+                return ModelResult(
+                    content="synthetic malformed Insight response",
+                    usage=Usage(
+                        input_tokens=20, output_tokens=10, total_tokens=30, coverage="complete"
+                    ),
+                )
+            if role != "profile":
+                return super().generate(role, **kwargs)
+            self.generation_calls.append(role)
+            items = json.loads(kwargs["user"])["inputs"]
+            if "Existing blocks:" in kwargs["system"]:
+                insight = next(item for item in items if item["kind"] == "insight")
+                output = {
+                    "no_change": False,
+                    "edits": [
+                        {
+                            "action": "add",
+                            "text": "- The user prefers concise morning updates [1].",
+                            "support_ids": [insight["id"]],
+                        }
+                    ],
+                }
+            else:
+                support = next((item for item in items if item["kind"] == "insight"), items[0])
+                output = {"content": "- Brief replies [1].", "support_ids": [support["id"]]}
+            return ModelResult(
+                content=json.dumps(output),
+                usage=Usage(
+                    input_tokens=20, output_tokens=10, total_tokens=30, coverage="complete"
+                ),
+            )
+
+    models = RetryModels()
+    app = create_app(ROOT / "configs/oam.yaml")
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "scope")
+        for index, text in enumerate(("I like brief replies.", "Keep morning replies concise.")):
+            retained = await client.post(
+                "/v1/retain",
+                json={
+                    "user_id": "scope",
+                    "input_type": "interaction",
+                    "messages": [
+                        {
+                            "role": "user",
+                            "content": text,
+                            "event_time": "2026-09-29T09:00:00Z",
+                            "learning_eligible": True,
+                        }
+                    ],
+                },
+                headers={"Idempotency-Key": f"retry-input-{index}"},
+            )
+            assert retained.status_code == 202, retained.text
+            assert process_source(
+                config, queue_dsn, content_dsn, models=models, worker_id=f"retry-input-{index}"
+            )
+        with psycopg.connect(dsn) as connection:
+            connection.execute(
+                "UPDATE work_units SET attempts_remaining=1,available_at=clock_timestamp() "
+                "WHERE operation_id IN (SELECT operation_id FROM operations WHERE tenant_id=%s "
+                "AND user_id='scope' AND kind='consolidate')",
+                (tenant,),
+            )
+            consolidation = connection.execute(
+                "SELECT operation_id FROM operations WHERE tenant_id=%s "
+                "AND user_id='scope' AND kind='consolidate'",
+                (tenant,),
+            ).fetchone()[0]
+        with pytest.raises(ValueError, match="output is not valid JSON"):
+            process_one(config, queue_dsn, content_dsn, models=models, worker_id="fail-insight")
+        if stale_batch:
+            with psycopg.connect(dsn) as connection:
+                connection.execute(
+                    "UPDATE work_units SET generation_id='older-generation' "
+                    "WHERE tenant_id=%s AND user_id='scope' AND operation_id=%s "
+                    "AND stage='consolidate_batch'",
+                    (tenant, consolidation),
+                )
+        failed = await client.get("/v1/users/scope/profile")
+        assert failed.status_code == 200, failed.text
+        assert failed.json()["failed_inputs"] == 2
+        assert failed.json()["pending_inputs"] == 2
+
+        models.fail_insight = False
+
+        def set_capacity(limit):
+            app.state.runtime.config = config.model_copy(
+                update={"queue": config.queue.model_copy(update={"max_pending_per_user": limit})}
+            )
+
+        # A shared batch requires two member slots, one linked retry and one Profile.
+        set_capacity(capacity)
+        refresh = "/v1/users/scope/profile/refresh"
+        requested = await client.post(refresh, json={})
+        assert requested.status_code == 202, requested.text
+        if capacity < 4 or stale_batch:
+            with psycopg.connect(dsn) as connection:
+                assert connection.execute(PENDING_ROOTS_SQL, (tenant, "scope")).fetchone() == (1,)
+            assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="fallback")
+            partial = (await client.get("/v1/users/scope/profile")).json()
+            assert partial["freshness"] == "partial" and partial["failed_inputs"] == 2
+            assert partial["references"][0]["kind"] == "fact"
+            unchanged = await client.post(refresh, json={})
+            assert unchanged.status_code == 200, unchanged.text
+            assert unchanged.json()["status"] == "unchanged"
+            if stale_batch:
+                return
+            set_capacity(4)
+            requested = await client.post(refresh, json={})
+            assert requested.status_code == 202, requested.text
+
+        again = await client.post(refresh, json={})
+        assert again.status_code == 202, again.text
+        assert again.json()["operation_id"] == requested.json()["operation_id"]
+        with psycopg.connect(dsn) as connection:
+            assert connection.execute(PENDING_ROOTS_SQL, (tenant, "scope")).fetchone() == (4,)
+            retry_rows = connection.execute(
+                "SELECT o.operation_id,w.work_unit_id,w.attempts_remaining "
+                "FROM operations o JOIN work_units w USING(tenant_id,user_id,operation_id) "
+                "WHERE o.tenant_id=%s AND o.user_id='scope' AND o.retry_of_operation_id=%s",
+                (tenant, consolidation),
+            ).fetchall()
+            assert len(retry_rows) == 1
+            retry_operation, retry_work, attempts_remaining = retry_rows[0]
+            assert attempts_remaining == config.retry.max_attempts == 4
+            retry_generation = connection.execute(
+                "SELECT generation_id FROM work_units WHERE tenant_id=%s AND user_id='scope' "
+                "AND work_unit_id=%s",
+                (tenant, retry_work),
+            ).fetchone()[0]
+            current_generation = connection.execute(
+                "SELECT index_generation_id FROM users WHERE tenant_id=%s AND user_id='scope'",
+                (tenant,),
+            ).fetchone()[0]
+            assert retry_generation == current_generation
+            dependency = connection.execute(
+                "SELECT dependency_ids FROM work_units WHERE tenant_id=%s AND user_id='scope' "
+                "AND operation_id=%s AND stage='refresh_profile'",
+                (tenant, requested.json()["operation_id"]),
+            ).fetchone()
+            assert dependency[0] == [retry_work]
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="retry-l2")
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="retry-profile")
+        retried = await client.get(f"/v1/users/scope/operations/{retry_operation}")
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["status"] == "succeeded"
+        assert retried.json()["readiness"]["insights_ready"] is True
+        profile = await client.get("/v1/users/scope/profile")
+        assert profile.status_code == 200, profile.text
+        assert profile.json()["freshness"] == "current"
+        assert profile.json()["failed_inputs"] == 0
+        assert profile.json()["pending_inputs"] == 0
+        assert any(ref["kind"] == "insight" for ref in profile.json()["references"])
+        assert models.generation_calls.count("profile") == (2 if capacity < 4 else 1)
 
 
 @pytest.mark.parametrize(

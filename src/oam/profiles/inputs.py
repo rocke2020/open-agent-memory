@@ -203,6 +203,7 @@ class ProfileInputs:
     stored_support_inputs: list[dict[str, Any]] = dataclass_field(default_factory=list)
     manifest: dict[str, Any] = dataclass_field(default_factory=dict)
     truncated_memory_ids: set[str] = dataclass_field(default_factory=set)
+    failed_source_ids: tuple[str, ...] = ()
 
 
 def _identity(payload: dict[str, Any]) -> bytes:
@@ -531,6 +532,9 @@ def load_profile_inputs(
         blocked_inputs=sum(row["coverage_state"] == "blocked" for row in pending),
         waiting_source_ids=tuple(
             row["source_id"] for row in pending if row["coverage_state"] in {"pending", "blocked"}
+        ),
+        failed_source_ids=tuple(
+            row["source_id"] for row in pending if row["coverage_state"] == "failed"
         ),
         policy_epoch=state["policy_epoch"],
         prompt_inputs=prompt_inputs,

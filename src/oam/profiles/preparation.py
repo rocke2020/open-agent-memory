@@ -3,7 +3,9 @@
 import hashlib
 import secrets
 
+from oam.db.queue_admission import QueueAdmissionFull
 from oam.operations.repository import (
+    OperationNotFound,
     OperationNotRetryable,
     OperationRepository,
     RetryRequiresPlanning,
@@ -64,35 +66,54 @@ class InputsPreparationUnavailable(RuntimeError):
 
 
 def prepare_profile_dependencies(
-    connection, authority, config, source_ids: tuple[str, ...]
+    connection,
+    authority,
+    config,
+    source_ids: tuple[str, ...],
+    *,
+    failed_source_ids: tuple[str, ...] = (),
 ) -> list[str]:
     """Reuse active work or retry failed roots once inside the caller's transaction.
 
+    Required sources must become active work or preparation fails. Failed Insight
+    sources are retried when eligible without blocking generation from ready inputs.
     The caller holds the user's admission lock. Existing operation retry owns
     authorization, capacity and unresolved-outcome checks; callers must roll back
     the whole preparation transaction if any required source cannot proceed.
     """
-    if not source_ids:
+    required = set(source_ids)
+    failed = set(failed_source_ids)
+    targets = sorted(required | failed)
+    if not targets:
         return []
-    source_ids = tuple(sorted(set(source_ids)))
-    parameters = (authority.tenant_id, authority.user_id, list(source_ids))
+    parameters = (authority.tenant_id, authority.user_id, targets)
     rows = connection.execute(_INPUT_WORK_SQL, parameters).fetchall()
     active_sources = {
         row[0]
         for row in rows
         if row[2] in {"accepted", "running"} and row[4] in {"queued", "running", "retry_wait"}
     }
-    retry_ids = {
-        row[1]
-        for row in rows
-        if row[0] not in active_sources
-        and row[2] in {"partial_failed", "failed_terminal", "cancelled"}
-        and row[4] in {"failed_terminal", "cancelled"}
-        and row[5] is None
-        and not row[6]
-        and row[7]
-    }
-    for operation_id in sorted(retry_ids):
+
+    def retryable(sources: set[str]) -> set[str]:
+        return {
+            row[1]
+            for row in rows
+            if row[0] in sources
+            and row[0] not in active_sources
+            and row[2] in {"partial_failed", "failed_terminal", "cancelled"}
+            and row[4] in {"failed_terminal", "cancelled"}
+            and row[5] is None
+            and not row[6]
+            and row[7]
+        }
+
+    def retry_operation(operation_id: str, *, strict: bool) -> None:
+        limit = config.queue.max_pending_per_user
+        if not strict:
+            # Optional work must leave one slot for the Profile being admitted.
+            limit -= 1
+            if not limit:
+                return
         retry_key = "profile-input:" + operation_id
         try:
             OperationRepository().retry(
@@ -103,18 +124,34 @@ def prepare_profile_dependencies(
                 idempotency_key=retry_key,
                 request_hash=hashlib.sha256(retry_key.encode()).digest(),
                 attempts_remaining=config.retry.max_attempts,
-                max_pending_per_user=config.queue.max_pending_per_user,
+                max_pending_per_user=limit,
             )
-        except (OperationNotRetryable, RetryRequiresPlanning, RetryRequiresReconciliation) as error:
-            raise InputsPreparationUnavailable(operation_id) from error
-    if retry_ids:
+        except QueueAdmissionFull:
+            if strict:
+                raise
+        except (
+            OperationNotFound,
+            OperationNotRetryable,
+            RetryRequiresPlanning,
+            RetryRequiresReconciliation,
+        ) as error:
+            if strict:
+                raise InputsPreparationUnavailable(operation_id) from error
+
+    required_retries = retryable(required)
+    failed_retries = retryable(failed) - required_retries
+    for operation_id in sorted(required_retries):
+        retry_operation(operation_id, strict=True)
+    for operation_id in sorted(failed_retries):
+        retry_operation(operation_id, strict=False)
+    if required_retries or failed_retries:
         rows = connection.execute(_INPUT_WORK_SQL, parameters).fetchall()
     active = [
         row
         for row in rows
         if row[2] in {"accepted", "running"} and row[4] in {"queued", "running", "retry_wait"}
     ]
-    if {row[0] for row in active} != set(source_ids):
+    if not required.issubset(row[0] for row in active):
         raise InputsPreparationUnavailable("Some Profile inputs require operator attention")
     dependencies = sorted({row[3] for row in active})
     connection.execute(

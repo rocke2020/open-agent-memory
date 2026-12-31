@@ -819,7 +819,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert detail.locator(".profile-content").is_visible()
                 assert page.locator("#refresh-profile").is_enabled()
                 assert "Refresh profile" in page.locator("#refresh-profile").inner_text()
-                assert summary.get_by_text("Some inputs unavailable", exact=True).is_visible()
+                assert summary.get_by_text("Up to date", exact=True).is_visible()
+                assert summary.get_by_text("Some inputs unavailable", exact=True).count() == 0
                 generation_details.locator("summary").click()
                 assert generation_details.get_by_text(
                     "Failed Insight inputs", exact=True

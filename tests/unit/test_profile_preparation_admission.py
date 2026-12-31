@@ -138,9 +138,11 @@ def test_named_registry_instruction_survives_retraction_and_explicit_reset(monke
     )
 
 
-@pytest.mark.parametrize("existing_profile", [False, True])
-def test_refresh_prepares_pending_inputs_without_requiring_failed_insights(
-    monkeypatch, existing_profile
+@pytest.mark.parametrize(
+    ("existing_profile", "retry_started"), [(False, False), (True, False), (True, True)]
+)
+def test_refresh_prepares_pending_inputs_and_optional_failed_insights(
+    monkeypatch, existing_profile, retry_started
 ):
     config = load_config(Path(__file__).parents[2] / "configs/oam.yaml").config
     inputs = ProfileInputs(
@@ -156,6 +158,7 @@ def test_refresh_prepares_pending_inputs_without_requiring_failed_insights(
         [],
         set(),
         0,
+        failed_source_ids=("failed",),
     )
     snapshot = None
     if existing_profile:
@@ -213,23 +216,26 @@ def test_refresh_prepares_pending_inputs_without_requiring_failed_insights(
     monkeypatch.setattr(service, "_latest_profile_instruction", lambda *a: None)
     monkeypatch.setattr(service, "require_queue_capacity", lambda *a: None)
 
-    def prepare(connection_arg, authority_arg, config_arg, source_ids):
+    dependencies = ["index-retry", "insight-work"] if not existing_profile else []
+    if retry_started:
+        dependencies.append("l2-retry")
+
+    def prepare(connection_arg, authority_arg, config_arg, source_ids, *, failed_source_ids):
         assert connection_arg is connection and authority_arg is authority
-        prepared.append(source_ids)
-        return ["index-retry", "insight-work"]
+        prepared.append((source_ids, failed_source_ids))
+        return dependencies
 
     monkeypatch.setattr(service, "prepare_profile_dependencies", prepare)
     result = service.ProfileService(config, pool).refresh(authority)
-    if existing_profile:
+    assert prepared == [(inputs.waiting_source_ids, ("failed",))]
+    if not dependencies:
         assert result["status"] == "unchanged"
-        assert not prepared
         return
     assert result["status"] == "accepted"
-    assert prepared == [("pending",)]
     profile_work = next(
         params for query, params in calls if query.startswith("INSERT INTO work_units")
     )
-    assert profile_work[-2] == ["index-retry", "insight-work"]
+    assert profile_work[-2] == dependencies
     assert profile_work[3] == result["operation_id"]
 
 

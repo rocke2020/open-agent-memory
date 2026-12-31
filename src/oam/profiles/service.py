@@ -566,7 +566,7 @@ class ProfileService:
                     OperationRepository().cancel(connection, authority, active[0])
                 elif row is None:
                     row = active
-            if (
+            unchanged_inputs = (
                 snapshot is not None
                 and mode != "full"
                 and snapshot["content"] is not None
@@ -578,7 +578,17 @@ class ProfileService:
                 and not inputs.waiting_source_ids
                 and not _has_pending_delta(snapshot)
                 and not (mode == "incremental" and not snapshot.get("input_manifest"))
-            ):
+            )
+            dependencies: list[str] = []
+            if unchanged_inputs and inputs.failed_source_ids and row is None:
+                dependencies = prepare_profile_dependencies(
+                    connection,
+                    authority,
+                    self.config,
+                    (),
+                    failed_source_ids=inputs.failed_source_ids,
+                )
+            if unchanged_inputs and not dependencies:
                 connection.execute(
                     "UPDATE profile_refresh_policies p SET paused=false "
                     "WHERE p.tenant_id=%s AND p.user_id=%s AND p.profile_id=%s AND NOT EXISTS ("
@@ -634,21 +644,24 @@ class ProfileService:
             ).fetchone()
             if unresolved:
                 raise ProfileRefreshUnresolved("Profile attempt requires reconciliation")
-            require_queue_capacity(
-                connection.cursor(), authority, self.config.queue.max_pending_per_user
-            )
-            dependencies: list[str] = []
-            source_ids = inputs.waiting_source_ids
-            if source_ids:
-                try:
-                    dependencies = prepare_profile_dependencies(
-                        connection, authority, self.config, source_ids
-                    )
-                except InputsPreparationUnavailable as error:
-                    raise ProfileInputsNotReady(str(error)) from error
+            if inputs.waiting_source_ids:
                 require_queue_capacity(
                     connection.cursor(), authority, self.config.queue.max_pending_per_user
                 )
+            if not dependencies and (inputs.waiting_source_ids or inputs.failed_source_ids):
+                try:
+                    dependencies = prepare_profile_dependencies(
+                        connection,
+                        authority,
+                        self.config,
+                        inputs.waiting_source_ids,
+                        failed_source_ids=inputs.failed_source_ids,
+                    )
+                except InputsPreparationUnavailable as error:
+                    raise ProfileInputsNotReady(str(error)) from error
+            require_queue_capacity(
+                connection.cursor(), authority, self.config.queue.max_pending_per_user
+            )
             operation_id = "op_profile_" + secrets.token_hex(12)
             work_id = "work_profile_" + secrets.token_hex(12)
             connection.execute(

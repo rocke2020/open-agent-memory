@@ -6,7 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from oam.auth.credentials import AuthorizedUser
-from oam.operations.repository import RetryRequiresReconciliation
+from oam.operations.repository import OperationNotFound, RetryRequiresReconciliation
 from oam.profiles import preparation
 
 AUTHORITY = AuthorizedUser("key", "tenant", "owner", "user", frozenset({"memory:append"}))
@@ -163,6 +163,61 @@ def test_failed_governance_repair_is_not_retried_as_ordinary_consolidation(monke
     with pytest.raises(preparation.InputsPreparationUnavailable):
         preparation.prepare_profile_dependencies(connection, AUTHORITY, CONFIG, ("source",))
     assert connection.advanced == []
+
+
+def test_failed_insight_sources_retry_once_without_blocking_ready_inputs(monkeypatch):
+    connection = Connection(
+        [
+            work("waiting", "index", "running"),
+            work("retryable", "batch", "failed_terminal"),
+            work("exhausted", "batch", "failed_terminal", has_retry=True),
+        ]
+    )
+    retries = []
+
+    def retry(_self, actual_connection, authority, **kwargs):
+        assert actual_connection is connection and authority is AUTHORITY
+        retries.append(kwargs["original_operation_id"])
+        connection.rows[1] = work("retryable", "batch", "failed_terminal", has_retry=True)
+        connection.rows.append(work("retryable", "retry", "queued", root=False))
+
+    monkeypatch.setattr(preparation.OperationRepository, "retry", retry)
+    dependencies = preparation.prepare_profile_dependencies(
+        connection, AUTHORITY, CONFIG, ("waiting",), failed_source_ids=("retryable", "exhausted")
+    )
+    assert dependencies == ["work_index", "work_retry"]
+    assert retries == ["batch"]
+    assert connection.advanced == dependencies
+
+
+@pytest.mark.parametrize("error", [OperationNotFound, RetryRequiresReconciliation])
+def test_unretryable_failed_insight_is_optional_while_waiting_inputs_remain_required(
+    monkeypatch, error
+):
+    connection = Connection(
+        [
+            work("waiting", "index", "running"),
+            work("failed", "batch", "failed_terminal"),
+        ]
+    )
+
+    def retry(*_args, **_kwargs):
+        raise error("failed")
+
+    monkeypatch.setattr(preparation.OperationRepository, "retry", retry)
+    assert (
+        preparation.prepare_profile_dependencies(
+            connection, AUTHORITY, CONFIG, (), failed_source_ids=("failed",)
+        )
+        == []
+    )
+    assert preparation.prepare_profile_dependencies(
+        connection, AUTHORITY, CONFIG, ("waiting",), failed_source_ids=("failed",)
+    ) == ["work_index"]
+    with pytest.raises(preparation.InputsPreparationUnavailable):
+        preparation.prepare_profile_dependencies(
+            connection, AUTHORITY, CONFIG, ("waiting", "failed")
+        )
 
 
 def test_active_governance_repair_remains_a_profile_dependency(monkeypatch):

@@ -309,13 +309,13 @@ a:focus-visible {
 }
 
 .profile-state[data-freshness="current"],
-.profile-state[data-freshness="uncovered"] {
+.profile-state[data-freshness="uncovered"],
+.profile-state[data-freshness="partial"] {
   color: var(--positive);
 }
 
 .profile-state[data-freshness="dirty"],
 .profile-state[data-freshness="stale"],
-.profile-state[data-freshness="partial"],
 .profile-state[data-freshness="missing"] {
   color: var(--warning);
 }

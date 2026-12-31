@@ -466,6 +466,7 @@ def test_evidence_only_change_does_not_dirty_profile_identity_but_coverage_does(
     pending = load(connection)
     assert pending.pending_inputs == 1
     assert pending.failed_inputs == 0
+    assert pending.failed_source_ids == ()
     assert pending.waiting_source_ids == ("chat_2",)
     assert pending.identity != first.identity
     assert pending.scope_identity != first.scope_identity
@@ -475,6 +476,7 @@ def test_evidence_only_change_does_not_dirty_profile_identity_but_coverage_does(
     assert failed.pending_inputs == 1
     assert failed.failed_inputs == 1
     assert failed.blocked_inputs == 0
+    assert failed.failed_source_ids == ("chat_2",)
     assert failed.waiting_source_ids == ()
     assert failed.identity != pending.identity
     assert failed.scope_identity == pending.scope_identity
@@ -486,6 +488,7 @@ def test_evidence_only_change_does_not_dirty_profile_identity_but_coverage_does(
     blocked = load(connection)
     assert blocked.failed_inputs == 0
     assert blocked.blocked_inputs == 1
+    assert blocked.failed_source_ids == ()
     assert blocked.waiting_source_ids == ("chat_2",)
 
 

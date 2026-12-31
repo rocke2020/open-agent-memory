@@ -2444,7 +2444,7 @@
       current: msg("Up to date"),
       dirty: msg("Out of date"),
       stale: msg("Out of date"),
-      partial: msg("Some inputs unavailable"),
+      partial: msg("Up to date"),
       uncovered: msg("Up to date"),
       missing: profile.profile_revision == null ? msg("Not created") : msg("Needs rebuild"),
     };
