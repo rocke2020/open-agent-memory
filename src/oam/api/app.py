@@ -252,6 +252,14 @@ class EvidenceSearchRequest(BaseModel):
     after: str | None = Field(default=None, min_length=1, max_length=256, pattern=r"^[^\x00]+$")
 
 
+class MemoryCitationsRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    trace_id: str = Field(min_length=1, max_length=256, pattern=r"^[^\x00\s]+$")
+    unit_ids: list[
+        Annotated[str, StringConstraints(min_length=1, max_length=512, pattern=r"^[^\x00\s]+$")]
+    ] = Field(min_length=1, max_length=200)
+
+
 class MemoryLinksRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     unit_ids: list[
@@ -1819,6 +1827,28 @@ def _register_reserved_routes(
         body = recall_input(body)
         return _content_call(
             lambda: _require_runtime(runtime).search(request.state.actor, body.user_id, body)
+        )
+
+    @app.post(
+        "/v1/users/{user_id}/memory-citations",
+        tags=["Recall"],
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {
+                    "application/json": {"schema": MemoryCitationsRequest.model_json_schema()}
+                },
+            }
+        },
+    )
+    async def report_citations(request: Request, user_id: str) -> dict:
+        """Report final-answer citations from one recall without scheduling a refresh."""
+        body = await bounded_json_body(request, MemoryCitationsRequest)
+        return await run_in_threadpool(
+            _content_call,
+            lambda: _require_runtime(runtime).report_citations(
+                request.state.actor, user_id, body.trace_id, body.unit_ids
+            ),
         )
 
     @app.post("/v1/users/{user_id}/search-many", tags=["Recall"])

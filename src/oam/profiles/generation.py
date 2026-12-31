@@ -208,7 +208,7 @@ class ProfileGenerator:
                 selected = rank_profile_candidates(
                     connection, embedding.vectors[0], MAX_PROMPT_UNITS
                 )
-                ranked = load(connection, generation, selected)
+                ranked = load(connection, generation, list(selected))
                 unchanged(inputs, ranked)
                 candidates = ranked.prompt_inputs
         system, _ = profile_system_and_query(instruction, response_schema)

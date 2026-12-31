@@ -110,6 +110,12 @@ An empty result adds nothing to the prompt. If recall fails, exceeds the limit o
 
 The plugin removes inline base64 data URLs from queries, new chat captures and tool argument summaries. Captions and Markdown image alt text remain. A data URL alone triggers no lookup or capture. The host transcript and scheduled documents stay intact.
 
+## Optional memory citation reports
+
+To try citation feedback on a server that supports it, set `plugins.entries.oam-openclaw.config.reportMemoryCitations` to `true`. It defaults to `false`. A user key needs both `memory:read` and `memory:append`. The plugin asks the assistant to use a visible marker such as `[OAM:2]` when the final answer relies on the fact or Insight labeled `[2]` in automatic recall. Plain `[2]`, source labels, passages and Resources receive no credit.
+
+For a successful authorized turn with one unambiguous automatic recall, the plugin sends the trace ID and distinct cited unit IDs to `POST /v1/users/{user_id}/memory-citations`. It skips repeated prompt builds and turns with an additional `memory_search`. Reporting runs independently of normal conversation capture and has no retry queue. A report neither refreshes the Profile nor adds it to a prompt.
+
 ## Response and evidence boundaries
 
 The plugin limits decoded JSON responses to 1,048,576 JavaScript characters while reading the response stream, with a separate byte ceiling of four times that size. Oversized, rejected and cancelled responses close their readers. Recall evidence escapes `&`, `<` and `>` before entering the shared untrusted-memory wrapper used by automatic recall and explicit search. This prevents recalled text from closing that wrapper; it does not make a language model immune to instructions inside evidence.

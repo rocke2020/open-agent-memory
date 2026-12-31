@@ -429,7 +429,13 @@ def load_profile_inputs(
         else:
             by_id = {row["unit_id"]: row for row in profile_units}
             selected_units = [by_id[unit_id] for unit_id in selected_unit_ids if unit_id in by_id]
-        prompt_inputs = _prompt_inputs(cursor, authority, selected_units)
+        # Only a ranked selection can carry the extra candidate for a cutoff comparison.
+        prompt_inputs = _prompt_inputs(
+            cursor,
+            authority,
+            selected_units,
+            limit=MAX_PROMPT_UNITS if selected_unit_ids is None else MAX_PROMPT_UNITS + 1,
+        )
         stored_support_inputs = (
             _prompt_inputs(
                 cursor,

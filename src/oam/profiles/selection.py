@@ -2,11 +2,12 @@
 
 import json
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import Any
 
 from oam.db.eligibility import ELIGIBLE_UNITS
 from oam.profiles.document import profile_data_support
-from oam.profiles.inputs import PROFILE_UNIT_FILTER
+from oam.profiles.inputs import MAX_PROMPT_UNITS, PROFILE_UNIT_FILTER
 from oam.tokens import TokenCounter
 
 PROFILE_PURPOSE = (
@@ -15,20 +16,49 @@ PROFILE_PURPOSE = (
 )
 
 
+MAX_CITATION_DISTANCE_GAP = 0.01
+MIN_CITED_TRACES = 2
+CITATION_COUNT_CAP = 3
+
+
 def rank_profile_candidates(
     connection, vector: tuple[float, ...], limit: int, *, candidate_ids: list[str] | None = None
-) -> list[str]:
+) -> dict[str, float]:
+    """Return cosine distances in semantic order, retaining the deterministic ID tie break."""
     candidate_filter = " AND unit_id = ANY(%s)" if candidate_ids is not None else ""
-    params: tuple[Any, ...] = (json.dumps(vector), limit)
+    params: tuple[Any, ...] = (json.dumps(vector),)
     if candidate_ids is not None:
-        params = (candidate_ids, *params)
-    rows = connection.execute(
-        f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
-        f"SELECT unit_id FROM eligible u WHERE {PROFILE_UNIT_FILTER} "
-        f"{candidate_filter} ORDER BY embedding <=> %s::vector, unit_id LIMIT %s",
-        params,
-    ).fetchall()
-    return [row[0] for row in rows]
+        params += (candidate_ids,)
+    return dict(
+        connection.execute(
+            f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
+            "SELECT unit_id, embedding <=> %s::vector AS distance FROM eligible u "
+            f"WHERE {PROFILE_UNIT_FILTER} "
+            f"{candidate_filter} ORDER BY distance, unit_id LIMIT %s",
+            (*params, limit),
+        ).fetchall()
+    )
+
+
+def _challenger(
+    candidates: list[dict[str, Any]],
+    last_id: str,
+    distances: dict[str, float],
+    counts: dict[str, int],
+) -> dict[str, Any] | None:
+    for current, next_id in pairwise(distances):
+        if current != last_id:
+            continue
+        uses = min(counts.get(next_id, 0), CITATION_COUNT_CAP)
+        gap = distances[next_id] - distances[last_id]
+        if (
+            0 <= gap <= MAX_CITATION_DISTANCE_GAP
+            and uses >= MIN_CITED_TRACES
+            and uses > counts.get(last_id, 0)
+        ):
+            return next((item for item in candidates if item["id"] == next_id), None)
+        break
+    return None
 
 
 @dataclass(frozen=True)
@@ -38,6 +68,7 @@ class PackedProfileRequest:
     uncovered: int
     memory_tokens: int
     input_tokens: int
+    citation_replaced: bool = False
 
 
 def pack_profile_request(
@@ -50,6 +81,8 @@ def pack_profile_request(
     max_memory_tokens: int,
     counter: TokenCounter,
     response_schema: dict | None = None,
+    distances: dict[str, float] | None = None,
+    citation_counts: dict[str, int] | None = None,
 ) -> PackedProfileRequest:
     selected: list[dict[str, Any]] = []
     model_fields = [
@@ -79,16 +112,13 @@ def pack_profile_request(
             and counter.count(system + user) <= max_input_tokens
         )
 
-    user = serialize(selected)
-    if not fits(selected, user):
-        raise ValueError("Profile required input exceeds request budget")
-    for item in candidates:
-        proposed = serialize([*selected, item])
+    def try_append(prefix, item):
+        proposed = serialize([*prefix, item])
+        if fits([*prefix, item], proposed):
+            return item, proposed
         passages = item.get("source_passages", [])
-        if (
-            not fits([*selected, item], proposed)
-            and any("text" in passage for passage in passages)
-            and not any(p.get("support_kind") == "resource" for p in passages)
+        if any("text" in p for p in passages) and not any(
+            p.get("support_kind") == "resource" for p in passages
         ):
             item = {
                 **item,
@@ -98,17 +128,37 @@ def pack_profile_request(
                 ],
                 "source_passage_text_omitted": True,
             }
-            proposed = serialize([*selected, item])
-        if fits([*selected, item], proposed):
-            selected.append(item)
-            user = proposed
+            proposed = serialize([*prefix, item])
+            if fits([*prefix, item], proposed):
+                return item, proposed
+        return None
+
+    user = serialize(selected)
+    if not fits(selected, user):
+        raise ValueError("Profile required input exceeds request budget")
+    # Hydration can omit a linked Insight. Preserve the original semantic cutoff.
+    baseline = candidates[:MAX_PROMPT_UNITS]
+    if distances and len(distances) > MAX_PROMPT_UNITS:
+        baseline_ids = set(list(distances)[:MAX_PROMPT_UNITS])
+        baseline = [item for item in candidates if item["id"] in baseline_ids]
+    for item in baseline:
+        if result := try_append(selected, item):
+            selected.append(result[0])
+            user = result[1]
+    citation_replaced = False
+    if selected and distances and citation_counts:
+        challenger = _challenger(candidates, selected[-1]["id"], distances, citation_counts)
+        if challenger and (result := try_append(selected[:-1], challenger)):
+            selected[-1], user = result
+            citation_replaced = True
     if not selected and not model_fields:
         raise ValueError("Profile request has no fitting supported evidence")
     memory = json.dumps(selected, ensure_ascii=False, sort_keys=True, default=str)
     return PackedProfileRequest(
         selected,
         user,
-        len(candidates) - len(selected),
+        len(baseline) - len(selected),
         counter.count(memory),
         counter.count(system + user),
+        citation_replaced=citation_replaced,
     )

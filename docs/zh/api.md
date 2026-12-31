@@ -73,6 +73,7 @@ OAM 通过 `conversation_batching_enabled` 选择阈值策略。默认值为 `fa
 | `POST /v1/users/{user_id}/resources` | 接收文本文档、HTTPS URL 或 multipart 原件，要求 `Idempotency-Key`，返回持久 `202` 来源回执 |
 | `POST /v1/users/{user_id}/profile-data` | 接收已注册的 `profile_data_id`、`subtype`、`content`，要求 `Idempotency-Key`，返回 `202` |
 | `POST /v1/recall` | 接收 `user_id` 和 `query`，使用显式或配置的`fast`、`normal` 或 `deep` 预设召回，不生成最终回答 |
+| `POST /v1/users/{user_id}/memory-citations` | 宿主可[上报回答中的引用](#上报记忆引用)，供后续默认画像刷新时选取证据。 |
 | `GET /v1/users/{user_id}/profile` | 读取已保存的默认 `user` 画像正文、引用、发布时间和处理元数据，无需生成 |
 | `GET /v1/users/{user_id}/profile/history` 和 `/profiles/{profile_id}/history` | 使用 `memory:read` 权限按版本从新到旧读取[画像历史](profiles.md#画像历史)。将 `next_after` 作为下一页的 `after`。 |
 | `POST /v1/users/{user_id}/profile/refresh` | 接受 `mode` 与可选 `instruction` 或 `reset_instruction`，返回 `200` 并零调用复用，或返回 `202` 及持久刷新操作 |
@@ -273,6 +274,21 @@ Normal 直接召回可设置 `include.ranked_pages: true`，返回按序排列�
 Fast、Normal 和 Deep 均提供可配置预设。可选 `overrides` 仅在本次请求中覆盖所选预设（`search.fast`、`search.normal` 或 `search.deep`）的指定字段和共享的 `lexical_ranking`、`partial_match_gate`、`adjacent_user_context`、`adjacent_user_context_max_chars`、`causal_graph`、`fact_source_bodies`。省略字段继承配置，支持可空的字段可显式清空。例如 `{"user_id":"alice","query":"What happened last month?","recall_level":"fast","overrides":{"temporal_nodes":300}}` 将 Fast 遍历调至 300 节点并沿用 `max_results: 88`。直接和批量及规划的各子查询继承覆盖，覆盖后的上下文总额在子查询间分配。未知字段、非法值和合并后的非法组合在检索前返回 422。模型、凭据、超时和准入限制由运维控制。Fast 的非 null `fast_graph` 优先于 `overrides.entity_semantic_graph`。`diagnostics.search_config` 记录有效预设和共享覆盖，子查询最终上限取其预算份额。[配置参考](../../configs/README_CN.md#7-时间遍历预算与请求覆盖)
 
 Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的候选评分。各自 `rerank_candidates` 默认为 48，可单次覆盖，null 选择完整的有界融合列表。通过 `allow_partial` 允许评分失败降级时，保留融合相关性，并在 `diagnostics.degraded` 标记 `rerank`。[重排设置](../../configs/README_CN.md#6-来源正文与重排)
+
+### 上报记忆引用
+
+同时拥有 `memory:read` 和 `memory:append` 权限的宿主可以在回答完成后，为每条召回记录上报一次引用。使用召回返回的 `trace_id`，仅上报回答引用的事实或洞察在 `items` 中的 `unit_id`。数字引用按原始数组位置对应，无法确认时跳过。
+
+```http
+POST /v1/users/lin/memory-citations HTTP/1.1
+Content-Type: application/json
+
+{"trace_id":"trace_42","unit_ids":["memory_17","insight_unit_9"]}
+```
+
+以上 ID 仅作示例。每次提交 1–200 个 ID，成功返回 `200` 和 `{"status":"recorded","credited_units":2}`。排序和重复 ID 不影响结果。重复提交同一有效集合返回原回执，不延长有效期。同一记录改报其他有效集合返回 `409`。格式错误返回 `422`。记录不可用、首次上报时内容已过期、引用未返回或失去资格的条目时，整次上报返回 `404`。
+
+去重后的 ID 与上报时间保存在召回记录的元数据中。首次上报需要可读的召回内容。已记录的引用随元数据过期或脱敏而失效。上报不会触发刷新或改变搜索结果。详见[默认画像的引用反馈](profiles.md#引用反馈)。
 
 ### 画像资料与刷新
 

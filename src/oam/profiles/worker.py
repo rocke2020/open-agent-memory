@@ -21,6 +21,7 @@ from oam.db.pools import direct_transaction, worker_content_transaction
 from oam.models.protocols import system_for_generation_input
 from oam.models.runtime import ModelOutputError
 from oam.operations.repository import PROFILE_REFRESH_ID_SQL
+from oam.profiles.citations import citation_counts
 from oam.profiles.delta import (
     INCREMENTAL_SYSTEM,
     build_incremental_document,
@@ -328,6 +329,8 @@ def process_profile_claim(
         if needs_model:
             selection_started = time.monotonic()
             eligible_count = len(inputs.supported)
+            counts: dict[str, int] = {}
+            distances: dict[str, float] = {}
             if eligible_count:
                 prefix = profile_query_prefix(config)
                 model_stage = "embedding"
@@ -341,22 +344,22 @@ def process_profile_claim(
                     with transaction() as connection:
                         bind_user(connection.cursor(), authority)
                         _guard(connection, claim, worker_id)
-                        selected_ids = rank_profile_candidates(
+                        size = eligible_count if candidate_scope is None else len(candidate_scope)
+                        counts = {}
+                        if profile_id == "user" and instruction is None and size > 1:
+                            counts = citation_counts(connection, authority, generation)
+                        distances = rank_profile_candidates(
                             connection,
                             embedding.vectors[0],
-                            MAX_PROMPT_UNITS,
-                            **(
-                                {"candidate_ids": candidate_scope}
-                                if candidate_scope is not None
-                                else {}
-                            ),
+                            MAX_PROMPT_UNITS + int(bool(counts)),
+                            candidate_ids=candidate_scope,
                         )
                         ranked = load_profile_inputs(
                             connection,
                             authority,
                             generation,
                             insights_enabled=config.index.insights_enabled,
-                            selected_unit_ids=selected_ids,
+                            selected_unit_ids=list(distances),
                             include_manifest=True,
                         )
                         if ranked.manifest != inputs.manifest:
@@ -364,15 +367,17 @@ def process_profile_claim(
                         if identity_for(ranked.identity) != target_identity:
                             raise StaleProfileWork("Profile inputs changed during selection")
                         _renew_profile_lease(connection, config, claim, worker_id)
-                    return ranked.prompt_inputs
+                    return ranked.prompt_inputs, distances, counts
 
-                candidates = select_candidates(candidate_ids)
+                candidates, distances, counts = select_candidates(candidate_ids)
             else:
                 candidates = []
 
             def pack_candidates():
                 return pack_profile_request(
                     candidates,
+                    distances=distances,
+                    citation_counts=counts,
                     exact_fields=inputs.exact_fields,
                     instruction=instruction,
                     response_schema=response_schema,
@@ -391,7 +396,7 @@ def process_profile_claim(
                     raise
                 actual_mode, fallback_reason = "full", "incremental_input_budget"
                 system = full_system
-                candidates = select_candidates(None)
+                candidates, distances, counts = select_candidates(None)
                 packed = pack_candidates()
             selected_inputs = packed.inputs
             examined_before = (
@@ -419,6 +424,7 @@ def process_profile_claim(
                         "operation_id": claim.operation_id,
                         "eligible": eligible_count,
                         "candidates": len(candidates),
+                        "citation_replaced": packed.citation_replaced,
                         "selected": len(selected_inputs),
                         "unexamined": input_coverage["unexamined"],
                         "mode": actual_mode,

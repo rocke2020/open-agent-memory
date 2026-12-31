@@ -68,6 +68,12 @@ The worker polls at `profile.schedule_poll_seconds` (30 seconds by default), dis
 
 The automatic interval uses the most recent admission or successful publication. Explicit refresh bypasses it. A terminal Profile failure pauses automatic refresh; a successful explicit refresh resumes it. Configuration changes do not clear this pause or an unresolved provider outcome. Automatic generation waits for unfinished prerequisites. Terminal Insight failures still appear in coverage and allow the Profile to refresh from eligible evidence. A failed refresh preserves prior content while its support remains eligible. Disabling the Profile feature stops automatic scanning and rejects Profile API actions.
 
+### Citation feedback
+
+Hosts can [report memory citations](api.md#reporting-memory-citations) from completed answers. The next refresh of the built-in `user` Profile with default instructions can replace the last fitting fact or Insight with its immediate semantic successor. That successor must fit the same budgets, be within 0.01 cosine distance of the last selected item, and have at least two distinct live reports. Its count must exceed the selected item's count after capping both at three. A tie preserves the original order. The model still chooses which supported claims to write.
+
+Incremental refresh applies this rule only to new, changed or pending evidence. An otherwise unchanged refresh remains unchanged. Named Profiles, custom instructions, exact Profile Data and one-time generation retain their usual behavior. Ordinary recall and Profile reads never award credit. OpenClaw hosts can opt in with [`reportMemoryCitations`](../integrations/openclaw/README.md).
+
 ### Structured output
 
 For a machine-readable answer, pass `response_schema` with a custom instruction. Send this body to `POST /v1/users/lin/profiles/events/refresh` for an existing Profile, or to `POST /v1/users/lin/profile/generate` for a one-time answer.

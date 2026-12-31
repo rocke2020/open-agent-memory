@@ -313,8 +313,9 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
 
     def rank_candidates(*args, **kwargs):
         rank_scopes.append(kwargs.get("candidate_ids"))
-        return ["f"]
+        return {"f": 0.1}
 
+    monkeypatch.setattr(worker, "citation_counts", lambda *_: {})
     monkeypatch.setattr(worker, "rank_profile_candidates", rank_candidates)
 
     def guard(*args):

@@ -14,6 +14,9 @@ const AUTO_RECALL_TIMEOUT_MS = 4_000;
 const TOOL_RECALL_TIMEOUT_MS = 12_000;
 const REMOVE_TIMEOUT_MS = 12_000;
 const CAPTURE_TIMEOUT_MS = 12_000;
+const CITATION_TIMEOUT_MS = 2_000;
+const MAX_CITED_UNITS = 200;
+const CITATION_GUIDANCE = 'When your final answer uses a numbered OAM fact or insight below, cite its header number, e.g. [OAM:2] for [2]. Only cite items you used. Skip these markers if you also use memory_search.';
 const DEFAULT_CONTEXT_TOKENS = 1_024;
 const MAX_RESPONSE_CHARS = 1_048_576;
 const MAX_RESPONSE_BYTES = 4 * MAX_RESPONSE_CHARS;
@@ -58,6 +61,9 @@ function configured(raw, registrationMode) {
   }
   if (raw.captureCronJobs !== undefined && typeof raw.captureCronJobs !== 'boolean') {
     throw new Error('captureCronJobs must be a boolean');
+  }
+  if (raw.reportMemoryCitations !== undefined && typeof raw.reportMemoryCitations !== 'boolean') {
+    throw new Error('reportMemoryCitations must be a boolean');
   }
   for (const route of raw.allowedDirectConversations) {
     if (!route || !['channel', 'chatId', 'senderId'].every((field) => typeof route[field] === 'string' && route[field].trim()) ||
@@ -184,7 +190,40 @@ async function recall(config, query, level, timeout, assertActive, signal) {
   active.throwIfAborted();
   assertActive();
   const context = checkedRecall(result, config.maxContextTokens);
-  return { context, refs: context ? recalledReferences(result.items) : [] };
+  return { context, refs: context ? recalledReferences(result.items) : [], result };
+}
+
+// Compact headers use the original item number even when source passages display first.
+function citationMap({ trace_id, items }, context) {
+  const validId = (value, limit) => typeof value === 'string' && /^[^\0\s]+$/.test(value) && [...value].length <= limit;
+  if (!validId(trace_id, 256)) return;
+  const seen = new Set();
+  const units = new Map();
+  for (const [, number, kind, origin] of context.matchAll(/^\[([^\]\n]+)\] (\w+) (memory|evidence)(?= |$)/gm)) {
+    if (!/^[1-9]\d*$/.test(number) || seen.has(number)) return;
+    const item = items[Number(number) - 1];
+    if (item?.kind !== kind || item.origin !== origin) return;
+    seen.add(number);
+    if (origin === 'memory' && (kind === 'fact' || kind === 'insight') && validId(item.unit_id, 512)) {
+      units.set(number, item.unit_id);
+    }
+  }
+  if (seen.size === items.length && units.size) return { trace_id, units };
+}
+
+async function reportCitations(api, config, { trace_id, units }, content) {
+  const cited = new Set();
+  for (const [, number] of content.matchAll(/\[OAM:([1-9]\d*)\]/g)) {
+    if (units.has(number)) cited.add(units.get(number));
+  }
+  if (!cited.size || cited.size > MAX_CITED_UNITS) return;
+  try {
+    const path = `/v1/users/${encodeURIComponent(config.userId)}/memory-citations`;
+    const receipt = await request(config, path, { trace_id, unit_ids: [...cited] }, CITATION_TIMEOUT_MS);
+    if (receipt?.status !== 'recorded' || receipt.credited_units !== cited.size) throw new Error('invalid receipt');
+  } catch (error) {
+    api.logger.warn(`oam-openclaw: memory citations ${safeError(error)}`);
+  }
 }
 
 function messageText(message) {
@@ -202,6 +241,11 @@ function oamToolResult(message, name) {
   const details = message.details;
   if (TOOL_DISPATCHERS.has(message.toolName) && details?.tool?.name === name &&
       details.tool.id === `openclaw:oam-openclaw:${name}`) return details.result ?? message;
+}
+
+function usedMemoryTool(item, name) {
+  return oamToolResult(item, name) || (item?.role === 'assistant' && Array.isArray(item.content) &&
+    item.content.some(block => block?.type === 'toolCall' && block.name === name));
 }
 
 function attemptedToolsMessage(turn) {
@@ -238,10 +282,7 @@ function controlTurn(messages, content) {
   const message = messages[index];
   if (messageText(message) !== content) return false;
   return message.command === true || message.learning_eligible === false ||
-    messages.slice(index + 1).some((item) =>
-      oamToolResult(item, 'memory_remove') ||
-      (item?.role === 'assistant' && Array.isArray(item.content) &&
-        item.content.some((block) => block?.type === 'toolCall' && block.name === 'memory_remove')));
+    messages.slice(index + 1).some(item => usedMemoryTool(item, 'memory_remove'));
 }
 
 function latestUserMessage(messages, fallbackKey) {
@@ -323,6 +364,13 @@ function turnKey(config, ctx, message) {
   const identity = [config.userId, ctx.channel, ctx.accountId ?? null, ctx.chatId, ctx.senderId,
     ctx.sessionId ?? ctx.sessionKey, message.key];
   return `oam-oc-${sha256(JSON.stringify(identity))}`;
+}
+
+function promptTurnKey(config, ctx, event) {
+  const latest = event.messages?.findLast(item => item?.role === 'user');
+  const currentKey = messageText(latest) === (event.currentUserMessage ?? event.prompt) ? latest.idempotencyKey : undefined;
+  const key = event.currentUserMessageId ?? currentKey ?? (localAgentHookRoute(config, ctx) ? `${ctx.runId}:user` : undefined);
+  return key && turnKey(config, ctx, {key});
 }
 
 async function retain(config, body, key, signal) {
@@ -412,6 +460,7 @@ const plugin = {
     const pendingLocalTurns = new Map();
     const runs = new Map();
     const directReplies = new Map();
+    const citationRuns = new Map();
     const unboundRun = ctx => `unbound:${ctx.runId}`;
     function markRun(ctx, flag) {
       const key = unboundRun(ctx);
@@ -490,12 +539,16 @@ const plugin = {
     }
 
     api.on('before_prompt_build', async (event, ctx) => {
+      const repeated = citationRuns.get(ctx?.runId);
+      if (repeated) repeated.ambiguous = true;
       if (!hookRoute(config, ctx) || !event?.prompt?.trim() || !ctx.toolAuthority?.allows('memory_search') ||
           !ctx.hookInvocation) {
         if (ctx?.runId) pendingLocalTurns.delete(ctx.runId);
         return undefined;
       }
-      const learningEligible = !controlTurn(event.messages, event.currentUserMessage ?? event.prompt);
+      // OpenClaw can prefix prompt with context that is absent from the persisted user message.
+      const currentUserMessage = event.currentUserMessage ?? event.prompt;
+      const learningEligible = !controlTurn(event.messages, currentUserMessage);
       if (localAgentHookRoute(config, ctx)) {
         if (!ctx.runId) return undefined;
         pendingLocalTurns.delete(ctx.runId);
@@ -507,13 +560,25 @@ const plugin = {
       }
       const query = withoutInlineMedia(event.prompt);
       if (!learningEligible || !query.trim()) return undefined;
+      let attempt;
+      if (config.reportMemoryCitations && !repeated && ctx.runId && (ctx.sessionId || ctx.sessionKey)) {
+        // Reserve before awaiting recall. Repeated prompt builds and retried direct turns
+        // cannot establish which trace supplied the final answer's item numbers.
+        const identity = promptTurnKey(config, ctx, event);
+        const prior = [...citationRuns.values()].find(entry => entry.identity === identity);
+        if (prior) prior.ambiguous = true;
+        attempt = { identity, sessionKey: ctx.sessionKey, sessionId: ctx.sessionId,
+          promptHash: sha256(currentUserMessage),
+          ambiguous: Boolean(prior || !identity) };
+        remember(citationRuns, ctx.runId, attempt);
+      }
       const assertActive = () => {
         ctx.toolAuthority.assertActive();
         ctx.hookInvocation.assertActive();
       };
-      let context, refs, failure;
+      let context, refs, failure, result;
       try {
-        ({ context, refs } = await recall(config, query, 'fast', AUTO_RECALL_TIMEOUT_MS, assertActive, ctx.hookInvocation.signal));
+        ({ context, refs, result } = await recall(config, query, 'fast', AUTO_RECALL_TIMEOUT_MS, assertActive, ctx.hookInvocation.signal));
       } catch (error) {
         try { assertActive(); } catch { return undefined; }
         api.logger.warn(`oam-openclaw: automatic recall ${safeError(error)}`);
@@ -525,10 +590,7 @@ const plugin = {
       if ((failure || refs === null || refs?.length) && !canMark) return undefined;
       const notice = canMark && (ctx.sessionId || ctx.sessionKey) && batcher?.takeDeliveryNotice(conversationId(ctx));
       if (failure || refs === null || refs?.length || notice) {
-        const latest = event.messages?.findLast(item => item?.role === 'user');
-        const currentKey = messageText(latest) === (event.currentUserMessage ?? event.prompt) ? latest.idempotencyKey : undefined;
-        const key = event.currentUserMessageId ?? currentKey ?? (localAgentHookRoute(config, ctx) ? `${ctx.runId}:user` : undefined);
-        const identity = key && turnKey(config, ctx, {key});
+        const identity = promptTurnKey(config, ctx, event);
         const run = { ...prior, identity, refs: [...(prior?.refs ?? []), ...(refs ?? [])],
           exclude: Boolean(prior?.exclude || failure || notice || refs === null || !identity ||
             (prior?.identity && prior.identity !== identity)) };
@@ -543,7 +605,11 @@ const plugin = {
           markRun(ctx, 'exclude');
         }
       }
-      const prependContext = [failure, notice, context && memoryContext(context)].filter(Boolean).join('\n\n');
+      if (context && attempt && !attempt.ambiguous && citationRuns.get(ctx.runId) === attempt) {
+        attempt.citations = citationMap(result, context);
+      }
+      const prependContext = [failure, notice, attempt?.citations && CITATION_GUIDANCE,
+        context && memoryContext(context)].filter(Boolean).join('\n\n');
       return prependContext ? { prependContext } : undefined;
     }, { requiresToolAuthority: true });
 
@@ -558,6 +624,8 @@ const plugin = {
     });
 
     api.on('agent_end', async (event, ctx) => {
+      const attempt = citationRuns.get(ctx?.runId);
+      if (attempt) citationRuns.set(ctx.runId, { identity: attempt.identity });
       await cronCapture?.observe(event, ctx);
       const run = runs.get(ctx?.runId);
       runs.delete(ctx?.runId);
@@ -568,20 +636,20 @@ const plugin = {
       if (local && (state?.owner !== true || state.agentId !== ctx.agentId ||
           state.sessionKey !== ctx.sessionKey || state.sessionId !== ctx.sessionId)) return;
       const message = latestUserMessage(event.messages, local ? `${ctx.runId}:user` : undefined);
-      if (!message || (local && sha256(message.content) !== state.promptHash)) return;
+      if (!message) return;
       const content = withoutInlineMedia(message.content);
       if (!content.trim()) return;
       const key = turnKey(config, ctx, message);
       if (capturing.has(key)) return;
       capturing.add(key);
       try {
-        await capture(event, ctx, key, message, content, local, state, run);
+        await capture(event, ctx, key, message, content, local, state, run, attempt);
       } finally {
         capturing.delete(key);
       }
     });
 
-    async function capture(event, ctx, key, message, content, local, state, run) {
+    async function capture(event, ctx, key, message, content, local, state, run, attempt) {
       const messages = [{ role: 'user', content, event_time: message.event_time,
         learning_eligible: message.learning_eligible && (!local || state.learningEligible) }];
       const turn = event.messages.slice(message.index + 1);
@@ -604,6 +672,14 @@ const plugin = {
         api.logger.warn('oam-openclaw: conflicting capture for an existing turn');
         return;
       }
+      if (attempt?.citations && !attempt.ambiguous && attempt.identity === key &&
+          attempt.sessionKey === ctx.sessionKey && attempt.sessionId === ctx.sessionId &&
+          attempt.promptHash === sha256(message.content) && assistant?.learning_eligible &&
+          !message.metadata.steerTargetRunId && !turn.some(item => usedMemoryTool(item, 'memory_search'))) {
+        void reportCitations(api, config, attempt.citations, assistant.content);
+      }
+      // A citation can match the raw turn even when an inbound prefix prevents local capture.
+      if (local && sha256(message.content) !== state.promptHash) return;
       if (!decision) {
         let exclude = run?.exclude || marker?.exclude || (run?.identity && run.identity !== key) ||
           steeredPastEvidence(event.messages, message.index);
@@ -676,6 +752,8 @@ const plugin = {
           },
           async execute(_toolCallId, params, signal) {
             try {
+              const attempt = citationRuns.get(ctx.runId);
+              if (attempt) attempt.ambiguous = true;
               const query = withoutInlineMedia(params?.query?.trim() ?? '');
               if (!query || !['fast', 'normal', 'deep'].includes(params.recall_level ?? 'fast')) {
                 throw new Error('invalid search request');

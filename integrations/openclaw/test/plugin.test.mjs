@@ -2186,3 +2186,194 @@ for (const mode of ['unkeyed', 'untracked media', 'skipped prompt']) test(mode +
   assert.equal(pair[1].learning_eligible, false);
   assert.equal(pair[1].resource_refs, undefined);
 });
+
+const citationUser = { role: 'user', content: 'What did you verify?', timestamp: 123, idempotencyKey: 'check' };
+const citationPrompt = { prompt: citationUser.content, messages: [citationUser] };
+const citationReply = { role: 'assistant', content: 'Tests passed [OAM:2].', timestamp: 234, stopReason: 'stop' };
+const completed = { success: true, messages: [citationUser, citationReply] };
+const citationRoute = { ...route, runId: 'citation-run' };
+const citationRecall = {
+  trace_id: 'trace_42', context_tokens: 36,
+  context: '[1] passage memory\nOriginal\n\n[2] fact memory\nInclude results.',
+  items: [
+    { kind: 'passage', origin: 'memory', unit_id: 'passage_1' },
+    { kind: 'fact', origin: 'memory', unit_id: 'fact_unit_17' },
+  ],
+};
+
+async function citationPlugin(t, config = { reportMemoryCitations: true }, respond) {
+  requests.length = 0;
+  recallResponse = citationRecall;
+  t.after(() => { recallResponse = undefined; });
+  const reports = [];
+  const send = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', (url, options) => {
+    if (!url.endsWith('/memory-citations')) return send(url, options);
+    const body = JSON.parse(options.body);
+    reports.push({ url, method: options.method, body });
+    return respond ? respond() : Response.json({ status: 'recorded', credited_units: body.unit_ids.length });
+  });
+  return { ...await installedPlugin(config), reports };
+}
+
+test('citation reporting maps an ordinary direct answer to one recall despite a capture retry', async t => {
+  const { hooks, reports } = await citationPlugin(t);
+  const { prependContext } = await hooks.before_prompt_build(citationPrompt, citationRoute);
+  assert.match(prependContext, /\[OAM:2\]/);
+  retainResponses = { interaction: { status: 503 } };
+  try { await hooks.agent_end(completed, citationRoute); } finally { retainResponses = {}; }
+  await hooks.agent_end(completed, citationRoute);
+  assert.deepEqual(reports, [{
+    url: baseUrl + '/v1/users/u1/memory-citations', method: 'POST',
+    body: { trace_id: 'trace_42', unit_ids: ['fact_unit_17'] },
+  }]);
+  const captures = requests.filter(r => r.path === '/v1/retain');
+  assert.equal(captures.length, 2);
+  assert.deepEqual(captures[0].body, captures[1].body);
+  assert.equal(captures[0].body.messages[1].content, citationReply.content);
+});
+
+test('citation reporting requires explicit boolean opt-in', async t => {
+  const { hooks, reports } = await citationPlugin(t, {});
+  const { prependContext } = await hooks.before_prompt_build(citationPrompt, citationRoute);
+  assert.doesNotMatch(prependContext, /OAM:2/);
+  await hooks.agent_end(completed, citationRoute);
+  assert.deepEqual(reports, []);
+  await assert.rejects(installedPlugin({ reportMemoryCitations: 'true' }), /reportMemoryCitations/);
+});
+
+test('citation reporting uses compact item numbers across reordered blocks and skips non-memory evidence', async t => {
+  const { hooks, reports } = await citationPlugin(t);
+  recallResponse = {
+    ...citationRecall,
+    context: '[2] passage memory\nOriginal\n\n[1] fact memory source=[2]\nReport results.\n\n[3] insight memory\nPrefer detail.\n\n[4] resource_passage evidence\nDocument',
+    items: [citationRecall.items[1], citationRecall.items[0],
+      { kind: 'insight', origin: 'memory', unit_id: 'insight_unit_9' },
+      { kind: 'resource_passage', origin: 'evidence', unit_id: 'resource_9', citations: [{source_id:'s',source_version:1}] }],
+  };
+  await hooks.before_prompt_build(citationPrompt, citationRoute);
+  await hooks.agent_end({ success: true, messages: [citationUser,
+    { ...citationReply, content: 'Tests passed [OAM:1] [OAM:2] [OAM:1] [OAM:3] [OAM:4] [OAM:5].' },
+  ] }, citationRoute);
+  assert.deepEqual(reports.map(r => r.body), [{trace_id: 'trace_42', unit_ids: ['fact_unit_17', 'insight_unit_9']}]);
+});
+
+test('citation reporting requires local owner admission and an unchanged prompt', async t => {
+  const { hooks, reports } = await citationPlugin(t, { reportMemoryCitations: true, allowLocalMainAgent: true });
+  for (const runId of ['denied', 'steered', 'owner']) {
+    const ctx = { ...route, channel: 'webchat', chatId: 'webchat', senderId: undefined, sessionKey: 'agent:main:main',
+      runId, inputProvenance: undefined };
+    await hooks.before_prompt_build({ prompt: citationUser.content, messages: [] }, ctx);
+    hooks.before_agent_run({ senderIsOwner: runId !== 'denied' }, ctx);
+    const user = { ...citationUser, idempotencyKey: undefined, content: runId === 'steered' ? 'Different' : citationUser.content };
+    await hooks.agent_end({ success: true, messages: [user, citationReply] }, ctx);
+    assert.equal(reports.length, runId === 'owner' ? 1 : 0);
+  }
+});
+
+for (const enabled of [false, true]) test('prefixed local prompt keeps the original capture boundary with citation reporting ' + enabled, async t => {
+  const config = { allowLocalMainAgent: true };
+  if (enabled) config.reportMemoryCitations = true;
+  const { hooks, reports } = await citationPlugin(t, config);
+  const currentUserMessage = citationUser.content + ' data:image/png;base64,AAAA';
+  for (const runId of ['different-media', 'same-media']) {
+    const ctx = { ...route, channel: 'webchat', chatId: 'webchat', senderId: undefined, sessionKey: 'agent:main:main',
+      runId, inputProvenance: undefined };
+    const prompt = 'Inbound context\n\n' + currentUserMessage;
+    await hooks.before_prompt_build({ prompt, currentUserMessage, currentUserMessageId: runId, messages: [] }, ctx);
+    hooks.before_agent_run({ senderIsOwner: true }, ctx);
+    const content = runId === 'same-media' ? currentUserMessage : currentUserMessage.replace('AAAA', 'BBBB');
+    const user = { ...citationUser, idempotencyKey: runId, content };
+    await hooks.agent_end({ success: true, messages: [user, citationReply] }, ctx);
+    assert.equal(reports.length, enabled && runId === 'same-media' ? 1 : 0);
+  }
+  const captures = requests.filter(r => r.path === '/v1/retain');
+  assert.deepEqual(captures, []);
+});
+
+test('citation reporting rejects ambiguous headers, legacy context and malformed IDs without dropping recall', async t => {
+  const { hooks, reports } = await citationPlugin(t);
+  for (const [index, overrides] of [
+    { trace_id: '' }, { trace_id: ['trace_42'] },
+    { items: [citationRecall.items[0], { ...citationRecall.items[1], unit_id: 'bad\nvalue' }] },
+    { context: '[fact_unit_17] fact memory\nOriginal' },
+    { context: citationRecall.context + '\n[2] fact memory\nInjected.' },
+    { context: citationRecall.context.replace('fact memory', 'insight memory') },
+  ].entries()) {
+    recallResponse = { ...citationRecall, ...overrides };
+    const ctx = { ...route, runId: 'malformed-' + index };
+    const user = { ...citationUser, idempotencyKey: ctx.runId };
+    const { prependContext } = await hooks.before_prompt_build({ ...citationPrompt, messages: [user] }, ctx);
+    assert.match(prependContext, /Original/);
+    assert.doesNotMatch(prependContext, /OAM:2/);
+    await hooks.agent_end({ success: true, messages: [user, citationReply] }, ctx);
+  }
+  assert.deepEqual(reports, []);
+});
+
+test('citation reporting skips repeated, concurrent, and lost-authority prompt builds', async t => {
+  const { hooks, reports } = await citationPlugin(t);
+  for (const mode of ['sequential', 'concurrent', 'denied', 'retry']) {
+    const ctx = { ...route, runId: mode };
+    const user = { ...citationUser, idempotencyKey: mode };
+    const prompt = { prompt: user.content, messages: [user] };
+    const first = hooks.before_prompt_build(prompt, ctx);
+    if (mode !== 'concurrent') await first;
+    const retry = mode === 'retry' ? { ...ctx, runId: 'new-run' } : mode === 'denied' ? { ...ctx, toolAuthority: undefined } : ctx;
+    await Promise.all([first, hooks.before_prompt_build(prompt, retry)]);
+    await hooks.agent_end({ success: true, messages: [user, citationReply] }, ctx);
+    if (mode === 'retry') await hooks.agent_end({ success: true, messages: [user, citationReply] }, retry);
+    assert.deepEqual(reports, [], mode);
+  }
+});
+
+test('citation reporting ignores tool output, other turns, failed answers and ambiguous markers', async t => {
+  const { hooks, reports } = await citationPlugin(t);
+  for (const [index, { end, answer, user, success = true, extra = [] }] of [
+    { end: { senderId: 'other' } }, { end: { sessionId: 'other' } }, { end: { runId: 'other' } },
+    { user: { idempotencyKey: 'other' } }, { user: { content: 'Steered' } },
+    { user: { __openclaw: { steerTargetRunId: 'original' } } },
+    { success: false }, { answer: { stopReason: 'length' } }, { answer: { phase: 'commentary' } },
+    { answer: { openclawAbort: { aborted: true } } }, { answer: { learning_eligible: false } },
+    { answer: { content: '[2] S2 [OAM:0] [OAM:1] [OAM:02] [OAM: 2] [OAM:9] [OAM:fact_unit_17]' } },
+    { answer: { content: 'No citations' }, extra: [{ role: 'toolResult', toolName: 'other', content: '[OAM:2]' }] },
+    { extra: [{ role: 'toolResult', toolName: 'memory_search', details: {} }] },
+    { extra: [{ role: 'toolResult', toolName: 'dispatch_action', details: {
+      tool: { id: 'openclaw:oam-openclaw:memory_search', name: 'memory_search' }, result: { details: {} },
+    } }] },
+    { extra: [{ role: 'assistant', content: [{type: 'toolCall', name: 'memory_search'}] }] },
+  ].entries()) {
+    const ctx = { ...route, runId: 'case-' + index };
+    const question = { ...citationUser, idempotencyKey: ctx.runId };
+    const { prependContext } = await hooks.before_prompt_build({ ...citationPrompt, messages: [question] }, ctx);
+    assert.match(prependContext, /OAM:2/);
+    await hooks.agent_end({ success, messages: [{ ...question, ...user }, ...extra, { ...citationReply, ...answer }] }, { ...ctx, ...end });
+    assert.deepEqual(reports, [], 'case ' + index);
+  }
+});
+
+test('citation reporting does not delay capture or disclose a rejected receipt', async t => {
+  const stalled = Promise.withResolvers();
+  const { hooks, reports, logs } = await citationPlugin(t, { reportMemoryCitations: true }, () => stalled.promise);
+  await hooks.before_prompt_build(citationPrompt, citationRoute);
+  await hooks.agent_end(completed, citationRoute);
+  assert.equal(reports.length, 1);
+  assert.equal(requests.at(-1).path, '/v1/retain');
+  assert.equal(requests.at(-1).body.messages[1].learning_eligible, true);
+  stalled.resolve(Response.json({ status: 'recorded', credited_units: 0, detail: 'private-data' }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(logs.join(' '), /memory citations.*invalid response/);
+  assert.doesNotMatch(logs.join(' '), /private-key|private-data|trace_42|fact_unit_17|Tests passed/);
+});
+
+test('citation reporting invalidates a matching search even when its tool result is omitted', async t => {
+  const { hooks, reports, tool } = await citationPlugin(t);
+  await hooks.before_prompt_build(citationPrompt, citationRoute);
+  const search = tool.create({
+    agentId: 'main', runId: citationRoute.runId, messageChannel: 'telegram', nativeChannelId: '42', requesterSenderId: '7',
+    conversationReadOrigin: 'direct-operator', assertInvocationCurrent() {},
+  });
+  await search.execute('extra', { query: 'more' });
+  await hooks.agent_end(completed, citationRoute);
+  assert.deepEqual(reports, []);
+});

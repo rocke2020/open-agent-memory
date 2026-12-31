@@ -73,6 +73,7 @@ Write routes resolve the mode-specific identity before consuming the request bod
 | `POST /v1/users/{user_id}/resources` | Accept a text document, HTTPS URL or multipart original; require `Idempotency-Key` and return a durable `202` source receipt. |
 | `POST /v1/users/{user_id}/profile-data` | Accept registered structured user information with `profile_data_id`, `subtype` and `content`; require `Idempotency-Key` and return `202`. |
 | `POST /v1/recall` | Accept `user_id` and `query`; run non-generative `fast`, `normal` or `deep` recall, using the configured default when the mode is omitted. |
+| `POST /v1/users/{user_id}/memory-citations` | Optionally [report citations](#reporting-memory-citations) from an answer to guide a future Default Profile refresh. |
 | `GET /v1/users/{user_id}/profile` | Read the default saved `user` Profile document, references, publication time and processing metadata without generation. |
 | `GET /v1/users/{user_id}/profile/history` and `/profiles/{profile_id}/history` | Read [previous Profile publications](profiles.md#profile-history) newest first with `memory:read`. Pass `next_after` as `after` for the next page. |
 | `POST /v1/users/{user_id}/profile/refresh` | Return `200` with unchanged stored content and zero generation calls, or `202` with a durable refresh operation; accepts `mode` and optional `instruction` or `reset_instruction`. |
@@ -273,6 +274,21 @@ All three modes accept `"overrides":{"entity_semantic_graph":"corroborated"}`. A
 Fast, Normal and Deep provide configurable presets. Optional `overrides` replaces supplied fields of the selected `search.fast`, `search.normal` or `search.deep` preset and the shared `lexical_ranking`, `partial_match_gate`, `adjacent_user_context`, `adjacent_user_context_max_chars`, `causal_graph` and `fact_source_bodies` values for this request only. Omitted fields inherit configuration. A supported null value explicitly clears its optional setting. For example, `{"user_id":"alice","query":"What happened last month?","recall_level":"fast","overrides":{"temporal_nodes":300}}` uses fast defaults with a 300-node temporal traversal budget, while retaining the default `max_results: 88`. Overrides also apply to direct user search, search-many and decompose-and-search; every child receives them, and the overridden context total is divided among children. Unknown fields, invalid values and invalid merged combinations return 422 before retrieval I/O. Model bindings, credentials, deadlines and admission limits remain operator-controlled. In Fast, a non-null legacy `fast_graph` takes precedence over `overrides.entity_semantic_graph`. Response `diagnostics.search_config` records the effective preset and these shared settings. A child context share sets the final context ceiling. See the [configuration guide](../configs/README.md#7-temporal-traversal-budgets-and-request-overrides).
 
 Normal and Deep can use the operator's `models.reranker` binding to score hydrated candidate texts with the original query. Each preset’s `rerank_candidates` cap defaults to 48 and can be overridden per request. A null cap sends the full bounded fused list. Permitted scorer failures with `allow_partial` preserve fused relevance and report `rerank` in `diagnostics.degraded`. [Configuration guide](../configs/README.md#6-source-bodies-and-reranking)
+
+### Reporting memory citations
+
+A host with `memory:read` and `memory:append` may send one report per recall trace after the final answer. Send the `trace_id` from recall and only the `unit_id` values of cited facts or Insights from its returned `items`. Map numbered citations using the original item positions. Skip uncertain mappings. Sending a report is optional.
+
+```http
+POST /v1/users/lin/memory-citations HTTP/1.1
+Content-Type: application/json
+
+{"trace_id":"trace_42","unit_ids":["memory_17","insight_unit_9"]}
+```
+
+A successful response is `200` with `{"status":"recorded","credited_units":2}`. The IDs here are illustrative. Send 1–200 IDs. Reordering or repeating IDs has no effect. A retry of the same valid report returns the same receipt without renewing its time. A different valid set on that trace returns `409`. Malformed requests return `422`. Unavailable traces, first reports after content expiry, missing items or ineligible evidence return `404` without partial credit.
+
+The server stores the distinct IDs and report time in trace metadata. Only new reports require readable trace content. Existing credit expires with the trace metadata or disappears on redaction. A report never starts a refresh or changes search results. See [Default Profile selection](profiles.md#citation-feedback).
 
 ### Profile Data and Refresh
 

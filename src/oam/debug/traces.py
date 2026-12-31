@@ -36,6 +36,56 @@ def recorded_path_nodes(result: dict) -> set[str]:
     }
 
 
+def visible_trace_previews(
+    connection, traces: list[tuple[dict, dict]], *, include_previews: bool = False
+) -> list[dict | None]:
+    """Check all traces in one scope together. None marks a redacted trace."""
+    checks = []
+    candidate_ids: set[str] = set()
+    preview_ids: set[str] = set()
+    witness_ids: set[str] = set()
+    for decisions, result in traces:
+        units = {item for ids in decisions.get("arms", {}).values() for item in ids}
+        units.update(decisions.get("resource_rerank_ids", ()))
+        results = {item["unit_id"] for item in result.get("items", ())}
+        preview = units - results if include_previews else set()
+        preview_ids.update(preview)
+        units.update(results)
+        units.update(decisions.get("ranked_page_unit_ids", ()))
+        units.update(recorded_path_nodes(result))
+        witnesses = recorded_alias_witnesses(result)
+        checks.append((units, witnesses, preview))
+        candidate_ids.update(units)
+        witness_ids.update(w["support_id"] for w in witnesses)
+    visible = {}
+    if candidate_ids:
+        rows = connection.execute(
+            f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
+            "SELECT unit_id,CASE WHEN unit_id=ANY(%s) THEN left(content_text,%s) END "
+            "FROM eligible WHERE unit_id=ANY(%s)",
+            (list(preview_ids), CANDIDATE_PREVIEW_CHARS, list(candidate_ids)),
+        ).fetchall()
+        visible = dict(rows)
+    current = {}
+    if witness_ids:
+        rows = connection.execute(
+            f"WITH bindings AS NOT MATERIALIZED ({ELIGIBLE_ENTITY_NAME_SUPPORT}) "
+            "SELECT jsonb_build_object('support_id',support_id,'name_id',name_id,"
+            "'entity_id',entity_id,'quote',quote,'citation',jsonb_build_object("
+            "'source_id',source_id,'source_version',source_version,"
+            "'span',locator||jsonb_build_object('quote',quote))) FROM bindings "
+            "WHERE support_id=ANY(%s) AND support_kind='alias'",
+            (list(witness_ids),),
+        ).fetchall()
+        current = {row[0]["support_id"]: row[0] for row in rows}
+    return [
+        {key: visible[key] for key in preview if visible[key] is not None}
+        if units <= visible.keys() and all(current.get(w["support_id"]) == w for w in witnesses)
+        else None
+        for units, witnesses, preview in checks
+    ]
+
+
 class TraceRepository:
     def __init__(self, *, content_retention_days: int | None = None):
         self.content_retention_days = content_retention_days
@@ -72,40 +122,11 @@ class TraceRepository:
                 return {"trace_id": trace_id, "status": "artifacts_expired"}
             if not decisions or result is None:
                 return {"trace_id": trace_id, "status": "policy_redacted"}
-            candidate_ids = {
-                item_id for ids in decisions.get("arms", {}).values() for item_id in ids
-            }
-            candidate_ids.update(decisions.get("resource_rerank_ids", ()))
-            result_ids = {item["unit_id"] for item in result.get("items", [])}
-            preview_ids = candidate_ids - result_ids if authority.allows("memory:read") else set()
-            previews = {}
-            candidate_ids.update(result_ids)
-            candidate_ids.update(decisions.get("ranked_page_unit_ids", ()))
-            candidate_ids.update(recorded_path_nodes(result))
-            if candidate_ids:
-                rows = connection.execute(
-                    f"WITH eligible AS NOT MATERIALIZED ({ELIGIBLE_UNITS}) "
-                    "SELECT unit_id,CASE WHEN unit_id=ANY(%s) THEN left(content_text,%s) END "
-                    "FROM eligible WHERE unit_id=ANY(%s)",
-                    (list(preview_ids), CANDIDATE_PREVIEW_CHARS, list(candidate_ids)),
-                ).fetchall()
-                if {item[0] for item in rows} != candidate_ids:
-                    return {"trace_id": trace_id, "status": "policy_redacted"}
-                previews = {unit: text for unit, text in rows if text is not None}
-            witnesses = recorded_alias_witnesses(result)
-            if witnesses:
-                rows = connection.execute(
-                    f"WITH bindings AS NOT MATERIALIZED ({ELIGIBLE_ENTITY_NAME_SUPPORT}) "
-                    "SELECT jsonb_build_object('support_id',support_id,'name_id',name_id,"
-                    "'entity_id',entity_id,'quote',quote,'citation',jsonb_build_object("
-                    "'source_id',source_id,'source_version',source_version,"
-                    "'span',locator||jsonb_build_object('quote',quote))) FROM bindings "
-                    "WHERE support_id=ANY(%s) AND support_kind='alias'",
-                    ([witness["support_id"] for witness in witnesses],),
-                ).fetchall()
-                current = {row[0]["support_id"]: row[0] for row in rows}
-                if any(current.get(witness["support_id"]) != witness for witness in witnesses):
-                    return {"trace_id": trace_id, "status": "policy_redacted"}
+            (previews,) = visible_trace_previews(
+                connection, [(decisions, result)], include_previews=authority.allows("memory:read")
+            )
+            if previews is None:
+                return {"trace_id": trace_id, "status": "policy_redacted"}
             final = connection.execute(
                 "SELECT policy_epoch FROM users WHERE tenant_id=%s AND user_id=%s "
                 "AND state='active' FOR SHARE",

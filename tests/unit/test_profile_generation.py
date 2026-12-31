@@ -92,8 +92,8 @@ class Database:
                     locator={},
                 )
             ]
-        elif "ORDER BY embedding" in sql:
-            self.rows = [("fact",)]
+        elif "ORDER BY distance" in sql:
+            self.rows = [("fact", 0.1)]
         else:
             raise AssertionError(sql)
         return self

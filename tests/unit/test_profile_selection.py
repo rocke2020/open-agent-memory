@@ -24,12 +24,12 @@ def test_profile_candidate_query_scopes_before_limit_and_preserves_ranked_order(
             return self
 
         def fetchall(self):
-            return [("relevant-fact",), ("relevant-insight",)]
+            return [("relevant-fact", 0.1), ("relevant-insight", 0.2)]
 
-    assert rank_profile_candidates(Connection(), (0.1, 0.2), 3) == [
-        "relevant-fact",
-        "relevant-insight",
-    ]
+    assert rank_profile_candidates(Connection(), (0.1, 0.2), 3) == {
+        "relevant-fact": 0.1,
+        "relevant-insight": 0.2,
+    }
 
 
 def test_incremental_candidates_are_filtered_before_ranking_limit() -> None:
@@ -38,15 +38,15 @@ def test_incremental_candidates_are_filtered_before_ranking_limit() -> None:
     class Connection:
         def execute(self, statement, params):
             assert statement.index("unit_id = ANY") < statement.index("LIMIT")
-            assert params == (["new", "old-unexamined"], "[0.1]", 2)
+            assert params == ("[0.1]", ["new", "old-unexamined"], 2)
             return self
 
         def fetchall(self):
-            return [("new",)]
+            return [("new", 0.1)]
 
     assert rank_profile_candidates(
         Connection(), (0.1,), 2, candidate_ids=["new", "old-unexamined"]
-    ) == ["new"]
+    ) == {"new": 0.1}
 
 
 def test_request_budget_includes_system_fields_and_does_not_split_inputs() -> None:
@@ -228,3 +228,66 @@ def test_structured_output_schema_counts_towards_the_request_budget():
             system="system",
             max_input_tokens=100,
         )
+
+
+@pytest.mark.parametrize(
+    "gap,uses,incumbent_uses,size,expected",
+    [
+        (0.009, 2, 1, 8, "next"),
+        (0.011, 3, 0, 8, "last"),
+        (0.009, 1, 0, 8, "last"),
+        (0.009, 20, 3, 8, "last"),
+        (0.009, 3, 0, 3000, "last"),
+    ],
+)
+def test_citations_only_replace_the_last_fitting_item(gap, uses, incumbent_uses, size, expected):
+    prefix = {"id": "first", "text": "A" * 400}
+    items = [
+        prefix,
+        {"id": "skipped", "text": "Y" * 3000},
+        {"id": "last", "text": "B" * 400},
+        {"id": "next", "text": "C" * size},
+    ]
+    args = dict(exact_fields=(), instruction=None, system="test", max_input_tokens=5000)
+    budget = pack_profile_request([prefix, items[2]], **args).memory_tokens
+    packed = pack_profile_request(
+        items,
+        **args,
+        max_memory_tokens=budget,
+        distances={"first": 0.1, "skipped": 0.15, "last": 0.2, "next": 0.2 + gap},
+        citation_counts={"skipped": 10, "last": incumbent_uses, "next": uses},
+    )
+    assert packed.citation_replaced is (expected == "next")
+    assert packed.inputs[0] == prefix
+    assert [i["id"] for i in json.loads(packed.user)["inputs"]] == ["first", expected]
+    assert packed.uncovered == 2
+    assert packed.memory_tokens <= budget
+
+
+@pytest.mark.parametrize(
+    "omitted,cited,expected_last,replaced",
+    [
+        (12, 1, 64, False),
+        (12, 65, 65, True),
+        (64, 65, 63, False),
+    ],
+)
+def test_omitted_linked_insight_preserves_original_cutoff_and_adjacency(
+    omitted, cited, expected_last, replaced
+):
+    # Hydration omits a Resource-backed Insight with more than eight passages.
+    distances = {str(i): i / 1000 for i in range(1, 66)}
+    items = [{"id": key, "text": "fact"} for key in distances if key != str(omitted)]
+    packed = pack_profile_request(
+        items,
+        exact_fields=[],
+        instruction=None,
+        system="system",
+        max_input_tokens=5000,
+        distances=distances,
+        citation_counts={str(cited): 2},
+    )
+    assert len(packed.inputs) == 63
+    assert packed.inputs[-1]["id"] == str(expected_last)
+    assert packed.citation_replaced is replaced
+    assert packed.uncovered == 0

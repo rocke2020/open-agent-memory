@@ -93,6 +93,7 @@ from oam.indexing.identity import index_generation
 from oam.models.runtime import RuntimeModels
 from oam.operations.repository import OperationNotFound, OperationRecord, OperationRepository
 from oam.paths import default_migration_directory
+from oam.profiles.citations import record_citations
 from oam.profiles.resources import map_profile_data
 from oam.resources.formats import MARKDOWN_SUFFIXES, upload_media_type
 from oam.resources.markdown_images import validate_images
@@ -263,6 +264,10 @@ class APIRuntime(Protocol):
     def delete_insight(self, actor: RequestActor, user_id: str, insight_id: str) -> dict: ...
 
     def get_evidence(self, actor: RequestActor, user_id: str, source_id: str) -> dict: ...
+
+    def report_citations(
+        self, actor: RequestActor, user_id: str, trace_id: str, unit_ids: list[str]
+    ) -> dict: ...
 
     def get_trace(self, actor: RequestActor, user_id: str, trace_id: str) -> dict: ...
 
@@ -1324,6 +1329,16 @@ class DatabaseRuntime:
         if result is None:
             raise SourceNotFound(source_id)
         return result
+
+    def report_citations(
+        self, actor: RequestActor, user_id: str, trace_id: str, unit_ids: list[str]
+    ) -> dict:
+        with self.pool.connection() as connection:
+            authority = self._authorize(connection, actor, user_id, "memory:read")
+            self._authorize(connection, actor, user_id, "memory:append")
+            return record_citations(
+                connection, authority, trace_id, unit_ids, self.config.trace.content_retention_days
+            )
 
     def get_trace(self, actor: RequestActor, user_id: str, trace_id: str) -> dict:
         with self.pool.connection() as connection:

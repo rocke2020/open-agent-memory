@@ -20,6 +20,10 @@ class AdmissionRuntime:
         if secret != "valid":
             raise AuthenticationFailed
 
+    def report_citations(self, secret, user_id, trace_id, unit_ids):
+        self.authenticate(secret)
+        return {"status": "recorded", "credited_units": len(unit_ids)}
+
     def set_resource_labels(self, secret, user_id, resource_id, labels):
         self.authenticate(secret)
         return {"labels": labels}
@@ -82,6 +86,28 @@ async def client(monkeypatch):
         base_url="http://synthetic",
     ) as value:
         yield value
+
+
+@pytest.mark.parametrize(
+    "credential,declared,expected",
+    [("invalid", False, 401), ("valid", True, 413), ("valid", False, 413)],
+)
+async def test_citation_write_checks_credentials_and_encoded_bytes_before_parsing(
+    client, credential, declared, expected
+):
+    raw = json.dumps({"trace_id": "trace", "unit_ids": [f"unit-{i}" for i in range(100)]}).encode()
+    stream = IncomingBody(raw)
+    headers = {"Authorization": f"Bearer {credential}", "Content-Type": "application/json"}
+    if declared:
+        headers["Content-Length"] = str(len(raw))
+    response = await client.post("/v1/users/lin/memory-citations", content=stream, headers=headers)
+    assert response.status_code == expected
+    if expected == 413:
+        assert response.json()["detail"]["code"] == "RequestTooLarge"
+    if declared or expected == 401:
+        assert stream.consumed == 0
+    else:
+        assert stream.consumed < len(raw)
 
 
 @pytest.mark.parametrize("kind", ["json", "multipart"])
