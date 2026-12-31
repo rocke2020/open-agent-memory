@@ -20,6 +20,7 @@
     "oam-openclaw-setup": "./setup.mjs"
   },
   "files": [
+    "assets/icon.png",
     "setup.mjs",
     "index.ts",
     "cron.ts",

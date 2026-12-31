@@ -99,6 +99,17 @@ test('setup command is included in the installable plugin package', () => {
   assert.ok(manifest.files.includes('setup.mjs'));
 });
 
+test('the published plugin ships a square PNG at OpenClaw’s package icon path', () => {
+  const pack = spawnSync('npm', ['pack', '--dry-run', '--ignore-scripts', '--json'], { encoding: 'utf8' });
+  assert.equal(pack.status, 0, pack.stderr);
+  const [pkg] = JSON.parse(pack.stdout);
+  assert.ok(pkg.files.some(file => file.path === 'assets/icon.png'), 'missing packaged assets/icon.png');
+  const icon = readFileSync('assets/icon.png');
+  assert.equal(icon.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
+  assert.ok(icon.readUInt32BE(16) > 0);
+  assert.equal(icon.readUInt32BE(16), icon.readUInt32BE(20));
+});
+
 test('missing key fails preflight before any config write', () => {
   const dir = mkdtempSync(join(tmpdir(), 'oam-setup-missing-'));
   try {
