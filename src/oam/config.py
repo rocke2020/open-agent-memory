@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 import yaml
 from pydantic import (
@@ -224,7 +224,12 @@ class ChunkConfig(FrozenModel):
     ingestion: IngestionChunkConfig
 
 
+ProfileEvidencePacking = Literal["standard", "compact"]
+PUBLIC_PROFILE_PACKING = get_args(ProfileEvidencePacking)
+
+
 class ProfileConfig(FrozenModel):
+    evidence_packing: ProfileEvidencePacking | Literal["compact_refill"] = "standard"
     enabled: bool = True
     refresh_mode: Literal["full", "incremental"] = "incremental"
     refresh_cron: str | None = None

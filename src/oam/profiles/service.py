@@ -13,7 +13,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import OAMConfig
+from oam.config import PUBLIC_PROFILE_PACKING, OAMConfig
 from oam.db.context import bind_user
 from oam.db.inspection import SourceInspector
 from oam.db.queue_admission import require_queue_capacity
@@ -23,7 +23,7 @@ from oam.operations.repository import PROFILE_REFRESH_ID_SQL, OperationRepositor
 from oam.profiles.document import render_stored_profile_fields
 from oam.profiles.inputs import ProfileInputs, load_profile_inputs
 from oam.profiles.preparation import InputsPreparationUnavailable, prepare_profile_dependencies
-from oam.profiles.prompt import PROFILE_SYSTEM, REFLECT_SYSTEM, STRUCTURED_SYSTEM
+from oam.profiles.prompt import PROFILE_SYSTEM, REFLECT_SYSTEM, STRUCTURED_SYSTEM, compact_system
 from oam.profiles.resources import public_profile_data_support
 from oam.profiles.schema import schema_fingerprint
 from oam.profiles.selection import PROFILE_PURPOSE
@@ -72,7 +72,8 @@ def _current_snapshot(connection, authority: AuthorizedUser, profile_id: str = "
         bind_user(cursor, authority)
         cursor.execute(
             'SELECT profile_revision,sections,content,instruction,support_ids,"references",'
-            "input_identity,policy_epoch,generation_id,published_at,input_coverage,input_manifest "
+            "input_identity,policy_epoch,generation_id,published_at,input_coverage,"
+            "input_manifest,profile_id "
             "FROM profiles WHERE tenant_id=%s AND user_id=%s AND profile_id=%s "
             "AND visible_to IS NULL ORDER BY profile_revision DESC LIMIT 1",
             (authority.tenant_id, authority.user_id, profile_id),
@@ -124,6 +125,11 @@ def _snapshot_support_unchanged(snapshot: dict[str, Any], current: dict[str, Any
     return True
 
 
+def profile_packing(profile_id: str, instruction: str | None, configured: str) -> str:
+    # A schema always requires an instruction.
+    return configured if profile_id == "user" and instruction is None else "standard"
+
+
 def profile_identity(
     input_identity: bytes,
     instruction: str | None,
@@ -132,8 +138,12 @@ def profile_identity(
     tokenizer_identity: str,
     memory_budget: int,
     response_schema: dict | None = None,
+    *,
+    profile_id: str = "user",
+    evidence_packing: str = "standard",
 ) -> bytes:
     system, query = profile_system_and_query(instruction, response_schema)
+    packing = profile_packing(profile_id, instruction, evidence_packing)
     recipe = json.dumps(
         [
             input_identity.hex(),
@@ -145,6 +155,7 @@ def profile_identity(
             "profile-token-packing-v1",
             tokenizer_identity,
             memory_budget,
+            *([packing, compact_system(system)] if packing != "standard" else []),
             *([schema_fingerprint(response_schema)] if response_schema is not None else []),
         ],
         ensure_ascii=False,
@@ -214,6 +225,8 @@ def _view(
         resolve_counter(config.tokenizer, os.environ).identity,
         config.profile.max_memory_tokens,
         response_schema,
+        profile_id=snapshot.get("profile_id", "user"),
+        evidence_packing=config.profile.evidence_packing,
     ):
         freshness = "dirty"
     elif inputs.failed_inputs:
@@ -240,6 +253,9 @@ def _view(
         "blocked_inputs": inputs.blocked_inputs,
         "uncovered_inputs": uncovered,
         "selection_coverage": coverage,
+        "packing": (snapshot.get("input_manifest") or {}).get("packing")
+        if content is not None
+        else None,
         "omitted": [{"reason": "budget"}] if budget_omitted else [],
         "tokens": estimated_tokens(estimate_units(content)) if content else 0,
         "generation_calls": 0,
@@ -374,6 +390,7 @@ class ProfileService:
                         "updated_at": view["updated_at"],
                         "changed_at": changed_at.isoformat() if changed_at else None,
                         "previous_content": view["content"],
+                        "packing": view["packing"],
                         "instruction": view["instruction"],
                         "references": view["references"],
                         "omitted": view["omitted"],
@@ -400,6 +417,7 @@ class ProfileService:
         mode: str = "incremental",
         profile_id: str = "user",
         response_schema: dict | None | EllipsisType = ...,
+        evidence_packing: str | None = None,
     ) -> dict[str, Any]:
         if not authority.allows("memory:append") or not authority.allows("memory:read"):
             raise PermissionError("Profile refresh is denied")
@@ -446,6 +464,17 @@ class ProfileService:
                 selected_schema = registration[1] if registration else None
             else:
                 selected_schema = response_schema
+            if evidence_packing is not None and (
+                mode != "full"
+                or profile_id != "user"
+                or selected_instruction is not None
+                or selected_schema is not None
+                or evidence_packing not in PUBLIC_PROFILE_PACKING
+            ):
+                raise ValueError(
+                    "evidence_packing requires a full refresh of the built-in Profile "
+                    "with default instructions"
+                )
             schema_param = Jsonb(selected_schema) if selected_schema is not None else None
             if instruction is not None or reset_instruction or response_schema is not ...:
                 connection.execute(
@@ -467,6 +496,8 @@ class ProfileService:
                 resolve_counter(self.config.tokenizer, os.environ).identity,
                 self.config.profile.max_memory_tokens,
                 selected_schema,
+                profile_id=profile_id,
+                evidence_packing=self.config.profile.evidence_packing,
             )
             active_rows = connection.execute(
                 "SELECT o.operation_id,o.request_hash,o.stage_state,w.dependency_ids,"
@@ -485,11 +516,23 @@ class ProfileService:
                 active_mode = active[2].get("mode") or "incremental"
                 if active_mode == "auto":
                     active_mode = "incremental"
+                active_settings = active[2].get("profile_settings") or {}
                 if (
+                    profile_packing(
+                        profile_id,
+                        selected_instruction,
+                        active[2].get("evidence_packing")
+                        or active_settings.get("evidence_packing", "standard"),
+                    ),
                     active[2].get("instruction"),
                     schema_fingerprint(active[2].get("response_schema")),
                     active_mode,
                 ) != (
+                    profile_packing(
+                        profile_id,
+                        selected_instruction,
+                        evidence_packing or self.config.profile.evidence_packing,
+                    ),
                     selected_instruction,
                     selected_fingerprint,
                     mode,
@@ -596,6 +639,8 @@ class ProfileService:
                         {
                             "profile_id": profile_id,
                             "profile_settings": self.config.profile.model_dump(mode="json"),
+                            # This request can choose a layout without changing the deployed recipe.
+                            **({"evidence_packing": evidence_packing} if evidence_packing else {}),
                             "pending_inputs": inputs.pending_inputs,
                             "failed_inputs": inputs.failed_inputs,
                             "blocked_inputs": inputs.blocked_inputs,

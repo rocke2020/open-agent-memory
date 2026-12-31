@@ -2,6 +2,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, field_validator, model_validator
 
+from oam.config import ProfileEvidencePacking
 from oam.profiles.schema import normalize_response_schema
 
 
@@ -9,7 +10,17 @@ class FrozenContract(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
 
+class ProfilePackingDetails(FrozenContract):
+    requested: ProfileEvidencePacking
+    applied: ProfileEvidencePacking
+    grouped_facts: int
+    memory_tokens: int
+    input_tokens: int | None
+    fallback_reason: str | None
+
+
 class ProfileHistoryItem(FrozenContract):
+    packing: ProfilePackingDetails | None = None
     profile_revision: PositiveInt
     updated_at: str | None
     changed_at: str | None
@@ -96,6 +107,11 @@ class SavedProfilePolicyPatch(ProfilePolicyPatch, ProfileOutputRequest):
 
 
 class ProfileRefreshRequest(ProfileOutputRequest):
+    evidence_packing: ProfileEvidencePacking | None = Field(
+        default=None,
+        description="For this full refresh of the built-in Profile with default instructions only. "
+        "Omit to use the configured default.",
+    )
     mode: Literal["full", "incremental"] = "incremental"
     instruction: str | None = Field(default=None, min_length=1)
     reset_instruction: bool = False
@@ -113,6 +129,10 @@ class ProfileRefreshRequest(ProfileOutputRequest):
 
     @model_validator(mode="after")
     def validate_instruction(self) -> "ProfileRefreshRequest":
+        if self.evidence_packing is not None and (
+            self.mode != "full" or self.instruction is not None or self.response_schema is not None
+        ):
+            raise ValueError("evidence_packing requires full mode and default instructions")
         if self.response_schema is not None and self.reset_instruction:
             raise ValueError("response_schema cannot be combined with reset_instruction")
         if self.instruction is not None and self.reset_instruction:

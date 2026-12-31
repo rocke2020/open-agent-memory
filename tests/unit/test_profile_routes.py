@@ -331,3 +331,66 @@ async def test_only_individual_profile_policy_accepts_generation_settings():
             {"response_schema": {"type": "object", "$ref": "remote"}},
         ):
             assert (await client.patch(path, json=invalid)).status_code == 422
+
+
+async def test_only_full_profile_refresh_accepts_public_packing_options(tmp_path):
+    from datetime import UTC, datetime
+
+    from oam.operations.repository import OperationRecord
+    from oam.operations.state import OperationStatus
+
+    config = tmp_path / "test.yaml"
+    config.write_text(
+        "profile: {evidence_packing: compact_refill}\nmodels:\n  embedding: null\n"
+        "  reasoning_effort: {extraction: null, insights: null, abstract: null, profile: null}\n"
+    )
+    calls = []
+    settings = {"evidence_packing": "compact_refill", "max_input_tokens": 2048}
+
+    class Runtime:
+        def refresh_profile(self, *args, **options):
+            calls.append(options)
+            return {"status": "accepted", "operation_id": "op"}
+
+        def get(self, *args):
+            return OperationRecord(
+                "op",
+                "refresh_profile",
+                OperationStatus.RUNNING,
+                None,
+                True,
+                0,
+                None,
+                None,
+                None,
+                datetime.now(UTC),
+                datetime.now(UTC),
+                {"profile_settings": settings},
+            )
+
+    app = create_app(config, runtime=Runtime())
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app),
+        base_url="http://test/v1/",
+        headers={"Authorization": "Bearer synthetic"},
+    ) as client:
+        path = "users/alice/profile/refresh"
+        for name, route in (("compact", path), ("standard", "users/alice/profiles/user/refresh")):
+            result = await client.post(route, json={"mode": "full", "evidence_packing": name})
+            assert result.status_code == 202, result.text
+            assert calls[-1] == {"evidence_packing": name}
+        for data in [
+            {"mode": "full", "evidence_packing": "compact_refill"},
+            {"mode": "incremental", "evidence_packing": "compact"},
+            {"mode": "full", "instruction": "Work", "evidence_packing": "compact"},
+        ]:
+            rejected = await client.post(path, json=data)
+            assert rejected.status_code == 422 and "compact_refill" not in rejected.text
+        assert len(calls) == 2
+        assert "compact_refill" not in json.dumps(app.openapi())
+        caps = await client.get("capabilities")
+        assert caps.status_code == 200 and "compact_refill" not in caps.text
+        operation = await client.get("users/alice/operations/op")
+        assert operation.status_code == 200 and "compact_refill" not in operation.text
+        assert operation.json()["stage_state"]["profile_settings"] == {"max_input_tokens": 2048}
+        assert settings["evidence_packing"] == "compact_refill"

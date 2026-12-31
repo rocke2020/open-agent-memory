@@ -60,7 +60,13 @@ from oam.auth.modes import (
     StandaloneAccess,
 )
 from oam.capacity import CapacityUnavailable
-from oam.config import ConfigurationError, ModelCapability, OAMConfig, load_config
+from oam.config import (
+    PUBLIC_PROFILE_PACKING,
+    ConfigurationError,
+    ModelCapability,
+    OAMConfig,
+    load_config,
+)
 from oam.contracts.conversation_batching import (
     ConversationTurnAppend,
     ConversationTurnReceipt,
@@ -363,6 +369,11 @@ def create_app(
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Invalid schema strings or numbers may themselves be impossible to echo as JSON.
         for error in exc.errors():
+            if tuple(error["loc"]) == ("body", "evidence_packing"):
+                return JSONResponse(
+                    status_code=422,
+                    content={"detail": {"code": "InvalidRequest", "message": error["msg"]}},
+                )
             if error["type"] != "extra_forbidden" and tuple(error["loc"][:2]) == (
                 "body",
                 "response_schema",
@@ -676,6 +687,7 @@ def create_app(
             section: getattr(config, section).model_dump(mode="json")
             for section in PUBLIC_LIMIT_SECTIONS
         }
+        limits["profile"] = _public_profile_settings(limits["profile"])
         limits["resource"].pop("asr_api_key_env")
         limits["resource"].pop("asr_endpoint_env")
         limits["auth"] = config.auth.model_dump(
@@ -2013,7 +2025,9 @@ def _register_reserved_routes(
                 body.reset_instruction,
                 body.mode,
                 profile_id,
-                **body.model_dump(include={"response_schema"}, exclude_unset=True),
+                **body.model_dump(
+                    include={"response_schema", "evidence_packing"}, exclude_unset=True
+                ),
             )
         )
         if outcome["status"] == "accepted":
@@ -2054,7 +2068,9 @@ def _register_reserved_routes(
                     body.instruction,
                     body.reset_instruction,
                     body.mode,
-                    **body.model_dump(include={"response_schema"}, exclude_unset=True),
+                    **body.model_dump(
+                        include={"response_schema", "evidence_packing"}, exclude_unset=True
+                    ),
                 )
             )
         )
@@ -2536,6 +2552,12 @@ def _queue_capacity_error() -> HTTPException:
     )
 
 
+def _public_profile_settings(settings: dict) -> dict:
+    if settings.get("evidence_packing") not in PUBLIC_PROFILE_PACKING:
+        return {key: value for key, value in settings.items() if key != "evidence_packing"}
+    return settings
+
+
 def _operation_response(record: OperationRecord) -> OperationResponse:
     statuses = {
         StoredOperationStatus.ACCEPTED: OperationStatus.PENDING,
@@ -2546,6 +2568,9 @@ def _operation_response(record: OperationRecord) -> OperationResponse:
         StoredOperationStatus.CANCELLED: OperationStatus.CANCELLED,
     }
     stage_state = record.stage_state
+    if record.kind == "refresh_profile" and stage_state.get("profile_settings"):
+        settings = _public_profile_settings(stage_state["profile_settings"])
+        stage_state = {**stage_state, "profile_settings": settings}
     if record.status == StoredOperationStatus.PARTIAL_FAILED and stage_state.get("error") in (
         "SourceLeaseExhausted",
         "BatchLeaseExhausted",

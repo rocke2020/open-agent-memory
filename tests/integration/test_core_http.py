@@ -3503,15 +3503,19 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
         ),
     ],
 )
+@pytest.mark.parametrize("inherit_compact", [False, True])
 async def test_profile_main_can_use_supported_project_or_relationship_insight(
-    core_database, subtype, value, messages
+    core_database, subtype, value, messages, tmp_path, inherit_compact
 ):
     from oam.config import load_config
     from oam.models.runtime import ModelResult, Usage
     from oam.workers.index_source import process_one
 
     dsn, _, headers = core_database
-    config = load_config(ROOT / "configs/oam.yaml").config
+    config_path = tmp_path / "packing.yaml"
+    default = "compact" if inherit_compact else "standard"
+    config_path.write_text(f"profile:\n  evidence_packing: {default}\n")
+    config = load_config(config_path).config
     queue_dsn = make_conninfo(dsn, options="-c role=oam_queue")
     content_dsn = make_conninfo(dsn, options="-c role=oam_content")
 
@@ -3539,8 +3543,11 @@ async def test_profile_main_can_use_supported_project_or_relationship_insight(
                     for item in json.loads(kwargs["user"])["inputs"]
                     if item["kind"] == "insight" and item["subtype"] == subtype
                 )
+                if "supporting_facts" in insight:
+                    assert len(insight["supporting_facts"]) == 2
+                    assert "supporting_facts[].id" in kwargs["system"]
                 content = {
-                    "content": f"{value} [1].",
+                    "content": f"- {value} [1].",
                     "support_ids": [insight["id"]],
                 }
             else:
@@ -3553,7 +3560,7 @@ async def test_profile_main_can_use_supported_project_or_relationship_insight(
             )
 
     models = MainModels()
-    app = create_app(ROOT / "configs/oam.yaml")
+    app = create_app(config_path)
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(
@@ -3580,7 +3587,11 @@ async def test_profile_main_can_use_supported_project_or_relationship_insight(
         )
         assert retained.status_code == 202, retained.text
         assert process_source(config, queue_dsn, content_dsn, models=models, worker_id="main-input")
-        requested = await client.post("/v1/users/scope/profile/refresh", json={})
+        path = "/v1/users/scope/profile"
+        profiles = "/v1/users/scope/profiles"
+        compact = {"mode": "full", "evidence_packing": "compact"}
+        standard = {"mode": "full", "evidence_packing": "standard"}
+        requested = await client.post(path + "/refresh", json=standard if inherit_compact else {})
         assert requested.status_code == 202, requested.text
         assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="main-l2")
         memories = await client.get("/v1/users/scope/memories")
@@ -3594,6 +3605,46 @@ async def test_profile_main_can_use_supported_project_or_relationship_insight(
         assert profile.json()["freshness"] == "current"
         assert value in profile.json()["content"]
         assert profile.json()["references"][0]["kind"] == "insight"
+
+        # An explicit choice and the same configured choice share one full refresh.
+        first = await client.post(
+            path + "/refresh", json={"mode": "full"} if inherit_compact else compact
+        )
+        assert first.status_code == 202
+        assert (await client.post(profiles + "/user/refresh", json=compact)).json() == first.json()
+        replacement = await client.post(path + "/refresh", json=standard)
+        assert replacement.status_code == 202
+        assert first.json()["operation_id"] != replacement.json()["operation_id"]
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="standard")
+        assert (await client.get(path)).json()["packing"]["applied"] == "standard"
+
+        # A retry must generate even though a compatible list with identical inputs exists.
+        retry = await client.post(
+            f"/v1/users/scope/operations/{first.json()['operation_id']}/retry",
+            headers={"Idempotency-Key": "retry-compact"},
+        )
+        assert retry.status_code == 201, retry.text
+        assert retry.json()["stage_state"].get("mode") == "full"
+        reused = await client.post(path + "/refresh", json=compact)
+        assert reused.json()["operation_id"] == retry.json()["operation_id"]
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="retry")
+        result = (await client.get(path)).json()
+        assert result["freshness"] == "current"
+        assert result["packing"]["requested"] == result["packing"]["applied"] == "compact"
+        assert result["packing"]["grouped_facts"] == 2
+        assert result["packing"]["input_tokens"] == 20
+        assert result["packing"]["memory_tokens"] < profile.json()["packing"]["memory_tokens"]
+        assert result["selection_coverage"] == profile.json()["selection_coverage"]
+        assert (await client.post(path + "/refresh", json={})).json()["status"] == "unchanged"
+        history = (await client.get(path + "/history")).json()
+        assert history["items"][0]["packing"]["applied"] == "standard"
+
+        assert (await client.post(profiles, json={"profile_id": "work"})).status_code == 201
+        assert (await client.post(profiles + "/work/refresh", json=compact)).status_code == 422
+        policy = profiles + "/user/policy"
+        assert (await client.patch(policy, json={"instruction": "Work only"})).status_code == 200
+        assert (await client.post(path + "/refresh", json=compact)).status_code == 422
+        assert (await client.get(path)).json()["instruction"] == "Work only"
 
 
 async def test_profile_main_builds_dated_age_career_and_family_from_supported_insight(

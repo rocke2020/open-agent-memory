@@ -514,6 +514,8 @@
     byId("profile-prompt-details").open = false;
     byId("profile-customization").open = false;
     byId("profile-refresh-mode").value = "incremental";
+    byId("profile-packing-control").hidden = true;
+    byId("profile-evidence-packing").value = state.defaultPacking || "standard";
     byId("profile-use-default").hidden = true;
     byId("collection-updated").replaceChildren();
     byId("collection-updated").hidden = true;
@@ -2210,6 +2212,7 @@
 
   function selectSavedProfile(profileId) {
     state.profileId = profileId;
+    byId("profile-packing-control").hidden = true;
     renderSelectedProfile();
     state.savedProfileInstruction = "";
     byId("profile-instruction").value = "";
@@ -2485,17 +2488,26 @@
     }
   }
 
-  function showProfile(profile) {
-    const instruction = profile.instruction || "";
-    showProfileUpdated(profile);
+  function showPackingControl() {
+    byId("profile-packing-control").hidden = state.profileId !== "user" ||
+      Boolean(state.savedProfileInstruction) || byId("profile-refresh-mode").value !== "full";
+  }
+
+  function showProfileInstruction(instruction) {
     const editor = byId("profile-instruction");
     if (editor.value === state.savedProfileInstruction) editor.value = instruction;
     state.savedProfileInstruction = instruction;
-    setText(byId("profile-default-prompt"), profile.default_prompt);
-    setText(byId("profile-instruction-status"), profile.instruction
+    showPackingControl();
+    setText(byId("profile-instruction-status"), instruction
       ? msg("Saved custom instruction active; it supplements the default prompt.")
       : msg("Default prompt active; no saved custom instruction."));
     byId("profile-use-default").hidden = !instruction;
+  }
+
+  function showProfile(profile) {
+    showProfileUpdated(profile);
+    showProfileInstruction(profile.instruction || "");
+    setText(byId("profile-default-prompt"), profile.default_prompt);
     setText(byId("refresh-profile"), profile.profile_revision == null ? msg("Create profile") : msg("Refresh profile"));
     const detail = byId("detail");
     const failedInputs = profile.failed_inputs || 0;
@@ -2534,9 +2546,20 @@
       detail.append(element("p", message));
     }
     if (blockedInputs > 0) detail.append(element("p", msg("{count} memory input{plural} could not be prepared. Check the input operation before refreshing the User Profile.", { count: blockedInputs, plural: blockedInputs === 1 ? "" : "s" })));
-    if (failedInputs > 0 || uncoveredInputs > 0) {
+    if (profile.packing || failedInputs > 0 || uncoveredInputs > 0) {
       const generationDetails = element("details");
       generationDetails.append(element("summary", msg("Generation details")));
+      if (profile.packing) {
+        const { requested, applied, grouped_facts, memory_tokens, input_tokens } = profile.packing;
+        const mode = name => translate(msg(name === "compact" ? "Compact" : "Standard"));
+        generationDetails.append(
+          labelValue(msg("Revision"), profile.profile_revision),
+          labelValue(msg("Evidence packing"), () => requested === applied ? mode(applied) : `${mode(requested)} → ${mode(applied)}`),
+          labelValue(msg("Grouped facts"), grouped_facts),
+          labelValue(msg("Evidence tokens"), memory_tokens),
+          labelValue(msg("Model input tokens"), input_tokens),
+        );
+      }
       if (failedInputs > 0) {
         generationDetails.append(labelValue(msg("Failed Insight inputs"), failedInputs));
         generationDetails.append(element("p", msg("{count} Insight input{plural} failed. {lead} only ready information.", { count: failedInputs, plural: failedInputs === 1 ? "" : "s", lead: profile.content ? msg("This User Profile uses") : msg("A refreshed User Profile can use") })));
@@ -2571,6 +2594,9 @@
 
   async function refreshProfile(body = {}) {
     body = { ...body, mode: byId("profile-refresh-mode").value };
+    if (!body.instruction && !byId("profile-packing-control").hidden) {
+      body.evidence_packing = byId("profile-evidence-packing").value;
+    }
     const generation = state.generation;
     const requestId = ++state.profileRequest;
     try {
@@ -2582,6 +2608,7 @@
       });
       if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return;
       if (body.reset_instruction) byId("profile-instruction").value = "";
+      if (body.instruction || body.reset_instruction) showProfileInstruction(body.instruction || "");
       if (outcome.status === "unchanged") {
         if (await loadProfile()) status(msg("Nothing new to create or refresh. Stored User Profile reused with zero generation calls."));
       } else {
@@ -6286,6 +6313,8 @@
   const sharedPage = document.documentElement.dataset.authMode === "shared_key";
   capabilities().then(({ features, limits, auth_mode }) => {
     if (sharedPage && !auth_mode) throw new Error("CapabilityUnavailable");
+    state.defaultPacking = limits?.profile?.evidence_packing === "compact" ? "compact" : "standard";
+    byId("profile-evidence-packing").value = state.defaultPacking;
     state.libraryImages = limits?.resource?.library_modalities?.includes("image") ?? true;
     const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
     causal.disabled = limits?.index?.enable_causal_graph !== true;
@@ -6540,6 +6569,7 @@
   });
   byId("profile-policy-form").addEventListener("submit", event => { event.preventDefault(); profilePolicy(true); });
   byId("profile-policy-scope").addEventListener("change", () => profilePolicy());
+  byId("profile-refresh-mode").addEventListener("change", showPackingControl);
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
   byId("refresh-home").addEventListener("click", () => loadHome(true));
   document.addEventListener("visibilitychange", () => {

@@ -1053,6 +1053,19 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
   margin-top: 1rem;
 }
 
+#profile-refresh-controls select {
+  width: auto;
+  max-width: 100%;
+}
+
+#profile-packing-control {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .45rem;
+  font-size: .9rem;
+}
+
 .profile-view #detail-title {
   max-width: 100%;
   overflow-wrap: anywhere;

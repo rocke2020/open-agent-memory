@@ -24,6 +24,7 @@ from oam.workers.claims import ClaimedWork
     "mode",
     [
         "success",
+        "compact",
         "custom",
         "generation_fails",
         "invalid_document",
@@ -72,7 +73,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
             update={"profile": config.profile.model_copy(update={"max_input_tokens": 1500})}
         )
     claim = ClaimedWork("t", "u", "w", "op", "refresh_profile", "a", 1, datetime.now(UTC))
-    item = {
+    item: dict[str, Any] = {
         "id": "f",
         "kind": "fact",
         "text": "Prefers English",
@@ -86,6 +87,23 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         else None
     )
     inputs = ProfileInputs(b"i" * 32, b"s" * 32, {"f": item}, (), 0, 0, 0, (), 1, [item], {"f"}, 0)
+    if mode == "compact":
+        config = config.model_copy(
+            update={"profile": config.profile.model_copy(update={"evidence_packing": "compact"})}
+        )
+        item["source_passages"][0].update(text="Use English.", event_time=None, locator={})
+        item.update(support_memory_ids=["m"], text_truncated=False, source_passages_truncated=False)
+        insight = {
+            **item,
+            "kind": "insight",
+            "id": "i",
+            "insight_id": "i1",
+            "revision": 2,
+            "text": "Has language preferences",
+        }
+        inputs.prompt_inputs.append(insight)
+        inputs.supported["i"] = insight
+        inputs.eligible_support_ids.add("i")
     if instruction:
         exact_field = {
             "key": "date_of_birth",
@@ -197,6 +215,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         "o200k_base",
         config.profile.max_memory_tokens,
         schema,
+        profile_id=profile_id or "user",
+        evidence_packing=config.profile.evidence_packing,
     )
 
     class Connection:
@@ -244,6 +264,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                     False,
                     None,
                     schema,
+                    None,
                 )
             elif query.startswith("UPDATE work_units SET status='queued'"):
                 self.deferred = params
@@ -313,7 +334,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
 
     def rank_candidates(*args, **kwargs):
         rank_scopes.append(kwargs.get("candidate_ids"))
-        return {"f": 0.1}
+        return {unit: 0.1 for unit in inputs.supported} if mode == "compact" else {"f": 0.1}
 
     monkeypatch.setattr(worker, "citation_counts", lambda *_: {})
     monkeypatch.setattr(worker, "rank_profile_candidates", rank_candidates)
@@ -534,6 +555,21 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         return
     assert connection.inserted is not None
     assert connection.inserted[2] == (profile_id or "user")
+    if mode == "compact":
+        emitted = models.request["inputs"]
+        if profile_id is None:
+            assert [unit["id"] for unit in emitted] == ["i"]
+            assert emitted[0]["supporting_facts"] == [{"id": "f", "text": "Prefers English"}]
+            assert "supporting_facts[].id" in models.system
+        else:
+            assert emitted == inputs.prompt_inputs
+            assert "supporting_facts" not in models.system
+        assert connection.inserted[7].obj[0]["support_id"] == "f"
+        assert connection.inserted[-1].obj == {"selected": 2, "unexamined": 0, "budget_omitted": 0}
+        assert connection.inserted[-2].obj["examined"] == sorted(
+            hashlib.sha256(unit).hexdigest() for unit in (b"i", b"f")
+        )
+        return
     if mode == "failed_insight":
         assert connection.stage["failed_inputs"] == 1
         assert connection.stage["generation_calls"] == 1

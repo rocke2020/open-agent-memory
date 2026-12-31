@@ -19,3 +19,16 @@ schema only for the output format. Do not quote the object or add Markdown. The 
 value must be an ordered list of unique IDs from inputs[].id or exact_fields[].id that
 support the answer. Keep citations separate from content."""
 )
+
+
+def compact_system(system: str) -> str:
+    """Extend the default citation contract, preserving any provider output guidance."""
+    return (
+        "Cite a nested supporting fact directly for its specific conditions. "
+        "An Insight and its supporting facts are not independent confirmation. "
+        "Never cite support_memory_ids.\n\n"
+        + system.replace(
+            "inputs[].id or exact_fields[].id",
+            "inputs[].id, inputs[].supporting_facts[].id or exact_fields[].id",
+        )
+    )

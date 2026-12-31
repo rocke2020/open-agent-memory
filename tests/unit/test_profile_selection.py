@@ -291,3 +291,273 @@ def test_omitted_linked_insight_preserves_original_cutoff_and_adjacency(
     assert packed.inputs[-1]["id"] == str(expected_last)
     assert packed.citation_replaced is replaced
     assert packed.uncovered == 0
+
+
+def test_packing_recipe_changes_only_for_the_default_user_profile():
+    from oam.profiles.service import profile_identity
+
+    def identity(mode, profile_id="user", instruction=None):
+        return profile_identity(
+            b"x" * 32,
+            instruction,
+            8192,
+            "",
+            "o200k_base",
+            4096,
+            profile_id=profile_id,
+            evidence_packing=mode,
+        )
+
+    assert len({identity(mode) for mode in ("standard", "compact", "compact_refill")}) == 3
+    assert identity("compact", "work") == identity("standard")
+    assert identity("compact", instruction="Focus") == identity("standard", instruction="Focus")
+
+
+def _fact(name="f", mid="m"):
+    return {
+        "id": name,
+        "kind": "fact",
+        "text": "Send SQL for production review before execution.",
+        "support_memory_ids": [mid],
+        "text_truncated": False,
+        "source_passages_truncated": False,
+        "source_passages": [
+            {
+                "source_id": "s",
+                "source_version": 1,
+                "passage_id": "p",
+                "event_time": "2026-01-01",
+                "locator": {"message": 1},
+                "text": "Review production SQL first.",
+            }
+        ],
+    }
+
+
+def _insight(name="i"):
+    return {
+        **_fact(name),
+        "kind": "insight",
+        "insight_id": name,
+        "revision": 2,
+        "text": "Review important changes.",
+        "support_memory_ids": ["m", "n", "unoffered"],
+    }
+
+
+def _pack(items, packing="compact", **options):
+    from oam.profiles.prompt import PROFILE_SYSTEM
+
+    return pack_profile_request(
+        items,
+        system=PROFILE_SYSTEM,
+        instruction=None,
+        packing=packing,
+        max_input_tokens=options.pop("max_input_tokens", 30000),
+        exact_fields=[{"value": "fixed"}],
+        **options,
+    )
+
+
+def test_nested_facts_keep_precise_authority_and_original_order():
+    from oam.profiles.document import InvalidProfileDocument, build_profile_document
+    from oam.profiles.prompt import PROFILE_SYSTEM, compact_system
+
+    first = _insight()
+    first["source_passages_truncated"] = True
+    first["source_passages"].append({**first["source_passages"][0], "passage_id": "other"})
+    items = [_fact(), first, _fact("sibling", "u"), _insight("j"), _fact("g", "n")]
+    control = _pack(items, "standard")
+    packed = _pack(items)
+    payload = json.loads(packed.user)
+    assert [i["id"] for i in payload["inputs"]] == ["i", "sibling", "j"]
+    assert payload["inputs"][0]["supporting_facts"] == [
+        {"id": "f", "text": items[0]["text"]},
+        {"id": "g", "text": items[-1]["text"]},
+    ]
+    assert payload["inputs"][-1] == items[3]
+    assert payload["exact_fields"] == [{"value": "fixed"}]
+    assert packed.inputs == control.inputs == items
+    assert packed.uncovered == 0 and packed.grouped_facts == 2
+    assert "supporting_facts" not in first
+    assert packed.input_tokens < control.input_tokens
+    assert packed.input_tokens == resolve_counter(TokenizerConfig(type="o200k_base")).count(
+        compact_system(PROFILE_SYSTEM) + packed.user
+    )
+
+    def cite(identifier):
+        return build_profile_document(
+            json.dumps({"content": "Review SQL first [1].", "support_ids": [identifier]}),
+            packed.inputs,
+            [],
+            instruction=None,
+            max_content_bytes=4000,
+        )
+
+    assert [p["passage_id"] for p in cite("f")["references"][0]["passages"]] == ["p"]
+    for invalid in ("unoffered", "m", "i-old", "other"):
+        with pytest.raises(InvalidProfileDocument, match="unsupported"):
+            cite(invalid)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "partial",
+        "version",
+        "shorter",
+        "time",
+        "locator",
+        "support_kind",
+        "omitted",
+        "unlinked",
+        "unit_cap",
+        "memory_cap",
+        "text_cap",
+        "blank",
+        "missing",
+        "discarded",
+    ],
+)
+def test_incomplete_or_unlinked_evidence_leaves_request_unchanged(case):
+    fact, left, right = _fact(), _insight(), _insight("j")
+    items = [fact, left]
+    options = {}
+    passage = left["source_passages"][0]
+    if case == "partial":
+        extra = {**passage, "passage_id": "p2"}
+        fact["source_passages"].append(extra)
+        right["source_passages"] = [extra]
+        items.append(right)
+    elif case == "version":
+        passage["source_version"] = 2
+    elif case == "shorter":
+        passage["text"] = "Review"
+    elif case == "time":
+        passage["event_time"] = None
+    elif case == "locator":
+        passage["locator"] = {"message": 2}
+    elif case == "support_kind":
+        passage["support_kind"] = "resource"
+    elif case == "omitted":
+        del passage["text"]
+    elif case == "unlinked":
+        left["support_memory_ids"] = ["n"]
+    elif case == "unit_cap":
+        fact["source_passages_truncated"] = True
+    elif case == "memory_cap":
+        options["truncated_memory_ids"] = {"m"}
+    elif case == "text_cap":
+        fact["text_truncated"] = True
+    elif case == "blank":
+        fact["text"] = " "
+    elif case == "missing":
+        del fact["source_passages"][0]["text"]
+    elif case == "discarded":
+        left["text"] = "oversized " * 11000
+    control = _pack(items, "standard")
+    packed = _pack(items, "compact_refill", refill_candidates=[_fact("tail", "z")], **options)
+    assert packed.user == control.user and packed.inputs == control.inputs
+    assert packed.grouped_facts == 0 and packed.uncovered == control.uncovered
+
+
+def test_refill_reconsiders_earlier_misses_without_regrouping_or_granting_lineage():
+    pair = [_fact(), _insight()]
+    skipped = _fact("early", "new")
+    bigger = {**_fact("big", "b"), "text": "oversized " * 5000}
+    other = _fact("late", "later")
+    for unit in pair:
+        unit["source_passages"][0]["text"] += " context" * 40
+    skipped["source_passages"][0]["text"] += " detail" * 100
+    cap = _pack(pair, "standard").memory_tokens
+    options = dict(max_memory_tokens=cap)
+    # One additional fact fits after omitting only its source text.
+    packed = _pack([*pair, bigger, skipped], "compact_refill", refill_candidates=[other], **options)
+    assert [x["id"] for x in packed.inputs] == ["f", "i", "early"]
+    assert packed.uncovered == 2 and packed.memory_tokens <= cap
+    assert packed.inputs[-1]["source_passage_text_omitted"]
+    assert json.loads(packed.user)["inputs"][-1] == packed.inputs[-1]
+
+    remaining = _fact("standalone", "extra")
+    another = {**_insight("j"), "support_memory_ids": ["extra", "another"]}
+    refilled = _pack(
+        [*pair, remaining],
+        "compact_refill",
+        refill_candidates=[_fact("duplicate", "n"), another, _fact("later", "another")],
+    )
+    assert [x["id"] for x in json.loads(refilled.user)["inputs"]] == ["i", "standalone", "j"]
+    assert refilled.grouped_facts == 1 and refilled.uncovered == 2
+
+
+def test_refill_preserves_verified_prefix_when_complete_request_is_full():
+    pair = [_fact(), _insight()]
+    limit = _pack(pair, "standard").input_tokens
+    packed = _pack(
+        pair,
+        "compact_refill",
+        max_input_tokens=limit,
+        refill_candidates=[{**_fact("huge", "z"), "text": "new " * 100}],
+    )
+    assert packed.user == _pack(pair).user
+    assert packed.uncovered == 1 and packed.input_tokens <= limit
+
+
+@pytest.mark.parametrize("only", [[], [_fact()], [_insight()]])
+def test_no_pairs_preserve_even_exact_only_requests(only):
+    assert _pack(only).user == _pack(only, "standard").user
+
+
+def test_packing_falls_back_when_extra_instructions_consume_savings(monkeypatch):
+    from oam.profiles import selection
+
+    items = [_fact(), _insight()]
+    standard = _pack(items, "standard")
+    monkeypatch.setattr(selection, "compact_system", lambda system: system + " extra" * 500)
+    for budget in (standard.input_tokens, 30000):
+        packed = _pack(items, max_input_tokens=budget)
+        assert packed.user == standard.user and packed.input_tokens == standard.input_tokens
+        assert packed.grouped_facts == 0 and packed.packing_fallback == "budget_or_no_savings"
+
+
+def test_refill_caps_top_level_entries_and_rank_window_independently():
+    items = [_fact(), _insight(), *[_fact(f"f{i}", f"m{i}") for i in range(3, 65)]]
+    more = [_fact(f"tail{i}", f"new{i}") for i in range(65, 98)]
+    packed = _pack(items, "compact_refill", refill_candidates=more, max_memory_tokens=20000)
+    assert len(json.loads(packed.user)["inputs"]) == 64
+    assert len(packed.inputs) == 65 and packed.inputs[-1]["id"] == "tail65"
+    assert packed.uncovered == 31
+    for candidate in more[:32]:
+        candidate["support_memory_ids"] = ["m"]
+    limit = _pack(items, "compact_refill", refill_candidates=more, max_memory_tokens=20000)
+    assert limit.refilled == 0 and limit.uncovered == 32
+
+
+def test_ambiguous_locator_and_missing_metadata_cannot_authorize_compression():
+    for field in ("locator", "event_time"):
+        pair = [_fact(), _insight()]
+        for item in pair:
+            del item["source_passages"][0][field]
+        assert _pack(pair).user == _pack(pair, "standard").user
+    pair = [_fact(), _insight()]
+    pair[1]["source_passages"][0]["locator"] = {"message": True}
+    assert _pack(pair).user == _pack(pair, "standard").user
+
+
+def test_citation_replacement_survives_compact_packing():
+    fact, insight = _fact(), _insight()
+    last = {**_fact("last", "z"), "text": "L" * 300}
+    challenger = _fact("next", "q")
+    cap = _pack([fact, insight, last], "standard").memory_tokens
+    packed = _pack(
+        [fact, insight, last, challenger],
+        "compact",
+        max_memory_tokens=cap,
+        distances={"f": 0.1, "i": 0.2, "last": 0.3, "next": 0.305},
+        citation_counts={"next": 2},
+    )
+    emitted = json.loads(packed.user)["inputs"]
+    assert [unit["id"] for unit in emitted] == ["i", "next"]
+    assert emitted[0]["supporting_facts"] == [{"id": "f", "text": fact["text"]}]
+    assert packed.inputs[-1]["id"] == "next"
+    assert packed.grouped_facts == 1
+    assert packed.citation_replaced is True

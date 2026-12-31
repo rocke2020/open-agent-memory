@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import OAMConfig, ProfileConfig
+from oam.config import PUBLIC_PROFILE_PACKING, OAMConfig, ProfileConfig
 from oam.db.context import bind_user
 from oam.db.pools import direct_transaction, worker_content_transaction
 from oam.models.protocols import system_for_generation_input
@@ -31,11 +31,17 @@ from oam.profiles.delta import (
     prune_profile_baseline,
 )
 from oam.profiles.document import InvalidProfileDocument, build_profile_document
-from oam.profiles.inputs import MAX_PROMPT_UNITS, load_profile_inputs
+from oam.profiles.inputs import MAX_PROMPT_UNITS, REFILL_LOOKAHEAD, load_profile_inputs
 from oam.profiles.preparation import prepare_profile_dependencies
+from oam.profiles.prompt import compact_system
 from oam.profiles.schema import schema_fingerprint
 from oam.profiles.selection import pack_profile_request, rank_profile_candidates
-from oam.profiles.service import profile_identity, profile_query_prefix, profile_system_and_query
+from oam.profiles.service import (
+    profile_identity,
+    profile_packing,
+    profile_query_prefix,
+    profile_system_and_query,
+)
 from oam.tokens import resolve_counter
 from oam.workers.claims import ClaimedWork
 
@@ -174,6 +180,7 @@ def process_profile_claim(
                 interrupted,
                 profile_settings,
                 response_schema,
+                packing_override,
             ) = connection.execute(
                 "SELECT w.input_digest,w.dependency_ids,o.stage_state->>'scope_identity',"
                 "o.stage_state->>'instruction',o.stage_state->>'mode',"
@@ -181,7 +188,7 @@ def process_profile_claim(
                 "EXISTS (SELECT 1 FROM attempts a WHERE (a.tenant_id,a.user_id,a.work_unit_id)="
                 "(w.tenant_id,w.user_id,w.work_unit_id) AND a.disposition='failed' "
                 "AND a.usage->>'coverage'='partial'),o.stage_state->'profile_settings',"
-                "o.stage_state->'response_schema' "
+                "o.stage_state->'response_schema',o.stage_state->>'evidence_packing' "
                 "FROM work_units w JOIN operations o "
                 "USING(tenant_id,user_id,operation_id) "
                 "WHERE w.tenant_id=%s AND w.user_id=%s AND w.work_unit_id=%s",
@@ -248,6 +255,8 @@ def process_profile_claim(
                     counter.identity,
                     config.profile.max_memory_tokens,
                     response_schema,
+                    profile_id=profile_id,
+                    evidence_packing=config.profile.evidence_packing,
                 )
 
             target_identity = identity_for(inputs.identity)
@@ -329,6 +338,12 @@ def process_profile_claim(
         if needs_model:
             selection_started = time.monotonic()
             eligible_count = len(inputs.supported)
+            packing = profile_packing(
+                profile_id, instruction, packing_override or config.profile.evidence_packing
+            )
+            selection_db_ms = 0.0
+            refill_candidates: list[dict] = []
+            truncated_memory_ids: set[str] = set()
             counts: dict[str, int] = {}
             distances: dict[str, float] = {}
             if eligible_count:
@@ -341,6 +356,9 @@ def process_profile_claim(
                 model_stage = None
 
                 def select_candidates(candidate_scope):
+                    nonlocal selection_db_ms, refill_candidates, truncated_memory_ids
+                    refill = actual_mode == "full" and packing == "compact_refill"
+                    db_started = time.monotonic()
                     with transaction() as connection:
                         bind_user(connection.cursor(), authority)
                         _guard(connection, claim, worker_id)
@@ -351,7 +369,7 @@ def process_profile_claim(
                         distances = rank_profile_candidates(
                             connection,
                             embedding.vectors[0],
-                            MAX_PROMPT_UNITS + int(bool(counts)),
+                            (REFILL_LOOKAHEAD if refill else MAX_PROMPT_UNITS + int(bool(counts))),
                             candidate_ids=candidate_scope,
                         )
                         ranked = load_profile_inputs(
@@ -360,6 +378,7 @@ def process_profile_claim(
                             generation,
                             insights_enabled=config.index.insights_enabled,
                             selected_unit_ids=list(distances),
+                            refill=refill,
                             include_manifest=True,
                         )
                         if ranked.manifest != inputs.manifest:
@@ -367,6 +386,17 @@ def process_profile_claim(
                         if identity_for(ranked.identity) != target_identity:
                             raise StaleProfileWork("Profile inputs changed during selection")
                         _renew_profile_lease(connection, config, claim, worker_id)
+                    selection_db_ms += (time.monotonic() - db_started) * 1000
+                    truncated_memory_ids = ranked.truncated_memory_ids
+                    if refill:
+                        # Hydration may skip an oversized linked unit. Keep the rank boundary.
+                        tail = set(list(distances)[MAX_PROMPT_UNITS:])
+                        refill_candidates = [u for u in ranked.prompt_inputs if u["id"] in tail]
+                        return (
+                            [u for u in ranked.prompt_inputs if u["id"] not in tail],
+                            distances,
+                            counts,
+                        )
                     return ranked.prompt_inputs, distances, counts
 
                 candidates, distances, counts = select_candidates(candidate_ids)
@@ -387,6 +417,9 @@ def process_profile_claim(
                     max_input_tokens=config.profile.max_input_tokens,
                     max_memory_tokens=config.profile.max_memory_tokens,
                     counter=counter,
+                    packing=packing if actual_mode == "full" else "standard",
+                    refill_candidates=refill_candidates,
+                    truncated_memory_ids=truncated_memory_ids,
                 )
 
             try:
@@ -423,8 +456,13 @@ def process_profile_claim(
                         "stage": "profile_selection",
                         "operation_id": claim.operation_id,
                         "eligible": eligible_count,
-                        "candidates": len(candidates),
+                        "candidates": len(candidates) + len(refill_candidates),
                         "citation_replaced": packed.citation_replaced,
+                        "selection_db_ms": round(selection_db_ms, 2),
+                        "packing": packing if actual_mode == "full" else "standard",
+                        "grouped_facts": packed.grouped_facts,
+                        "refilled": packed.refilled,
+                        "packing_fallback": packed.packing_fallback,
                         "selected": len(selected_inputs),
                         "unexamined": input_coverage["unexamined"],
                         "mode": actual_mode,
@@ -443,7 +481,7 @@ def process_profile_claim(
             model_stage = "profile"
             result = models.generate(
                 "profile",
-                system=system,
+                system=compact_system(system) if packed.grouped_facts else system,
                 user=packed.user,
                 max_output_tokens=config.profile.max_output_tokens,
                 timeout_seconds=config.profile.attempt_timeout_seconds,
@@ -452,6 +490,20 @@ def process_profile_claim(
             usage = result.usage.model_dump(mode="json")
             model_stage = None
             generation_calls = 1
+            if (
+                actual_mode == "full"
+                and profile_id == "user"
+                and instruction is None
+                and packing in PUBLIC_PROFILE_PACKING
+            ):
+                manifest["packing"] = {
+                    "requested": packing,
+                    "applied": "compact" if packed.grouped_facts else "standard",
+                    "grouped_facts": packed.grouped_facts,
+                    "memory_tokens": packed.memory_tokens,
+                    "input_tokens": usage.get("input_tokens"),
+                    "fallback_reason": packed.packing_fallback,
+                }
         else:
             content, usage, generation_calls = None, {}, 0
             embedding_usage = {}

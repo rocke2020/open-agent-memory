@@ -323,6 +323,7 @@ OAM validates the original byte size and physical page count before starting Min
 | `profile.schedule_batch_size` | integer ≥ 1 ≤ 1000 | `100` | Maximum unpaused Profiles of active users discovered per batch. |
 | `profile.max_input_tokens` | integer > 0 | `1000000` | Complete input budget counted with the configured tokenizer. |
 | `profile.max_memory_tokens` | integer > 0 | `32768` | Selected memory evidence and provenance, separate from instructions and exact fields. |
+| `profile.evidence_packing` | `standard`, `compact` | `standard` | Evidence layout for full refreshes of the built-in Profile with default instructions. Compact groups repeated passages while keeping facts independently citable. [Per-refresh choice](../docs/profiles.md) |
 | `profile.max_response_tokens` | integer > 0 | `18000` | Estimated content limit for Profile reads and unchanged refresh results. Oversized content is omitted and metadata is still returned. |
 | `profile.max_content_bytes` | integer > 0 | `16384` | Maximum accepted UTF-8 Profile content: 16 KB. Separate from the model's token cap. |
 | `profile.max_output_tokens` | integer ≥ 1024 or null | `4096` | Profile refresh and transient generation use soft guidance with a target of at most 3,300 tokens. |

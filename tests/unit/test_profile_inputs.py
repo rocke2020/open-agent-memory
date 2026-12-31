@@ -769,3 +769,12 @@ def test_unindexed_stored_profile_keeps_its_generation_and_current_identity(
     assert missing["freshness"] == "missing"
     assert missing["content"] is None
     assert missing["generation_calls"] == 0
+
+
+def test_memory_passage_cap_prevents_grouping_without_changing_standard_request():
+    connection = ProfileConnection()
+    connection.passages = [{**connection.passages[0], "passage_id": f"p{i}"} for i in range(5)]
+    result = load(connection)
+    assert len(result.prompt_inputs[0]["source_passages"]) == 4
+    assert result.truncated_memory_ids == {"fact_1"}
+    assert result.prompt_inputs[0]["source_passages_truncated"] is False

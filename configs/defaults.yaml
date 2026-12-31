@@ -288,6 +288,8 @@ profile:
   max_input_tokens: 1000000
   # Selected memory evidence and provenance, separate from instructions and exact fields.
   max_memory_tokens: 32768
+  # Experimental evidence layout for full default User Profile refreshes.
+  evidence_packing: standard
   # Omit oversized stored Profile content from read and unchanged responses, using the local estimate.
   max_response_tokens: 18000
   # Maximum accepted UTF-8 Profile content: 16 KB; separate from the model's token cap.

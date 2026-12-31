@@ -368,6 +368,7 @@ class APIRuntime(Protocol):
         profile_id: str = "user",
         *,
         response_schema: dict | None | EllipsisType = ...,
+        evidence_packing: str | None = None,
     ) -> dict: ...
 
     def retrieval_settings(
@@ -771,6 +772,7 @@ class DatabaseRuntime:
         profile_id: str = "user",
         *,
         response_schema: dict | None | EllipsisType = ...,
+        evidence_packing: str | None = None,
     ) -> dict:
         from oam.profiles.service import ProfileService
 
@@ -782,6 +784,7 @@ class DatabaseRuntime:
             mode=mode,
             profile_id=profile_id,
             response_schema=response_schema,
+            evidence_packing=evidence_packing,
         )
 
     def list_profile_data(self, actor: RequestActor, user_id: str, *, after: str | None) -> dict:

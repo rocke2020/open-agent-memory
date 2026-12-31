@@ -16,6 +16,7 @@ from oam.profiles.resources import map_profile_data
 
 PROFILE_INPUT_SCHEMA_VERSION = 8
 MAX_PROMPT_UNITS = 64
+REFILL_LOOKAHEAD = 96
 MAX_PASSAGES_PER_MEMORY = 4
 MAX_PASSAGES_PER_UNIT = 8
 MAX_FACT_TEXT_CHARS = 2000
@@ -201,6 +202,7 @@ class ProfileInputs:
     uncovered_inputs: int
     stored_support_inputs: list[dict[str, Any]] = dataclass_field(default_factory=list)
     manifest: dict[str, Any] = dataclass_field(default_factory=dict)
+    truncated_memory_ids: set[str] = dataclass_field(default_factory=set)
 
 
 def _identity(payload: dict[str, Any]) -> bytes:
@@ -248,7 +250,14 @@ def _exact_fields(rows: list[dict[str, Any]]) -> tuple[dict[str, Any], ...]:
     return tuple(exact)
 
 
-def _prompt_inputs(cursor, authority: AuthorizedUser, units: list[dict], *, limit=MAX_PROMPT_UNITS):
+def _prompt_inputs(
+    cursor,
+    authority: AuthorizedUser,
+    units: list[dict],
+    *,
+    limit=MAX_PROMPT_UNITS,
+    truncated_memory_ids: set[str] | None = None,
+):
     selected = units[:limit] if limit is not None else units
     insight_keys = {
         (row["insight_id"], row["insight_revision"]) for row in selected if row["kind"] == "insight"
@@ -288,6 +297,9 @@ def _prompt_inputs(cursor, authority: AuthorizedUser, units: list[dict], *, limi
                         **({"support_kind": row["support_kind"]} if linked else {}),
                     }
                 )
+            elif truncated_memory_ids is not None:
+                # This earlier cap is invisible to the per-unit truncation flag.
+                truncated_memory_ids.add(row["memory_id"])
     result = []
     for row in selected:
         if row["kind"] == "fact":
@@ -334,6 +346,7 @@ def load_profile_inputs(
     stored_support_ids: set[str] | None = None,
     selected_unit_ids: list[str] | None = None,
     include_manifest: bool = False,
+    refill: bool = False,
 ) -> ProfileInputs:
     """Load current Profile inputs in one caller-owned PostgreSQL connection."""
     if not authority.allows("memory:read"):
@@ -429,12 +442,20 @@ def load_profile_inputs(
         else:
             by_id = {row["unit_id"]: row for row in profile_units}
             selected_units = [by_id[unit_id] for unit_id in selected_unit_ids if unit_id in by_id]
+        truncated_memory_ids: set[str] = set()
         # Only a ranked selection can carry the extra candidate for a cutoff comparison.
         prompt_inputs = _prompt_inputs(
             cursor,
             authority,
             selected_units,
-            limit=MAX_PROMPT_UNITS if selected_unit_ids is None else MAX_PROMPT_UNITS + 1,
+            limit=(
+                REFILL_LOOKAHEAD
+                if refill
+                else MAX_PROMPT_UNITS + 1
+                if selected_unit_ids is not None
+                else MAX_PROMPT_UNITS
+            ),
+            truncated_memory_ids=truncated_memory_ids,
         )
         stored_support_inputs = (
             _prompt_inputs(
@@ -517,4 +538,5 @@ def load_profile_inputs(
         uncovered_inputs=len(profile_units) - len(prompt_inputs),
         stored_support_inputs=stored_support_inputs,
         manifest=manifest,
+        truncated_memory_ids=truncated_memory_ids,
     )

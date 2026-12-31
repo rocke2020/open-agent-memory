@@ -663,12 +663,41 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 detail.locator(".profile-content").wait_for()
                 customization.get_by_text("Customize profile", exact=True).click()
                 assert page.locator("#profile-instruction").input_value() == "Return JSON."
+                packing = page.locator("#profile-evidence-packing")
+                assert packing.is_hidden()
+                refresh_mode.select_option("full")
+                assert packing.is_visible()
+                assert packing.locator("option").evaluate_all(
+                    "options => options.map(option => option.value)"
+                ) == ["standard", "compact"]
+                assert packing.input_value() == "standard"
+                packing.select_option("compact")
+                page.locator("#refresh-profile").click()
+                page.locator("#status").get_by_text(
+                    "creation/refresh pending", exact=False
+                ).wait_for()
+                assert json.loads(calls[-1][2]) == {"mode": "full", "evidence_packing": "compact"}
+                profile_overrides["packing"] = {
+                    "requested": "compact",
+                    "applied": "standard",
+                    "grouped_facts": 0,
+                    "memory_tokens": 370,
+                    "input_tokens": 910,
+                    "fallback_reason": "no_overlap",
+                }
+                page.locator('[data-view="profiles"]').click()
+                detail.locator(".profile-content").wait_for()
+                detail.get_by_text("Generation details", exact=True).click()
+                assert "Compact → Standard" in detail.inner_text()
+                assert "910" in detail.inner_text() and "370" in detail.inner_text()
+                profile_overrides.clear()
                 refresh_mode.select_option("full")
                 page.get_by_role("button", name="Apply and refresh", exact=True).click()
                 page.locator("#status").get_by_text(
                     "creation/refresh pending", exact=False
                 ).wait_for()
                 assert json.loads(calls[-1][2]) == {"instruction": "Return JSON.", "mode": "full"}
+                assert packing.is_hidden()
                 refresh_mode.select_option("incremental")
                 page.locator("#refresh-profile").click()
                 page.locator("#status").get_by_text(
@@ -815,6 +844,9 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 detail.locator("pre.source-text").wait_for()
                 customization.get_by_text("Customize profile", exact=True).click()
                 assert "Saved custom instruction active" in instruction_status.inner_text()
+                refresh_mode.select_option("full")
+                assert packing.is_hidden()
+                refresh_mode.select_option("incremental")
                 assert "supplements the default prompt" in instruction_status.inner_text()
                 assert prompt.text_content() == PROFILE_SYSTEM
                 rendered = detail.locator("pre").inner_text()
