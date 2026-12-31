@@ -835,3 +835,247 @@ def test_hermes_mismatched_typed_rows_cannot_drop_prohibitions(
             row["_turn_token"] = "same"
     p.sync_turn("caption", "summary", messages=rows)
     assert [m["learning_eligible"] for m in sent[0]] == [user_allowed, False]
+
+
+def numbered_recall(**changes):
+    return httpx.Response(
+        200,
+        json={
+            "trace_id": "trace_42",
+            "context_tokens": 49,
+            "context": (
+                "[2] passage memory\nOriginal\n\n[1] fact memory source=[2]\nBike.\n\n"
+                "[3] insight memory\nCommute.\n\n[4] resource_passage evidence\nDocument."
+            ),
+            "items": [
+                {"kind": "fact", "origin": "memory", "unit_id": "fact_1"},
+                {"kind": "passage", "origin": "memory", "unit_id": "passage_2"},
+                {"kind": "insight", "origin": "memory", "unit_id": "insight_3"},
+                {
+                    "kind": "resource_passage",
+                    "origin": "evidence",
+                    "unit_id": "p4",
+                    "citations": [{"source_id": "manual", "source_version": 1}],
+                },
+            ],
+            **changes,
+        },
+    )
+
+
+def supported():
+    return httpx.Response(200, json={"features": {"resource_backed_facts": True}})
+
+
+def test_citations_by_default_use_header_numbers_and_only_distinct_supported_memory_ids(host):
+    host.settings.update(
+        OAM_HERMES_USER_ID="Lin +#?%林",
+        OAM_HERMES_API_KEY="test-key",
+    )
+    p = host.provider()
+    host.replies.extend(
+        [
+            numbered_recall(),
+            supported(),
+            accepted(),
+            httpx.Response(200, json={"status": "recorded", "credited_units": 2}),
+        ]
+    )
+    p.on_turn_start(1, "How do I commute?")
+    prompt = p.prefetch("How do I commute?")
+    answer = "Bike [OAM:1] [OAM:2] [OAM:1] [OAM:3] [OAM:4] [OAM:5]."
+    p.sync_turn("How do I commute?", answer)
+    assert "[OAM:2]" in prompt and "Original" in prompt
+    _, _, retain, report = host.requests
+    saved = json.loads(retain.content)["messages"][1]
+    assert saved["content"] == answer and saved["learning_eligible"]
+    assert saved["resource_refs"] == [
+        {"source_id": "manual", "source_version": 1, "passage_id": "p4"}
+    ]
+    assert report.method == "POST"
+    assert report.url.raw_path == b"/v1/users/Lin%20%2B%23%3F%25%E6%9E%97/memory-citations"
+    assert report.headers["authorization"] == "Bearer test-key"
+    assert max(report.extensions["timeout"].values()) <= 2
+    assert json.loads(report.content) == {
+        "trace_id": "trace_42",
+        "unit_ids": ["fact_1", "insight_3"],
+    }
+
+
+@pytest.mark.parametrize("setting", ["false", "yes", ""])
+def test_citation_reporting_respects_opt_out_and_invalid_values(host, setting):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = setting
+    p = host.provider()
+    host.replies.extend([numbered_recall(), supported(), accepted()])
+    assert "[OAM:" not in p.prefetch("Bike?")
+    p.sync_turn("Bike?", "Juniper [OAM:1]")
+    assert host.requests[-1].url.path == "/v1/retain"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"trace_id": "bad trace"},
+        {"trace_id": 42},
+        {"context": "[2] passage memory\nOriginal\n[1] fact memory"},
+        {"context": numbered_recall().json()["context"] + "\n[3] insight memory"},
+        {"context": numbered_recall().json()["context"].replace("fact", "passage")},
+        {"context": numbered_recall().json()["context"].replace("[1]", "[01]")},
+        {
+            "context": "[1] fact memory\nOriginal",
+            "items": [{"origin": "memory", "kind": "fact", "unit_id": "bad value"}],
+        },
+    ],
+)
+def test_invalid_citation_metadata_still_returns_recall_and_saves_turn(host, changes):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    p = host.provider()
+    host.replies.extend([numbered_recall(**changes), supported(), accepted()])
+    prompt = p.prefetch("Bike?")
+    assert "Original" in prompt and "[OAM:" not in prompt
+    p.sync_turn("Bike?", "Juniper [OAM:1]")
+    assert host.requests[-1].url.path == "/v1/retain"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "repeated",
+        "same token restart",
+        "tool",
+        "blocked",
+        "failed",
+        "different",
+        "no marker",
+    ],
+)
+def test_only_one_unambiguous_eligible_prefetch_can_report(host, monkeypatch, case):
+    monkeypatch.setitem(
+        sys.modules, "agent.message_metadata", SimpleNamespace(current_turn_token=lambda: "turn")
+    )
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    p = host.provider()
+    p.on_turn_start(1, "Bike?")
+    host.replies.append(numbered_recall())
+    assert "[OAM:2]" in p.prefetch("Bike?")
+    if case in {"repeated", "same token restart", "tool"}:
+        host.replies.append(numbered_recall())
+        if case == "tool":
+            assert "[OAM:" not in p.handle_tool_call("oam_recall", {"query": "Bike?"})
+        else:
+            if case == "same token restart":
+                p.on_turn_start(1, "Bike?")
+            assert "[OAM:" not in p.prefetch("Bike?")
+    question = "Boat?" if case == "different" else "Bike?"
+    answer = "Juniper [OAM:1]" if case != "no marker" else "[1] [OAM:01] [OAM:2] [OAM: 1]"
+    messages = [
+        {"role": "user", "content": question, "_turn_token": "turn"},
+        {
+            "role": "assistant",
+            "content": answer,
+            "_turn_token": "turn",
+            "learning_eligible": case != "blocked",
+            "failed": case == "failed",
+        },
+    ]
+    if case not in {"blocked", "different"}:
+        host.replies.append(supported())
+    host.replies.append(accepted())
+    p.sync_turn(question, answer, messages=messages)
+    assert host.requests[-1].url.path == "/v1/retain"
+    assert json.loads(host.requests[-1].content)["messages"][1]["content"] == answer
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.ReadTimeout("private"),
+        httpx.Response(200, json={"status": "rejected", "credited_units": 1}),
+        httpx.Response(200, json={"status": "recorded", "credited_units": 0, "detail": "private"}),
+        httpx.Response(200, json={"status": "recorded", "credited_units": True}),
+    ],
+)
+def test_citation_error_is_logged_once_after_successful_capture(host, response, caplog):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    p = host.provider()
+    host.replies.extend([numbered_recall(), supported(), accepted(), response])
+    p.prefetch("Bike?")
+    p.sync_turn("Bike?", "private answer [OAM:1]")
+    assert [r.url.path for r in host.requests[-2:]] == [
+        "/v1/retain",
+        "/v1/users/lin/memory-citations",
+    ]
+    assert "citation" in caplog.text
+    assert all(s not in caplog.text for s in ("private", "trace_42", "fact_1"))
+
+
+@pytest.mark.parametrize(
+    "tool",
+    [
+        {
+            "role": "assistant",
+            "tool_calls": [{"function": {"name": "oam_recall", "arguments": "{}"}}],
+        },
+        {"role": "tool", "name": "oam_recall", "content": "extra context"},
+    ],
+)
+def test_transcript_search_suppresses_reporting_without_changing_capture(host, tool):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    p = host.provider()
+    host.replies.extend(
+        [
+            numbered_recall(),
+            supported(),
+            accepted(),
+            httpx.Response(200, json={"status": "recorded", "credited_units": 1}),
+        ]
+    )
+    assert "[OAM:2]" in p.prefetch("Bike?")
+    p.sync_turn(
+        "Bike?",
+        "Answer [OAM:1]",
+        messages=[
+            {"role": "user", "content": "Bike?"},
+            tool,
+            {"role": "assistant", "content": "Answer [OAM:1]"},
+        ],
+    )
+    assert host.requests[-1].url.path == "/v1/retain"
+    assert json.loads(host.requests[-1].content)["messages"][1]["learning_eligible"]
+
+
+def test_untyped_item_blocks_guidance_and_credit_but_still_returns_recall(host):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    p = host.provider()
+    host.replies.extend([numbered_recall(items=["invalid"]), accepted()])
+    prompt = p.prefetch("Bike?")
+    assert "Original" in prompt and "[OAM:" not in prompt
+    p.sync_turn("Bike?", "Answer [OAM:1]")
+    assert not json.loads(host.requests[-1].content)["messages"][1]["learning_eligible"]
+
+
+@pytest.mark.parametrize("token", [None, "turn"])
+def test_overlapping_prefetch_cannot_credit_either_lookup(host, monkeypatch, token):
+    host.settings["OAM_HERMES_REPORT_MEMORY_CITATIONS"] = "true"
+    monkeypatch.setitem(
+        sys.modules, "agent.message_metadata", SimpleNamespace(current_turn_token=lambda: token)
+    )
+    p = host.provider()
+    p.on_turn_start(1, "Bike?")
+    calls = []
+
+    def send(transport, request):
+        calls.append(request.url.path)
+        if request.url.path == "/v1/recall":
+            if len(calls) == 1:
+                assert "[OAM:" not in p.prefetch("Bike?")
+            return numbered_recall()
+        if request.url.path == "/v1/capabilities":
+            return supported()
+        assert request.url.path == "/v1/retain"
+        return accepted()
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", send)
+    assert p.prefetch("Bike?") == ""
+    p.sync_turn("Bike?", "Answer [OAM:1]")
+    assert calls.count("/v1/recall") == 2 and calls[-1] == "/v1/retain"

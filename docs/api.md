@@ -73,7 +73,7 @@ Write routes resolve the mode-specific identity before consuming the request bod
 | `POST /v1/users/{user_id}/resources` | Accept a text document, HTTPS URL or multipart original; require `Idempotency-Key` and return a durable `202` source receipt. |
 | `POST /v1/users/{user_id}/profile-data` | Accept registered structured user information with `profile_data_id`, `subtype` and `content`; require `Idempotency-Key` and return `202`. |
 | `POST /v1/recall` | Accept `user_id` and `query`; run non-generative `fast`, `normal` or `deep` recall, using the configured default when the mode is omitted. |
-| `POST /v1/users/{user_id}/memory-citations` | Optionally [report citations](#reporting-memory-citations) from an answer to guide a future Default Profile refresh. |
+| `POST /v1/users/{user_id}/memory-citations` | [Report citations](#reporting-memory-citations) from an answer to guide a future Default Profile refresh. |
 | `GET /v1/users/{user_id}/profile` | Read the default saved `user` Profile document, references, publication time and processing metadata without generation. |
 | `GET /v1/users/{user_id}/profile/history` and `/profiles/{profile_id}/history` | Read [previous Profile publications](profiles.md#profile-history) newest first with `memory:read`. Pass `next_after` as `after` for the next page. |
 | `POST /v1/users/{user_id}/profile/refresh` | Return `200` with unchanged stored content and zero generation calls, or `202` with a durable refresh operation; accepts `mode` and optional `instruction` or `reset_instruction`. |
@@ -277,7 +277,7 @@ Normal and Deep can use the operator's `models.reranker` binding to score hydrat
 
 ### Reporting memory citations
 
-A host with `memory:read` and `memory:append` may send one report per recall trace after the final answer. Send the `trace_id` from recall and only the `unit_id` values of cited facts or Insights from its returned `items`. Map numbered citations using the original item positions. Skip uncertain mappings. Sending a report is optional.
+A host with `memory:read` and `memory:append` may send one report per recall trace after the final answer. Send the `trace_id` from recall and only the `unit_id` values of cited facts or Insights from its returned `items`. Map numbered citations using the original item positions. Skip uncertain mappings. OAM accepts reports by default. [OpenClaw, DeepSeek Harness and Hermes](profiles.md#citation-feedback) send them by default. Custom clients can omit this step.
 
 ```http
 POST /v1/users/lin/memory-citations HTTP/1.1

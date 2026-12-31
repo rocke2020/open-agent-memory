@@ -16,3 +16,5 @@ optional_env:
   - name: OAM_HERMES_API_KEY
     description: "User-scoped key for an authenticated OAM server"
     secret: true
+  - name: OAM_HERMES_REPORT_MEMORY_CITATIONS
+    description: "Report cited facts and Insights for future Profile refreshes by default. Set false to disable."

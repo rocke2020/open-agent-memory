@@ -2201,7 +2201,7 @@ const citationRecall = {
   ],
 };
 
-async function citationPlugin(t, config = { reportMemoryCitations: true }, respond) {
+async function citationPlugin(t, config = {}, respond) {
   requests.length = 0;
   recallResponse = citationRecall;
   t.after(() => { recallResponse = undefined; });
@@ -2216,7 +2216,7 @@ async function citationPlugin(t, config = { reportMemoryCitations: true }, respo
   return { ...await installedPlugin(config), reports };
 }
 
-test('citation reporting maps an ordinary direct answer to one recall despite a capture retry', async t => {
+test('citation reporting by default maps an ordinary direct answer to one recall despite a capture retry', async t => {
   const { hooks, reports } = await citationPlugin(t);
   const { prependContext } = await hooks.before_prompt_build(citationPrompt, citationRoute);
   assert.match(prependContext, /\[OAM:2\]/);
@@ -2233,8 +2233,18 @@ test('citation reporting maps an ordinary direct answer to one recall despite a 
   assert.equal(captures[0].body.messages[1].content, citationReply.content);
 });
 
-test('citation reporting requires explicit boolean opt-in', async t => {
-  const { hooks, reports } = await citationPlugin(t, {});
+test('citation reporting honors the host manifest default', async t => {
+  const manifest = JSON.parse(await readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
+  const { hooks, reports } = await citationPlugin(t, {
+    reportMemoryCitations: manifest.configSchema.properties.reportMemoryCitations.default,
+  });
+  await hooks.before_prompt_build(citationPrompt, citationRoute);
+  await hooks.agent_end(completed, citationRoute);
+  assert.equal(reports.length, 1);
+});
+
+test('citation reporting allows an explicit boolean opt-out', async t => {
+  const { hooks, reports } = await citationPlugin(t, { reportMemoryCitations: false });
   const { prependContext } = await hooks.before_prompt_build(citationPrompt, citationRoute);
   assert.doesNotMatch(prependContext, /OAM:2/);
   await hooks.agent_end(completed, citationRoute);
@@ -2272,8 +2282,7 @@ test('citation reporting requires local owner admission and an unchanged prompt'
 });
 
 for (const enabled of [false, true]) test('prefixed local prompt keeps the original capture boundary with citation reporting ' + enabled, async t => {
-  const config = { allowLocalMainAgent: true };
-  if (enabled) config.reportMemoryCitations = true;
+  const config = { allowLocalMainAgent: true, reportMemoryCitations: enabled };
   const { hooks, reports } = await citationPlugin(t, config);
   const currentUserMessage = citationUser.content + ' data:image/png;base64,AAAA';
   for (const runId of ['different-media', 'same-media']) {

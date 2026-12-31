@@ -84,3 +84,34 @@ export function distinctReferences(refs) {
   }
   return [...unique.values()];
 }
+
+export const CITATION_TIMEOUT_MS = 2_000;
+const MAX_CITED_UNITS = 200;
+export const CITATION_GUIDANCE = 'When your final answer uses a numbered OAM fact or insight below, cite its header number, e.g. [OAM:2] for [2]. Only cite items you used. Skip these markers if you also use memory_search.';
+
+// Compact headers use the original item number even when source passages display first.
+export function citationMap({ trace_id, items }, context) {
+  const validId = (value, limit) => typeof value === 'string' && /^[^\0\s]+$/.test(value) && [...value].length <= limit;
+  if (!validId(trace_id, 256)) return;
+  const seen = new Set();
+  const units = new Map();
+  for (const [, number, kind, origin] of context.matchAll(/^\[([^\]\n]+)\] (\w+) (memory|evidence)(?= |$)/gm)) {
+    if (!/^[1-9]\d*$/.test(number) || seen.has(number)) return;
+    const item = items[Number(number) - 1];
+    if (item?.kind !== kind || item.origin !== origin) return;
+    seen.add(number);
+    if (origin === 'memory' && (kind === 'fact' || kind === 'insight') && validId(item.unit_id, 512)) {
+      units.set(number, item.unit_id);
+    }
+  }
+  if (seen.size === items.length && units.size) return { trace_id, units };
+}
+
+export function citationReport({ trace_id, units }, content) {
+  const cited = new Set();
+  for (const [, number] of content.matchAll(/\[OAM:([1-9]\d*)\]/g)) {
+    if (units.has(number)) cited.add(units.get(number));
+  }
+  if (!cited.size || cited.size > MAX_CITED_UNITS) return;
+  return { trace_id, unit_ids: [...cited] };
+}

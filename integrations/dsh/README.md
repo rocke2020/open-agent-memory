@@ -95,6 +95,12 @@ An empty result adds nothing to the prompt. If recall fails, exceeds the limit o
 
 The plugin removes inline base64 data URLs from queries, new chat captures and tool argument summaries. Captions and Markdown image alt text remain. A data URL alone triggers no lookup or capture. The host transcript and scheduled documents stay intact.
 
+## Memory citation reports
+
+Citation reporting is on by default. To disable it, set `OAM_DSH_REPORT_MEMORY_CITATIONS=false` in the DSH host environment and restart the profile. The boolean plugin option `reportMemoryCitations` takes precedence over the environment. A user key needs both `memory:read` and `memory:append`.
+
+DSH asks the assistant to add a visible marker such as `[OAM:2]` when its final answer uses the fact or Insight labeled `[2]` in automatic recall. Plain numbers, passages and Resources receive no credit. For a completed personal turn eligible for learning, the plugin sends only the recall trace ID and distinct cited unit IDs to `POST /v1/users/{user_id}/memory-citations`. It skips ambiguous turns, repeated recalls and turns with an additional `memory_search`. Reporting runs independently of conversation capture, has a two-second timeout and never triggers a Profile refresh or a retry.
+
 ## Verification
 
 Run `npm test` for local HTTP-boundary tests. A live integration requires a separate completed turn, OAM operation readiness, and cited recall in a fresh DSH session; installation or local tests do not prove that path.

@@ -26,6 +26,12 @@ Use Hermes Agent 1.0.8 or later with a working chat model and a [running OAM ser
 
 Say “My bicycle is named Juniper.” Wait for the source to become searchable in the [local Inspector](http://127.0.0.1:17333/ui/) or your server's `/ui/`. In a fresh session, ask “What did I name my bicycle?” Ask Hermes to use `oam_recall` and check the citation. A new keyless collection is created on the first accepted write, so its first read can return HTTP 404. Hermes skips some short acknowledgments.
 
+## Citation feedback
+
+Citation reporting is on by default. To disable it, set `OAM_HERMES_REPORT_MEMORY_CITATIONS=false` in the Hermes profile's private `.env` and start a new session. With one automatic lookup, Hermes asks the model to mark facts and Insights it used in the final answer, for example `[OAM:2]` for item 2. These markers remain visible in the saved answer. An additional `oam_recall` search, ambiguous numbering or a reply ineligible for learning skips feedback.
+
+After OAM accepts the turn, the plugin sends only the recall trace ID and up to 200 distinct cited fact or Insight IDs to `/v1/users/{user_id}/memory-citations`. Passages and documents receive no credit. The plugin makes one attempt with a timeout of up to two seconds, subject to the remaining save budget. A missing marker, unsupported endpoint or failed report leaves the saved turn intact. Feedback never triggers a refresh.
+
 ## What leaves Hermes
 
 The provider accepts primary CLI and terminal UI sessions, including direct local control-socket chats owned by the current Unix user. Messaging platforms, group chats, delegated agents, cron and identified background jobs have no access. Switching into a background session also blocks the memory tool.

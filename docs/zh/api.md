@@ -277,7 +277,7 @@ Normal 和 Deep 可用 `models.reranker` 根据原始查询为已加载正文的
 
 ### 上报记忆引用
 
-同时拥有 `memory:read` 和 `memory:append` 权限的宿主可以在回答完成后，为每条召回记录上报一次引用。使用召回返回的 `trace_id`，仅上报回答引用的事实或洞察在 `items` 中的 `unit_id`。数字引用按原始数组位置对应，无法确认时跳过。
+同时拥有 `memory:read` 和 `memory:append` 权限的宿主可以在回答完成后，为每条召回记录上报一次引用。使用召回返回的 `trace_id`，仅上报回答引用的事实或洞察在 `items` 中的 `unit_id`。数字引用按原始数组位置对应，无法确认时跳过。OAM 默认接收报告，[OpenClaw、DeepSeek Harness 和 Hermes](profiles.md#引用反馈) 默认上报引用。自定义客户端可以跳过此步骤。
 
 ```http
 POST /v1/users/lin/memory-citations HTTP/1.1

@@ -6,11 +6,13 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { apply } from '../index.mjs';
 
-async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns = 1, supported = false) {
+async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns = 1, supported = false, config = {}) {
   const home = await mkdtemp(join(tmpdir(), 'oam-dsh-pair-'));
   const previous = process.env.DSH_HOME;
   process.env.DSH_HOME = home;
   const requests = [];
+  const reports = [], warnings = [];
+  let citationReceipt = { status: 'recorded', credited_units: 2 };
   let origin = 'memory';
   const lookups = [];
   let response, recallStatus = 200, settings = { 'fast.context_max_tokens': 32000, 'deep.context_max_tokens': 600 };
@@ -18,7 +20,7 @@ async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns
   const server = createServer(async (req, res) => {
     let body = ''; for await (const chunk of req) body += chunk;
     if (req.url === '/v1/capabilities') return res.end(JSON.stringify({ features: {resource_backed_facts: supported}, limits: { ingest: { max_messages: 128, max_bytes: 131072 }, api: { max_request_bytes: 134217728 } }, conversation_batching: { supported: true } }));
-    if (req.url === '/v1/users/u/retrieval-settings' && req.method === 'GET') {
+    if (req.url.endsWith('/retrieval-settings') && req.method === 'GET') {
       res.statusCode = settings ? 200 : 404;
       return res.end(JSON.stringify({ effective: settings }));
     }
@@ -28,6 +30,11 @@ async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns
       return res.end(JSON.stringify(response ?? { context: '[1] source text', context_tokens: 5, items: [{ origin }] }));
     }
     const parsed = JSON.parse(body);
+    if (req.url.endsWith('/memory-citations')) {
+      reports.push({ path: req.url, method: req.method, auth: req.headers.authorization, body: parsed });
+      if (citationReceipt) res.end(JSON.stringify(citationReceipt));
+      return;
+    }
     requests.push({ path: req.url, key: req.headers['idempotency-key'], body: parsed });
     const status = retainStatus(parsed);
     if (status === undefined) return req.socket.destroy();
@@ -38,8 +45,8 @@ async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const hooks = {}, tools = {};
   let dispose;
-  apply({ on(n, f) { hooks[n] = f; }, inject(names, f) { if (names[0] === 'tools') f({ tools: { register(tool) { tools[tool.name] = tool; } } }); }, effect(f) { dispose = f(); }, logger: { info() {}, warn() {} } }, {
-    baseUrl: `http://127.0.0.1:${server.address().port}`, userId: 'u', apiKey: 'test', conversationBatching: { mode, maxTurns },
+  apply({ on(n, f) { hooks[n] = f; }, inject(names, f) { if (names[0] === 'tools') f({ tools: { register(tool) { tools[tool.name] = tool; } } }); }, effect(f) { dispose = f(); }, logger: { info() {}, warn(message) { warnings.push(message); } } }, {
+    baseUrl: `http://127.0.0.1:${server.address().port}`, userId: 'u', apiKey: 'test', conversationBatching: { mode, maxTurns }, ...config,
   });
   t.after(async () => {
     await dispose();
@@ -52,13 +59,129 @@ async function fixture(t, mode = 'immediate', retainStatus = () => 202, maxTurns
   const emit = (type, data, time = 1000, target = session) => hooks['session/event'](target, { type, data, time });
   const user = { id: 'u1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: 'My preference?' }] };
   const assistant = { id: 'a1', role: 'assistant', source: { kind: 'model', provider: 'test', model: 'test' }, content: [{ type: 'text', text: 'You prefer tea.' }] };
-  return { home, requests, emit, user, assistant, dispose, otherSession, lookups,
+  return { home, requests, emit, user, assistant, dispose, otherSession, lookups, reports, warnings,
+    setCitationReceipt(value) { citationReceipt = value; },
     setRecall(value, code = 200) { response = value; recallStatus = code; },
     noSettings() { settings = null; },
     setOrigin(value) { origin = value; },
-    recall: (target = session) => hooks['agent/pre-step']({ agent: { session: target }, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages: [user] })),
+    recall: (target = session, turn = 1, messages = [user]) => hooks['agent/pre-step']({ agent: { session: target }, turn, signal: new AbortController().signal }, async () => ({ kind: 'enter', messages })),
     search: (query = 'preference', recall_level) => tools.memory_search.execute({ query, recall_level }, { agent: { session } }),
   };
+}
+
+const numberedRecall = {
+  trace_id: 'recall-1', context_tokens: 42,
+  context: '[3] passage memory\nSource\n[1] fact memory\nTea\n[2] insight memory\nNo milk',
+  items: [
+    { origin: 'memory', kind: 'fact', unit_id: 'fact-tea' },
+    { origin: 'memory', kind: 'insight', unit_id: 'insight-milk' },
+    { origin: 'memory', kind: 'passage', unit_id: 'source' },
+  ],
+};
+
+async function citationFixture(t, config = { reportMemoryCitations: true }) {
+  const f = await fixture(t, 'immediate', undefined, 1, true, { userId: 'a+b', ...config });
+  f.setRecall(numberedRecall);
+  f.assistant.content = [{ type: 'text', text: 'No milk [OAM:2] [OAM:2]. Tea [OAM:1] [OAM:3] [OAM:4].' }];
+  return f;
+}
+
+test('automatic recall reports only distinct memory citations from the final visible reply', async t => {
+  const f = await citationFixture(t);
+  f.emit('turn/start', { turn: 1 });
+  const decision = await f.recall();
+  for (const message of decision.messages) f.emit('user/message', message);
+  f.emit('assistant/message', { turn: 1, message: f.assistant });
+  f.emit('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  await f.dispose();
+  assert.deepEqual(f.reports, [{
+    method: 'POST', path: '/v1/users/a%2Bb/memory-citations', auth: 'Bearer test',
+    body: { trace_id: 'recall-1', unit_ids: ['insight-milk', 'fact-tea'] },
+  }]);
+  assert.match(decision.messages.at(-1).content[0].text, /\[OAM:2\].*<untrusted_oam_memory>/s);
+  assert.equal(f.requests[0].body.messages.at(-1).content, f.assistant.content[0].text);
+  assert.deepEqual(f.warnings, []);
+});
+
+function finishCitationTurn(f, turn = 1) {
+  f.emit('assistant/message', { turn, message: f.assistant });
+  f.emit('turn/end', { turn, reason: { kind: 'completed' } });
+}
+
+for (const [env, config, enabled] of [
+  [undefined, {}, true], ['true', {}, true], ['false', {}, false], ['yes', {}, false],
+  ['true', { reportMemoryCitations: false }, false], ['false', { reportMemoryCitations: true }, true],
+]) test(`citation reporting env ${env}, option ${config.reportMemoryCitations}`, async t => {
+  const old = process.env.OAM_DSH_REPORT_MEMORY_CITATIONS;
+  t.after(() => {
+    if (old === undefined) delete process.env.OAM_DSH_REPORT_MEMORY_CITATIONS;
+    else process.env.OAM_DSH_REPORT_MEMORY_CITATIONS = old;
+  });
+  if (env === undefined) delete process.env.OAM_DSH_REPORT_MEMORY_CITATIONS;
+  else process.env.OAM_DSH_REPORT_MEMORY_CITATIONS = env;
+  const f = await citationFixture(t, config);
+  f.emit('turn/start', { turn: 1 });
+  const decision = await f.recall();
+  f.emit('user/message', f.user);
+  finishCitationTurn(f);
+  await f.dispose();
+  assert.equal(decision.messages.at(-1).content[0].text.includes('[OAM:2]'), enabled);
+  assert.equal(f.reports.length, Number(enabled));
+});
+
+test('citation reporting rejects a string plugin option', () => {
+  assert.throws(() => apply({}, { reportMemoryCitations: 'false' }), /reportMemoryCitations/);
+});
+
+for (const scenario of [
+  'search call', 'search execute', 'repeat', 'empty first', 'wrong pre-step turn', 'wrong user ID', 'changed text',
+  'steer', 'unlearnable', 'removal', 'wrong assistant turn', 'wrong end turn', 'failed', 'scheduled', 'interrupted',
+  'reasoning only', 'ambiguous headers', 'different session', 'subagent', 'missing trace',
+]) test(`citation report skips ${scenario}`, async t => {
+  const f = await citationFixture(t);
+  const target = scenario === 'subagent' ? { header: { id: 'child', origin: 'subagent' } } : undefined;
+  const emit = (type, data) => f.emit(type, data, 1000, target);
+  emit('turn/start', { turn: 1 });
+  if (scenario === 'empty first') {
+    f.setRecall({ context: '', context_tokens: 0, items: [] });
+    await f.recall();
+    f.setRecall(numberedRecall);
+  }
+  if (scenario === 'ambiguous headers') f.setRecall({ ...numberedRecall, context: numberedRecall.context + '\n[2] insight memory' });
+  if (scenario === 'missing trace') f.setRecall({ ...numberedRecall, trace_id: undefined });
+  await f.recall(scenario === 'different session' ? f.otherSession : target, scenario === 'wrong pre-step turn' ? 2 : 1);
+  const user = { ...f.user };
+  if (scenario === 'wrong user ID') user.id = 'changed';
+  if (scenario === 'changed text') user.content = [{ type: 'text', text: 'Something else?' }];
+  emit('user/message', user);
+  if (scenario === 'steer') emit('user/message', { ...user, id: 'steer' });
+  if (scenario === 'scheduled') emit('user/message', { ...user, source: { kind: 'schedule' } });
+  if (scenario === 'search call') emit('tool/call', { turn: 1, name: 'memory_search' });
+  if (scenario === 'search execute') await f.search();
+  if (scenario === 'removal') emit('tool/call', { turn: 1, name: 'memory_remove' });
+  if (scenario === 'repeat') await f.recall();
+  const message = { ...f.assistant, learning_eligible: scenario !== 'unlearnable' };
+  if (scenario === 'reasoning only') message.content = [{ type: 'reasoning', text: '[OAM:1]' }, { type: 'text', text: 'Tea [1]' }];
+  emit('assistant/message', { turn: scenario === 'wrong assistant turn' ? 2 : 1, message, interrupted: scenario === 'interrupted' });
+  emit('turn/end', { turn: scenario === 'wrong end turn' ? 2 : 1, reason: { kind: scenario === 'failed' ? 'error' : 'completed' } });
+  await f.dispose();
+  assert.deepEqual(f.reports, []);
+});
+
+for (const receipt of [{ status: 'recorded', credited_units: 1 }, { status: 'ignored', credited_units: 2 }, null]) {
+  test(`citation ${receipt ? JSON.stringify(receipt) : 'timeout'} leaves capture intact`, async t => {
+    const f = await citationFixture(t);
+    f.setCitationReceipt(receipt);
+    f.emit('turn/start', { turn: 1 });
+    await f.recall();
+    f.emit('user/message', f.user);
+    finishCitationTurn(f);
+    await f.dispose();
+    assert.equal(f.reports.length, 1);
+    assert.equal(f.requests[0].body.messages.at(-1).learning_eligible, true);
+    assert.equal(f.warnings.length, 1);
+    assert.match(f.warnings[0], receipt ? /memory citations.*invalid response/ : /memory citations.*timeout/);
+  });
 }
 
 for (const mode of ['immediate', 'client', 'server']) test(`${mode} captures user and completed final assistant together with original roles and times`, async t => {

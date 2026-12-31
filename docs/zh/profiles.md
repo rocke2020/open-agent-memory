@@ -78,7 +78,9 @@ profile:
 
 宿主可以[上报最终回答中的记忆引用](api.md#上报记忆引用)。使用默认指令的内置 `user` 画像刷新时，最后一条入选的事实或洞察可由语义排序中的下一条替换。候选项必须符合相同的预算，余弦距离差不超过 0.01，且至少有两条不同的有效召回记录上报引用。双方计数各自最多按三次计算，只有候选项计数更高才替换。生成模型仍需根据证据判断哪些内容应写入画像。
 
-增量刷新只在新增、变化或待处理的证据中应用此规则。引用本身不会触发刷新，也不改变命名画像、自定义指令、精确画像资料或临时生成。普通召回和读取画像均不计引用。OpenClaw 宿主可通过 [`reportMemoryCitations`](../../integrations/openclaw/README_CN.md) 启用上报。
+增量刷新只在新增、变化或待处理的证据中应用此规则。引用本身不会触发刷新，也不改变命名画像、自定义指令、精确画像资料或临时生成。普通召回和读取画像均不计引用。
+
+OAM 刷新默认用户画像时会自动使用符合条件的引用报告。三个插件均默认开启引用上报。要关闭上报，请在 [OpenClaw](../../integrations/openclaw/README_CN.md) 中设置 `reportMemoryCitations: false`，在 [DeepSeek Harness](../../integrations/dsh/README_CN.md) 中设置 `OAM_DSH_REPORT_MEMORY_CITATIONS=false`，或在 [Hermes](../../integrations/hermes/README_CN.md) 中设置 `OAM_HERMES_REPORT_MEMORY_CITATIONS=false`。开启上报后，插件会要求助手在最终回答中标记引用的记忆，例如用 `[OAM:2]` 表示第 2 项。引用报告只发送召回追踪 ID 和被引用的记忆单元 ID。对话采集单独处理。
 
 ### 结构化输出
 

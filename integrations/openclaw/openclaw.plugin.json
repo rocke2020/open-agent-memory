@@ -22,7 +22,7 @@
       "maxContextTokens": { "type": "integer", "minimum": 1, "maximum": 32768 },
       "allowLocalMainAgent": { "type": "boolean" },
       "captureCronJobs": { "type": "boolean" },
-      "reportMemoryCitations": { "type": "boolean", "default": false },
+      "reportMemoryCitations": { "type": "boolean", "default": true },
       "conversationBatching": {
         "type": "object",
         "additionalProperties": false,

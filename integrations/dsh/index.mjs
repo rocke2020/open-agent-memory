@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { setupPersonalMemory, registerConfiguredStatus } from './personal-setup.mjs';
 import { scheduledFileRules, scheduledReminder, scheduledFiles, observeScheduledFile, scheduledDocuments } from './scheduled-file.mjs';
 import { publishScheduledResource, readImages, uploadAttachment } from './scheduled-resource.mjs';
-import { checkedRecall, distinctReferences, recalledReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
+import { checkedRecall, citationMap, citationReport, CITATION_GUIDANCE, CITATION_TIMEOUT_MS, distinctReferences, recalledReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
@@ -17,6 +17,9 @@ const MAX_TOOL_NAME_LENGTH = 128;
 const UNSAFE_TOOL_NAME_CHAR = /[^A-Za-z0-9_-]/;
 
 export function apply(ctx, input = {}) {
+  if (input.reportMemoryCitations !== undefined && typeof input.reportMemoryCitations !== 'boolean') {
+    throw new Error('reportMemoryCitations must be a boolean');
+  }
   const baseUrl = input.baseUrl ?? process.env.OAM_DSH_URL;
   const userId = input.userId ?? process.env.OAM_DSH_USER_ID;
   const apiKey = input.apiKey ?? process.env.OAM_DSH_API_KEY;
@@ -32,6 +35,7 @@ export function apply(ctx, input = {}) {
 
 function startMemory(ctx, input, observe = undefined) {
   const {baseUrl, userId, apiKey} = input;
+  const reportMemoryCitations = input.reportMemoryCitations ?? ((process.env.OAM_DSH_REPORT_MEMORY_CITATIONS ?? 'true') === 'true');
   if (!baseUrl || !userId) throw new Error('oam-memory requires OAM_DSH_URL and OAM_DSH_USER_ID');
   if (apiKey !== undefined && (typeof apiKey !== 'string' || !apiKey.trim())) throw new Error('OAM_DSH_API_KEY must be nonempty when supplied');
   const url = new URL(baseUrl);
@@ -86,7 +90,7 @@ function startMemory(ctx, input, observe = undefined) {
     recallSignal.throwIfAborted();
     const context = checkedRecall(result, contextLimit);
     const refs = context ? recalledReferences(result.items) : [];
-    if (!context || !includeRemovalIds) return {context, refs};
+    if (!context || !includeRemovalIds) return {context, refs, result};
     const targets = result.items.flatMap((item, index) => {
       const field = item?.kind === 'fact' ? 'memory_id' : item?.kind === 'insight' ? 'insight_id' : undefined;
       const id = item?.[field];
@@ -98,6 +102,17 @@ function startMemory(ctx, input, observe = undefined) {
     pending.add(task);
     task.finally(() => pending.delete(task));
     return task;
+  }
+  async function reportCitations(citations, content) {
+    try {
+      const body = citationReport(citations, content);
+      if (!body) return;
+      const path = `/v1/users/${encodeURIComponent(userId)}/memory-citations`;
+      const receipt = await request(path, body, undefined, AbortSignal.timeout(CITATION_TIMEOUT_MS));
+      if (receipt?.status !== 'recorded' || receipt.credited_units !== body.unit_ids.length) throw new Error('invalid receipt');
+    } catch (error) {
+      log('warn', `memory citations failed: ${safeError(error)}`);
+    }
   }
   function recordRecall(current, refs, userId) {
     if (!current || refs?.length === 0) return;
@@ -176,7 +191,7 @@ function startMemory(ctx, input, observe = undefined) {
       }
     }
   }
-  ctx.on('agent/pre-step', async ({agent, signal}, next) => {
+  ctx.on('agent/pre-step', async ({agent, signal, turn}, next) => {
     const current = turns.get(agent?.session);
     const decision = await next();
     if (closed || skip(agent?.session) || signal.aborted || decision.kind !== 'enter') return decision;
@@ -190,9 +205,14 @@ function startMemory(ctx, input, observe = undefined) {
     }
     const query = decision.messages.map(text).filter(Boolean).join('\n\n');
     if (!query) return decision;
-    let context, refs, failure;
+    if (reportMemoryCitations && current) {
+      if (current.recalled) current.ambiguousCitations = true;
+      current.recalled = true;
+    }
+    const sessionId = agent.session.header?.id;
+    let context, refs, failure, result;
     try {
-      ({context, refs} = await recall(query, 'fast', signal));
+      ({context, refs, result} = await recall(query, 'fast', signal));
     } catch (error) {
       if (signal.aborted || closed) return decision;
       log('warn', `recall failed: ${safeError(error)}`);
@@ -201,7 +221,17 @@ function startMemory(ctx, input, observe = undefined) {
     if (signal.aborted || closed) return decision;
     if (turns.get(agent.session) !== current) return decision;
     const notice = batcher?.takeDeliveryNotice(conversationId(agent.session));
-    const content = [failure, notice, context && memoryContext(context)].filter(Boolean).join('\n\n');
+    let citations;
+    if (reportMemoryCitations && current && !current.ambiguousCitations && context && !notice && !current.scheduled &&
+        typeof sessionId === 'string' && sessionId.trim() && Number.isSafeInteger(turn) && turn === current.turn) {
+      const users = decision.messages.filter(message => message?.source?.kind === 'user');
+      const [user] = users;
+      if (users.length === 1 && typeof user.id === 'string' && user.id.trim() && !user.command && user.learning_eligible !== false) {
+        citations = citationMap(result, context);
+        if (citations) current.citation = { citations, sessionId, messageId: user.id, query };
+      }
+    }
+    const content = [failure, notice, citations && CITATION_GUIDANCE, context && memoryContext(context)].filter(Boolean).join('\n\n');
     if (!content) return decision;
     if (current && (failure || notice)) current.excludeAssistant = true;
     if (context) recordRecall(current, refs, decision.messages.findLast(message => text(message))?.id);
@@ -229,6 +259,7 @@ function startMemory(ctx, input, observe = undefined) {
     if (event.type === 'tool/call') {
       const name = event.data?.name;
       if (name === 'memory_remove') current.learningEligible = false;
+      if (name === 'memory_search') current.ambiguousCitations = true;
       if (current.capturableUser && !current.scheduled && !current.assistant && Number.isSafeInteger(current.turn) &&
           event.data?.turn === current.turn && typeof event.time === 'number' && Number.isFinite(new Date(event.time).getTime()) &&
           typeof name === 'string' && name.length > 0 && name.length <= MAX_TOOL_NAME_LENGTH &&
@@ -250,6 +281,7 @@ function startMemory(ctx, input, observe = undefined) {
       }
       const content = text(event.data);
       if (event.data?.source?.kind === 'user' && event.data.role === 'user') {
+        if (current.human) current.ambiguousCitations = true;
         current.human = true;
         const parts = Array.isArray(event.data.content) ? event.data.content : [];
         const files = parts.filter(part => part.type === 'file').map(part => ({...part.attachment}));
@@ -320,11 +352,17 @@ function startMemory(ctx, input, observe = undefined) {
     if (current.assistant && current.capturableUser) {
       const refs = [...distinctReferences(current.refs), ...current.documents.values()];
       const id = current.messages.at(-1).id;
-      if (refs.length && (!Number.isSafeInteger(current.turn) || current.assistant.turn !== current.turn ||
-          event.data.turn !== current.turn || (current.fileUser && current.fileUser !== id) ||
+      const sameTurn = current.assistant.turn === current.turn && event.data.turn === current.turn;
+      if (refs.length && (!Number.isSafeInteger(current.turn) || !sameTurn || (current.fileUser && current.fileUser !== id) ||
           (current.refUser && current.refUser !== id))) current.excludeAssistant = true;
       const learningEligible = current.learningEligible && current.assistant.learningEligible && !current.excludeAssistant;
-      if (learningEligible && current.toolCalls.length && current.assistant.turn === current.turn && event.data.turn === current.turn) {
+      // The host appends the user message after pre-step, even for plain memory with no Resource refs.
+      const citation = current.citation;
+      if (learningEligible && sameTurn && citation && !current.ambiguousCitations && session.header?.id === citation.sessionId &&
+          current.messages.length === 1 && citation.messageId === id && citation.query === current.messages[0].content) {
+        track(reportCitations(citation.citations, current.assistant.content));
+      }
+      if (learningEligible && current.toolCalls.length && sameTurn) {
         messages.push({
           role: 'tool',
           content: current.toolCalls.map(call => call.line).join('\n'),
@@ -367,6 +405,7 @@ function startMemory(ctx, input, observe = undefined) {
   ctx.inject(['tools'], inner => inner.tools.register({name:'memory_search', description:'Search the configured user memory for cited evidence.', parameters:{type:'object',properties:{query:{type:'string'},recall_level:{type:'string',enum:['fast','normal','deep']}},required:['query'],additionalProperties:false}, output:{schema:{type:'string'},render:(_args,value)=>[{type:'text',text:value}]}, async execute(args, exec) {
     if (closed || skip(exec?.agent?.session)) return 'Memory search unavailable for this session.';
     const current = turns.get(exec.agent.session);
+    if (current) current.ambiguousCitations = true;
     const userMessageId = current?.messages.at(-1)?.id;
     const query = typeof args?.query === 'string' && withoutInlineMedia(args.query);
     if (!query || !query.trim() || !['fast','normal','deep'].includes(args.recall_level ?? 'fast')) {

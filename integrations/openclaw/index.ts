@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { createConversationBatcher, formatToolCall, parseConversationBatching } from './conversation-batching.mjs';
 import { uploadAttachment } from './scheduled-resource.mjs';
-import { checkedRecall, recalledReferences, distinctReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
+import { citationMap, citationReport, CITATION_GUIDANCE, CITATION_TIMEOUT_MS, checkedRecall, recalledReferences, distinctReferences, memoryContext, recallBody, RECALL_UNAVAILABLE, SETTINGS_TIMEOUT_MS, withoutInlineMedia } from './memory-context.mjs';
 import { cronFileGuidance, cronFileToolName } from './cron-files.ts';
 import { registerCronCapture } from './cron.ts';
 
@@ -14,9 +14,6 @@ const AUTO_RECALL_TIMEOUT_MS = 4_000;
 const TOOL_RECALL_TIMEOUT_MS = 12_000;
 const REMOVE_TIMEOUT_MS = 12_000;
 const CAPTURE_TIMEOUT_MS = 12_000;
-const CITATION_TIMEOUT_MS = 2_000;
-const MAX_CITED_UNITS = 200;
-const CITATION_GUIDANCE = 'When your final answer uses a numbered OAM fact or insight below, cite its header number, e.g. [OAM:2] for [2]. Only cite items you used. Skip these markers if you also use memory_search.';
 const DEFAULT_CONTEXT_TOKENS = 1_024;
 const MAX_RESPONSE_CHARS = 1_048_576;
 const MAX_RESPONSE_BYTES = 4 * MAX_RESPONSE_CHARS;
@@ -76,6 +73,7 @@ function configured(raw, registrationMode) {
     throw new Error('maxContextTokens must be between 1 and 32768');
   }
   return { ...raw, baseUrl: baseUrl.origin, targetAgentId: targetAgentId.trim().toLowerCase(), maxContextTokens,
+    reportMemoryCitations: raw.reportMemoryCitations ?? true,
     conversationBatching: parseConversationBatching(raw.conversationBatching) };
 }
 
@@ -193,34 +191,13 @@ async function recall(config, query, level, timeout, assertActive, signal) {
   return { context, refs: context ? recalledReferences(result.items) : [], result };
 }
 
-// Compact headers use the original item number even when source passages display first.
-function citationMap({ trace_id, items }, context) {
-  const validId = (value, limit) => typeof value === 'string' && /^[^\0\s]+$/.test(value) && [...value].length <= limit;
-  if (!validId(trace_id, 256)) return;
-  const seen = new Set();
-  const units = new Map();
-  for (const [, number, kind, origin] of context.matchAll(/^\[([^\]\n]+)\] (\w+) (memory|evidence)(?= |$)/gm)) {
-    if (!/^[1-9]\d*$/.test(number) || seen.has(number)) return;
-    const item = items[Number(number) - 1];
-    if (item?.kind !== kind || item.origin !== origin) return;
-    seen.add(number);
-    if (origin === 'memory' && (kind === 'fact' || kind === 'insight') && validId(item.unit_id, 512)) {
-      units.set(number, item.unit_id);
-    }
-  }
-  if (seen.size === items.length && units.size) return { trace_id, units };
-}
-
-async function reportCitations(api, config, { trace_id, units }, content) {
-  const cited = new Set();
-  for (const [, number] of content.matchAll(/\[OAM:([1-9]\d*)\]/g)) {
-    if (units.has(number)) cited.add(units.get(number));
-  }
-  if (!cited.size || cited.size > MAX_CITED_UNITS) return;
+async function reportCitations(api, config, citations, content) {
+  const report = citationReport(citations, content);
+  if (!report) return;
   try {
     const path = `/v1/users/${encodeURIComponent(config.userId)}/memory-citations`;
-    const receipt = await request(config, path, { trace_id, unit_ids: [...cited] }, CITATION_TIMEOUT_MS);
-    if (receipt?.status !== 'recorded' || receipt.credited_units !== cited.size) throw new Error('invalid receipt');
+    const receipt = await request(config, path, report, CITATION_TIMEOUT_MS);
+    if (receipt?.status !== 'recorded' || receipt.credited_units !== report.unit_ids.length) throw new Error('invalid receipt');
   } catch (error) {
     api.logger.warn(`oam-openclaw: memory citations ${safeError(error)}`);
   }

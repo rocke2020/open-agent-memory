@@ -78,7 +78,9 @@ The automatic interval uses the most recent admission or successful publication.
 
 Hosts can [report memory citations](api.md#reporting-memory-citations) from completed answers. The next refresh of the built-in `user` Profile with default instructions can replace the last fitting fact or Insight with its immediate semantic successor. That successor must fit the same budgets, be within 0.01 cosine distance of the last selected item, and have at least two distinct live reports. Its count must exceed the selected item's count after capping both at three. A tie preserves the original order. The model still chooses which supported claims to write.
 
-Incremental refresh applies this rule only to new, changed or pending evidence. An otherwise unchanged refresh remains unchanged. Named Profiles, custom instructions, exact Profile Data and one-time generation retain their usual behavior. Ordinary recall and Profile reads never award credit. OpenClaw hosts can opt in with [`reportMemoryCitations`](../integrations/openclaw/README.md).
+Incremental refresh applies this rule only to new, changed or pending evidence. An otherwise unchanged refresh remains unchanged. Named Profiles, custom instructions, exact Profile Data and one-time generation retain their usual behavior. Ordinary recall and Profile reads never award credit.
+
+OAM automatically uses eligible reports during default User Profile refreshes. All three plugins report citations by default. To turn reporting off, set `reportMemoryCitations: false` in [OpenClaw](../integrations/openclaw/README.md), `OAM_DSH_REPORT_MEMORY_CITATIONS=false` in [DeepSeek Harness](../integrations/dsh/README.md) or `OAM_HERMES_REPORT_MEMORY_CITATIONS=false` in [Hermes](../integrations/hermes/README.md). When reporting is enabled, the plugin asks the assistant to mark cited memories in the visible answer, for example `[OAM:2]` for item 2. The report sends the recall trace ID and cited unit IDs. Conversation capture is separate.
 
 ### Structured output
 
