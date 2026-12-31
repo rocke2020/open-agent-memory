@@ -51,6 +51,8 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             }
             if "/profiles/" in path:
                 parent.update(refresh_after_consolidation=False, refresh_cron="0 2 * * *")
+            else:
+                parent["evidence_packing"] = "standard"
             overrides = policies.setdefault(path, {} if "/profile/" in path else {"mode": "full"})
             if route.request.method == "PATCH":
                 for key, value in route.request.post_data_json.items():
@@ -228,6 +230,7 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
             playwright.expect(fields.locator("[name=full_refresh_cron]")).to_have_value("0 3 * * *")
             page.locator("#profile-policy-scope").select_option("user")
             playwright.expect(interval).to_have_value("86400")
+            fields.get_by_label("Evidence packing", exact=True).select_option("compact")
             fields.get_by_label("Refresh after consolidation", exact=True).uncheck()
             page.locator("#save-profile-policy").click()
             playwright.expect(page.locator("#profile-policy-status")).to_have_text(
@@ -249,7 +252,10 @@ def test_named_profile_create_select_refresh_and_late_read(tmp_path):
                     "/v1/users/synthetic/profiles/generated-news-id/policy",
                     {"full_refresh_cron": None},
                 ),
-                ("/v1/users/synthetic/profile/policy", {"refresh_after_consolidation": False}),
+                (
+                    "/v1/users/synthetic/profile/policy",
+                    {"refresh_after_consolidation": False, "evidence_packing": "compact"},
+                ),
             ]
             remove = page.get_by_role("button", name="Remove Profile", exact=True)
             remove.wait_for()

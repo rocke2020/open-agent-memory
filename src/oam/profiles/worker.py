@@ -37,7 +37,7 @@ from oam.profiles.prompt import compact_system
 from oam.profiles.schema import schema_fingerprint
 from oam.profiles.selection import pack_profile_request, rank_profile_candidates
 from oam.profiles.service import (
-    profile_identity,
+    profile_identities,
     profile_packing,
     profile_query_prefix,
     profile_system_and_query,
@@ -246,25 +246,20 @@ def process_profile_claim(
                 )
                 return
 
-            def identity_for(identity: bytes) -> bytes:
-                return profile_identity(
-                    identity,
-                    instruction,
-                    config.profile.max_input_tokens,
-                    profile_query_prefix(config),
-                    counter.identity,
-                    config.profile.max_memory_tokens,
-                    response_schema,
-                    profile_id=profile_id,
-                    evidence_packing=config.profile.evidence_packing,
+            def identities_for(identity: bytes) -> tuple[bytes, ...]:
+                return profile_identities(
+                    config, identity, instruction, counter.identity, response_schema, profile_id
                 )
 
-            target_identity = identity_for(inputs.identity)
+            target_identity = identities_for(inputs.identity)[0]
             manifest = dict(inputs.manifest)
             if response_schema is not None:
                 manifest["schema_fingerprint"] = schema_fingerprint(response_schema)
-            recipe = identity_for(bytes(32))
-            manifest["recipe"] = hashlib.sha256(recipe + INCREMENTAL_SYSTEM.encode()).hexdigest()
+            recipes = tuple(
+                hashlib.sha256(identity + INCREMENTAL_SYSTEM.encode()).hexdigest()
+                for identity in identities_for(bytes(32))
+            )
+            manifest["recipe"] = recipes[0]
             candidate_ids = None
             candidate_keys: set[str] = set()
             pruned_blocks = 0
@@ -277,7 +272,9 @@ def process_profile_claim(
                     and instruction is None
                     and not inputs.exact_fields
                 ):
-                    remaining = incremental_candidates(baseline.get("input_manifest"), manifest)
+                    remaining = incremental_candidates(
+                        baseline.get("input_manifest"), manifest, compatible_recipes=recipes[1:]
+                    )
                     if remaining is not None:
                         try:
                             baseline, pruned_blocks = prune_profile_baseline(
@@ -338,8 +335,14 @@ def process_profile_claim(
         if needs_model:
             selection_started = time.monotonic()
             eligible_count = len(inputs.supported)
-            packing = profile_packing(
+            preference = profile_packing(
                 profile_id, instruction, packing_override or config.profile.evidence_packing
+            )
+            # The experimental refill pass remains full-only.
+            packing = (
+                "standard"
+                if actual_mode == "incremental" and preference == "compact_refill"
+                else preference
             )
             selection_db_ms = 0.0
             refill_candidates: list[dict] = []
@@ -383,7 +386,7 @@ def process_profile_claim(
                         )
                         if ranked.manifest != inputs.manifest:
                             raise StaleProfileWork("Profile support changed during selection")
-                        if identity_for(ranked.identity) != target_identity:
+                        if identities_for(ranked.identity)[0] != target_identity:
                             raise StaleProfileWork("Profile inputs changed during selection")
                         _renew_profile_lease(connection, config, claim, worker_id)
                     selection_db_ms += (time.monotonic() - db_started) * 1000
@@ -417,7 +420,7 @@ def process_profile_claim(
                     max_input_tokens=config.profile.max_input_tokens,
                     max_memory_tokens=config.profile.max_memory_tokens,
                     counter=counter,
-                    packing=packing if actual_mode == "full" else "standard",
+                    packing=packing,
                     refill_candidates=refill_candidates,
                     truncated_memory_ids=truncated_memory_ids,
                 )
@@ -429,6 +432,7 @@ def process_profile_claim(
                     raise
                 actual_mode, fallback_reason = "full", "incremental_input_budget"
                 system = full_system
+                packing = preference
                 candidates, distances, counts = select_candidates(None)
                 packed = pack_candidates()
             selected_inputs = packed.inputs
@@ -459,7 +463,7 @@ def process_profile_claim(
                         "candidates": len(candidates) + len(refill_candidates),
                         "citation_replaced": packed.citation_replaced,
                         "selection_db_ms": round(selection_db_ms, 2),
-                        "packing": packing if actual_mode == "full" else "standard",
+                        "packing": packing,
                         "grouped_facts": packed.grouped_facts,
                         "refilled": packed.refilled,
                         "packing_fallback": packed.packing_fallback,
@@ -490,12 +494,7 @@ def process_profile_claim(
             usage = result.usage.model_dump(mode="json")
             model_stage = None
             generation_calls = 1
-            if (
-                actual_mode == "full"
-                and profile_id == "user"
-                and instruction is None
-                and packing in PUBLIC_PROFILE_PACKING
-            ):
+            if profile_id == "user" and instruction is None and packing in PUBLIC_PROFILE_PACKING:
                 manifest["packing"] = {
                     "requested": packing,
                     "applied": "compact" if packed.grouped_facts else "standard",
@@ -559,7 +558,7 @@ def process_profile_claim(
                 raise StaleProfileWork("Profile baseline changed during generation")
             if current.manifest != inputs.manifest:
                 raise StaleProfileWork("Profile support changed during generation")
-            if identity_for(current.identity) != target_identity:
+            if identities_for(current.identity)[0] != target_identity:
                 raise StaleProfileWork("Profile inputs changed during generation")
             user = connection.execute(
                 "SELECT published_seq FROM users WHERE tenant_id=%s AND user_id=%s FOR UPDATE",

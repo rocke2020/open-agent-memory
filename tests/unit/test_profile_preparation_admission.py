@@ -33,9 +33,9 @@ def test_named_refresh_uses_registry_instruction_and_scoped_operations(
             self.row = None
             if "SELECT index_generation_id" in query:
                 self.row = ("gen",)
-            elif "SELECT instruction,response_schema FROM profile_refresh_policies" in query:
+            elif "SELECT p.instruction,p.response_schema,COALESCE" in query:
                 assert params[:2] == ("t", "u") and params[2] in {profile_id, "home"}
-                self.row = ("Focus on work", None) if registered else None
+                self.row = ("Focus on work", None, None) if registered else None
             return self
 
         def fetchone(self):
@@ -102,8 +102,8 @@ def test_named_registry_instruction_survives_retraction_and_explicit_reset(monke
                 self.row = ("gen", inputs.policy_epoch)
             elif "SELECT index_generation_id" in query:
                 self.row = ("gen",)
-            elif "SELECT instruction,response_schema FROM profile_refresh_policies" in query:
-                self.row = (stored["instruction"], None)
+            elif "SELECT p.instruction,p.response_schema,COALESCE" in query:
+                self.row = (stored["instruction"], None, None)
             elif query.startswith("UPDATE profile_refresh_policies SET instruction"):
                 assert params[2:] == ("t", "u", "work")
                 stored["instruction"] = params[0]

@@ -104,6 +104,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         "profile_max_input_tokens": 1000000,
         "profile_max_memory_tokens": 32768,
         "profile_refresh_mode": "incremental",
+        "profile_evidence_packing": "standard",
         "profile_refresh_after_consolidation": True,
         "profile_refresh_cron": None,
         "profile_min_refresh_interval_seconds": 86400,
@@ -250,6 +251,9 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         maximum.fill("850000")
         page.locator("#language").select_option("en")
         settings.get_by_label("Refresh mode", exact=True).select_option("full")
+        packing = settings.get_by_label("Evidence packing", exact=True)
+        assert packing.input_value() == "standard"
+        packing.select_option("compact")
         settings.get_by_label("Minimum refresh interval (seconds)", exact=True).fill("0")
         settings.get_by_label("Refresh after consolidation", exact=True).uncheck()
         settings.get_by_label("Refresh schedule (UTC cron)", exact=True).fill("0 3 * * *")
@@ -267,6 +271,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
                 "expected_revision": 1,
                 "profile_max_input_tokens": 850000,
                 "profile_refresh_mode": "full",
+                "profile_evidence_packing": "compact",
                 "profile_min_refresh_interval_seconds": 0,
                 "profile_refresh_after_consolidation": False,
                 "profile_refresh_cron": "0 3 * * *",
@@ -287,6 +292,9 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
             "[name=profile_max_output_tokens]"
         ).get_attribute("placeholder")
         page.locator("#language").select_option("en")
+        assert packing.input_value() == "compact"
+        settings.get_by_role("button", name="Reset Evidence packing").click()
+        assert packing.input_value() == "standard"
         settings.get_by_role("button", name="Reset Maximum input tokens").click()
         after = settings.get_by_label("Refresh after consolidation", exact=True)
         cron = settings.get_by_label("Refresh schedule (UTC cron)", exact=True)
@@ -301,6 +309,7 @@ def test_administrator_can_monitor_and_edit_memory_settings(inspector_browser):
         assert patches[-1] == {
             "expected_revision": 2,
             "profile_max_input_tokens": None,
+            "profile_evidence_packing": None,
             "profile_refresh_after_consolidation": None,
         }
         page.get_by_role("button", name="Monitoring", exact=True).click()
@@ -839,6 +848,7 @@ def test_user_settings_localize_field_names_except_short_identifiers(inspector_b
                         "profile": {
                             "enabled": True,
                             "max_input_tokens": 1000000,
+                            "evidence_packing": "compact",
                             "max_memory_tokens": 32768,
                         }
                     },
@@ -869,6 +879,7 @@ def test_user_settings_localize_field_names_except_short_identifiers(inspector_b
         defaults.locator("summary").click()
         playwright.expect(defaults.get_by_text("最大输入 Token", exact=True)).to_be_visible()
         assert "1000000" in defaults.inner_text()
+        assert "证据打包方式" in defaults.inner_text() and "紧凑" in defaults.inner_text()
         assert not defaults.locator("input, textarea, select").count()
         form = page.locator("form.retrieval-settings")
         form.locator("summary", has_text="共享检索设置").click()

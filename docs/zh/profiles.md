@@ -10,11 +10,15 @@ OAM 支持为每个用户保存多份画像。内置的默认画像概述用户�
 
 `GET /v1/users/{user_id}/profile` 读取已保存并有来源支撑的画像。`POST /v1/users/{user_id}/profile/refresh` 接受可选指令和 `mode`，模式为 `incremental`（默认）或 `full`。输入未变化的增量请求返回 `200`，生成调用为零。已接收的处理返回 `202` 及操作 ID。跟踪操作，成功发布后再读取画像。
 
-在 Inspector 中选择**画像 → 默认画像 → 全量刷新**，然后将**证据打包方式**设为**标准**或**紧凑**。要比较两次生成，请在输入保持不变时分别刷新一次。每次成功刷新都会保存一个新版本。打开**生成详情**查看该版本的结果。紧凑模式合并已有洞察完整覆盖的事实来源片段，保留事实的原文和引用 ID。没有重叠或无法节省 token 时，工作进程使用标准模式。
+增量刷新和全量刷新默认都使用**紧凑**模式。要保存偏好，请打开**画像 → 默认画像 → 自动刷新设置**。在**所选画像**下，将**刷新模式**旁的**证据打包方式**设为**标准**或**紧凑**，然后点击**应用设置**。点击**重置**后再点击**应用设置**即可恢复继承。
 
-也可以向 `/profile/refresh` 或 `/profiles/user/refresh` 发送 `{"mode":"full","evidence_packing":"compact"}`，将 `compact` 换成 `standard` 即可对照。该选择只对本次完整刷新有效。省略此字段时使用服务配置，默认值为 `standard`。具名画像、增量请求或使用自定义指令时指定此选项会返回 `422`。
+**配置 → 画像默认设置**显示部署级默认值。具有相应权限的运维人员可在管理界面修改**证据打包方式**。**用户全部画像**的设置覆盖部署级默认值，**所选画像**的设置优先级更高。此偏好仅适用于使用默认指令的内置画像。
 
-对于使用默认指令调用模型的内置画像完整刷新，读取当前版本或历史版本时，`packing` 包含请求方式 `requested`、实际方式 `applied`、合并的事实数 `grouped_facts`、本地计算的证据 token 数 `memory_tokens`、服务商报告的输入 token 数 `input_tokens`（可能为空）及回退原因 `fallback_reason`。其他版本或正文不可见时，该字段可能为空。
+如需单次指定，请在**默认画像**标题旁选择**增量刷新**或**全量刷新**。将**证据打包方式**保留为**继承**即可沿用已保存的偏好，或为本次刷新选择**标准**或**紧凑**。只有当同一请求中入选的洞察包含某条事实的全部来源片段时，紧凑模式才会将该事实归入洞察，并保留事实的原文和引用 ID。缺少符合条件的重叠证据或完整请求无法节省 token 时，工作进程使用标准模式。打开**生成详情**可查看实际使用的方式。
+
+向 `/profile/refresh` 或 `/profiles/user/refresh` 发送 `{"mode":"incremental","evidence_packing":"standard"}` 即可单次使用标准模式。两种刷新模式均支持 `standard` 和 `compact`。省略该字段时继承已保存的偏好。增量输入未变化时，仅切换打包方式不会触发生成。要比较相同输入的结果，可分别用两种打包方式各全量刷新一次。具名画像或使用自定义指令时指定打包方式会返回 `422`。
+
+对于使用默认指令调用模型生成的内置画像，读取当前版本或历史版本时，`packing` 包含请求方式 `requested`、实际方式 `applied`、合并的事实数 `grouped_facts`、本地计算的证据 token 数 `memory_tokens`、服务商报告的输入 token 数 `input_tokens`（可能为空）及回退原因 `fallback_reason`。其他版本或正文不可见时，该字段可能为空。
 
 如果有刷新记录，读取画像时会返回 `refresh_operation`，包括操作 ID、任务状态和可用的错误及校验详情。Inspector 会在画像页面打开时跟踪待完成的刷新并显示结果。
 
@@ -49,7 +53,9 @@ OAM 支持为每个用户保存多份画像。内置的默认画像概述用户�
 
 要单独配置内置画像，可向 `PATCH /profiles/user/policy` 提交 `{"instruction":"列出事件","response_schema":{"type":"object","required":["events"]},"min_refresh_interval_seconds":43200}`。该示例将自动刷新最短间隔设为 12 小时。下一次符合条件的自动刷新或手动刷新会使用已保存的设置。保存时不会提交生成任务，也不改变上次成功发布时间。没有合格证据时，自动生成会等待。
 
-单份画像的策略读取和更新响应在顶层返回 `instruction` 和 `response_schema`。省略字段时保留已保存的值。结构定义要求指令非空。提交 `"response_schema":null` 仅移除结构定义，提交 `"instruction":null` 同时重置指令和结构定义。若刷新正在排队或执行，修改生成设置会返回 `409 ProfileRefreshInProgress`，请等刷新结束后再修改。用户级 `/profile/policy` 只接受调度字段。
+单份画像的策略读取和更新响应在顶层返回 `instruction` 和 `response_schema`。省略字段时保留已保存的值。结构定义要求指令非空。提交 `"response_schema":null` 仅移除结构定义，提交 `"instruction":null` 同时重置指令和结构定义。若刷新正在排队或执行，修改指令或结构定义会返回 `409 ProfileRefreshInProgress`，请等刷新结束后再修改。
+
+向 `PATCH /profile/policy` 提交 `{"evidence_packing":"compact"}` 可保存用户偏好，向 `PATCH /profiles/user/policy` 提交相同内容可为使用默认指令的默认画像保存偏好。提交 `null` 可恢复继承。[部署级记忆设置](api.md#部署级记忆设置)中的对应字段为 `profile_evidence_packing`。已受理的任务在重试时仍沿用受理时的选择。单独保存偏好不会提交刷新任务。
 
 PATCH 未指定的调度字段保留显式值；`null` 清除覆盖并恢复继承。`false` 和 `0` 是显式值。空 cron 字符串关闭继承的计划。普通 `refresh_cron` 和 `refresh_after_consolidation` 互斥：较窄层级启用其中一项时，优先于继承的另一项。独立的 `full_refresh_cron` 可与任一普通触发共存。
 

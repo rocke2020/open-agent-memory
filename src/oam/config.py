@@ -229,6 +229,7 @@ PUBLIC_PROFILE_PACKING = get_args(ProfileEvidencePacking)
 
 
 class ProfileConfig(FrozenModel):
+    # Pre-packing operation snapshots omit this field. New deployments use defaults.yaml.
     evidence_packing: ProfileEvidencePacking | Literal["compact_refill"] = "standard"
     enabled: bool = True
     refresh_mode: Literal["full", "incremental"] = "incremental"

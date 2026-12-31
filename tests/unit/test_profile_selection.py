@@ -359,6 +359,33 @@ def _pack(items, packing="compact", **options):
     )
 
 
+def test_incremental_compact_counts_new_citation_instructions_and_preserves_prior_text():
+    from oam.profiles.delta import incremental_system
+    from oam.profiles.prompt import compact_system
+
+    counter = resolve_counter(TokenizerConfig(type="o200k_base"))
+    prior = 'Existing blocks:\n[{"text":"inputs[].id only or inputs[].id or exact_fields[].id"}]'
+    prompt = incremental_system([]).split("Existing blocks:")[0] + prior
+    compact = compact_system(prompt)
+    assert compact.endswith(prior)
+    assert "inputs[].supporting_facts[].id" in compact.removesuffix(prior)
+    assert "inputs[].id only" not in compact.removesuffix(prior)
+    items = [_fact(), _insight()]
+    options = dict(
+        exact_fields=(),
+        instruction=None,
+        system=prompt,
+        max_input_tokens=10000,
+        max_memory_tokens=4096,
+        counter=counter,
+    )
+    standard = pack_profile_request(items, packing="standard", **options)
+    packed = pack_profile_request(items, packing="compact", **options)
+    assert packed.inputs == items
+    assert packed.grouped_facts == 1
+    assert packed.input_tokens == counter.count(compact + packed.user) < standard.input_tokens
+
+
 def test_nested_facts_keep_precise_authority_and_original_order():
     from oam.profiles.document import InvalidProfileDocument, build_profile_document
     from oam.profiles.prompt import PROFILE_SYSTEM, compact_system

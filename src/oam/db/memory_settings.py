@@ -9,7 +9,13 @@ from psycopg import Connection
 from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import ConversationBatchingConfig, IngestionChunkConfig, OAMConfig, SearchConfig
+from oam.config import (
+    PUBLIC_PROFILE_PACKING,
+    ConversationBatchingConfig,
+    IngestionChunkConfig,
+    OAMConfig,
+    SearchConfig,
+)
 from oam.contracts.memory_settings import (
     LibrarySettingsPatch,
     MemorySettingsPatch,
@@ -102,7 +108,11 @@ class MemorySettings:
 
 
 def _profile_values(config: OAMConfig) -> dict:
-    return {key: getattr(config.profile, field) for key, field in PROFILE_FIELDS.items()}
+    return {
+        key: getattr(config.profile, field)
+        for key, field in PROFILE_FIELDS.items()
+        if field != "evidence_packing" or config.profile.evidence_packing in PUBLIC_PROFILE_PACKING
+    }
 
 
 def _values(config: OAMConfig) -> dict:

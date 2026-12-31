@@ -82,6 +82,11 @@ class ProfileCreate(ProfileOutputRequest):
 
 
 class ProfilePolicyPatch(FrozenContract):
+    evidence_packing: ProfileEvidencePacking | None = Field(
+        default=None,
+        description="For the built-in Profile with default instructions. "
+        "Send null to inherit the parent preference.",
+    )
     mode: Literal["full", "incremental"] | None = None
     refresh_cron: str | None = None
     full_refresh_cron: str | None = None
@@ -109,7 +114,7 @@ class SavedProfilePolicyPatch(ProfilePolicyPatch, ProfileOutputRequest):
 class ProfileRefreshRequest(ProfileOutputRequest):
     evidence_packing: ProfileEvidencePacking | None = Field(
         default=None,
-        description="For this full refresh of the built-in Profile with default instructions only. "
+        description="For this refresh of the built-in Profile with default instructions only. "
         "Omit to use the configured default.",
     )
     mode: Literal["full", "incremental"] = "incremental"
@@ -130,9 +135,9 @@ class ProfileRefreshRequest(ProfileOutputRequest):
     @model_validator(mode="after")
     def validate_instruction(self) -> "ProfileRefreshRequest":
         if self.evidence_packing is not None and (
-            self.mode != "full" or self.instruction is not None or self.response_schema is not None
+            self.instruction is not None or self.response_schema is not None
         ):
-            raise ValueError("evidence_packing requires full mode and default instructions")
+            raise ValueError("evidence_packing requires default instructions")
         if self.response_schema is not None and self.reset_instruction:
             raise ValueError("response_schema cannot be combined with reset_instruction")
         if self.instruction is not None and self.reset_instruction:

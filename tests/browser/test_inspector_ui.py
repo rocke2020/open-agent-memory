@@ -272,6 +272,7 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
     profile_blocked = False
     profile_indexing = False
     profile_overrides = {}
+    policy_overrides = {}
     calls = []
     resource = None
     resource_version = 0
@@ -385,6 +386,28 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
             if pause_action:
                 paused_actions.append((route, data))
                 return
+        elif path.endswith("/profiles/user/policy"):
+            if route.request.method == "PATCH":
+                for key, value in route.request.post_data_json.items():
+                    if value is None:
+                        policy_overrides.pop(key, None)
+                    else:
+                        policy_overrides[key] = value
+            parent = {
+                "mode": "incremental",
+                "evidence_packing": "standard",
+                "refresh_after_consolidation": True,
+                "min_refresh_interval_seconds": 86400,
+                "refresh_cron": None,
+                "full_refresh_cron": None,
+            }
+            if profile_overrides.get("instruction"):
+                parent.pop("evidence_packing")
+            data = {
+                "baseline": parent,
+                "policy": parent | policy_overrides,
+                "overrides": policy_overrides,
+            }
         elif "/profile/refresh" in path:
             if profile_indexing:
                 route.fulfill(
@@ -393,6 +416,8 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                     body=json.dumps({"detail": {"code": "ProfileInputsNotReady"}}),
                 )
                 return
+            if route.request.post_data_json.get("reset_instruction"):
+                profile_overrides["instruction"] = None
             data = {"status": "accepted", "operation_id": "create-op"}
         elif path.endswith("/profiles"):
             data = {"items": [{"profile_id": "user", "instruction": None}]}
@@ -664,19 +689,51 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 customization.get_by_text("Customize profile", exact=True).click()
                 assert page.locator("#profile-instruction").input_value() == "Return JSON."
                 packing = page.locator("#profile-evidence-packing")
-                assert packing.is_hidden()
+                assert refresh_mode.input_value() == "incremental"
+                assert packing.is_visible() and packing.input_value() == ""
+                packing.select_option("standard")
+                with page.expect_response("**/profile/refresh") as submitted:
+                    page.locator("#refresh-profile").click()
+                assert submitted.value.request.post_data_json == {
+                    "mode": "incremental",
+                    "evidence_packing": "standard",
+                }
+                playwright.expect(packing).to_have_value("")
+                page.locator("#profile-policy-settings summary").click()
+                fields = page.locator("#profile-policy-fields")
+                fields.get_by_label("Refresh mode", exact=True).select_option("full")
+                saved = fields.get_by_label("Evidence packing", exact=True)
+                assert saved.input_value() == "standard" and packing.is_visible()
+                saved.select_option("compact")
+                save = page.locator("#save-profile-policy")
+                with page.expect_response("**/profiles/user/policy"):
+                    save.click()
+                assert json.loads(calls[-1][2]) == {"mode": "full", "evidence_packing": "compact"}
+                with page.expect_response("**/profiles/user/policy"):
+                    page.locator("#load-profile-policy").click()
+                playwright.expect(saved).to_have_value("compact")
+                fields.get_by_role("button", name="Reset Evidence packing").click()
+                with page.expect_response("**/profiles/user/policy"):
+                    save.click()
+                assert json.loads(calls[-1][2]) == {"evidence_packing": None}
+                playwright.expect(saved).to_have_value("standard")
+                page.locator("#profile-policy-settings summary").click()
                 refresh_mode.select_option("full")
                 assert packing.is_visible()
                 assert packing.locator("option").evaluate_all(
                     "options => options.map(option => option.value)"
-                ) == ["standard", "compact"]
-                assert packing.input_value() == "standard"
+                ) == ["", "standard", "compact"]
+                assert packing.input_value() == ""
+                with page.expect_response("**/profile/refresh"):
+                    page.locator("#refresh-profile").click()
+                assert json.loads(calls[-1][2]) == {"mode": "full"}
                 packing.select_option("compact")
                 page.locator("#refresh-profile").click()
                 page.locator("#status").get_by_text(
                     "creation/refresh pending", exact=False
                 ).wait_for()
                 assert json.loads(calls[-1][2]) == {"mode": "full", "evidence_packing": "compact"}
+                playwright.expect(packing).to_have_value("")
                 profile_overrides["packing"] = {
                     "requested": "compact",
                     "applied": "standard",
@@ -698,6 +755,9 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 ).wait_for()
                 assert json.loads(calls[-1][2]) == {"instruction": "Return JSON.", "mode": "full"}
                 assert packing.is_hidden()
+                page.locator("#profile-policy-settings summary").click()
+                assert saved.is_hidden()
+                page.locator("#profile-policy-settings summary").click()
                 refresh_mode.select_option("incremental")
                 page.locator("#refresh-profile").click()
                 page.locator("#status").get_by_text(
@@ -853,6 +913,10 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                 assert json.loads(rendered)["occupation"] == "Engineer"
                 assert detail.locator("script").count() == 0
                 assert page.locator("#status").inner_text() == "User Profile loaded."
+                page.locator("#profile-policy-settings summary").click()
+                interval = fields.get_by_label("Minimum refresh interval (seconds)", exact=True)
+                interval.fill("43200")
+                page.locator("#profile-policy-settings summary").click()
                 page.get_by_role("button", name="Use default instructions", exact=True).click()
                 page.locator("#status").get_by_text(
                     "creation/refresh pending", exact=False
@@ -862,6 +926,18 @@ def test_memory_source_messages_and_profile_create_flow(tmp_path):
                     "mode": "incremental",
                 }
                 assert page.locator("#profile-instruction").input_value() == ""
+                page.locator("#profile-policy-settings summary").click()
+                playwright.expect(interval).to_have_value("43200")
+                assert saved.is_hidden()
+                fields.get_by_role("button", name="Reset Minimum refresh interval").click()
+                playwright.expect(saved).to_be_visible(timeout=1500)
+                playwright.expect(interval).to_have_value("86400")
+                playwright.expect(save).to_be_disabled()
+                interval.fill("43200")
+                with page.expect_response("**/profiles/user/policy"):
+                    save.click()
+                playwright.expect(saved).to_have_value("standard")
+                page.locator("#profile-policy-settings summary").click()
                 page.set_viewport_size({"width": 390, "height": 844})
                 page.locator('[data-view="profiles"]').click()
                 detail.locator("pre.source-text").wait_for()

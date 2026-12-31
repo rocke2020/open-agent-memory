@@ -25,6 +25,7 @@ from oam.workers.claims import ClaimedWork
     [
         "success",
         "compact",
+        "incremental_compact",
         "custom",
         "generation_fails",
         "invalid_document",
@@ -87,10 +88,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         else None
     )
     inputs = ProfileInputs(b"i" * 32, b"s" * 32, {"f": item}, (), 0, 0, 0, (), 1, [item], {"f"}, 0)
-    if mode == "compact":
-        config = config.model_copy(
-            update={"profile": config.profile.model_copy(update={"evidence_packing": "compact"})}
-        )
+    if mode in {"compact", "incremental_compact"}:
+        assert config.profile.evidence_packing == "compact"
         item["source_passages"][0].update(text="Use English.", event_time=None, locator={})
         item.update(support_memory_ids=["m"], text_truncated=False, source_passages_truncated=False)
         insight = {
@@ -122,6 +121,7 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
     baseline: dict[str, Any] | None = None
     if mode in {
         "invalid_incremental_document",
+        "incremental_compact",
         "incremental",
         "incremental_no_change",
         "baseline_changed",
@@ -185,6 +185,13 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 "recipe": recipe,
             },
         }
+        if mode == "incremental_compact":
+            inputs.manifest["units"][hashlib.sha256(b"i").hexdigest()] = "v2"
+            omitted = {**item, "id": "omitted", "text": "Large fact " * 40000}
+            inputs.supported["omitted"] = omitted
+            inputs.prompt_inputs.append(omitted)
+            inputs.eligible_support_ids.add("omitted")
+            inputs.manifest["units"][hashlib.sha256(b"omitted").hexdigest()] = "v2"
         if mode in {"old_omitted", "pending"}:
             baseline["input_manifest"]["units"][new_key] = "v2"
             if mode == "pending":
@@ -334,6 +341,8 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
 
     def rank_candidates(*args, **kwargs):
         rank_scopes.append(kwargs.get("candidate_ids"))
+        if mode == "incremental_compact":
+            return {unit: 0.1 for unit in kwargs["candidate_ids"]}
         return {unit: 0.1 for unit in inputs.supported} if mode == "compact" else {"f": 0.1}
 
     monkeypatch.setattr(worker, "citation_counts", lambda *_: {})
@@ -391,7 +400,18 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
                 )
             if baseline is not None and mode != "oversized_baseline":
                 assert "Existing blocks" in kwargs["system"]
-                assert [value["id"] for value in json.loads(kwargs["user"])["inputs"]] == ["f"]
+                emitted = self.request["inputs"]
+                if mode == "incremental_compact" and profile_id is None:
+                    assert [value["id"] for value in emitted] == ["i"]
+                    assert emitted[0]["supporting_facts"] == [
+                        {"id": "f", "text": "Prefers English"}
+                    ]
+                    assert "inputs[].supporting_facts[].id" in self.system
+                    assert "inputs[].id only" not in self.system
+                    assert "The user likes sailing" in self.system
+                else:
+                    expected = ["f", "i"] if mode == "incremental_compact" else ["f"]
+                    assert [value["id"] for value in emitted] == expected
                 content = (
                     json.dumps({"no_change": True, "edits": []})
                     if mode == "incremental_no_change"
@@ -569,6 +589,23 @@ def test_slow_embedding_renews_lease_and_preserves_usage(monkeypatch, mode, prof
         assert connection.inserted[-2].obj["examined"] == sorted(
             hashlib.sha256(unit).hexdigest() for unit in (b"i", b"f")
         )
+        return
+    if mode == "incremental_compact":
+        assert set(rank_scopes[0]) == {"i", "f", "omitted"}
+        assert connection.stage["mode"] == "incremental"
+        assert "English [2]" in connection.inserted[4]
+        assert [ref["support_id"] for ref in connection.inserted[7].obj] == ["old", "f"]
+        manifest = connection.inserted[-2].obj
+        assert manifest["examined"] == sorted(
+            hashlib.sha256(unit).hexdigest() for unit in (b"old", b"f", b"i")
+        )
+        assert manifest["pending"] == [hashlib.sha256(b"omitted").hexdigest()]
+        assert connection.inserted[-1].obj == {"selected": 3, "unexamined": 0, "budget_omitted": 1}
+        if profile_id is None:
+            assert manifest["packing"]["applied"] == "compact"
+            assert manifest["packing"]["grouped_facts"] == 1
+        else:
+            assert "packing" not in manifest
         return
     if mode == "failed_insight":
         assert connection.stage["failed_inputs"] == 1

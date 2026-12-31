@@ -80,8 +80,11 @@
     conversation_batching_max_estimated_tokens: "Maximum batch size (estimated tokens)",
   };
   const refreshModes = { incremental: "Incremental refresh", full: "Full refresh" };
+  const packingModes = { standard: "Standard", compact: "Compact" };
+  const profileChoices = { mode: refreshModes, refresh_mode: refreshModes, evidence_packing: packingModes };
   const policyFields = {
     mode: "Refresh mode",
+    evidence_packing: "Evidence packing",
     refresh_after_consolidation: "Refresh after consolidation",
     min_refresh_interval_seconds: "Minimum refresh interval (seconds)",
     refresh_cron: "Refresh schedule (UTC cron)",
@@ -102,7 +105,7 @@
 
   function profileValue(key, value) {
     if (typeof value === "boolean") return msg(value ? "Enabled" : "Disabled");
-    if (key === "refresh_mode" || key === "mode") return msg(refreshModes[value]);
+    if (profileChoices[key]) return msg(profileChoices[key][value] || "Unavailable");
     if (key.endsWith("_cron")) return value || msg("Not scheduled");
     return value ?? msg("No limit");
   }
@@ -111,13 +114,13 @@
     const field = global ? "profile_" + key : key;
     // A saved empty schedule disables inheritance. Only Reset sends null.
     const original = saved ? (value ?? "") : null;
-    const mode = key === "mode" || key === "refresh_mode";
+    const choices = profileChoices[key];
     const checkbox = typeof value === "boolean";
-    const control = element(mode ? "select" : "input");
+    const control = element(choices ? "select" : "input");
     control.id = (global ? "operator-" : "profile-policy-") + field;
     control.name = field;
-    if (mode) {
-      for (const [id, title] of Object.entries(refreshModes)) {
+    if (choices) {
+      for (const [id, title] of Object.entries(choices)) {
         const option = element("option", msg(title));
         option.value = id;
         control.append(option);
@@ -169,6 +172,12 @@
       update(next);
     });
     row.append(input, reset, note);
+    if (key === "evidence_packing") {
+      const hint = element("p", msg("Applies to incremental and full refreshes of the Default Profile with default instructions."), "form-note");
+      hint.id = control.id + "-hint";
+      control.setAttribute("aria-describedby", hint.id);
+      row.append(hint);
+    }
     return row;
   }
 
@@ -515,7 +524,7 @@
     byId("profile-customization").open = false;
     byId("profile-refresh-mode").value = "incremental";
     byId("profile-packing-control").hidden = true;
-    byId("profile-evidence-packing").value = state.defaultPacking || "standard";
+    byId("profile-evidence-packing").value = "";
     byId("profile-use-default").hidden = true;
     byId("collection-updated").replaceChildren();
     byId("collection-updated").hidden = true;
@@ -2212,6 +2221,7 @@
 
   function selectSavedProfile(profileId) {
     state.profileId = profileId;
+    byId("profile-evidence-packing").value = "";
     byId("profile-packing-control").hidden = true;
     renderSelectedProfile();
     state.savedProfileInstruction = "";
@@ -2333,11 +2343,13 @@
         if (value === undefined) delete state.profileChanges[key];
         else state.profileChanges[key] = value;
         apply.disabled = !Object.keys(state.profileChanges).length;
+        // Undoing the last draft can finish a deferred switch back to default instructions.
+        if (apply.disabled && !fields.disabled) restorePackingSetting();
       };
       const parent = result.baseline || result.policy;
-      fields.replaceChildren(...Object.entries(policyFields).map(([key, name]) => {
-        return profileField(key, name, result.policy[key], parent[key], Object.hasOwn(result.overrides, key), change);
-      }));
+      fields.replaceChildren(...Object.entries(policyFields)
+        .filter(([key]) => Object.hasOwn(result.policy, key))
+        .map(([key, name]) => profileField(key, name, result.policy[key], parent[key], Object.hasOwn(result.overrides, key), change)));
       groupProfileSchedules(fields);
       previewProfileTriggers(fields, parent);
       if (result.paused) fields.append(element("strong", msg("Paused")));
@@ -2488,16 +2500,31 @@
     }
   }
 
-  function showPackingControl() {
-    byId("profile-packing-control").hidden = state.profileId !== "user" ||
-      Boolean(state.savedProfileInstruction) || byId("profile-refresh-mode").value !== "full";
+  function restorePackingSetting() {
+    const fields = byId("profile-policy-fields");
+    if (state.profileId !== "user" || state.savedProfileInstruction ||
+        byId("profile-policy-scope").value !== "profile" || !fields.childElementCount ||
+        fields.querySelector('[name="evidence_packing"]')) return;
+    if (byId("profile-policy-settings").open) profilePolicy();
+    else fields.replaceChildren();
   }
 
   function showProfileInstruction(instruction) {
     const editor = byId("profile-instruction");
     if (editor.value === state.savedProfileInstruction) editor.value = instruction;
+    const changedEligibility = Boolean(state.savedProfileInstruction) !== Boolean(instruction);
     state.savedProfileInstruction = instruction;
-    showPackingControl();
+    byId("profile-packing-control").hidden = state.profileId !== "user" || Boolean(instruction);
+    if (changedEligibility && state.profileId === "user" && byId("profile-policy-scope").value === "profile") {
+      const fields = byId("profile-policy-fields");
+      if (instruction) {
+        fields.querySelector('[name="evidence_packing"]')?.closest(".config-setting").remove();
+        delete state.profileChanges.evidence_packing;
+        byId("save-profile-policy").disabled = !Object.keys(state.profileChanges).length;
+      } else if (!Object.keys(state.profileChanges).length) {
+        restorePackingSetting();
+      }
+    }
     setText(byId("profile-instruction-status"), instruction
       ? msg("Saved custom instruction active; it supplements the default prompt.")
       : msg("Default prompt active; no saved custom instruction."));
@@ -2551,7 +2578,7 @@
       generationDetails.append(element("summary", msg("Generation details")));
       if (profile.packing) {
         const { requested, applied, grouped_facts, memory_tokens, input_tokens } = profile.packing;
-        const mode = name => translate(msg(name === "compact" ? "Compact" : "Standard"));
+        const mode = name => translate(profileValue("evidence_packing", name));
         generationDetails.append(
           labelValue(msg("Revision"), profile.profile_revision),
           labelValue(msg("Evidence packing"), () => requested === applied ? mode(applied) : `${mode(requested)} → ${mode(applied)}`),
@@ -2594,8 +2621,9 @@
 
   async function refreshProfile(body = {}) {
     body = { ...body, mode: byId("profile-refresh-mode").value };
-    if (!body.instruction && !byId("profile-packing-control").hidden) {
-      body.evidence_packing = byId("profile-evidence-packing").value;
+    const packing = byId("profile-evidence-packing");
+    if (packing.value && !body.instruction && !byId("profile-packing-control").hidden) {
+      body.evidence_packing = packing.value;
     }
     const generation = state.generation;
     const requestId = ++state.profileRequest;
@@ -2607,6 +2635,7 @@
         body: JSON.stringify(body),
       });
       if (!current(generation) || state.view !== "profiles" || requestId !== state.profileRequest) return;
+      packing.value = "";
       if (body.reset_instruction) byId("profile-instruction").value = "";
       if (body.instruction || body.reset_instruction) showProfileInstruction(body.instruction || "");
       if (outcome.status === "unchanged") {
@@ -6313,8 +6342,6 @@
   const sharedPage = document.documentElement.dataset.authMode === "shared_key";
   capabilities().then(({ features, limits, auth_mode }) => {
     if (sharedPage && !auth_mode) throw new Error("CapabilityUnavailable");
-    state.defaultPacking = limits?.profile?.evidence_packing === "compact" ? "compact" : "standard";
-    byId("profile-evidence-packing").value = state.defaultPacking;
     state.libraryImages = limits?.resource?.library_modalities?.includes("image") ?? true;
     const causal = byId("memory-link-types").querySelector('[data-link-kind="causal"]');
     causal.disabled = limits?.index?.enable_causal_graph !== true;
@@ -6569,7 +6596,6 @@
   });
   byId("profile-policy-form").addEventListener("submit", event => { event.preventDefault(); profilePolicy(true); });
   byId("profile-policy-scope").addEventListener("change", () => profilePolicy());
-  byId("profile-refresh-mode").addEventListener("change", showPackingControl);
   byId("refresh-profile").addEventListener("click", () => refreshProfile());
   byId("refresh-home").addEventListener("click", () => loadHome(true));
   document.addEventListener("visibilitychange", () => {

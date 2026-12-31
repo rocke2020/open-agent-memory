@@ -23,12 +23,15 @@ support the answer. Keep citations separate from content."""
 
 def compact_system(system: str) -> str:
     """Extend the default citation contract, preserving any provider output guidance."""
+    instructions, separator, blocks = system.partition("\nExisting blocks:\n")
     return (
         "Cite a nested supporting fact directly for its specific conditions. "
         "An Insight and its supporting facts are not independent confirmation. "
         "Never cite support_memory_ids.\n\n"
-        + system.replace(
+        + instructions.replace(
             "inputs[].id or exact_fields[].id",
             "inputs[].id, inputs[].supporting_facts[].id or exact_fields[].id",
-        )
+        ).replace("inputs[].id only", "inputs[].id or inputs[].supporting_facts[].id only")
+        + separator
+        + blocks
     )

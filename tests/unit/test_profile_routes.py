@@ -333,7 +333,7 @@ async def test_only_individual_profile_policy_accepts_generation_settings():
             assert (await client.patch(path, json=invalid)).status_code == 422
 
 
-async def test_only_full_profile_refresh_accepts_public_packing_options(tmp_path):
+async def test_both_profile_refresh_modes_accept_public_packing_options(tmp_path):
     from datetime import UTC, datetime
 
     from oam.operations.repository import OperationRecord
@@ -376,17 +376,19 @@ async def test_only_full_profile_refresh_accepts_public_packing_options(tmp_path
     ) as client:
         path = "users/alice/profile/refresh"
         for name, route in (("compact", path), ("standard", "users/alice/profiles/user/refresh")):
-            result = await client.post(route, json={"mode": "full", "evidence_packing": name})
-            assert result.status_code == 202, result.text
-            assert calls[-1] == {"evidence_packing": name}
+            for mode in ("incremental", "full"):
+                result = await client.post(route, json={"mode": mode, "evidence_packing": name})
+                assert result.status_code == 202, result.text
+                assert calls[-1] == {"evidence_packing": name}
         for data in [
             {"mode": "full", "evidence_packing": "compact_refill"},
-            {"mode": "incremental", "evidence_packing": "compact"},
+            {"mode": "incremental", "evidence_packing": "compact_refill"},
+            {"mode": "incremental", "instruction": "Work", "evidence_packing": "compact"},
             {"mode": "full", "instruction": "Work", "evidence_packing": "compact"},
         ]:
             rejected = await client.post(path, json=data)
             assert rejected.status_code == 422 and "compact_refill" not in rejected.text
-        assert len(calls) == 2
+        assert len(calls) == 4
         assert "compact_refill" not in json.dumps(app.openapi())
         caps = await client.get("capabilities")
         assert caps.status_code == 200 and "compact_refill" not in caps.text

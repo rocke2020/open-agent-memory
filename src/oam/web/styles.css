@@ -1107,6 +1107,8 @@ button.trace-row:focus-visible { outline-offset: -.2rem; }
 #profile-policy-scope { width: auto; max-width: 100%; }
 #profile-policy-fields, #operator-profile-fields { margin-block: 0.75rem; }
 #profile-policy-fields .config-input, #operator-profile-fields .config-input { min-width: 0; }
+:is(#profile-policy-fields, #operator-profile-fields) .config-setting { align-content: start; }
+:is(#profile-policy-fields, #operator-profile-fields) .credential-visibility { min-height: 2.7rem; }
 #profile-defaults .detail-row, #system-settings .detail-row { margin: 0; }
 #profile-defaults .detail-row span, #system-settings .detail-row span { overflow-wrap: anywhere; }
 #system-settings .system-model { margin-top: 0.9rem; }
@@ -2203,7 +2205,7 @@ button.home-distribution-row:is(:hover, :focus-visible) { background: var(--sele
   cursor: pointer;
 }
 
-.retrieval-settings .custom .form-note, #profile-policy-fields .custom .form-note {
+.retrieval-settings .custom .form-note, #profile-policy-fields .custom .form-note:not([id]) {
   color: var(--accent);
   font-weight: 600;
 }

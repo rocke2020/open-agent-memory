@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool
 from oam.config import (
     MIN_GENERATION_OUTPUT_TOKENS,
     PdfMarkdownMethod,
+    ProfileEvidencePacking,
     ResourceIndexingMode,
     SafePositiveInt,
 )
@@ -35,6 +36,7 @@ class MemorySettingsPatch(BaseModel):
         | None
     ) = None
     profile_refresh_mode: Literal["incremental", "full"] | None = None
+    profile_evidence_packing: ProfileEvidencePacking | None = None
     profile_refresh_cron: str | None = None
     profile_full_refresh_cron: str | None = None
     profile_refresh_after_consolidation: StrictBool | None = None

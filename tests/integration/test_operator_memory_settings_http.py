@@ -148,6 +148,7 @@ BASELINE = {
     "profile_max_output_tokens": 4096,
     "profile_attempt_timeout_seconds": 180,
     "profile_refresh_mode": "incremental",
+    "profile_evidence_packing": "compact",
     "profile_refresh_cron": None,
     "profile_full_refresh_cron": None,
     "profile_refresh_after_consolidation": True,
@@ -1073,6 +1074,9 @@ async def test_profile_defaults_apply_to_reads_policies_and_worker(
 
         initial = _ok(await client.get(SETTINGS, headers=operator))
         assert initial["baseline"]["profile_max_input_tokens"] == 1_000_000
+        assert initial["baseline"]["profile_evidence_packing"] == "compact"
+        invalid_packing = await edit(0, profile_evidence_packing="compact_refill")
+        assert invalid_packing.status_code == 422 and "compact_refill" not in invalid_packing.text
         for invalid in [
             {"profile_max_input_tokens": True},
             {"profile_max_output_tokens": 1023},
@@ -1096,6 +1100,7 @@ async def test_profile_defaults_apply_to_reads_policies_and_worker(
                 profile_schedule_poll_seconds=45,
                 profile_attempt_timeout_seconds=2147483.647,
                 profile_refresh_mode="full",
+                profile_evidence_packing="standard",
                 profile_min_refresh_interval_seconds=0,
             )
         )
@@ -1106,6 +1111,13 @@ async def test_profile_defaults_apply_to_reads_policies_and_worker(
             _ok(await client.get(base + suffix + "?max_tokens=12", headers=user))
         policy = _ok(await client.get(base + "/profile/policy", headers=user))
         assert policy["policy"]["mode"] == "full"
+        assert policy["policy"]["evidence_packing"] == "standard"
+        caps = _ok(await client.get("/v1/capabilities"))
+        assert caps["limits"]["profile"]["evidence_packing"] == "standard"
+        child = base + "/profiles/user/policy"
+        saved = _ok(await client.patch(child, headers=user, json={"evidence_packing": "compact"}))
+        assert saved["baseline"]["evidence_packing"] == "standard"
+        assert saved["policy"]["evidence_packing"] == "compact"
         assert policy["policy"]["min_refresh_interval_seconds"] == 0
         submitted = await client.post(
             base + "/profile-data",
@@ -1124,7 +1136,20 @@ async def test_profile_defaults_apply_to_reads_policies_and_worker(
                 run_profile_schedule_tick(config, q, pool, on_poll_interval=intervals.append) == 1
             )
             assert intervals == [45]
-        _ok(await edit(2, profile_max_input_tokens=None, profile_max_response_tokens=None))
+        _ok(await client.patch(child, headers=user, json={"evidence_packing": None}))
+        op = _ok(await client.get(base + "/profile", headers=user))["refresh_operation"]
+        state = _ok(await client.get(base + "/operations/" + op["operation_id"], headers=user))[
+            "stage_state"
+        ]
+        assert state["mode"] == "full"
+        assert state["profile_settings"]["evidence_packing"] == "standard"
+        assert state["evidence_packing"] == "compact"
+        # Reset the server to Compact too. The queued selection is already Compact.
+        _ok(await edit(2, profile_evidence_packing=None))
+        repeated = await client.post(base + "/profile/refresh", headers=user, json={"mode": "full"})
+        assert repeated.status_code == 202
+        assert repeated.json()["operation_id"] == op["operation_id"]
+        _ok(await edit(3, profile_max_input_tokens=None, profile_max_response_tokens=None))
         assert process_one(config, queue, content, models=object(), worker_id="profile")
     async with _client(path) as client:
         view = _ok(await client.get(base + "/profile", headers=user))
@@ -1135,9 +1160,37 @@ async def test_profile_defaults_apply_to_reads_policies_and_worker(
                 SETTINGS,
                 headers=operator,
                 json={
-                    "expected_revision": 3,
+                    "expected_revision": 4,
                     "profile_max_input_tokens": 900000,
                 },
             )
         )
         assert _ok(await client.get(base + "/profile", headers=user))["freshness"] == "current"
+
+
+async def test_personal_packing_survives_incremental_retry_without_exposing_private_yaml(
+    core_database, operator_settings
+):
+    _, _, admin = core_database
+    operator, path = operator_settings
+    path.write_text(path.read_text() + "profile: {evidence_packing: compact_refill}\n")
+    base = "/v1/users/demo"
+    async with _client(path) as client:
+        created = await client.post("/v1/users", headers=admin, json={"user_id": "demo"})
+        user = {"Authorization": f"Bearer {created.json()['secret']}"}
+        settings = _ok(await client.get(SETTINGS, headers=operator))
+        assert "profile_evidence_packing" not in settings["baseline"]
+        assert "profile_evidence_packing" not in settings["effective"]
+        for policy in ("/profile/policy", "/profiles/user/policy"):
+            response = await client.get(base + policy, headers=user)
+            assert response.status_code == 200 and "compact_refill" not in response.text
+        uri = base + "/profile/policy"
+        _ok(await client.patch(uri, headers=user, json={"evidence_packing": "compact"}))
+        receipt = await client.post(base + "/profile/refresh", headers=user, json={})
+        assert receipt.status_code == 202
+        op = base + "/operations/" + receipt.json()["operation_id"]
+        _ok(await client.post(op + "/cancel", headers=user))
+        _ok(await client.patch(uri, headers=user, json={"evidence_packing": None}))
+        retry = await client.post(op + "/retry", headers={**user, "Idempotency-Key": "retry"})
+        assert retry.status_code == 201 and "compact_refill" not in retry.text
+        assert retry.json()["stage_state"]["evidence_packing"] == "compact"

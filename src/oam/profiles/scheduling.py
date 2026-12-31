@@ -12,7 +12,7 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from oam.auth.credentials import AuthorizedUser
-from oam.config import OAMConfig, ProfileConfig
+from oam.config import PUBLIC_PROFILE_PACKING, OAMConfig, ProfileConfig
 from oam.db.context import bind_user
 from oam.db.pools import worker_content_transaction
 from oam.operations.repository import (
@@ -82,14 +82,17 @@ def resolve_profile_policy(system: ProfileConfig, *levels: dict) -> ProfileConfi
     return ProfileConfig.model_validate(settings)
 
 
-def _policy_fields(settings: ProfileConfig) -> dict:
-    return {
+def _policy_fields(settings: ProfileConfig, *, include_packing: bool) -> dict:
+    fields = {
         "mode": settings.refresh_mode,
         "refresh_cron": settings.refresh_cron,
         "full_refresh_cron": settings.full_refresh_cron,
         "refresh_after_consolidation": settings.refresh_after_consolidation,
         "min_refresh_interval_seconds": settings.min_refresh_interval_seconds,
     }
+    if include_packing and settings.evidence_packing in PUBLIC_PROFILE_PACKING:
+        fields["evidence_packing"] = settings.evidence_packing
+    return fields
 
 
 class ProfileAlreadyExists(ValueError):
@@ -268,7 +271,14 @@ class ProfilePolicyService:
                     ) != schema_fingerprint(row["response_schema"])
                     if changed and _refresh_active(connection, key, profile_id):
                         raise ProfileRefreshInProgress(profile_id)
+                include_packing = profile_id is None or (
+                    profile_id == "user" and instruction is None
+                )
                 if patch is not None:
+                    if not include_packing and patch.get("evidence_packing") is not None:
+                        raise ValueError(
+                            "evidence_packing requires default instructions on the Default Profile"
+                        )
                     if patch.get("refresh_cron") and "refresh_after_consolidation" not in patch:
                         overrides.pop("refresh_after_consolidation", None)
                     if patch.get("refresh_after_consolidation") and "refresh_cron" not in patch:
@@ -307,8 +317,8 @@ class ProfilePolicyService:
                         if profile_id is not None
                         else {}
                     ),
-                    "baseline": _policy_fields(parent),
-                    "policy": _policy_fields(settings),
+                    "baseline": _policy_fields(parent, include_packing=include_packing),
+                    "policy": _policy_fields(settings, include_packing=include_packing),
                     "overrides": overrides,
                     "paused": row["paused"],
                     "pending_mode": row["pending_mode"],

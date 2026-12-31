@@ -369,7 +369,10 @@ def create_app(
     async def validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         # Invalid schema strings or numbers may themselves be impossible to echo as JSON.
         for error in exc.errors():
-            if tuple(error["loc"]) == ("body", "evidence_packing"):
+            if tuple(error["loc"]) in {
+                ("body", "evidence_packing"),
+                ("body", "profile_evidence_packing"),
+            }:
                 return JSONResponse(
                     status_code=422,
                     content={"detail": {"code": "InvalidRequest", "message": error["msg"]}},

@@ -2625,6 +2625,42 @@ async def test_profile_refresh_and_recall_remain_independent(core_database, tmp_
         assert again.status_code == 409
 
 
+@pytest.mark.parametrize("choice", [{}, {"evidence_packing": "compact"}])
+async def test_incremental_profile_reuses_pending_retry_for_equivalent_packing(
+    core_database, choice
+):
+    from oam.config import load_config
+    from oam.workers.index_source import process_one
+
+    dsn, _, headers = core_database
+    app = create_app(ROOT / "configs/oam.yaml")
+    base = "/v1/users/retry-packing"
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test", headers=headers
+        ) as client,
+    ):
+        await use_created_user_key(client, "retry-packing")
+        first = await client.post(base + "/profile/refresh", json=choice)
+        assert first.status_code == 202
+        operation = base + "/operations/" + first.json()["operation_id"]
+        assert (await client.post(operation + "/cancel")).json()["status"] == "cancelled"
+        retry = await client.post(operation + "/retry", headers={"Idempotency-Key": "retry"})
+        assert retry.status_code == 201
+        repeated = await client.post(base + "/profile/refresh", json={"mode": "incremental"})
+        assert repeated.status_code == 202
+        assert repeated.json()["operation_id"] == retry.json()["operation_id"]
+
+        config = load_config(ROOT / "configs/oam.yaml").config
+        queue = make_conninfo(dsn, options="-c role=oam_queue")
+        content = make_conninfo(dsn, options="-c role=oam_content")
+        assert process_one(config, queue, content, models=object(), worker_id="retry")
+        completed = await client.get(base + "/operations/" + retry.json()["operation_id"])
+        assert completed.json()["status"] == "succeeded"
+        assert not process_one(config, queue, content, models=object(), worker_id="drained")
+
+
 async def test_empty_user_profile_refresh_publishes_without_a_model_call(core_database):
     from oam.config import load_config
     from oam.workers.index_source import process_one
@@ -2864,10 +2900,14 @@ async def test_profile_full_and_incremental_refresh_keep_supported_claims(
         assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="full-profile")
         initial = (await client.get("/v1/users/profile-modes/profile")).json()
         assert "prefers English" in initial["content"]
+        assert initial["packing"]["requested"] == "compact"
+        assert initial["packing"]["applied"] == "standard"
+        assert initial["packing"]["fallback_reason"] == "no_overlap"
         await retain("The user studies memory systems", "second-source")
-        requested = await client.post(
-            "/v1/users/profile-modes/profile/refresh", json={"mode": "incremental"}
-        )
+        payload = {"mode": "incremental"}
+        if edit_prefix:
+            payload["evidence_packing"] = "standard"
+        requested = await client.post("/v1/users/profile-modes/profile/refresh", json=payload)
         assert requested.status_code == 202, requested.text
         assert process_one(
             config, queue_dsn, content_dsn, models=models, worker_id="incremental-profile"
@@ -2876,6 +2916,9 @@ async def test_profile_full_and_incremental_refresh_keep_supported_claims(
         assert "prefers English" in updated["content"]
         assert "\n- The user studies memory systems [2]." in updated["content"]
         assert len(updated["references"]) == 2
+        assert updated["packing"]["requested"] == ("standard" if edit_prefix else "compact")
+        assert updated["packing"]["applied"] == "standard"
+        assert updated["packing"]["fallback_reason"] == (None if edit_prefix else "no_overlap")
         operation = (
             await client.get(
                 f"/v1/users/profile-modes/operations/{requested.json()['operation_id']}"
@@ -3414,6 +3457,7 @@ async def test_profile_refresh_runs_pending_insights_before_building_profile(
                             ),
                             "o200k_base",
                             config.profile.max_memory_tokens,
+                            evidence_packing=config.profile.evidence_packing,
                         ),
                         tenant,
                         claim.work_unit_id,
@@ -3639,10 +3683,35 @@ async def test_profile_main_can_use_supported_project_or_relationship_insight(
         history = (await client.get(path + "/history")).json()
         assert history["items"][0]["packing"]["applied"] == "standard"
 
+        policy = profiles + "/user/policy"
+        parent = path + "/policy"
+        assert (await client.patch(parent, json={"evidence_packing": "compact"})).status_code == 200
+        saved = await client.patch(policy, json={"evidence_packing": "standard"})
+        assert saved.json()["baseline"]["evidence_packing"] == "compact"
+        inherited = await client.post(path + "/refresh", json={"mode": "full"})
+        assert inherited.status_code == 202
+        assert (await client.post(path + "/refresh", json=standard)).json() == inherited.json()
+        reset = await client.patch(policy, json={"evidence_packing": None})
+        assert reset.json()["policy"]["evidence_packing"] == "compact"
+        assert "evidence_packing" not in reset.json()["overrides"]
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="pinned")
+        assert (await client.get(path)).json()["packing"]["requested"] == "standard"
+        assert (await client.post(path + "/refresh", json={"mode": "full"})).status_code == 202
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="inherited")
+        assert (await client.get(path)).json()["packing"]["applied"] == "compact"
+        assert (await client.post(path + "/refresh", json=standard)).status_code == 202
+        assert process_one(config, queue_dsn, content_dsn, models=models, worker_id="one-off")
+        assert (await client.get(path)).json()["packing"]["requested"] == "standard"
+        assert (await client.get(policy)).json()["policy"]["evidence_packing"] == "compact"
+
         assert (await client.post(profiles, json={"profile_id": "work"})).status_code == 201
         assert (await client.post(profiles + "/work/refresh", json=compact)).status_code == 422
-        policy = profiles + "/user/policy"
         assert (await client.patch(policy, json={"instruction": "Work only"})).status_code == 200
+        for target in (profiles + "/work/policy", policy):
+            assert "evidence_packing" not in (await client.get(target)).json()["policy"]
+            assert (
+                await client.patch(target, json={"evidence_packing": "compact"})
+            ).status_code == 422
         assert (await client.post(path + "/refresh", json=compact)).status_code == 422
         assert (await client.get(path)).json()["instruction"] == "Work only"
 

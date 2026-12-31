@@ -136,7 +136,9 @@ def render_profile_blocks(blocks: list[ProfileBlock]) -> tuple[str, list[str]]:
     return "".join(lines), ids
 
 
-def incremental_candidates(previous: object, current: dict[str, Any]) -> set[str] | None:
+def incremental_candidates(
+    previous: object, current: dict[str, Any], *, compatible_recipes: tuple[str, ...] = ()
+) -> set[str] | None:
     """Return new, changed, or pending delta keys, or None for an incompatible baseline."""
     if not isinstance(previous, dict):
         return None
@@ -159,9 +161,9 @@ def incremental_candidates(previous: object, current: dict[str, Any]) -> set[str
         return None
     if not set(pending) <= set(old_units) or set(pending) & set(examined):
         return None
-    if previous.get("recipe") != current.get("recipe") or previous.get("exact") != current.get(
-        "exact"
-    ):
+    if previous.get("recipe") not in (current.get("recipe"), *compatible_recipes):
+        return None
+    if previous.get("exact") != current.get("exact"):
         return None
     return {
         key for key, value in new_units.items() if old_units.get(key) != value or key in pending

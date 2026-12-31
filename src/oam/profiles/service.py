@@ -44,8 +44,10 @@ class ProfileNotFound(LookupError):
 
 def _profile_registration(connection, authority: AuthorizedUser, profile_id: str):
     row = connection.execute(
-        "SELECT instruction,response_schema FROM profile_refresh_policies "
-        "WHERE tenant_id=%s AND user_id=%s AND profile_id=%s",
+        "SELECT p.instruction,p.response_schema,COALESCE(p.overrides->>'evidence_packing',"
+        "u.profile_refresh_overrides->>'evidence_packing') "
+        "FROM profile_refresh_policies p JOIN users u USING (tenant_id,user_id) "
+        "WHERE p.tenant_id=%s AND p.user_id=%s AND p.profile_id=%s",
         (authority.tenant_id, authority.user_id, profile_id),
     ).fetchone()
     if row is None and profile_id != "user":
@@ -163,6 +165,35 @@ def profile_identity(
     return hashlib.sha256(recipe.encode("utf-8")).digest()
 
 
+def profile_identities(
+    config: OAMConfig,
+    input_identity: bytes,
+    instruction: str | None,
+    tokenizer_identity: str,
+    response_schema: dict | None,
+    profile_id: str,
+) -> tuple[bytes, ...]:
+    """The first digest pins new work. Published Profiles can reuse either lossless layout."""
+    packing = profile_packing(profile_id, instruction, config.profile.evidence_packing)
+    layouts = [packing]
+    if profile_id == "user" and instruction is None and packing in PUBLIC_PROFILE_PACKING:
+        layouts.extend(mode for mode in PUBLIC_PROFILE_PACKING if mode != packing)
+    return tuple(
+        profile_identity(
+            input_identity,
+            instruction,
+            config.profile.max_input_tokens,
+            profile_query_prefix(config),
+            tokenizer_identity,
+            config.profile.max_memory_tokens,
+            response_schema,
+            profile_id=profile_id,
+            evidence_packing=mode,
+        )
+        for mode in layouts
+    )
+
+
 def stored_profile_support_ids(snapshot: dict[str, Any] | None) -> set[str]:
     if snapshot is None or snapshot["content"] is not None:
         return set()
@@ -217,16 +248,13 @@ def _view(
         freshness = "stale" if snapshot["policy_epoch"] < inputs.policy_epoch else "missing"
     elif not supported:
         freshness = "stale"
-    elif inputs.waiting_source_ids or bytes(snapshot["input_identity"]) != profile_identity(
+    elif inputs.waiting_source_ids or bytes(snapshot["input_identity"]) not in profile_identities(
+        config,
         inputs.identity,
         snapshot["instruction"],
-        config.profile.max_input_tokens,
-        profile_query_prefix(config),
         resolve_counter(config.tokenizer, os.environ).identity,
-        config.profile.max_memory_tokens,
         response_schema,
-        profile_id=snapshot.get("profile_id", "user"),
-        evidence_packing=config.profile.evidence_packing,
+        snapshot.get("profile_id", "user"),
     ):
         freshness = "dirty"
     elif inputs.failed_inputs:
@@ -465,16 +493,16 @@ class ProfileService:
             else:
                 selected_schema = response_schema
             if evidence_packing is not None and (
-                mode != "full"
-                or profile_id != "user"
+                profile_id != "user"
                 or selected_instruction is not None
                 or selected_schema is not None
                 or evidence_packing not in PUBLIC_PROFILE_PACKING
             ):
                 raise ValueError(
-                    "evidence_packing requires a full refresh of the built-in Profile "
-                    "with default instructions"
+                    "evidence_packing requires the built-in Profile with default instructions"
                 )
+            if profile_id == "user" and selected_instruction is None and registration:
+                evidence_packing = evidence_packing or registration[2]
             schema_param = Jsonb(selected_schema) if selected_schema is not None else None
             if instruction is not None or reset_instruction or response_schema is not ...:
                 connection.execute(
@@ -488,17 +516,15 @@ class ProfileService:
                         profile_id,
                     ),
                 )
-            target_identity = profile_identity(
+            identities = profile_identities(
+                self.config,
                 inputs.identity,
                 selected_instruction,
-                self.config.profile.max_input_tokens,
-                profile_query_prefix(self.config),
                 resolve_counter(self.config.tokenizer, os.environ).identity,
-                self.config.profile.max_memory_tokens,
                 selected_schema,
-                profile_id=profile_id,
-                evidence_packing=self.config.profile.evidence_packing,
+                profile_id,
             )
+            target_identity = identities[0]
             active_rows = connection.execute(
                 "SELECT o.operation_id,o.request_hash,o.stage_state,w.dependency_ids,"
                 "w.input_digest "
@@ -545,7 +571,7 @@ class ProfileService:
                 and mode != "full"
                 and snapshot["content"] is not None
                 and set(snapshot["support_ids"]) <= inputs.eligible_support_ids
-                and bytes(snapshot["input_identity"]) == target_identity
+                and bytes(snapshot["input_identity"]) in identities
                 and not _manifest_inputs_changed(
                     snapshot.get("input_manifest") or {}, inputs.manifest
                 )
@@ -579,7 +605,7 @@ class ProfileService:
             if (
                 row
                 and row[2].get("scope_identity") == inputs.scope_identity.hex()
-                and (bytes(row[1]) == target_identity or row[3] or bytes(row[4]) == target_identity)
+                and (bytes(row[1]) in identities or row[3] or bytes(row[4]) in identities)
             ):
                 return {"status": "accepted", "operation_id": row[0]}
             unresolved = connection.execute(
@@ -639,7 +665,7 @@ class ProfileService:
                         {
                             "profile_id": profile_id,
                             "profile_settings": self.config.profile.model_dump(mode="json"),
-                            # This request can choose a layout without changing the deployed recipe.
+                            # Personal and one-off choices leave the deployed recipe unchanged.
                             **({"evidence_packing": evidence_packing} if evidence_packing else {}),
                             "pending_inputs": inputs.pending_inputs,
                             "failed_inputs": inputs.failed_inputs,

@@ -323,7 +323,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `profile.schedule_batch_size` | 整数 ≥ 1 ≤ 1000 | `100` | 每批发现的画像数量上限，仅包括活跃用户未暂停的画像。 |
 | `profile.max_input_tokens` | 整数 > 0 | `1000000` | 使用所配 tokenizer 计数的完整刷新输入预算。 |
 | `profile.max_memory_tokens` | 整数 > 0 | `32768` | 选中的记忆证据及来源预算，不含指令和精确字段。 |
-| `profile.evidence_packing` | `standard`, `compact` | `standard` | 内置用户画像按默认指令完整刷新时的证据打包方式。紧凑模式合并重复片段，并保留每条事实的原文和引用。[单次刷新设置](../docs/zh/profiles.md) |
+| `profile.evidence_packing` | `standard`, `compact` | `compact` | 内置用户画像按默认指令增量或全量刷新时的证据打包方式。紧凑模式仅在能够节省 token 并保留每条事实的独立引用时合并重复片段。[部署、用户、画像及单次刷新设置](../docs/zh/profiles.md) |
 | `profile.max_response_tokens` | 整数 > 0 | `18000` | Profile 读取和无需更新的刷新结果中，返回正文的估算 token 上限。正文超限时省略正文，仍返回元数据。 |
 | `profile.max_content_bytes` | 整数 > 0 | `16384` | 接受的 Profile UTF-8 内容上限为 16 KB，独立于模型 token 上限。 |
 | `profile.max_output_tokens` | 整数 ≥ 1024 或 null | `4096` | 画像刷新和临时生成仅使用提示词控制长度，目标最多为 3,300 个 token。 |
