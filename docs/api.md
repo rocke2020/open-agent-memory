@@ -4,7 +4,7 @@
 
 ## Overview
 
-HTTP/OpenAPI is the core integration contract. MCP and host plugins are optional clients. Set `auth.mode` to `standalone` or `api_key`. The server reports its effective mode in `GET /v1/capabilities`. In `api_key` mode, a user key binds the tenant and `user_id`, and an administrator key cannot select personal content. Retain accepts interactions, the Resource collection accepts documents and the Profile Data collection accepts structured user information, and recall returns cited context without generating an answer. No independent collection selector, browser-only policy or Python SDK is required. This reference covers OAM v0.3.14. HTTP requests that omit `recall_level` use the collection default, which inherits the server default unless overridden. The packaged YAML selects Fast. The core routes below have PostgreSQL-backed functional coverage. See the [release notes](releases/0.3.14.md) for changes and upgrade steps.
+HTTP/OpenAPI is the core integration contract. MCP and host plugins are optional clients. Set `auth.mode` to `standalone` or `api_key`. The server reports its effective mode in `GET /v1/capabilities`. In `api_key` mode, a user key binds the tenant and `user_id`, and an administrator key cannot select personal content. Retain accepts interactions, the Resource collection accepts documents and the Profile Data collection accepts structured user information, and recall returns cited context without generating an answer. No independent collection selector, browser-only policy or Python SDK is required. This reference covers OAM v0.4.0. HTTP requests that omit `recall_level` use the collection default, which inherits the server default unless overridden. The packaged YAML selects Fast. The core routes below have PostgreSQL-backed functional coverage. See the [release notes](releases/0.4.0.md) for changes and upgrade steps.
 
 ## 1. Global Routes
 
@@ -221,7 +221,7 @@ Experimental `ranked_deduplicated` uses ranked admission and replaces an ordinar
 
 The minimal body is `{"user_id":"lin","query":"How should I summarize the checkup?"}`. This request uses the collection default. To pin a mode for one request, send `"recall_level":"fast"`, `"recall_level":"normal"` or `"recall_level":"deep"`. Each mode owns one ceiling for the complete rendered context. Fast defaults to 8,000 tokens, Normal to 12,000 and Deep to 16,000 through the corresponding `search.<mode>.context_max_tokens` values. The total includes learned text, full original bodies, citation quotes, aliases, dates, labels and separators; it excludes the JSON response envelope. A request can override the selected context ceiling through `overrides.context_max_tokens`.
 
-**Source update order (in development).** When `GET /v1/capabilities` advertises `features.resource_update_order`, direct `POST /v1/recall` can browse dated Evidence Resources. Omit `order_by` or set it to `relevance` for ordinary search. Use this form to ask for the latest document in a known scope.
+**Source update order.** When `GET /v1/capabilities` advertises `features.resource_update_order`, direct `POST /v1/recall` can browse dated Evidence Resources. Omit `order_by` or set it to `relevance` for ordinary search. Use this form to ask for the latest document in a known scope.
 
 ```json
 {

@@ -4,7 +4,7 @@
 
 ## Overview
 
-Chart 0.3.3 runs OAM 0.3.14 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. A separate Job runs migrations. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
+Chart 0.3.4 runs OAM 0.4.0 with separate API and worker Deployments, an internal Service on port `17333` and external PostgreSQL and model services. A separate Job runs migrations. The chart bundled with the original OAM `v0.3.9` tag is 0.1.0 and supports the manual path.
 
 | Choose a migration method | When to use it | How it starts |
 | --- | --- | --- |

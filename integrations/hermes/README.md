@@ -4,7 +4,7 @@ English · [简体中文](README_CN.md)
 
 Open Agent Memory (OAM) lets Hermes recall cited evidence from earlier terminal chats. Hermes can look up the current question automatically or call `oam_recall` with a query and an optional `recall_level` of `fast`, `normal` or `deep`. The plugin sends eligible completed turns to your OAM server for asynchronous indexing.
 
-With plugin 0.2.0 and OAM 0.3.7, the server can learn from eligible assistant replies that cite documents. On servers without this capability, only user text is eligible for learning.
+With plugin 0.3.0 and OAM 0.4.0, the server can learn from eligible assistant replies that cite documents. On servers without this capability, only user text is eligible for learning.
 
 ## Install from GitHub
 

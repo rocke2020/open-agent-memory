@@ -6,7 +6,7 @@
 
 For one Secret, edit [api.yaml](api.yaml) and [worker.yaml](worker.yaml) as shown in section 2 before importing them in the cluster console. The API runs the database migrations and initializes the first administrator on startup. No separate migration Job, shell inside a container, Helm or Docker Compose is required.
 
-Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.3.14`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [Helm migration Job with separate Secrets](kubernetes.md#2-configure-external-services-and-values).
+Both manifests pull `ghcr.io/rocke2020/open-agent-memory:0.4.0`. If you use a mirror, set both manifests to the same mirrored image. For 0.3.9, use the [versioned native manifests](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam). If API pods cannot hold migration credentials, use the [Helm migration Job with separate Secrets](kubernetes.md#2-configure-external-services-and-values).
 
 ## 1. Prepare PostgreSQL
 

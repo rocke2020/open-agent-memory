@@ -6,7 +6,7 @@
 
 使用一份 Secret 时，请先按第 2 节修改 [api.yaml](api.yaml) 和 [worker.yaml](worker.yaml)，再在集群控制台导入。API 启动时自动执行数据库迁移并初始化管理员。全程无需进入容器，也无需单独创建迁移 Job 或安装 Helm、Docker Compose。
 
-两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.3.14`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用 [Helm 独立迁移 Job 并保留分开的 Secret](kubernetes.md#2-configure-external-services-and-values)。
+两份清单均从仓库拉取 `ghcr.io/rocke2020/open-agent-memory:0.4.0`。如使用镜像站，请在两份清单中指定同一镜像。使用 0.3.9 时请参阅[对应版本的原生清单](https://github.com/rocke2020/open-agent-memory/tree/v0.3.9/deploy/oam)。若 API Pod 不允许持有迁移凭据，请使用 [Helm 独立迁移 Job 并保留分开的 Secret](kubernetes.md#2-configure-external-services-and-values)。
 
 ## 1. DBA 准备 PostgreSQL
 

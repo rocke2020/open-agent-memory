@@ -4,7 +4,7 @@
 
 ## 概述
 
-HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.3.14 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.3.14.md)。
+HTTP/OpenAPI 是 OAM 的核心接入契约。MCP 和宿主插件是可选客户端。`auth.mode` 可选 `standalone` 或 `api_key`。通过 `GET /v1/capabilities` 可查看生效的认证模式。在 `api_key` 模式下，用户密钥绑定租户和 `user_id`，管理员密钥用于管理。保存接口接收会话，资源集合接收文档，画像资料集合接收结构化用户信息。普通召回返回带引用的上下文，答案由调用方生成。本参考描述 OAM v0.4.0 的 API。HTTP 请求省略 `recall_level` 时采用集合默认值，未设置时继承服务器默认值。内置 YAML 选择 Fast。本版变更与升级步骤见[发布记录（英文）](../releases/0.4.0.md)。
 
 ## 1. 全局路由
 
@@ -221,7 +221,7 @@ Fast、Normal 和 Deep 均默认使用 `search.fact_source_bodies: required`，�
 
 最小请求为 `{"user_id":"lin","query":"How should I summarize the checkup?"}`，使用集合默认模式。单次可明确指定 `"recall_level":"fast"`、`"recall_level":"normal"` 或 `"recall_level":"deep"`。每种模式有一个完整渲染上下文上限。Fast、Normal 和 Deep 分别通过对应的 `search.<mode>.context_max_tokens` 默认使用 8,000、12,000 和 16,000 token。预算包含学习正文、完整原文、引用文字、别名、日期、标签和分隔符。外层 JSON 不计入预算。单次请求可用 `overrides.context_max_tokens` 覆盖所选模式的上限。
 
-**按源更新时间排序（开发中）。** 当 `GET /v1/capabilities` 声明 `features.resource_update_order` 时，直接调用 `POST /v1/recall` 可以浏览有更新时间的证据资源。省略 `order_by` 或指定 `relevance` 继续使用常规相关性检索。查询指定范围内最新更新的文档时，可使用以下请求。
+**按源更新时间排序。** 当 `GET /v1/capabilities` 声明 `features.resource_update_order` 时，直接调用 `POST /v1/recall` 可以浏览有更新时间的证据资源。省略 `order_by` 或指定 `relevance` 继续使用常规相关性检索。查询指定范围内最新更新的文档时，可使用以下请求。
 
 ```json
 {

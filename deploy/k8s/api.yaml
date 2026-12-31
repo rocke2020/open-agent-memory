@@ -31,7 +31,7 @@ spec:
       terminationGracePeriodSeconds: 90
       containers:
         - name: api
-          image: ghcr.io/rocke2020/open-agent-memory:0.3.14
+          image: ghcr.io/rocke2020/open-agent-memory:0.4.0
           args: [api, --host, "0.0.0.0"]
           ports:
             - {name: http, containerPort: 17333}
