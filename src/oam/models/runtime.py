@@ -276,6 +276,7 @@ class RuntimeModels:
         user: str,
         max_output_tokens: int | None,
         timeout_seconds: float,
+        reasoning_effort: Literal["low", "high"] | None = None,
     ) -> ModelResult:
         if max_output_tokens is not None and (
             type(max_output_tokens) is not int or max_output_tokens < MIN_GENERATION_OUTPUT_TOKENS
@@ -283,7 +284,7 @@ class RuntimeModels:
             raise ValueError("generation output token limits must be at least 1024")
         if not system.strip() or not user.strip():
             raise ValueError("generation requires nonempty system and user content")
-        binding = self._binding(role, "text")
+        binding = self._binding(role, "text").with_effort(reasoning_effort)
         path, headers, payload = generation_request(binding, system, user, max_output_tokens)
         call_id = uuid4().hex
         body = self._post(binding, path, payload, timeout_seconds, headers=headers, call_id=call_id)

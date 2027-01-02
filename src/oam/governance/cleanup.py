@@ -236,6 +236,30 @@ def _cleanup_transaction(dsn: str, pool: ConnectionPool | None):
     return worker_content_transaction(pool) if pool is not None else psycopg.connect(dsn)
 
 
+def _dependent_revision_limits(connection, key, memory_ids):
+    # A correction may have detached a support without changing the Insight ID.
+    return dict(
+        connection.execute(
+            "SELECT insight_id,max(insight_revision) FROM insight_support WHERE tenant_id=%s "
+            "AND user_id=%s AND memory_id=ANY(%s) GROUP BY insight_id",
+            (*key, memory_ids),
+        ).fetchall()
+    )
+
+
+def _purge_insight_revisions(connection, key, limits):
+    connection.execute(
+        "DELETE FROM insight_support WHERE tenant_id=%s AND user_id=%s "
+        "AND insight_revision <= (%s::jsonb->>insight_id)::integer",
+        (*key, limits),
+    )
+    connection.execute(
+        "DELETE FROM insights WHERE tenant_id=%s AND user_id=%s "
+        "AND revision <= (%s::jsonb->>insight_id)::integer",
+        (*key, limits),
+    )
+
+
 def cleanup_claim(
     dsn: str, claim: ClaimedWork, worker_id: str, *, pool: ConnectionPool | None = None
 ) -> None:
@@ -274,20 +298,15 @@ def cleanup_claim(
                     (*key, source_id),
                 ).fetchall()
             ]
-            insight_ids = [
-                item[0]
-                for item in connection.execute(
-                    "SELECT DISTINCT insight_id FROM insight_support WHERE tenant_id=%s "
-                    "AND user_id=%s AND memory_id=ANY(%s)",
-                    (*key, memory_ids),
-                ).fetchall()
-            ]
+            revision_limits = _dependent_revision_limits(connection, key, memory_ids)
+            limits = Jsonb(revision_limits)
             unit_ids = [
                 item[0]
                 for item in connection.execute(
                     "SELECT unit_id FROM search_units WHERE tenant_id=%s AND user_id=%s "
-                    "AND (source_id=%s OR memory_id=ANY(%s) OR insight_id=ANY(%s))",
-                    (*key, source_id, memory_ids, insight_ids),
+                    "AND (source_id=%s OR memory_id=ANY(%s) OR "
+                    "insight_revision <= (%s::jsonb->>insight_id)::integer)",
+                    (*key, source_id, memory_ids, limits),
                 ).fetchall()
             ]
             entity_ids, entity_support_ids = _entity_cleanup_inputs(
@@ -312,15 +331,12 @@ def cleanup_claim(
                 "DELETE FROM search_units WHERE tenant_id=%s AND user_id=%s AND unit_id=ANY(%s)",
                 (*key, unit_ids),
             )
-            connection.execute(
-                "DELETE FROM insight_support WHERE tenant_id=%s AND user_id=%s "
-                "AND insight_id=ANY(%s)",
-                (*key, insight_ids),
-            )
-            connection.execute(
-                "DELETE FROM insights WHERE tenant_id=%s AND user_id=%s AND insight_id=ANY(%s)",
-                (*key, insight_ids),
-            )
+            if revision_limits or memory_ids:
+                _remove_projection_checkpoints(
+                    connection, key, revision_limits, source_memories=memory_ids
+                )
+            if revision_limits:
+                _purge_insight_revisions(connection, key, limits)
             # Resource quotes live on interaction-owned checkpoints even if the
             # worker stopped before publishing a support row.
             connection.execute(
@@ -506,15 +522,15 @@ def cleanup_removal_claim(
                 if target_kind == "memory"
                 else {}
             )
+            if memory_target:
+                revision_limits.update(_dependent_revision_limits(connection, key, [memory_target]))
             limits = Jsonb(revision_limits)
-            old_insights = connection.execute(
-                "SELECT insight_id,revision,input_digest,synthesis_text FROM insights "
-                "WHERE tenant_id=%s AND user_id=%s AND (insight_id=%s OR "
-                "revision <= (%s::jsonb->>insight_id)::integer)",
-                (*key, insight_target, limits),
-            ).fetchall()
             _remove_projection_checkpoints(
-                connection, key, memory_target, insight_target, revision_limits, old_insights
+                connection,
+                key,
+                revision_limits,
+                memory_target=memory_target,
+                insight_target=insight_target,
             )
             unit_ids = [
                 item[0]
@@ -562,17 +578,8 @@ def cleanup_removal_claim(
                     "AND memory_id=%s",
                     (*key, target_id),
                 )
-                if affected:
-                    connection.execute(
-                        "DELETE FROM insight_support WHERE tenant_id=%s AND user_id=%s "
-                        "AND insight_revision <= (%s::jsonb->>insight_id)::integer",
-                        (*key, limits),
-                    )
-                    connection.execute(
-                        "DELETE FROM insights WHERE tenant_id=%s AND user_id=%s "
-                        "AND revision <= (%s::jsonb->>insight_id)::integer",
-                        (*key, limits),
-                    )
+                if revision_limits:
+                    _purge_insight_revisions(connection, key, limits)
                 connection.execute(
                     "DELETE FROM support WHERE tenant_id=%s AND user_id=%s AND memory_id=%s",
                     (*key, target_id),
@@ -641,8 +648,33 @@ def cleanup_removal_claim(
         raise
 
 
+def _scrub_batch_copies(connection, key, digests, limits, insight_id, memory_ids):
+    # Preserve the non-text target/attribution keys and usage for accounting. A draft
+    # review belongs to its synthesis group even when the draft created a new Insight.
+    connection.execute(
+        "WITH affected AS MATERIALIZED (SELECT batch_id,input_digest FROM l2_batch_groups g "
+        "WHERE tenant_id=%s AND user_id=%s AND stage_key='insight' AND ("
+        "input_digest=ANY(%s) OR EXISTS (SELECT 1 FROM "
+        "jsonb_array_elements(inputs->'private_facts') f WHERE f->>'id'=ANY(%s)) OR "
+        "EXISTS (SELECT 1 FROM jsonb_array_elements(COALESCE(inputs->'private_targets',"
+        "jsonb_build_array(inputs->'target'))) t WHERE t->>'id'=%s OR "
+        "(t->>'revision')::int <= (%s::jsonb->>(t->>'id'))::int))) "
+        "UPDATE l2_batch_groups g SET "
+        "inputs=CASE WHEN g.stage_key='insight_embed' THEN '{}'::jsonb "
+        "WHEN g.inputs?'target' THEN jsonb_build_object('target',g.inputs->'target') "
+        "ELSE jsonb_build_object('source_shares',g.allocation#>'{calls,0,source_shares}') END,"
+        "invalidated=g.invalidated OR g.stage_key<>'insight_embed',"
+        "output=CASE WHEN g.stage_key='insight_embed' OR g.output IS NULL "
+        "THEN g.output ELSE '{}'::jsonb END "
+        "FROM affected a WHERE g.tenant_id=%s AND g.user_id=%s AND g.batch_id=a.batch_id "
+        "AND (g.input_digest=a.input_digest OR g.inputs->>'parent'=encode(a.input_digest,'hex') "
+        "OR g.stage_key='insight_embed')",
+        (*key, digests, memory_ids, insight_id, Jsonb(limits), *key),
+    )
+
+
 def _remove_projection_checkpoints(
-    connection, key, memory_target, insight_target, revision_limits, old_insights
+    connection, key, revision_limits, *, memory_target="", insight_target="", source_memories=()
 ):
     if memory_target:
         # Extraction checkpoints contain original claims, not their eventual memory IDs.
@@ -658,8 +690,23 @@ def _remove_projection_checkpoints(
             "(cached.source_id,cached.source_version))",
             (*key, memory_target),
         )
-    digests = [bytes(row[2]) for row in old_insights]
-    digests.extend(input_digest(row[3]) for row in old_insights)
+    old_insights = connection.execute(
+        "SELECT input_digest,synthesis_text FROM insights "
+        "WHERE tenant_id=%s AND user_id=%s AND (insight_id=%s OR "
+        "revision <= (%s::jsonb->>insight_id)::integer)",
+        (*key, insight_target, Jsonb(revision_limits)),
+    ).fetchall()
+    digests = [bytes(row[0]) for row in old_insights]
+    if digests or revision_limits or memory_target or insight_target or source_memories:
+        _scrub_batch_copies(
+            connection,
+            key,
+            digests,
+            revision_limits,
+            insight_target,
+            [memory_target] if memory_target else list(source_memories),
+        )
+    digests.extend(input_digest(row[1]) for row in old_insights)
     connection.execute(
         "DELETE FROM index_stage_results WHERE tenant_id=%s AND user_id=%s AND ("
         "((stage_key='insight' OR starts_with(stage_key,'insight:recipe=') "

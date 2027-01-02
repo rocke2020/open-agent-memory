@@ -175,7 +175,9 @@ def test_resumed_batch_can_publish_an_update_to_a_frozen_target(monkeypatch, leg
     stored_target = {**target, "vector": [1.0, 0.0]}
     body = "fact" + " fact" * 280
     model = Reply([update(text=body)])
-    store = MagicMock(config=CONFIG, generation_id="generation", batch_id="batch")
+    store = MagicMock(
+        config=CONFIG, generation_id="generation", batch_id="batch", retrospective=None
+    )
     store.claim.operation_id = "batch"
     saved = consolidation._group_inputs(store, facts, ("new",), (target,), [stored_target])
     saved["batch_config"] = CONFIG.model_dump(mode="json")

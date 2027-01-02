@@ -37,7 +37,10 @@ def test_owner_install_upgrade_and_replay(managed_database, tmp_path):
     assert apply_migrations(url, directory, single_owner=True) == 0
     with psycopg.connect(url) as conn:
         assert conn.execute("SELECT title FROM sources").fetchall() == [("Legacy title",)]
-        assert conn.execute("SELECT max(version) FROM schema_migrations").fetchone() == (70,)
+        assert conn.execute(
+            "SELECT last_insight_review_check_at FROM users WHERE user_id='u'"
+        ).fetchone() == (None,)
+        assert conn.execute("SELECT max(version) FROM schema_migrations").fetchone() == (71,)
         assert conn.execute(
             "SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace "
             "AND proname LIKE 'oam_%' AND prosecdef"

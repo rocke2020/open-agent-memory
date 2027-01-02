@@ -276,6 +276,10 @@ OAM validates the original byte size and physical page count before starting Min
 | `index` | object | mapping | Nested settings. Child fields follow. |
 | `index.enable_causal_graph` | boolean | `false` | Extract and store explicit causal links. search.causal_graph controls recall separately. |
 | `index.insights_enabled` | boolean | `true` | Enable L2 Insight synthesis for the index generation. Profile generation can use published Insights when available. |
+| `index.insight_review` | boolean | `false` | [Unreleased review](../docs/operations.md#reviewing-insights-unreleased) of supported drafts in new automatic L2 windows. Can add one generation call per group before publication. Ignores source-owned backfills and removal repairs. |
+| `index.insight_review_effort` | "low", "high" | `"high"` | Reasoning for draft and retrospective review. Provider-default mode omits explicit reasoning controls. |
+| `index.insight_review_max_facts` | integer 1–1024 | `64` | Maximum complete facts including attribution context per retrospective request. |
+| `index.insight_review_max_input_tokens` | integer > 0 | `8192` | Estimated input ceiling for retrospective review. A larger input defers the whole candidate. |
 | `index.generation_token_budget` | integer > 0 or null | `null` | Optional per-interaction-source/version/generation allowance for L1 and L2. Reservations use full text-request UTF-8 bytes plus the output ceiling. A live single-source claim can release a reservation after confirmed non-dispatch. Profile, embeddings, and document Resources use separate budgets. Null disables this guard. |
 | `index.insight_consolidation_delay_hours` | number > 0 | `24.0` | Hours from opening a user's L2 batch for an index generation until it is due. Sources that join this open batch keep its due time. |
 | `index.insight_generation_concurrency` | integer > 0 | `1` | Parallel independent Insight groups within one owned consolidation job. |
@@ -368,6 +372,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 | `worker.embedded_enabled` | boolean | `true` | Run a worker inside the API process when enabled. |
 | `worker.max_tasks` | integer > 0 | `10` | Maximum simultaneous work items per worker runner. Model calls have separate concurrency limits. |
 | `worker.claim_semantic_links` | boolean | `true` | Allow this worker to claim queued semantic-link indexing work. |
+| `worker.daily_insight_reviews` | list of objects | `[]` | [Unreleased daily review](../docs/operations.md#reviewing-insights-unreleased). Each unique pair of `tenant_id` and `user_id` requires a positive strict reservation `token_budget` per 24-hour pass. The optional `soft_token_budget` defaults to 100,000 actual generation tokens per pass, including reasoning and retries. Only listed scopes participate. The list stays private. |
 
 ### `lease` fields
 
@@ -382,7 +387,7 @@ Global `profile` settings provide automatic-policy defaults. User `/profile/poli
 
 For a **new dedicated database** on managed PostgreSQL, set one secret `OAM_DATABASE_URL` on the API, worker and migration command. Use a normal login with `USAGE, CREATE` on the current schema `public` and pgvector 0.8.x preinstalled there. No `CREATEROLE`, `SUPERUSER`, `BYPASSRLS` or pre-created OAM roles are needed. Run `oam migrate` or set `OAM_DATABASE_MIGRATE_ON_STARTUP=true` on the API. Keep model and authentication settings as usual.
 
-The login owns all OAM objects. Tenant and user isolation relies on application authorization and scoped queries. Anyone with this database credential can access all tenants. The name `OAM_DATABASE_URL` selects this layout for every role. If an older YAML file uses that name for just one DSN, rename the variable and its YAML reference before upgrading. Leave the four role-specific DSNs unset and `database.require_rls` false. Existing role-based databases must keep their original configuration. Migration checksums prevent switching layouts in place. The privileged maintenance commands `oam l2-hold`, `oam l2-index` and `oam vector-indexes` remain unavailable to this ordinary login.
+The login owns all OAM objects. Tenant and user isolation relies on application authorization and scoped queries. Anyone with this database credential can access all tenants. The name `OAM_DATABASE_URL` selects this layout for every role. If an older YAML file uses that name for just one DSN, rename the variable and its YAML reference before upgrading. Leave the four role-specific DSNs unset and `database.require_rls` false. Existing role-based databases must keep their original configuration. Migration checksums prevent switching layouts in place. The privileged maintenance commands `oam l2-hold`, `oam l2-index`, `oam l2-review`, `oam l2-review-log` and `oam vector-indexes` remain unavailable to this ordinary login.
 
 | Key | Allowed type / values | Effective default | Purpose / dependencies |
 | --- | --- | --- | --- |

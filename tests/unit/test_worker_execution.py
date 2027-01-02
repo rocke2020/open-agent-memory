@@ -252,3 +252,44 @@ def test_source_claim_uses_the_configured_user_concurrency(monkeypatch):
         config, "queue", "content", models=object(), worker_id="worker"
     )
     assert limits == [3]
+
+
+@pytest.mark.parametrize(
+    ("enabled", "once", "expected"), [(False, False, 0), (True, True, 0), (True, False, 1)]
+)
+def test_daily_review_runs_only_in_enabled_continuous_worker(monkeypatch, enabled, once, expected):
+    from oam.config import DailyInsightReview
+
+    rule = DailyInsightReview(tenant_id="t", user_id="u", token_budget=10000)
+    cfg = runner.load_config(CONFIG_PATH).config
+    cfg = cfg.model_copy(
+        update={
+            "worker": cfg.worker.model_copy(
+                update={"daily_insight_reviews": (rule,) if enabled else ()}
+            )
+        }
+    )
+    worker = runner.WorkerRunner(cfg, "queue", "content", {})
+    checks = []
+
+    def tick(config, pool, *, stop_event):
+        assert pool is worker._pools.content and stop_event is worker.stop_event
+        checks.append(config.worker.daily_insight_reviews)
+
+    steps = []
+
+    def process(*args, **kwargs):
+        steps.append(True)
+        if len(steps) == 2:
+            worker.request_stop()
+        return True
+
+    monkeypatch.setattr(runner, "run_daily_review_tick", tick)
+    monkeypatch.setattr(runner, "run_profile_schedule_tick", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "run_conversation_batching_tick", lambda *a, **k: None)
+    monkeypatch.setattr(runner, "process_one", process)
+    try:
+        assert worker._process_claims(once=once) == 0
+        assert len(checks) == expected
+    finally:
+        assert worker.shutdown()

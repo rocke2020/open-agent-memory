@@ -223,8 +223,9 @@ class RemovalRepository:
         if target_kind == "insight":
             return []
         cursor.execute(
-            "SELECT DISTINCT insight_id FROM insight_support WHERE tenant_id=%s "
-            "AND user_id=%s AND memory_id=%s ORDER BY insight_id",
+            "SELECT DISTINCT insight_id FROM insight_support sp JOIN insights i "
+            "USING(tenant_id,user_id,insight_id) WHERE tenant_id=%s AND user_id=%s "
+            "AND sp.memory_id=%s AND sp.insight_revision=i.revision AND i.visible_to IS NULL",
             (*key, target_id),
         )
         found = {str(row[0]) for row in cursor.fetchall()}
@@ -233,12 +234,22 @@ class RemovalRepository:
             "AND kind='remove_memory'",
             key,
         )
+        pending = set()
         for (state,) in cursor.fetchall():
             for insight_id, entries in (
                 (state or {}).get("repair_inputs", {}).get("support", {}).items()
             ):
                 if any(item.get("memory_id") == target_id for item in entries):
-                    found.add(str(insight_id))
+                    pending.add(str(insight_id))
+        # Retain repair inputs across history cleanup until a live revision supersedes them.
+        if pending:
+            cursor.execute(
+                "SELECT insight_id FROM insights WHERE tenant_id=%s AND user_id=%s "
+                "AND insight_id=ANY(%s) AND visible_to IS NULL",
+                (*key, sorted(pending)),
+            )
+            pending.difference_update(row[0] for row in cursor.fetchall())
+            found.update(pending)
         return sorted(found)
 
     @staticmethod

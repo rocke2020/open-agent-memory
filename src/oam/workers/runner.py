@@ -22,7 +22,9 @@ from oam.models.runtime import RuntimeModels
 from oam.profiles.scheduling import run_profile_schedule_tick
 from oam.workers.conversation_batching import run_conversation_batching_tick
 from oam.workers.index_source import process_one
+from oam.workers.l2_review import run_daily_review_tick
 
+DAILY_REVIEW_POLL_SECONDS = 60
 IDLE_POLL_SECONDS = 0.5
 FAILED_CLAIM_POLL_SECONDS = 1
 
@@ -46,6 +48,7 @@ class WorkerRunner:
         self._starting = False
         self._closed = False
         self._failed = False
+        self._next_review_poll = 0.0
         self._next_profile_poll = 0.0
         self._next_conversation_poll = 0.0
         self._http = httpx.Client(trust_env=False)
@@ -168,6 +171,13 @@ class WorkerRunner:
                     poll_conversations = now >= self._next_conversation_poll
                     if poll_conversations:
                         self._next_conversation_poll = now + IDLE_POLL_SECONDS
+                    poll_review = (
+                        bool(self.config.worker.daily_insight_reviews)
+                        and not once
+                        and now >= self._next_review_poll
+                    )
+                    if poll_review:
+                        self._next_review_poll = now + DAILY_REVIEW_POLL_SECONDS
                     poll_profile = now >= self._next_profile_poll
                     if poll_profile:
                         self._next_profile_poll = now + self.config.profile.schedule_poll_seconds
@@ -201,6 +211,8 @@ class WorkerRunner:
                             file=sys.stderr,
                             flush=True,
                         )
+                if poll_review:
+                    run_daily_review_tick(self.config, pools.content, stop_event=self.stop_event)
                 processed = process_one(
                     self.config,
                     self.queue_dsn,

@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -32,6 +32,9 @@ class ResolvedModelBinding:
         if self.reasoning_effort is None:
             return None
         return "disabled" if self.reasoning_effort == "none" else "enabled"
+
+    def with_effort(self, effort: str | None) -> ResolvedModelBinding:
+        return self if effort is None else replace(self, reasoning_effort=effort)
 
     def redacted(self) -> dict[str, Any]:
         return {

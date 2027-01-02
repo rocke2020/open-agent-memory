@@ -66,6 +66,7 @@ class BatchStore(IndexStore):
             ).fetchone()
             if row is None or not row[0].get("l2_batch_id"):
                 raise StaleIndexWork("batch identity is unavailable")
+            self.retrospective = row[0].get("retrospective")
             self.batch_id, self.generation_id = row[0]["l2_batch_id"], row[1]
             connection.execute(
                 "UPDATE operations SET status='running',updated_at=clock_timestamp() "
@@ -193,18 +194,32 @@ class BatchStore(IndexStore):
         )
         return counts
 
-    def checkpoint(self, stage, inputs, produce):
+    def checkpoint(self, stage, inputs, produce, *, before_dispatch=None):
         digest = input_digest(inputs)
         stage_ref = stage + ":" + digest.hex()
         with self.transaction() as connection:
             self.guard(connection)
             row = connection.execute(
-                "SELECT output FROM l2_batch_groups WHERE tenant_id=%s AND user_id=%s "
+                "SELECT output,invalidated FROM l2_batch_groups WHERE tenant_id=%s AND user_id=%s "
                 "AND batch_id=%s AND stage_key=%s AND input_digest=%s",
                 (*self.key, self.batch_id, stage, digest),
             ).fetchone()
+            if row and row[1]:
+                raise StaleConsolidationInputs("withdrawn batch input")
             if row and row[0] is not None:
                 return row[0]
+            if (
+                stage == "insight_review"
+                and not connection.execute(
+                    "SELECT 1 FROM l2_batch_groups WHERE tenant_id=%s AND user_id=%s "
+                    "AND batch_id=%s AND stage_key='insight' AND input_digest=%s "
+                    "AND NOT invalidated",
+                    (*self.key, self.batch_id, bytes.fromhex(inputs["parent"])),
+                ).fetchone()
+            ):
+                raise StaleConsolidationInputs("withdrawn draft input")
+            if before_dispatch:
+                before_dispatch(connection)
             connection.execute(
                 "INSERT INTO l2_batch_groups(tenant_id,user_id,batch_id,stage_key,"
                 "input_digest,inputs,work_unit_id,attempt_id) VALUES(%s,%s,%s,%s,%s,%s,%s,%s) "
@@ -214,7 +229,7 @@ class BatchStore(IndexStore):
                     self.batch_id,
                     stage,
                     digest,
-                    Jsonb(inputs),
+                    Jsonb({} if stage == "insight_embed" else inputs),
                     self.claim.work_unit_id,
                     self.claim.attempt_id,
                 ),
@@ -247,10 +262,13 @@ class BatchStore(IndexStore):
         try:
             with self.transaction() as connection:
                 self.guard(connection)
-                connection.execute(
-                    "UPDATE l2_batch_groups SET output=%s,usage=%s,work_unit_id=%s,attempt_id=%s "
+                saved = connection.execute(
+                    "UPDATE l2_batch_groups SET "
+                    "output=CASE WHEN invalidated THEN '{}'::jsonb ELSE %s END,"
+                    "usage=%s,work_unit_id=%s,attempt_id=%s "
                     "WHERE tenant_id=%s AND user_id=%s AND batch_id=%s "
-                    "AND stage_key=%s AND input_digest=%s AND output IS NULL",
+                    "AND stage_key=%s AND input_digest=%s AND output IS NULL "
+                    "RETURNING invalidated",
                     (
                         Jsonb(output),
                         Jsonb(output.get("usage", {})),
@@ -261,12 +279,15 @@ class BatchStore(IndexStore):
                         stage,
                         digest,
                     ),
-                )
+                ).fetchone()
                 self._record_model_stage_state(connection, stage_ref, completed=(stage_ref,))
         except Exception:
             self._uncached_model_stages.add(stage_ref)
             raise
         self._unsettled_model_stages.remove(stage_ref)
+        if not saved or saved[0]:
+            # Charge the completed call but never forward withdrawn content to embedding.
+            raise StaleConsolidationInputs("withdrawn batch result")
         return output
 
     def publication_sequence(self, connection, digest):
@@ -312,6 +333,11 @@ class BatchStore(IndexStore):
             if disposition in {"failed", "unknown_external_outcome"}:
                 bucket = embedding if stage and "embed" in stage else generation
                 bucket.append(_attempt_usage(usage))
+        if self.retrospective:
+            from oam.workers.l2_review import review_usage
+
+            # Include paid responses recovered without a validated checkpoint.
+            generation = list(review_usage(connection, self.key, self.batch_id).values())
         self.readiness(
             connection,
             usage=_sum_extraction_usage(generation).model_dump(mode="json"),
@@ -372,6 +398,12 @@ def run_batch(store, models):
         _source_groups,
     )
 
+    if store.retrospective:
+        from oam.indexing.retrospective import run_review
+
+        run_review(store, models)
+        return
+
     started = time.monotonic()
     while True:
         with store.transaction() as connection:
@@ -405,6 +437,18 @@ def run_batch(store, models):
                     "AND operation_id=%s",
                     (*store.key, store.batch_id),
                 ).fetchone()[0]
+                effort = state.get("l2_review_effort")
+                config = config.model_copy(
+                    update={
+                        "index": config.index.model_copy(
+                            update={
+                                "insight_review": bool(effort),
+                                "insight_review_effort": effort
+                                or config.index.insight_review_effort,
+                            }
+                        )
+                    }
+                )
                 if state["l2_seed_policy"] == "source":
                     from oam.config import InsightSourceBatchConfig
 
@@ -458,6 +502,42 @@ def run_batch(store, models):
                     )
                 ),
             )
+            result = ConsolidationResult.model_validate(output)
+            checks = {}
+            if config.index.insight_review:
+                from oam.indexing.insight_review import record_draft_reviews, review_group
+
+                result, checks = review_group(store, models, config, inputs, result)
+            prepared = _prepared_actions(store, models, result, private_targets)
+            digest = input_digest(inputs)
+            with store.transaction() as connection:
+                published = _publish_group(
+                    store,
+                    connection,
+                    facts=facts,
+                    seeds=seeds,
+                    targets=targets,
+                    prepared=prepared,
+                    digest=digest,
+                )
+                if checks:
+                    record_draft_reviews(
+                        store, connection, checks, published, result.actions, targets
+                    )
+                connection.execute(
+                    "UPDATE l2_batch_groups SET published=true WHERE tenant_id=%s AND user_id=%s "
+                    "AND batch_id=%s AND stage_key='insight' AND input_digest=%s",
+                    (*store.key, store.batch_id, digest),
+                )
+        except StaleConsolidationInputs:
+            with store.transaction() as connection:
+                store.guard(connection)
+                connection.execute(
+                    "UPDATE l2_batch_groups SET invalidated=true WHERE tenant_id=%s AND user_id=%s "
+                    "AND batch_id=%s AND stage_key='insight' AND input_digest=%s",
+                    (*store.key, store.batch_id, input_digest(inputs)),
+                )
+            raise
         except BatchGenerationBudgetRejection as error:
             if error.has_prior_generation_usage or not error.members:
                 raise
@@ -489,34 +569,6 @@ def run_batch(store, models):
                 flush=True,
             )
             continue
-        result = ConsolidationResult.model_validate(output)
-        prepared = _prepared_actions(store, models, result, private_targets)
-        digest = input_digest(inputs)
-        try:
-            with store.transaction() as connection:
-                _publish_group(
-                    store,
-                    connection,
-                    facts=facts,
-                    seeds=seeds,
-                    targets=targets,
-                    prepared=prepared,
-                    digest=digest,
-                )
-                connection.execute(
-                    "UPDATE l2_batch_groups SET published=true WHERE tenant_id=%s AND user_id=%s "
-                    "AND batch_id=%s AND stage_key='insight' AND input_digest=%s",
-                    (*store.key, store.batch_id, digest),
-                )
-        except StaleConsolidationInputs:
-            with store.transaction() as connection:
-                store.guard(connection)
-                connection.execute(
-                    "UPDATE l2_batch_groups SET invalidated=true WHERE tenant_id=%s AND user_id=%s "
-                    "AND batch_id=%s AND stage_key='insight' AND input_digest=%s",
-                    (*store.key, store.batch_id, digest),
-                )
-            raise
         print(
             json.dumps(
                 {

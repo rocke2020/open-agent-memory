@@ -160,6 +160,7 @@ def test_an_echo_of_the_same_original_cannot_create_an_insight(db, quote, claim,
     from test_memory_repair import RepairStore
 
     from oam.indexing.consolidation import _publish_group
+    from oam.indexing.extraction import InsightAction
 
     db.execute("ALTER TABLE memories ADD COLUMN canonical_claim DEFAULT 'He qualified.'")
     db.execute("INSERT INTO memories VALUES ('t','u','second','gen',NULL,'active',?)", (claim,))
@@ -183,7 +184,7 @@ def test_an_echo_of_the_same_original_cannot_create_an_insight(db, quote, claim,
         return base_execute(query, parameters)
 
     store.connection.execute = execute
-    action = SimpleNamespace(
+    action = InsightAction(
         action="CREATE",
         target_id=None,
         seed_ids=mids,

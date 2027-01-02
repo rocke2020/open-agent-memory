@@ -287,7 +287,16 @@ class RetryConfig(FrozenModel):
     max_attempts: PositiveInt
 
 
+class DailyInsightReview(FrozenModel):
+    tenant_id: str = Field(pattern=r"\S")
+    user_id: str = Field(pattern=r"\S")
+    token_budget: SafePositiveInt
+    soft_token_budget: SafePositiveInt = 100_000
+
+
 class WorkerConfig(FrozenModel):
+    # Never include other users' schedules in capabilities or indexing checkpoints.
+    daily_insight_reviews: tuple[DailyInsightReview, ...] = Field(default=(), exclude=True)
     embedded_enabled: bool
     max_tasks: PositiveInt
     claim_semantic_links: bool = True
@@ -390,6 +399,10 @@ class InsightSourceBatchConfig(FrozenModel):
 class IndexConfig(FrozenModel):
     enable_causal_graph: bool
     insights_enabled: bool = True
+    insight_review: bool = False
+    insight_review_max_facts: PositiveInt = Field(default=64, le=1024)
+    insight_review_max_input_tokens: PositiveInt = 8192
+    insight_review_effort: Literal["low", "high"] = "high"
     generation_token_budget: PositiveInt | None = None
     insight_consolidation_delay_hours: PositiveFloat
     insight_generation_concurrency: PositiveInt
@@ -676,6 +689,30 @@ class OAMConfig(FrozenModel):
             }
         )
 
+    @model_validator(mode="after")
+    def validate_daily_reviews(self) -> OAMConfig:
+        rules = self.worker.daily_insight_reviews
+        if rules:
+            if len({(r.tenant_id, r.user_id) for r in rules}) != len(rules):
+                raise ValueError("duplicate daily Insight review scope")
+            self.require_review_budget_support()
+        return self
+
+    def require_review_budget_support(self) -> None:
+        from oam.models.protocols import provider_output_bound
+
+        if not self.index.insights_enabled:
+            raise ValueError("enable L2 indexing in the selected configuration first")
+        vlm = self.models.vlm if self.models.reasoning_effort.insights else None
+        if (
+            vlm is None
+            or provider_output_bound(vlm.protocol, vlm.provider_output_token_bound) is None
+        ):
+            raise ValueError(
+                "Budgeted review requires a supported protocol and "
+                "models.vlm.provider_output_token_bound"
+            )
+
     def required_model_roles(self) -> frozenset[str]:
         roles = set(REQUIRED_MODEL_ROLES)
         if not self.resource.generate_abstract:
@@ -755,8 +792,13 @@ def load_config(
             "Remove resource.enable_img_embedding or resource.index_page_embeddings. "
             "For text only, omit image_embeddings from models.embedding.capabilities."
         )
+    identity = config.model_dump(mode="json")
+    if config.worker.daily_insight_reviews:
+        identity["worker"]["daily_insight_reviews"] = [
+            rule.model_dump(mode="json") for rule in config.worker.daily_insight_reviews
+        ]
     canonical = json.dumps(
-        config.model_dump(mode="json"),
+        identity,
         ensure_ascii=False,
         separators=(",", ":"),
         sort_keys=True,

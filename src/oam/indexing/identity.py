@@ -111,6 +111,10 @@ def index_generation(config: OAMConfig, environment: Mapping[str, str]) -> str:
             exclude={
                 "insight_consolidation_delay_hours",
                 "insight_generation_concurrency",
+                "insight_review",
+                "insight_review_effort",
+                "insight_review_max_facts",
+                "insight_review_max_input_tokens",
                 "insight_seed_policy",
                 "insight_source_batch",
                 "generation_token_budget",

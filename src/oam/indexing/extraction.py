@@ -306,13 +306,16 @@ class InsightAction(FrozenProjection):
     action: Literal["UPDATE", "CREATE", "NO_CHANGE", "NO_INSIGHT"]
     target_id: NonBlank | None = None
     expected_revision: Annotated[StrictInt, Field(ge=1)] | None = None
+    # Only the separate source review can exclude a previously linked support.
+    excluded_support_ids: tuple[NonBlank, ...] = ()
     # Captured text and labels must survive support-only updates byte for byte.
     text: str | None = None
     title: str | None = None
     retrieval_text: str | None = None
     subtype: InsightSubtype | None = None
     support_ids: tuple[NonBlank, ...] = ()
-    seed_ids: tuple[NonBlank, ...] = Field(min_length=1)
+    # Retrospective review is seedless. Ordinary decisions still require a seed.
+    seed_ids: tuple[NonBlank, ...]
 
     @model_validator(mode="after")
     def validate_title(self) -> InsightAction:
@@ -2125,6 +2128,7 @@ def _generate_json(
     timeout_seconds: float,
     *,
     max_output_tokens: int | None,
+    effort: Literal["low", "high"] | None = None,
 ) -> tuple[dict, Usage]:
     user = json.dumps(envelope, ensure_ascii=False, separators=(",", ":"))
     input_system = indexing_input_system(config, role, system, max_output_tokens)
@@ -2138,6 +2142,7 @@ def _generate_json(
         user=user,
         max_output_tokens=max_output_tokens,
         timeout_seconds=timeout_seconds,
+        **({"reasoning_effort": effort} if effort else {}),
     )
     try:
         body = json.loads(result.content)

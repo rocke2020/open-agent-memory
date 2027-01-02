@@ -94,6 +94,48 @@ The extraction prompt selects significant reusable claims and preserves conseque
 
 Existing-fact extraction context is enabled by default alongside message grouping: `extraction.reference_max_facts: 10` allows up to ten facts, and `reference_max_input_tokens: 2048` is a configurable soft estimated-token target. The worker freezes complete eligible candidates and derives one proportional text preview for the extraction request. All text lengths use the same ratio after serialized metadata is accounted for; no short-first reservation or quota redistribution applies. Previews end at a nearby sentence or comma boundary, so the reference total may exceed the target. Shortened previews carry `text_truncated: true`, preserve IDs, speaker roles and time metadata, and remain incomplete context whose missing qualifiers are unknown. Stored facts and the complete new source are unchanged. `max_input_tokens` still hard-bounds the entire serialized model input; reference admission retains a prefix of relevance order without skipping a large higher-ranked record to fill with lower-ranked ones. Set the fact limit to 0 to disable reference context. Selection reuses passage embeddings and adds no generation call. Changing reference settings or the indexing recipe does not require rebuilding completed collections. Quality gains and phase 1 time require matched real evaluation. Report embedding tokens separately.
 
+### Reviewing Insights (unreleased)
+
+**Review once, reconsider only when relevant evidence changes.** An operator can review existing L2 Insights while ingestion is idle. Drain older workers and start the upgraded API and workers with compatible configuration first. Enable Insights, set a provider output bound for budgeted Chat or Gemini calls, and use the same privileged migration role as `l2-hold`. By default no review runs on a timer.
+
+```bash
+oam l2-review --config operator.yaml --tenant-id "$TENANT" --user-id "$USER_ID" \
+  --limit 4 --token-budget 16777216
+```
+
+Replace `--limit 4` with `--insight-id "$INSIGHT_ID"` to check a single reported conflict. Both selectors skip ineligible, active and already reviewed evidence. Among remaining candidates the limited pass favors repeated citations, then higher revisions and older current records. A correction or keep covers the resulting support set and the eligible attribution facts in the same messages. Wording, age, citations and effort changes alone cannot trigger another check.
+
+The command queues work. Check `queue_full` first. When false, a null `operation_id` means no work was selected. Otherwise follow `GET /v1/users/{user_id}/operations/{operation_id}` through completion and inspect `stage_state.review_results` by Insight ID. A pass may succeed with deferred candidates. A keep leaves the revision untouched. A correction updates the revision and may detach misattributed support, preserving the original facts. A review has to return a decision for each proposed Insight. Each text change must identify an unambiguous span and quote a linked original passage. Missing decisions and invalid quotes use the normal retry policy. These checks establish where the evidence came from. They cannot guarantee that the model interpreted it correctly.
+
+The example budget is a reservation allowance for the whole pass. Each generation attempt reserves request bytes plus the provider output allowance, including retries. Compare `stage_state.review_reserved` with actual `usage`. Budget and size deferrals can resume with sufficient capacity. Unresolved or unsupported evidence waits for a change. A stale proposal cannot replace a newer Insight. Normal worker retry and hold settings apply.
+
+The [review settings](../configs/README.md#index-fields) default to high reasoning effort, 64 facts and 8,192 estimated input tokens per retrospective check. Ordinary generation keeps its own effort. An independent switch, `index.insight_review`, defaults to false. It enables a pre-publication check for new automatic windows using the existing source budgets and group limits. A checked draft skips a second pass for the same evidence. Disabling the switch leaves existing Insights available for explicit or scheduled review.
+
+**Optional daily review.** Apply [migration 0071](../migrations/0071_daily_insight_review.sql) before starting upgraded workers. Add entries to the worker configuration, using the same policy on every replica. The default list is empty. Both embedded and dedicated continuous workers support this schedule. The one-shot worker only processes queued work. For a Chat or Gemini provider, set `models.vlm.provider_output_token_bound` to a conservative upper bound for an uncapped response, including reasoning. The example assumes this setting is already present.
+
+```yaml
+worker:
+  daily_insight_reviews:
+    - tenant_id: example-team
+      user_id: example-user
+      soft_token_budget: 100000
+      token_budget: 16777216
+```
+
+The first check is due when a configured user has no previous daily check. Workers poll once a minute while available. A database timestamp allows only one check per user in 24 elapsed hours, including across restarts. A missed interval produces one check when a worker returns. An empty pass or a full queue advances the clock. A failed admission transaction leaves it unchanged. A manual pass does not reset it. Remove the entry and restart the workers to stop new scheduled passes. Already admitted work remains queued.
+
+Daily selection considers all eligible Insights in priority order without a count limit. The optional `soft_token_budget` defaults to 100,000 reported generation tokens per user per pass. Output includes reasoning. Failed calls and retries count when usage is known. Once a review reaches or crosses the target, finish it and leave remaining candidates eligible for the next day. The independent strict `token_budget` uses upper reservations and can stop dispatch earlier, even during a retry. Neither allowance changes the provider request. Embedding tokens do not count.
+
+The `daily_insight_review` log reports the operation ID, number selected and queue pressure. A `retrospective_review` event reports the decision for an individual target. An oversized or unaffordable target can defer without calling the model.
+
+**Inspect corrections.** Use the same privileged operator environment as for manual review. The following read-only command reports the latest retrospective operation. Append `--operation-id "$OPERATION_ID"` to select a pass by its original or retry ID. The report follows the latest retry and preserves the original budget.
+
+```bash
+oam l2-review-log --config operator.yaml --tenant-id "$TENANT" --user-id "$USER_ID"
+```
+
+The JSON report contains decision counts, deferral reasons, reserved tokens and recorded generation usage. The `reviews` array reports per-Insight outcomes, measured generation tokens across attempts and elapsed milliseconds for the deciding attempt. A deferred candidate that never started uses zero tokens. The `corrections` array includes before and after revisions and the added and removed support IDs when both revisions remain available. Usage can be absent while a pass is running. Each version includes its text, title, retrieval label and sorted support IDs. An unavailable version appears as `null` when its evidence is no longer eligible or its history has been removed. The report can contain private memory. Keep its output private. Ordinary worker logs omit the memory text. A correction describes a change in the stored Insight. Assess answer quality separately.
+
 ### Model generation
 
 OAM loads [packaged defaults](../configs/defaults.yaml), then overlays the default operator file and a separately selected file when present. OAM looks for the default operator file in the working directory as `configs/oam.yaml`, then in the checkout, then in the installed package. Select a separate YAML with `--config` or `OAM_CONFIG`. Later files override individual keys and inherit omitted keys. In 0.4.0, [supported deployment environment variables](../configs/README.md#deployment-environment-overrides) override their YAML fields when set to nonblank values. At CLI startup, inherited process variables take precedence and `./.env` fills only missing variables. Environment variables supply the PostgreSQL DSNs, deployment credentials such as `OAM_ROOT_API_KEY` and `OAM_OPERATOR_API_KEY`, model identifiers selected through `model_env`, model endpoint/key values referenced by the selected binding, operator secret-handoff destinations, and an optional alternate config path. In 0.3.9, `OAM_LIBRARY_MODALITIES` overrides only the Library upload policy. In 0.3.8 it also changes the embedding capabilities. [Configuration reference](../configs/README.md#common-operator-tasks)

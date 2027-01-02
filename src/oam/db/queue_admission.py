@@ -37,7 +37,8 @@ WITH active AS (
                 ELSE operation_id END AS root_id
     FROM active
     WHERE NOT (kind='consolidate' AND retry_of_operation_id IS NULL
-               AND stage_state->>'l2_batch_id' IS NOT NULL)
+               AND stage_state->>'l2_batch_id' IS NOT NULL
+               AND stage_state->'retrospective' IS NULL)
     UNION
     SELECT bm.source_operation_id
     FROM l2_batch_members bm
@@ -54,7 +55,8 @@ def require_queue_capacity(cursor: Cursor, authority: AuthorizedUser, max_pendin
 
     A URL precheck may call this without a lock because acceptance repeats it
     authoritatively after fetching. Required delayed consolidation shares its
-    source operation's slot; caller-requested retries have their own slot.
+    source operation's slot. Explicit reviews and caller-requested retries
+    each have their own slot.
     """
     if max_pending <= 0:
         raise ValueError("max_pending must be positive")

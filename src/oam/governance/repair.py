@@ -130,6 +130,10 @@ def repair_insights(store, models) -> bool:
                     mode="json",
                     exclude={
                         "insight_generation_concurrency",
+                        "insight_review",
+                        "insight_review_effort",
+                        "insight_review_max_facts",
+                        "insight_review_max_input_tokens",
                         "insight_seed_policy",
                         "insight_source_batch",
                     },

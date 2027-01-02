@@ -67,6 +67,23 @@ def _parser() -> argparse.ArgumentParser:
     l2_index.add_argument("--user-id", required=True)
     l2_index.add_argument("--limit", type=int, required=True, help="maximum source jobs to enqueue")
 
+    l2_review = commands.add_parser("l2-review", help="queue review of published L2 Insights")
+    l2_review.add_argument("--config", type=Path, default=selected_config_path)
+    l2_review.add_argument("--tenant-id", required=True)
+    l2_review.add_argument("--user-id", required=True)
+    target = l2_review.add_mutually_exclusive_group(required=True)
+    target.add_argument("--insight-id", help="one published Insight to check")
+    target.add_argument("--limit", type=int, help="maximum eligible Insights to check")
+    l2_review.add_argument("--token-budget", type=int, required=True, help="pass generation budget")
+
+    review_log = commands.add_parser(
+        "l2-review-log", help="inspect a retrospective pass and its corrections"
+    )
+    review_log.add_argument("--config", type=Path, default=selected_config_path)
+    review_log.add_argument("--tenant-id", required=True)
+    review_log.add_argument("--user-id", required=True)
+    review_log.add_argument("--operation-id", help="review operation (default: latest)")
+
     recovery = commands.add_parser(
         "recover-bootstrap", help="issue a replacement bootstrap administrator credential"
     )
@@ -207,6 +224,25 @@ def main(argv: list[str] | None = None) -> int:
         from oam.workers.l2_index import l2_index_from_environment
 
         return l2_index_from_environment(args.config, args.tenant_id, args.user_id, args.limit)
+    if args.command in {"l2-review", "l2-review-log"}:
+        from oam.workers.l2_review import l2_review_from_environment
+
+        if args.command == "l2-review-log":
+            return l2_review_from_environment(
+                args.config,
+                args.tenant_id,
+                args.user_id,
+                read_log=True,
+                operation_id=args.operation_id,
+            )
+        return l2_review_from_environment(
+            args.config,
+            args.tenant_id,
+            args.user_id,
+            insight_id=args.insight_id,
+            limit=args.limit,
+            token_budget=args.token_budget,
+        )
     if args.command == "recover-bootstrap":
         from oam.auth.bootstrap import recover_bootstrap_from_environment
 

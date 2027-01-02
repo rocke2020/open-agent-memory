@@ -128,6 +128,7 @@ async def batch_runtime(core_database):
         await use_created_user_key(client, "scope")
         yield SimpleNamespace(
             dsn=dsn,
+            app=app,
             tenant=tenant,
             client=client,
             config=config,
@@ -826,3 +827,93 @@ async def test_saved_no_insight_expiry_retry_preserves_known_usage(batch_runtime
         assert status == "succeeded"
         assert state["usage"]["total_tokens"] == 37
         assert state["usage"]["coverage"] == "complete"
+
+
+def atlas_correction(request):
+    return {
+        "draft": 0,
+        "decision": "correct",
+        "changes": [
+            dict(
+                field="text",
+                before="manual approval",
+                after="two approvers",
+                passage=request["passages"].index(
+                    "Production Atlas recovery requires two approvers."
+                ),
+                quote="two approvers",
+            )
+        ],
+    }
+
+
+async def test_batch_reviews_draft_before_embedding_and_fast_normal_recall(
+    batch_runtime, monkeypatch
+):
+    import json
+
+    from oam.models.runtime import ModelResult, Usage
+
+    r = batch_runtime
+    cfg = r.config.model_copy(
+        update={"index": r.config.index.model_copy(update={"insight_review": True})}
+    )
+    normal = r.models.generate
+    reviews = []
+
+    def generate(role, **options):
+        request = json.loads(options["user"])
+        if "drafts" not in request:
+            return normal(role, **options)
+        reviews.append(request)
+        assert options["reasoning_effort"] == "high"
+        return ModelResult(
+            content=json.dumps({"decisions": [atlas_correction(request)]}),
+            usage=Usage(
+                input_tokens=80,
+                output_tokens=20,
+                total_tokens=100,
+                reasoning_tokens=5,
+                coverage="complete",
+            ),
+        )
+
+    monkeypatch.setattr(r.models, "generate", generate)
+    source = await ready_source(
+        r,
+        "review",
+        [
+            "Production Atlas owned by Lin rolls back at 5 percent failures.",
+            "Production Atlas recovery requires two approvers.",
+        ],
+        config=cfg,
+    )
+    batch = source["stage_state"]["consolidation_operation_id"]
+    with psycopg.connect(r.dsn) as conn:
+        conn.execute(
+            "UPDATE work_units SET available_at=clock_timestamp() "
+            "WHERE tenant_id=%s AND operation_id=%s",
+            (r.tenant, batch),
+        )
+    assert process_one(r.config, r.queue, r.content, models=r.models, worker_id="review-worker")
+    receipt = (await r.client.get(f"/v1/users/scope/operations/{batch}")).json()
+    assert receipt["status"] == "succeeded", receipt
+    assert len(reviews) == 1
+    from oam.workers.l2_review import queue_review
+
+    assert next(iter(receipt["stage_state"]["review_results"].values()))["status"] == "correct"
+    assert (
+        queue_review(r.dsn, cfg, r.tenant, "scope", limit=1, token_budget=50000)["selected_count"]
+        == 0
+    )
+    assert "Production Atlas recovery requires two approvers." in reviews[0]["passages"]
+    r.app.state.runtime.models = r.models
+    for mode in ["fast", "normal"]:
+        recalled = await r.client.post(
+            "/v1/recall", json={"user_id": "scope", "query": "Atlas recovery", "recall_level": mode}
+        )
+        assert recalled.status_code == 200, recalled.text
+        assert (
+            "Production Atlas owned by Lin rolls back at 5 percent failures with two approvers."
+            in recalled.json()["context"]
+        )

@@ -84,6 +84,7 @@ def _request_upper_tokens(
             "strict indexing requires an output bound. Set models.vlm.provider_output_token_bound"
             " for Chat"
         )
+    binding = binding.with_effort(kwargs.get("reasoning_effort"))
     _, _, payload = generation_request(binding, kwargs["system"], kwargs["user"], max_output_tokens)
     return len(json.dumps(payload, ensure_ascii=False).encode()) + bound
 
@@ -253,6 +254,12 @@ class SourceBudgetModels:
 
 def _batch_seed_weights(inputs: dict[str, Any]) -> dict[tuple[str, int], int]:
     """Attribute public new-seed bodies; historical context does not own a share."""
+    if "source_shares" in inputs:
+        # Cleanup keeps numeric attribution but removes the frozen transcript.
+        return {
+            (r["source_id"], r["source_version"]): r["seed_input_bytes"]
+            for r in inputs["source_shares"] or []
+        }
     seeds = set(inputs["envelope"]["seed_ids"])
     public = {fact["id"]: fact for fact in inputs["envelope"]["facts"]}
     weights: dict[tuple[str, int], int] = {}
@@ -364,7 +371,15 @@ def _historical_batch_tokens(store: Any, connection: Any, member: tuple[str, int
 class BatchBudgetModels:
     """Reserve a shared request atomically against the existing source budget owners."""
 
-    def __init__(self, store: Any, models: Any, inputs: dict[str, Any]):
+    def __init__(
+        self,
+        store: Any,
+        models: Any,
+        inputs: dict[str, Any],
+        *,
+        stage: str = "insight",
+    ):
+        self._stage = stage
         self._store = store
         self._models = models
         self._inputs = inputs
@@ -507,9 +522,15 @@ class BatchBudgetModels:
             saved = connection.execute(
                 "UPDATE l2_batch_groups SET allocation=jsonb_set(allocation,'{calls}',"
                 "COALESCE(allocation->'calls','[]'::jsonb)||%s::jsonb) "
-                "WHERE tenant_id=%s AND user_id=%s AND batch_id=%s AND stage_key='insight' "
+                "WHERE tenant_id=%s AND user_id=%s AND batch_id=%s AND stage_key=%s "
                 "AND input_digest=%s RETURNING 1",
-                (Jsonb([allocation]), *store.key, store.batch_id, input_digest(self._inputs)),
+                (
+                    Jsonb([allocation]),
+                    *store.key,
+                    store.batch_id,
+                    self._stage,
+                    input_digest(self._inputs),
+                ),
             ).fetchone()
             if saved is None:
                 raise BatchGenerationBudgetUnavailable(

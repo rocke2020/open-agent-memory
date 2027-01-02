@@ -75,6 +75,9 @@ def enqueue_consolidation(
             "l2_due_at": due_at.isoformat(),
             "l2_opened_at": admitted_at.isoformat(),
             "l2_seed_policy": config.index.insight_seed_policy,
+            "l2_review_effort": (
+                config.index.insight_review_effort if config.index.insight_review else None
+            ),
             "l2_source_batch": config.index.insight_source_batch.model_dump(mode="json")
             if config.index.insight_source_batch
             else None,

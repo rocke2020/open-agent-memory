@@ -31,6 +31,20 @@ from oam.retrieval.repository import RecallRepository
 
 INSIGHT_PROTECTED_TARGET_RANKS = 2
 
+INSIGHT_TARGET_SQL = (
+    f"WITH eligible AS ({ELIGIBLE_UNITS}) "
+    "SELECT u.insight_id AS id,u.insight_revision AS revision,u.content_text AS text,"
+    "u.locator->>'retrieval_text' AS retrieval_text,u.locator->>'title' AS title,"
+    "i.subtype,u.embedding::text AS vector,"
+    "(SELECT jsonb_agg(jsonb_build_object('id',sp.memory_id,'revision',sp.support_revision) "
+    "ORDER BY sp.memory_id) FROM insight_support sp WHERE "
+    "(sp.tenant_id,sp.user_id,sp.insight_id,sp.insight_revision)="
+    "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision)) AS supports "
+    "FROM eligible u JOIN insights i ON "
+    "(i.tenant_id,i.user_id,i.insight_id,i.revision)="
+    "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision) "
+)
+
 
 class InsightLookup(RecallRepository):
     """Reuse direct recall ranking with Insight eligibility before each limit."""
@@ -161,18 +175,7 @@ def _lookup_targets(store, connection, seeds, *, deadline=None):
         _set_preparation_timeout(connection, deadline)
     return _rows(
         connection,
-        f"WITH eligible AS ({ELIGIBLE_UNITS}) "
-        "SELECT u.insight_id AS id,u.insight_revision AS revision,u.content_text AS text,"
-        "u.locator->>'retrieval_text' AS retrieval_text,u.locator->>'title' AS title,"
-        "i.subtype,u.embedding::text AS vector,"
-        "(SELECT jsonb_agg(jsonb_build_object('id',sp.memory_id,'revision',sp.support_revision) "
-        "ORDER BY sp.memory_id) FROM insight_support sp WHERE "
-        "(sp.tenant_id,sp.user_id,sp.insight_id,sp.insight_revision)="
-        "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision)) AS supports "
-        "FROM eligible u JOIN insights i ON "
-        "(i.tenant_id,i.user_id,i.insight_id,i.revision)="
-        "(u.tenant_id,u.user_id,u.insight_id,u.insight_revision) "
-        "WHERE u.kind='insight' AND u.generation_id=%s AND u.unit_id=ANY(%s) "
+        INSIGHT_TARGET_SQL + "WHERE u.kind='insight' AND u.generation_id=%s AND u.unit_id=ANY(%s) "
         "ORDER BY array_position(%s,u.unit_id)",
         (store.generation_id, identifiers, identifiers),
     )
@@ -674,6 +677,7 @@ def _publish_group(store, connection, *, facts, seeds, targets, prepared, digest
         support_ids = set(action.support_ids)
         if target:
             support_ids.update(support["id"] for support in target["supports"])
+        support_ids.difference_update(action.excluded_support_ids)
         if len(support_ids) < 2 or not support_ids <= required_support:
             raise ValueError("Insight publication requires distinct eligible support")
         if repeats_resource_evidence(connection, store.key, support_ids):
@@ -714,7 +718,7 @@ def _publish_group(store, connection, *, facts, seeds, targets, prepared, digest
             vector=vector,
             locator={
                 "support_ids": sorted(support_ids),
-                "seed_ids": list(action.seed_ids),
+                "seed_ids": [i for i in action.seed_ids if i not in action.excluded_support_ids],
                 "retrieval_text": action.retrieval_text,
                 "title": action.title,
             },
@@ -837,6 +841,10 @@ def _group_inputs(store, facts, seeds, targets, private_targets, *, config=None)
                 mode="json",
                 exclude={
                     "insight_generation_concurrency",
+                    "insight_review",
+                    "insight_review_effort",
+                    "insight_review_max_facts",
+                    "insight_review_max_input_tokens",
                     "insight_seed_policy",
                     "insight_source_batch",
                     "generation_token_budget",

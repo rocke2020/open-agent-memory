@@ -276,6 +276,10 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `index` | 对象 | 映射 | 嵌套设置，子字段见下方。 |
 | `index.enable_causal_graph` | 布尔值 | `false` | 提取并存储明确的因果链接。`search.causal_graph` 单独控制召回时的因果遍历。 |
 | `index.insights_enabled` | 布尔值 | `true` | 为该索引代次启用 L2 Insight 生成。Profile 生成可使用已发布的 Insight。 |
+| `index.insight_review` | 布尔值 | `false` | 为新的自动 L2 批次启用[发布前复核（尚未发布）](../docs/zh/operations.md#洞察复核尚未发布)。每组可能增加一次生成调用。按来源回填和删除后的修复不受影响。 |
+| `index.insight_review_effort` | "low"、"high" | `"high"` | 草稿和已发布洞察的复核推理强度。采用服务商默认值的模式不显式指定推理强度。 |
+| `index.insight_review_max_facts` | 1–1024 的整数 | `64` | 每次回顾性复核允许的完整事实数上限，包含用于判断归属的上下文。 |
+| `index.insight_review_max_input_tokens` | 整数 > 0 | `8192` | 每次回顾性复核的估算输入 token 上限。超限时推迟整个候选项。 |
 | `index.generation_token_budget` | 整数 > 0 或 null | `null` | 交互来源按版本和索引代次计算的 L1 与 L2 可选预算。预留量包括整个文本请求的 UTF-8 字节数及输出上限。单来源工作在租约有效且确认未发送请求后可释放预留量。Profile、向量和文档 Resource 使用独立预算。null 关闭此限制。 |
 | `index.insight_consolidation_delay_hours` | 数值 > 0 | `24.0` | 从某用户某索引代次的 L2 批次开放起到可执行的小时数。之后加入开放批次的来源沿用原定时间。 |
 | `index.insight_generation_concurrency` | 整数 > 0 | `1` | 每个已领取的整合任务内，独立 Insight 组的生成并发上限。 |
@@ -368,6 +372,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 | `worker.embedded_enabled` | 布尔值 | `true` | 在 API 进程内运行 worker。 |
 | `worker.max_tasks` | 整数 > 0 | `10` | 每个 worker 运行实例的同时工作项上限。模型调用有单独的并发上限。 |
 | `worker.claim_semantic_links` | 布尔值 | `true` | 允许此 worker 领取已排队的语义链接索引工作。 |
+| `worker.daily_insight_reviews` | 对象列表 | `[]` | [每日复核（尚未发布）](../docs/zh/operations.md#洞察复核尚未发布)。每个 `tenant_id` 和 `user_id` 组合只能出现一次，须为每个 24 小时周期指定正整数预留上限 `token_budget`。可选的 `soft_token_budget` 默认为每次实际生成 100,000 个 token，包含推理和重试。只复核列出的范围，列表不对外公开。 |
 
 ### `lease` 字段
 
@@ -382,7 +387,7 @@ OAM 在启动 MinerU 前校验原件大小和物理页数，MinerU 在抽取时�
 
 在托管 PostgreSQL 上使用**全新独立数据库**时，给 API、worker 和迁移命令设置同一个密钥变量 `OAM_DATABASE_URL`。普通登录账号只需能连接数据库并对当前模式 `public` 有 `USAGE, CREATE` 权限。请提前在该模式安装 pgvector 0.8.x。无需 `CREATEROLE`、`SUPERUSER`、`BYPASSRLS` 或预建 OAM 角色。运行 `oam migrate`，或在 API 设置 `OAM_DATABASE_MIGRATE_ON_STARTUP=true`。模型与认证配置保持不变。
 
-该账号拥有全部 OAM 对象。租户和用户隔离依赖应用层授权和查询条件。持有数据库凭据的人可以访问所有租户。变量名 `OAM_DATABASE_URL` 会为所有角色选择单账号模式。若旧版 YAML 仅为某个角色使用此变量名，请在升级前同时修改变量名及 YAML 中的引用。请勿同时设置四个分角色 DSN，并保持 `database.require_rls` 为 false。已有分角色数据库须沿用原配置，迁移校验和会阻止原地切换。普通账号仍无法运行特权运维命令 `oam l2-hold`、`oam l2-index` 和 `oam vector-indexes`。
+该账号拥有全部 OAM 对象。租户和用户隔离依赖应用层授权和查询条件。持有数据库凭据的人可以访问所有租户。变量名 `OAM_DATABASE_URL` 会为所有角色选择单账号模式。若旧版 YAML 仅为某个角色使用此变量名，请在升级前同时修改变量名及 YAML 中的引用。请勿同时设置四个分角色 DSN，并保持 `database.require_rls` 为 false。已有分角色数据库须沿用原配置，迁移校验和会阻止原地切换。普通账号仍无法运行特权运维命令 `oam l2-hold`、`oam l2-index`、`oam l2-review`、`oam l2-review-log` 和 `oam vector-indexes`。
 
 | 字段 | 允许的类型或取值 | 生效默认值 | 用途或依赖 |
 | --- | --- | --- | --- |
