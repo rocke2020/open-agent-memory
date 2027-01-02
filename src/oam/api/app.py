@@ -221,6 +221,24 @@ JSONBody = TypeVar("JSONBody", bound=BaseModel)
 VLM_PUBLIC_ROLES = ("extraction", "insights", "abstract", "profile", "planner")
 
 
+def _text_retrieval_route_sha256(config: OAMConfig) -> str | None:
+    """Identify providers that can receive a text query or Resource during retrieval."""
+    roles = ["embedding", "reranker"]
+    # A collection may select Normal recall even when the deployment defaults to Fast.
+    if config.resource_page_embeddings_enabled and config.resource.page_decision_enabled:
+        roles.append("decision")
+    routes = {}
+    for role in roles:
+        try:
+            binding = resolve_model_binding(config.models, role, os.environ)
+        except ModelBindingResolutionError:
+            return None
+        if binding is not None:
+            routes[role] = (binding.protocol, binding.endpoint, binding.model)
+    payload = json.dumps(routes, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
 def _public_model_summary(
     config: OAMConfig, roles: tuple[str, ...], *, include_modalities: bool = False
 ) -> dict[str, Any] | None:
@@ -705,6 +723,7 @@ def create_app(
             "config_sha256": resolved.sha256,
             "auth_mode": app.state.auth_mode,
             "index_generation_id": index_generation(resolved.config, os.environ),
+            "text_retrieval_route_sha256": _text_retrieval_route_sha256(config),
             "limits": limits,
             "models": {
                 "vlm": _public_model_summary(config, VLM_PUBLIC_ROLES),

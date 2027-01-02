@@ -2,7 +2,7 @@
 
 ## Overview
 
-Use `oam-cross-memory` to ask one coding agent about a decision or experiment the other saved. Both agents keep their own native memory. Codex searches Claude Code’s notes, and Claude Code searches Codex summaries. The helper submits the original question once and returns every verified passage in full, in OAM’s order. OAM sets the retrieval budget. Longer results can increase host token usage, and the host may limit tool output. A ranked search can omit newer notes.
+Use `oam-cross-memory` to ask one coding agent about a decision or experiment the other saved. Both agents keep their own native memory. Codex searches Claude Code’s notes, and Claude Code searches Codex summaries. The helper sends one query with OAM’s configured retrieval budget. It shows every verified hit in server order. A ranked search can omit newer notes.
 
 ## 1. Link the skill
 
@@ -27,13 +27,17 @@ Global sharing includes current and future Claude Code Markdown files under `pro
 
 New global selections use `<prefix>-claude` and `<prefix>-codex`. The prefix is the first 16 hexadecimal digits of a SHA-256 hash of the two resolved home paths. The suffix names the author. Projects and providers can change without affecting these IDs. Installing the skill preserves the saved selection. If a new preview shows different IDs, plan for new personal keys on a keyed service and reindexing on first use. Approving a selection leaves earlier collections in place.
 
-1. Review the files and destinations. A preview shows at most 600 characters per note. A lookup can submit the full notes to OAM as Light Evidence Resources and send returned evidence to the receiving model provider. Check the embedding endpoint and exclude sensitive material before enabling sharing.
+1. Review the files and destinations. A preview shows at most 600 characters per note. A lookup can submit the full notes to OAM as Light Evidence Resources and send returned evidence to the receiving model provider. Verify all retrieval destinations before a keyed preview, which uses the supplied keys to check collection access. Exclude sensitive material before enabling sharing.
 2. On a keyed standalone service, use the preview’s two `selection.users` IDs to [issue separate personal keys](../../docs/authentication.md#3-connect-an-agent-or-application). Save each in its own owner-only file outside the checkout and the note folders. Repeat the preview with `--from-claude-key-file /absolute/path/to/claude-notes.key --from-codex-key-file /absolute/path/to/codex-notes.key`. The names refer to the author. Keep the root key out of the skill. A keyless service offers no server-side isolation. Both tools run under the same OS account and can access files readable by that account.
 3. Repeat the preview command with the same arguments and append `--approve` followed by the displayed value. Each approval replaces the previous selection. State and receipts live in `~/.local/share/oam-cross-memory/`.
 
+During lookup and citation opening, the helper checks the selected loopback port, authentication mode and [text retrieval routes](../../docs/api.md) before sending a key or note. Profile settings, indexing recipe changes and provider key rotation leave route approval intact. Changing the endpoint, protocol or model for embeddings, reranking or an active page decision route requires fresh approval. With page embeddings and page decisions enabled, Normal recall can send the query and a short note to the decision provider. The fingerprint detects configuration changes on a trusted local service. It does not authenticate the process listening on that port.
+
+Older servers lack the route fingerprint and still require the approved configuration and index generation to match. When moving from a legacy selection to a server that reports the new fingerprint, verify all retrieval destinations and renew once using the same preview and approval steps above. Confirm that the selected notes, collections and key files are unchanged. If the helper reports `service configuration changed, renew selection`, check those details again before approving.
+
 ## 3. Use the skill
 
-Start a fresh session and ask an ordinary project question such as “Which worker count should we use for the importer?” If past measurements could affect the decision, the host should consult the other agent’s approved notes alongside native memory, even when it already remembers a plausible answer. You can also ask explicitly what the other agent found. Skip lookup for self-contained tasks, source or sync restrictions and messages containing secrets or credentials, including examples.
+Ask explicitly what the other agent found, or continue a handoff with a concrete gap. For example, “Our importer benchmark contradicted the old worker count. What did the other session measure?” The host checks native memory and current evidence first. It can prepend a known project and topic to an ambiguous question. Skip routine work, bare continuations, resolved questions, restricted sources or synchronization, and messages containing secrets or credentials, even examples. Reuse evidence across follow-ups.
 
 The model decides when to invoke the skill. For more consistent discovery, name `oam-cross-memory` in both hosts’ global instructions with the same trigger. No hook loads the archive at startup. An initial lookup may report pending indexing. When the worker finishes, repeating the question reuses unchanged notes.
 
@@ -44,7 +48,11 @@ For a manual check use the installed host path. The launcher uses that path to i
 "${CODEX_HOME:-$HOME/.codex}/skills/oam-cross-memory/run" lookup 'What did Claude Code try?'
 ```
 
-Use `open HANDLE` through the same host to verify a citation and read the note. When OAM is offline, `direct FILE` reads a currently approved note locally. Use a unique filename or the exact absolute path from the selection when several notes share a name.
+### Reading a result
+
+A long ranked passage gets a verbatim preview of 600 Unicode characters. The helper looks for the region with the most distinct query terms, or starts at the beginning if none match. The marker `excerpt 150:750/2300` means characters 150 through 749 of a 2,300-character passage, counting from zero. This is a display choice. It leaves the retrieval budget and all later hits intact. Short passages and exact latest-note results appear in full. The host can still truncate a large tool result.
+
+Use `open HANDLE` through the same host to verify a citation and read the entire approved note. For example, if an excerpt mentions an earlier benchmark, check the full note for corrections before acting on it. One open covers all hits from that revision of the file and requires no additional recall. A changed or revoked source cannot be opened with the old handle. When OAM is offline, `direct FILE` reads a currently approved note locally. Use a unique filename or the exact absolute path from the selection when several notes share a name.
 
 ### Latest project note
 

@@ -14,6 +14,7 @@ from urllib.parse import quote
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from notes import (  # noqa: E402
+    Note,
     Stop,
     current,
     digest,
@@ -34,6 +35,7 @@ HOSTS = {
     "codex": Path(os.getenv("CODEX_HOME") or HOME / ".codex").resolve(),
 }
 WAIT_SECONDS = 2.0
+EXCERPT_CHARS = 600
 COMMANDS = ("lookup", "open", "direct")
 OTHER = {"codex": "claude", "claude": "codex"}
 
@@ -127,6 +129,12 @@ class Client:
             raise Stop("require standalone OAM")
         if require_order and data.get("features", {}).get("resource_update_order") is not True:
             raise Stop("latest lookup unsupported by this OAM service")
+        if "text_retrieval_route_sha256" in data:
+            route = data["text_retrieval_route_sha256"]
+            if not isinstance(route, str) or not re.fullmatch("[a-f0-9]{64}", route):
+                raise Stop("cannot verify retrieval route, renew selection")
+            return {"auth_mode": data["auth_mode"], "text_retrieval_route_sha256": route}
+        # Older APIs bind the embedding endpoint only through the index generation.
         return {k: data[k] for k in ("auth_mode", "config_sha256", "index_generation_id")}
 
     def remote_row(self, label, first):
@@ -167,7 +175,7 @@ class Client:
         # One paged list replaces a Resource and operation request per unchanged note.
         result = {}
         url = self.base + "/resources"
-        seen = set()
+        seen: set[str] = set()
         while True:
             page = self.request("GET", url, first=not seen)
             for row in page["items"]:
@@ -530,10 +538,27 @@ def citation_header(author, note, citation):
     return header, STATE / f"citation-{ref}.json"
 
 
-def format_results(author, result, ready, errors, series):
+def terms(text):
+    # Han text commonly lacks word separators. Keep identifiers and numbers intact.
+    return set(re.findall(r"[\u3400-\u9fff]|[^\W\u3400-\u9fff]+", text.casefold()))
+
+
+def excerpt_start(text, query_terms):
+    # Compare overlapping regions within this hit only. Keep context on both sides.
+    margin = EXCERPT_CHARS // 4
+    best, start = 0, 0
+    for offset in range(0, len(text), margin):
+        matches = len(query_terms & terms(text[offset : offset + 2 * margin]))
+        if matches > best:
+            best = matches
+            start = max(0, min(offset - margin, len(text) - EXCERPT_CHARS))
+    return start
+
+
+def format_results(author, result, ready, errors, series, question):
     diag = result["diagnostics"]
     budget = diag.get("context_budget", {})
-    entries = []
+    entries: list[tuple[Note, dict, str]] = []
     if series:
         order = diag.get("resource_order", {})
         if order.get("status") == "budget":
@@ -571,10 +596,16 @@ def format_results(author, result, ready, errors, series):
     if not entries:
         return prefix or "No supporting passage found in the approved selection."
     passages = [prefix] if prefix else []
+    query_terms = terms(question) if not series else set()
     for note, citation, text in entries:
         header, path = citation_header(author, note, citation)
-        if series:
+        if note.source_updated_at:
             header += f" · updated {note.source_updated_at}"
+        if not series and len(text) > EXCERPT_CHARS:
+            start = excerpt_start(text, query_terms)
+            end = start + EXCERPT_CHARS
+            header += f" · excerpt {start}:{end}/{len(text)}"
+            text = text[start:end]
         save(path, citation)
         passages.append(f"{header}\n{text}")
     return "\n\n".join(passages)
@@ -647,7 +678,7 @@ def lookup(client, author, notes, errors, question, inventory, series, config):
                 if client.remote(label, False, series) != receipt:
                     raise Stop("resource version conflict, refresh required")
                 checked.add(source)
-    return format_results(author, result, ready, errors, series)
+    return format_results(author, result, ready, errors, series, question)
 
 
 def expand(client, author, notes, ref):
@@ -716,7 +747,9 @@ def run(host, command, arg, stats, latest):
             raise Stop("missing or ambiguous file")
         return f"Direct read · {author} · {matches[0].path.as_uri()}\n{matches[0].text}"
     try:
-        if client.identity(require_order=bool(series)) != config["service"]:
+        identity = client.identity(require_order=bool(series))
+        # During an upgrade the owner can have approved both API versions.
+        if not identity.items() <= config["service"].items():
             raise Stop("service configuration changed, renew selection")
         if config["service"]["auth_mode"] == "shared_key":
             file = config.get("key_files", {}).get(author)

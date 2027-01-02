@@ -505,6 +505,67 @@ async def test_capabilities_publish_configured_model_names_without_secrets(tmp_p
         assert private not in body
 
 
+async def test_text_retrieval_route_survives_profile_and_recipe_changes(tmp_path, monkeypatch):
+    from oam.indexing import identity
+
+    monkeypatch.setenv("VLM_MODEL", "text-model")
+    monkeypatch.setenv("VLM_BASE_URL", "https://vlm.example/v1")
+    monkeypatch.setenv("VLM_API_KEY", "vlm-secret")
+    monkeypatch.setenv("OAM_EMBEDDING_MODEL", "embedding-model")
+    monkeypatch.setenv("OAM_EMBEDDING_URL", "https://embed.example/v1/")
+    monkeypatch.setenv("OAM_EMBEDDING_KEY", "embedding-secret")
+    monkeypatch.setenv("RANK_URL", "https://rank.example/v1")
+    monkeypatch.setenv("DECISION_MODEL", "page-judge")
+    monkeypatch.setenv("DECISION_BASE_URL", "https://decision.example/v1")
+    monkeypatch.setenv("DECISION_API_KEY", "decision-secret")
+    config = tmp_path / "oam.yaml"
+
+    async def capabilities(packing, *, page_ranking=True, page_embeddings=True):
+        capabilities = "embeddings, image_embeddings" if page_embeddings else "embeddings"
+        config.write_text(
+            "auth: {mode: standalone}\n"
+            f"profile: {{evidence_packing: {packing}}}\n"
+            f"resource: {{page_decision_enabled: {page_ranking}}}\n"
+            "models:\n"
+            f"  embedding: {{capabilities: [{capabilities}]}}\n"
+            "  decision: {enabled: true}\n"
+            "  reranker: {protocol: openai_compatible, model: test, endpoint_env: RANK_URL}\n"
+        )
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=create_app(config)), base_url="http://test"
+        ) as client:
+            response = await client.get("/v1/capabilities")
+        assert response.status_code == 200
+        assert ".example" not in response.text and "-secret" not in response.text
+        return response.json()
+
+    original = await capabilities("standard")
+    route = original["text_retrieval_route_sha256"]
+    assert len(route) == 64
+    monkeypatch.setattr(identity, "INDEX_RECIPE", "updated-recipe")
+    monkeypatch.setenv("OAM_EMBEDDING_URL", "https://embed.example/v1")
+    monkeypatch.setenv("OAM_EMBEDDING_KEY", "rotated-secret")
+    upgraded = await capabilities("compact")
+    assert upgraded["config_sha256"] != original["config_sha256"]
+    assert upgraded["index_generation_id"] != original["index_generation_id"]
+    assert upgraded["text_retrieval_route_sha256"] == route
+
+    for variable in ("OAM_EMBEDDING_URL", "RANK_URL", "DECISION_BASE_URL"):
+        with monkeypatch.context() as changed:
+            changed.setenv(variable, "https://different.example/v1")
+            moved = await capabilities("compact")
+            assert moved["text_retrieval_route_sha256"] != route
+
+    # Normal recall can rank short Markdown notes even when the API defaults to Fast.
+    disabled = await capabilities("compact", page_ranking=False)
+    text_only = await capabilities("compact", page_embeddings=False)
+    assert disabled["text_retrieval_route_sha256"] == text_only["text_retrieval_route_sha256"]
+    assert disabled["text_retrieval_route_sha256"] != route
+    monkeypatch.delenv("DECISION_MODEL")
+    inactive = await capabilities("compact")
+    assert inactive["text_retrieval_route_sha256"] == disabled["text_retrieval_route_sha256"]
+
+
 async def test_capabilities_publish_embedding_modalities(tmp_path, monkeypatch):
     monkeypatch.setenv("VLM_MODEL", "gpt-5.6-luna")
     monkeypatch.setenv("VLM_BASE_URL", "https://vlm.example/v1")

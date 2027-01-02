@@ -43,7 +43,8 @@ class Peer(BaseHTTPRequestHandler):
                 {
                     "config_sha256": peer.config,
                     "auth_mode": peer.mode,
-                    "index_generation_id": "gen_test",
+                    "index_generation_id": peer.generation,
+                    **peer.route,
                     "limits": {"retry": {"max_attempts": peer.attempts}},
                     "features": {"resource_update_order": True} if peer.ordered else {},
                 }
@@ -254,6 +255,8 @@ def pilot(tmp_path, monkeypatch):
     peer.ordered = True
     peer.public_auth, peer.private_auth = [], []
     peer.config = "a" * 64
+    peer.generation = "gen_test"
+    peer.route = {"text_retrieval_route_sha256": "d" * 64}
     peer.rows, peer.ops, peer.keys, peer.override, peer.receipt = {}, {}, {}, {}, {}
     peer.times = {}
     peer.users, peer.deleted = set(), []
@@ -331,14 +334,20 @@ def item(text="Rejected bronze.", revision=1, source="res_0"):
     }
 
 
-def test_skill_advertises_proactive_history_and_its_boundaries():
+def first_handle(output):
+    match = re.search(r"open ([a-f0-9]{24})", output)
+    assert match
+    return match[1]
+
+
+def test_skill_advertises_selective_handoffs_and_its_boundaries():
     # Automatic selection depends on the discovery metadata, before the body is read.
     _, header, _ = (HERE / "SKILL.md").read_text().split("---", 2)
     metadata = yaml.safe_load(header)
     assert metadata["name"] == HERE.name
     assert not metadata.get("disable-model-invocation", False)
     description = metadata["description"].lower()
-    for cue in ("proactively", "decisions", "experiments", "preferences", "native memory"):
+    for cue in ("explicit", "unresolved", "native memory", "routine", "follow-ups"):
         assert cue in description
     assert "self-contained" in description and "approved" in description
     assert "secrets" in description and "credentials" in description
@@ -880,9 +889,9 @@ def test_concurrent_and_lost_receipt(pilot):
     assert len(p.sends) == 1
 
 
-def test_lookup_preserves_long_unicode_passages_without_site_packages(pilot):
+def test_ranked_excerpt_finds_unicode_inside_one_long_line_without_site_packages(pilot):
     p = pilot
-    text = "界" * 3000 + " final measurement"
+    text = "界" * 3000 + "修正后改用三个进程" + "末" * 1800
     p.topic.write_text(text)
     p.select("--claude", p.topic.name)
     p.items = [item(text)]
@@ -893,14 +902,21 @@ def test_lookup_preserves_long_unicode_passages_without_site_packages(pilot):
             "-S",
             p.home / ".codex/skills/oam-cross-memory/handoff.py",
             "lookup",
-            QUESTION,
+            "进程数如何修正？",
         ],
         text=True,
     )
-    assert result.endswith("\n" + text)
+    assert "excerpt" in result and "修正后改用三个进程" in result
+    assert len(result) < len(text) // 2
+    marker = re.search(r"excerpt (\d+):(\d+)/(\d+)", result)
+    assert marker
+    start, end, total = map(int, marker.groups())
+    assert total == len(text) and result.endswith("\n" + text[start:end])
+    ref = first_handle(result)
+    assert p.run("codex", "open", ref).endswith(text)
 
 
-def test_full_passages_still_require_current_approved_citations(pilot):
+def test_excerpts_still_require_current_approved_citations(pilot):
     p = pilot
     p.topic.write_text("测试🐈" * 1000 + " end")
     p.select("--claude", p.topic.name)
@@ -908,10 +924,10 @@ def test_full_passages_still_require_current_approved_citations(pilot):
     mixed["citations"] += item(source="wrong")["citations"]
     p.items = [mixed, item(p.topic.read_text()), item("end")]
     out = p.run()
-    assert p.topic.read_text() in out and out.endswith("\nend")
+    assert "excerpt" in out and p.topic.read_text() not in out and out.endswith("\nend")
     event = json.loads((p.state / "events.jsonl").read_text().splitlines()[-1])
     assert event["characters"] == len(out) and "tokens" not in event
-    ref = re.search(r"open ([a-f0-9]{24})", out)[1]
+    ref = first_handle(out)
     assert p.topic.read_text() in p.run("codex", "open", ref)
     assert "unrelated" not in out
     p.items = [item("outside"), dict(item("UNWANTED"), citations=[])]
@@ -921,7 +937,7 @@ def test_full_passages_still_require_current_approved_citations(pilot):
     p.items = [item("end")]
     p.on_recall = lambda: p.topic.write_text("changed")
     assert "🐈" not in p.run(ok=False)
-    p.config = "b" * 64
+    p.route = {"text_retrieval_route_sha256": "b" * 64}
     p.run(ok=False)
     assert len(p.sends) == 1
 
@@ -1043,9 +1059,16 @@ def test_rank_order_and_multiple_citations(pilot):
     assert "omitted" not in out and out.endswith("\nthree four")
 
 
-def test_claude_receives_all_five_codex_passages_after_long_first_result(pilot):
+def test_claude_can_open_every_hit_after_a_long_first_result(pilot):
     p = pilot
-    parts = ["A" * 7191, "Initial run", "Other findings", "Later review", "Last result"]
+    parts = [
+        "A" * 7191,
+        "Initial run",
+        "Other findings",
+        "Later review",
+        "Last result",
+        "Correction",
+    ]
     (p.v1 / "summary.md").write_text(p.summary + "\n" + "\n".join(parts))
     p.select("--global")
     p.items = [dict(item(text), unit_id=f"passage_{i}") for i, text in enumerate(parts)]
@@ -1056,11 +1079,32 @@ def test_claude_receives_all_five_codex_passages_after_long_first_result(pilot):
     out = p.run("claude", "lookup", QUESTION)
     assert out.startswith("evidence omitted\npartial retrieval")
     entries = out.split("\n\n")[1:]
-    assert [entry.split("\n", 1)[-1] for entry in entries] == parts
+    assert "excerpt 0:" in entries[0] and "A" in entries[0].split("\n", 1)[1]
+    assert len(entries[0]) < len(parts[0]) // 2
+    assert [entry.split("\n", 1)[-1] for entry in entries[1:]] == parts[1:]
     handles = re.findall(r" · open ([a-f0-9]{24})", out)
-    assert len(set(handles)) == 5
+    assert len(set(handles)) == len(parts)
+    assert parts[0] in p.run("claude", "open", handles[0])
     assert "Later review" in p.run("claude", "open", handles[3])
     assert len(p.queries) == 1 and p.queries[0]["query"] == QUESTION
+
+
+def test_ranked_excerpt_surfaces_a_buried_correction_before_an_old_proposal(pilot):
+    p = pilot
+    correction = "Atlas importer benchmark revised to three workers."
+    text = "Warm-up data. " * 430 + correction + " Retry details." * 300
+    old = "Old proposal used eight workers."
+    p.topic.write_text(text + "\n" + old)
+    p.select("--global")
+    p.items = [item(text), dict(item(old), unit_id="earlier")]
+    out = p.run("codex", "lookup", "What did the Atlas importer benchmark recommend?")
+    assert out.index(correction) < out.index(old)
+    assert "excerpt" in out and len(out) < len(text) // 3
+    handle = first_handle(out)
+    assert text in p.run("codex", "open", handle)
+    p.topic.write_text("Later revision")
+    assert "revoked" in p.run("codex", "open", handle, ok=False)
+    assert len(p.queries) == 1
 
 
 def test_changed_pending_request_never_replays_an_old_body(pilot):
@@ -1116,6 +1160,70 @@ def test_quoted_question_preserves_original_text(pilot):
         check=True,
     )
     assert p.queries[0]["query"] == question
+
+
+def test_route_approval_survives_config_and_recipe_changes(pilot):
+    p = pilot
+    p.select("--global")
+    p.items = [item()]
+    ref = first_handle(p.run())
+    p.config = "b" * 64
+    p.generation = "gen_changed"
+    assert "Rejected bronze" in p.run()
+    assert "Use purple" in p.run("codex", "open", ref)
+    assert len(p.sends) == 1 and len(p.queries) == 2
+
+
+@pytest.mark.parametrize(
+    "route", [{}, {"text_retrieval_route_sha256": "e" * 64}, {"text_retrieval_route_sha256": None}]
+)
+def test_unapproved_route_stops_before_sending_personal_key_or_notes(pilot, route):
+    p = pilot
+    p.mode = "shared_key"
+    key = p.home / "test-key"
+    key.write_text("claude-test")
+    key.chmod(0o600)
+    p.select("--claude", p.topic.name, "--key-file", str(key))
+    p.private_auth.clear()
+    p.route = route
+    assert "renew selection" in p.run(ok=False)
+    assert not p.private_auth and not p.sends and not p.queries
+
+
+def test_legacy_server_still_requires_the_exact_approved_identity(pilot):
+    p = pilot
+    p.route = {}
+    p.select("--global")
+    p.items = [item()]
+    assert "Rejected bronze" in p.run()
+    p.generation = "gen_changed"
+    assert "renew selection" in p.run(ok=False)
+    p.generation = "gen_test"
+    p.config = "b" * 64
+    assert "renew selection" in p.run(ok=False)
+    assert len(p.queries) == 1
+
+
+def test_upgrade_checks_only_the_identity_approved_for_that_api(pilot):
+    p = pilot
+    p.route = {}
+    p.select("--global")
+    p.items = [item()]
+    p.route = {"text_retrieval_route_sha256": "d" * 64}
+    assert "renew selection" in p.run(ok=False)  # Legacy approval cannot authorize a new route.
+
+    # The operator verified both fingerprints before upgrading the service.
+    path = p.state / "selection.json"
+    grant = json.loads(path.read_bytes())
+    grant["service"].update(p.route)
+    path.write_text(json.dumps(grant))
+    p.route = {}
+    assert "Rejected bronze" in p.run()
+    p.route = {"text_retrieval_route_sha256": "e" * 64}
+    assert "renew selection" in p.run(ok=False)  # No fallback to matching old fingerprints.
+    p.route = {"text_retrieval_route_sha256": "d" * 64}
+    p.generation = "gen_changed"
+    assert "Rejected bronze" in p.run()
 
 
 def test_shared_key_reference_is_local_and_private(pilot):
@@ -1238,7 +1346,7 @@ def test_personal_keys_cannot_cross_collections_or_fall_back_to_root(pilot):
         p.items = [item(text, source=f"res_{len(p.rows)}")]
         out = p.run(caller)
         assert text in out
-        handle = re.search(r"open ([a-f0-9]{24})", out)[1]
+        handle = first_handle(out)
         assert text in p.run(caller, "open", handle)
         assert set(p.private_auth) == {"Bearer " + author + "-test"}
         assert p.queries[-1]["user_id"].endswith("-from-" + author)
@@ -1270,7 +1378,7 @@ def test_global_skills_cross_projects_without_checkout_or_self_search(pilot):
     p.items = [item("Use violet")]
     out = p.run("codex", cwd=elsewhere)
     assert "old-project" in out and "Use violet" in out
-    ref = re.search(r"open ([a-f0-9]{24})", out)[1]
+    ref = first_handle(out)
     assert "spool trial" in p.run("codex", "open", ref)
     assert len(p.sends) == 1 and p.sends[0][-1]["text"] == (folder / "MEMORY.md").read_text()
     assert p.queries[0]["user_id"] == users["claude"]
@@ -1520,6 +1628,7 @@ def test_recent_question_uses_default_recall_and_preserves_server_order(pilot):
     p.items = [item("Rejected ocean after 53 ms."), item("Newer note.", source="res_1")]
     out = p.run("claude", "lookup", question)
     assert out.index("Rejected ocean") < out.index("Newer note.")
+    assert "updated 2026-12-29T12:00:00+00:00" in out
     user = p.sends[0][1].split("/")[3]
     assert re.fullmatch(r"[0-9a-f]{16}-codex", user)
     assert p.queries == [{"user_id": user, "query": question, "include": {"chunks": True}}]
@@ -1544,7 +1653,7 @@ def test_configured_retry_count_does_not_block_standalone_lookup(pilot):
     p.items = [item()]
     out = p.run()
     assert "Rejected bronze" in out
-    handle = re.search(r"open ([a-f0-9]{24})", out)[1]
+    handle = first_handle(out)
     assert "Use purple" in p.run("codex", "open", handle)
     assert len(p.sends) == len(p.queries) == 1
     p.mode = "api_key"
@@ -1596,6 +1705,16 @@ def dated_notes(pilot):
         for rid, text, day in (("res_1", "Newer note.", 29), ("res_0", "Earlier note.", 27))
     ]
     return p
+
+
+def test_latest_preserves_the_full_leading_passage(dated_notes):
+    p = dated_notes
+    text = "Updated measurement. " * 140
+    note = p.v1 / "z.md"
+    note.write_text(note.read_text().replace("Newer note.", text))
+    p.items[0]["text"] = text
+    out = p.run(*p.latest, p.question)
+    assert text in out and "excerpt" not in out
 
 
 def test_latest_scopes_sync_and_reuses_labels_and_receipts(dated_notes):
