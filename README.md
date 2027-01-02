@@ -1,65 +1,24 @@
 # Open Agent Memory
 [English](README.md) | [简体中文](README_CN.md)
 
-[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Performance](#performance--accuracy) · [Integrations](#connect-your-agent) · [Documentation](docs/README.md) · [v0.4.0](docs/releases/0.4.0.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
+[Quick Start](#quick-start) · [Install OAM](#install-oam) · [Integrations](#connect-your-agent) · [Performance](#performance--accuracy) · [Documentation](docs/README.md) · [v0.4.0](docs/releases/0.4.0.md) · [Releases](https://github.com/rocke2020/open-agent-memory/releases)
 
 Open Agent Memory (OAM) is a self-hosted, open-source memory engine for AI agents. It learns useful facts and preferences from your conversations, retrieves relevant information from documents in your Library, and builds insights and profiles you can review and reuse.
 
-## What's OAM
+**How does my agent know I prefer vegetarian meals?** Watch the Memory Inspector trace a search for `Food` back to the original message in this 21-second demo with sample data from OAM 0.3.5. [View a still image](docs/assets/cited-recall-demo.png)
 
-- **OAM does not sell cloud services.** For a personal agent, run OAM on your own machine with the built-in multimodal embedding model and database. For a multi-node deployment, connect an external embedding service and database. You own your data and models.
-- **Simple by design.** OAM keeps a clear boundary between the agent and its memory system. OAM retrieves relevant evidence. The agent reasons over that evidence and decides whether to search again and what to ask next.
-- **Accurate, fast, and economical.** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token cap on retrieved context per question. DeepSeek 4.1 Flash extracted memories, and MiniMax M3.1 Flash answered and judged the questions.
-- **Multimodal.** OAM indexes documents, images, and audio recordings in the Library. An optional decision model can rank document pages by relevance.
-- **Open.** Source code is MIT licensed.
-
-## Performance & Accuracy
-
-![LongMemEval S pass rates and context sizes, Chinese Chat Memory Benchmark 1.0 accuracy and retrieval times, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF scores and retrieval times](docs/assets/memory-performance.svg)
-
-To keep evaluation costs down, I used DeepSeek Flash to extract memories and MiniMax M3.1 Flash to answer and judge questions on LongMemEval S and BEAM-10M.
-
-### LongMemEval S (LME-500)
-
-OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text search (FTS) and BM25 run averaged **7,990** saved context tokens versus Hindsight's published **43,125** at **473/500 (94.6%)**. OAM's 18k Normal FTS run scored **478/500 (95.6%)**. The 8k run used a benchmark adapter over retained L1 indexes and **29.8% less context** than the 18k run on average. [LME-500 method and results](docs/benchmarks/lme500-20261122.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/lme500-20261122)
-
-### Chat Memory Benchmark 1.0 (Chinese)
-
-OAM passed **93.00% (664/714)** of the questions about six simulated users’ Chinese conversations. The [December 18 evaluation](docs/benchmarks/chat-memory-20261218.md) now includes grades for all 714 original answers. On the same questions, OpenViking 0.5.2.1 scored **77.73%** and Hindsight 1.2.0 scored **71.85%**. DeepSeek Flash graded OAM’s answers. Codex provided the initial grades for the other two systems. [Scoring details](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [Published scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
-
-During the evaluation, we fixed four retrieval bugs. Targeted rechecks raised the incremental score to **668/714 (93.56%)**. To limit costs, we did not rerun all 714 questions, so we report **664/714 (93.00%)** from the original answers.
-
-### BEAM-10M
-
-OAM earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
-
-Past.dev published **85.03%** using GPT-5.6 Luna. But models do affect the scores! For a fair comparison, we replayed all 200 questions using Past.dev’s saved retrieval. It earned **80.54% mean rubric credit** and **172/200 passes** with a 12,000-token context cap and adaptive MiniMax M3.1 Flash for answering and judging. OAM’s score was **3.95 percentage points** higher than this Past.dev replay score. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
-
-### ViDoRe V3 Finance English
-
-On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10**. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
-
-## Why I started OAM
-
-I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surprising and useful reminders. It is a digital companion now, though maybe one day it could have a body, too.
-
-In March 2026, I began using OpenClaw as my personal agent. I tried its built-in memory, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. At first, I just wanted to help improve the systems I was using.
-
-**I started by sending pull requests.** I spent many hours reading code, opening issues, and working on changes for several of those projects. Some of my pull requests were merged. Over time, though, I realized how little say I had in where those projects were headed. I began to wonder what I’d build if I could make those decisions myself.
-
-In August and September 2026, I spent a month of my spare time comparing Hindsight, Mem0, and OpenViking for [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark). Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. That evaluation convinced me to build OAM. I began using it daily with OpenClaw in September and later switched to DeepSeek Harness.
-
-Sometimes, looking through OAM’s memories, entities, and insights helps me notice things about myself that I’d missed. I also found that a single extracted fact often captures both what happened and why, so I leave causal links off by default.
-
-## Wait, what are you selling me?
-
-Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, gbrain and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them. None of the systems I tried really met my needs.
-
-I wanted a fully open-source memory engine that could find the right memories quickly while keeping token use low. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
+![The Memory Inspector highlights the vegetarian meal preference beside the original message](docs/assets/cited-recall-demo.gif)
 
 ## Quick Start
 
-Run `open-agent-memory-standalone:0.4.0` on a trusted local machine with a fresh data volume. It includes PostgreSQL and local embeddings. OAM standalone requires no user sign-in or API key by default for quick start and personal usage.
+Use Docker on a trusted local machine with a fresh volume. The standalone image includes PostgreSQL and local embeddings. OAM authentication is off by default. You still need a model provider API key.
+
+For a fresh install, clone the release. If you already have the source, start at step 1 from the repository root.
+
+```bash
+git clone --depth 1 --branch v0.4.0 https://github.com/rocke2020/open-agent-memory.git
+cd open-agent-memory
+```
 
 ### 1. Prepare your settings
 
@@ -86,11 +45,11 @@ fi && docker run -d --name oam --restart unless-stopped --stop-timeout 120 \
   -v oam-quickstart-data:/var/lib/postgresql "$image"
 ```
 
-When `docker ps` shows `oam` as healthy, connect DSH.
+Once `docker ps` shows `oam` as healthy, continue with DeepSeek Harness (DSH) below, [try the HTTP example](docs/quickstart.md) or [connect another agent](#connect-your-agent).
 
 ### 3. Install the DSH plugin
 
-1. On the machine running OAM, open **Plugins → Add plugin** in DeepSeek Harness (DSH).
+1. On the machine running OAM, open **Plugins → Add plugin** in DSH.
 2. Enter `@rocke-dong/oam-dsh@0.4.0` and choose **Official npm registry**. For an existing installation, follow the [DSH upgrade instructions](integrations/dsh/README.md#install-the-dsh-plugin).
 3. Click **Install**, then **Enable now** in your private profile.
 
@@ -103,7 +62,7 @@ OAM_DSH_USER_ID=dsh-personal
 
 ### 4. Save and recall a memory
 
-Tell DSH “Remember that I prefer vegetarian meals and train travel.” After the reply, allow three minutes for batching plus indexing time. In a new chat, ask “What are my food and travel preferences?” Open the [Memory Inspector](http://127.0.0.1:17333/ui/) and select `dsh-personal` to see the saved memory and its source.
+Tell DSH “Remember that I prefer vegetarian meals and train travel.” After the reply, allow three minutes for batching plus indexing time. In a new chat, ask “What are my food and travel preferences?” Check that the answer mentions both vegetarian meals and train travel. Open the [Memory Inspector](http://127.0.0.1:17333/ui/), select `dsh-personal` and compare the recalled memory with the original message.
 
 ## Install OAM
 
@@ -216,6 +175,14 @@ Use the same OAM address and user ID for capture and recall. For a keyless local
 
 For a source build where DSH Web starts OAM with local embeddings, see the [DSH personal setup guide](integrations/dsh/README.md#personal-setup-in-dsh-web).
 
+## What's OAM
+
+- **OAM does not sell cloud services.** For a personal agent, run OAM on your own machine with the built-in multimodal embedding model and database. For a multi-node deployment, connect an external embedding service and database. You own your data and models.
+- **Simple by design.** OAM keeps a clear boundary between the agent and its memory system. OAM retrieves relevant evidence. The agent reasons over that evidence and decides whether to search again and what to ask next.
+- **Accurate, fast, and economical.** OAM scored 95.2% (476/500) on LongMemEval S with an 8,000-token cap on retrieved context per question. DeepSeek Flash extracted memories, and MiniMax M3.1 Flash answered and judged the questions.
+- **Multimodal.** OAM indexes documents, images, and audio recordings in the Library. An optional decision model can rank document pages by relevance.
+- **Open.** Source code is MIT licensed.
+
 ## See What Your Agent Remembers
 
 ### Scheduled reports in the Library
@@ -239,6 +206,50 @@ OAM preserves original conversations (**L0**), extracts source-backed facts (**L
 Recall returns cited context for your agent. Fast, Normal and Deep default to **8,000**, **12,000** and **16,000** tokens. For requests that omit `recall_level`, OAM uses the collection’s saved mode or inherits `search.default_recall_level` from the server (Fast by default). An explicit request takes precedence. [Collection settings](docs/memory-web-ui.md)
 
 [Memory and retrieval design](docs/indexing-retrieval.md) · [Architecture](docs/architecture.md) · [Configuration](configs/README.md)
+
+## Performance & Accuracy
+
+![LongMemEval S pass rates and context sizes, Chinese Chat Memory Benchmark 1.0 accuracy and retrieval times, BEAM-10M scores and passes, and ViDoRe V3 Finance English PDF scores and retrieval times](docs/assets/memory-performance.svg)
+
+To keep evaluation costs down, I used DeepSeek Flash to extract memories and MiniMax M3.1 Flash to answer and judge questions on LongMemEval S and BEAM-10M.
+
+### LongMemEval S (LME-500)
+
+OAM scored **476/500 (95.2%)** at an **8,000-token cap**. OAM's Fast full-text search (FTS) and BM25 run averaged **7,990** saved context tokens versus Hindsight's published **43,125** at **473/500 (94.6%)**. OAM's 18k Normal FTS run scored **478/500 (95.6%)**. The 8k run used a benchmark adapter over retained L1 indexes and **29.8% less context** than the 18k run on average. [LME-500 method and results](docs/benchmarks/lme500-20261122.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/lme500-20261122)
+
+### Chat Memory Benchmark 1.0 (Chinese)
+
+OAM passed **93.00% (664/714)** of the questions about six simulated users’ Chinese conversations. The [December 18 evaluation](docs/benchmarks/chat-memory-20261218.md) now includes grades for all 714 original answers. On the same questions, OpenViking 0.5.2.1 scored **77.73%** and Hindsight 1.2.0 scored **71.85%**. DeepSeek Flash graded OAM’s answers. Codex provided the initial grades for the other two systems. [Scoring details](docs/benchmarks/chat-memory-20261218.md#5-evaluation-method) · [Published scores](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/results/2026-11-04.md) · [Versions and settings](https://github.com/Ornn8/chat-memory-benchmark/blob/bf16944da69146644d87984f2772f1256a974354/docs/tested-configurations.md)
+
+During the evaluation, we fixed four retrieval bugs. Targeted rechecks raised the incremental score to **668/714 (93.56%)**. To limit costs, we did not rerun all 714 questions, so we report **664/714 (93.00%)** from the original answers.
+
+### BEAM-10M
+
+OAM earned **84.49% mean rubric credit** and **178/200 passes** with a **12,000-token retrieval context cap**. The evaluation covers all 200 questions across ten histories at the 10-million-token scale. [BEAM-10M method and results](docs/benchmarks/beam10m-20261127.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/beam10m-20261127)
+
+Past.dev published **85.03%** using GPT-5.6 Luna. But models do affect the scores! For a fair comparison, we replayed all 200 questions using Past.dev’s saved retrieval. It earned **80.54% mean rubric credit** and **172/200 passes** with a 12,000-token context cap and adaptive MiniMax M3.1 Flash for answering and judging. OAM’s score was **3.95 percentage points** higher than this Past.dev replay score. [Past.dev leaderboard](https://past.dev/benchmarks/beam) · [OAMB comparison methodology](https://github.com/rocke2020/open-agent-memory-benchmark/blob/main/eval_results/beam10m-20261127/README.md) · [Matched replay details](docs/benchmarks/beam10m-20261127.md#beam-10m-matched-replay)
+
+### ViDoRe V3 Finance English
+
+On **309 queries** over **2,942 PDF pages**, OAM scored **74.77% nDCG@10** and **79.10% Recall@10**. Hindsight’s published PDF scores were **74.78%** and **78.56%**, respectively. The 95th-percentile retrieval time was **4.63 s** for OAM and **6.21 s** for Hindsight. [ViDoRe PDF results and methodology](docs/benchmarks/vidore-v3-finance-en-20261129.md) · [Dated OAMB run](https://github.com/rocke2020/open-agent-memory-benchmark/tree/main/eval_results/vidore-v3-finance-en-20261129)
+
+## Why I started OAM
+
+I loved watching Doraemon as a kid. These days, AI might help each of us build a Doraemon of our own. I’d like mine to pick out what’s worth remembering for the long term. I want it to know me well enough to give me surprising and useful reminders. It is a digital companion now, though maybe one day it could have a body, too.
+
+In March 2026, I began using OpenClaw as my personal agent. I tried its built-in memory, then TencentDB Agent Memory, OpenViking, Mem0, and Hindsight. At first, I just wanted to help improve the systems I was using.
+
+**I started by sending pull requests.** I spent many hours reading code, opening issues, and working on changes for several of those projects. Some of my pull requests were merged. Over time, though, I realized how little say I had in where those projects were headed. I began to wonder what I’d build if I could make those decisions myself.
+
+In August and September 2026, I spent a month of my spare time comparing Hindsight, Mem0, and OpenViking for [Open Agent Memory Benchmark](https://github.com/rocke2020/open-agent-memory-benchmark). Hindsight surprised me with its retrieval accuracy. I also admired the design of OpenViking and other agent memory systems. That evaluation convinced me to build OAM. I began using it daily with OpenClaw in September and later switched to DeepSeek Harness.
+
+Sometimes, looking through OAM’s memories, entities, and insights helps me notice things about myself that I’d missed. I also found that a single extracted fact often captures both what happened and why, so I leave causal links off by default.
+
+## Wait, what are you selling me?
+
+Nothing. I built OAM because I wanted the best possible memory plugin with agents. I used OpenClaw’s built-in memory, Hindsight, OpenViking, Mem0, gbrain and TencentDB Agent Memory. I also read the docs for other agent memory projects. I learned a lot from them. None of the systems I tried really met my needs.
+
+I wanted a fully open-source memory engine that could find the right memories quickly while keeping token use low. That’s why I called it Open Agent Memory. If I take OAM in a direction you disagree with, you can fork it and release the version you want under your own name and branding.
 
 ## Documentation & Development
 
